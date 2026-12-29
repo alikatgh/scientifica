@@ -614,4 +614,119 @@ final class ScientificaCoreTests: XCTestCase {
         pdf += "trailer << /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xrefPos)\n%%EOF\n"
         return Data(pdf.utf8)
     }
+
+    // MARK: - v2.0 500+ Scientific Capabilities Engine Tests
+
+    func testChemistryPeriodicTableFormulaParserAndBenchCalculators() throws {
+        XCTAssertEqual(ChemistryEngine.elements.count, 118)
+        XCTAssertEqual(ChemistryEngine.lookupElement("Au")?.atomicNumber, 79)
+        XCTAssertEqual(ChemistryEngine.lookupElement("118")?.symbol, "Og")
+
+        // Glucose C6H12O6 ≈ 180.156 g/mol
+        let glucose = try XCTUnwrap(ChemistryEngine.analyzeFormula("C6H12O6"))
+        XCTAssertEqual(glucose.molarMassGPerMol, 180.156, accuracy: 0.05)
+        XCTAssertEqual(glucose.atomCounts["C"], 6)
+
+        // Hydrate + parentheses: CuSO4·5H2O ≈ 249.68 g/mol, Ca(OH)2 ≈ 74.093 g/mol
+        let hydrate = try XCTUnwrap(ChemistryEngine.analyzeFormula("CuSO4·5H2O"))
+        XCTAssertEqual(hydrate.molarMassGPerMol, 249.68, accuracy: 0.1)
+        let caoh2 = try XCTUnwrap(ChemistryEngine.analyzeFormula("Ca(OH)2"))
+        XCTAssertEqual(caoh2.molarMassGPerMol, 74.093, accuracy: 0.05)
+
+        let ph = try XCTUnwrap(ChemistryEngine.hendersonHasselbalchPH(pKa: 7.21, baseConcentration: 0.1, acidConcentration: 0.1))
+        XCTAssertEqual(ph, 7.21, accuracy: 1e-6)
+        XCTAssertEqual(ChemistryEngine.rpmToRCF(rpm: 10_000, radiusCm: 10.0), 11_180.0, accuracy: 1.0)
+        XCTAssertEqual(try XCTUnwrap(ChemistryEngine.radioactiveDecay(initialAmount: 100, halfLife: 5, elapsedTime: 10)), 25.0, accuracy: 1e-6)
+    }
+
+    func testPhysicsCODATAUnitsAndInlineConversions() throws {
+        XCTAssertGreaterThanOrEqual(PhysicsAndUnitsEngine.codata2022Constants.count, 45)
+        XCTAssertGreaterThanOrEqual(PhysicsAndUnitsEngine.allUnits.count, 100)
+
+        let temp = try XCTUnwrap(PhysicsAndUnitsEngine.evaluateInlineConversion("37 C to K"))
+        XCTAssertEqual(temp.result, 310.15, accuracy: 1e-6)
+
+        let photon = try XCTUnwrap(PhysicsAndUnitsEngine.evaluateInlineConversion("532 nm to eV"))
+        XCTAssertEqual(photon.result, 2.33053, accuracy: 0.001)
+
+        let gamma = try XCTUnwrap(PhysicsAndUnitsEngine.lorentzFactor(betaFractionOfC: 0.8))
+        XCTAssertEqual(gamma, 1.6666667, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(PhysicsAndUnitsEngine.wienPeakWavelengthNm(temperatureK: 5778.0)), 501.5, accuracy: 1.0)
+    }
+
+    func testBioinformaticsGenomicsProteinAndNeedlemanWunsch() throws {
+        XCTAssertEqual(BioinformaticsEngine.standardCodonTable.count, 64)
+        XCTAssertEqual(BioinformaticsEngine.aminoAcids.count, 20)
+
+        let dna = try XCTUnwrap(BioinformaticsEngine.analyzeDNA(">seq1\nATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG"))
+        XCTAssertEqual(dna.length, 39)
+        XCTAssertTrue(dna.translationFrame1.hasPrefix("MAIVMGR*"))
+        XCTAssertEqual(BioinformaticsEngine.reverseComplement("ATGC"), "GCAT")
+
+        let prot = try XCTUnwrap(BioinformaticsEngine.analyzeProtein("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQQIAAALEHHHHHH"))
+        XCTAssertGreaterThan(prot.molecularWeightDa, 9000)
+        XCTAssertGreaterThan(prot.isoelectricPoint, 6.0)
+        XCTAssertGreaterThan(prot.extinctionCoeffReduced, 5000)
+
+        let aln = try XCTUnwrap(BioinformaticsEngine.needlemanWunsch(seqA: "GATTACA", seqB: "GCATGCU"))
+        XCTAssertEqual(aln.alignedA.count, aln.alignedB.count)
+        XCTAssertGreaterThan(aln.identityPercent, 40.0)
+
+        let qpcr = BioinformaticsEngine.qpcrFoldChange(targetCtTreated: 20, referenceCtTreated: 18, targetCtControl: 22, referenceCtControl: 18)
+        XCTAssertEqual(qpcr.foldChange, 4.0, accuracy: 1e-6)
+    }
+
+    func testAdvancedBiostatisticsAnovaFisherEpidemiologyAndBayes() throws {
+        let anova = try XCTUnwrap(AdvancedBiostatisticsEngine.oneWayANOVA([
+            [10.0, 11.0, 12.0, 10.5],
+            [15.0, 16.0, 15.5, 16.5],
+            [20.0, 21.0, 19.5, 20.5]
+        ]))
+        XCTAssertGreaterThan(anova.fStatistic, 100.0)
+        XCTAssertLessThan(anova.pValue, 0.0001)
+        XCTAssertGreaterThan(anova.etaSquared, 0.90)
+
+        let corr = try XCTUnwrap(AdvancedBiostatisticsEngine.correlationAndRegression(x: [1, 2, 3, 4, 5], y: [2, 4, 6, 8, 10]))
+        XCTAssertEqual(corr.pearsonR, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(corr.slope, 2.0, accuracy: 1e-6)
+
+        // Classic Fisher's Tea Tasting table: [[3,1],[1,3]] -> two-tailed p = 0.485714...
+        let diag = try XCTUnwrap(AdvancedBiostatisticsEngine.analyze2x2(tp: 3, fp: 1, fn: 1, tn: 3))
+        XCTAssertEqual(diag.fisherExactTwoTailedP, 0.485714, accuracy: 0.001)
+        XCTAssertEqual(diag.sensitivity, 0.75, accuracy: 1e-6)
+
+        let post = try XCTUnwrap(AdvancedBiostatisticsEngine.bayesPostTestProbability(prevalence: 0.01, sensitivity: 0.99, specificity: 0.95, testPositive: true))
+        XCTAssertEqual(post, 0.16667, accuracy: 0.002)
+
+        let events = try XCTUnwrap(AdvancedBiostatisticsEngine.schoenfeldRequiredEvents(hazardRatio: 0.70, alpha: 0.05, power: 0.80))
+        XCTAssertGreaterThan(events, 200)
+    }
+
+    func testMLInformationTheoryVRAMAndIntegrityGRIMCatalog() throws {
+        let info = try XCTUnwrap(MLAndInfoTheoryEngine.analyzeDistributions(p: [0.5, 0.5], q: [0.25, 0.75]))
+        XCTAssertEqual(info.entropyPBits, 1.0, accuracy: 1e-6)
+        XCTAssertGreaterThan(info.klDivergenceBits, 0.2)
+
+        let vram = try XCTUnwrap(MLAndInfoTheoryEngine.estimateTransformerVRAM(parametersBillions: 14.0, bytesPerWeight: 2.0, contextLength: 8192))
+        XCTAssertGreaterThan(vram.weightsGB, 25.0)
+        XCTAssertGreaterThan(vram.fullAdamWTrainingGB, 200.0)
+
+        // Classic GRIM fail: mean = 3.45 with n = 18 (18 * 3.45 = 62.1 -> 62/18 = 3.444, 63/18 = 3.500; 3.45 is impossible!)
+        let grimFail = try XCTUnwrap(ResearchIntegrityEngine.grimTest(reportedMean: 3.45, sampleSize: 18, decimalPlaces: 2))
+        XCTAssertFalse(grimFail.isPossible)
+        let grimPass = try XCTUnwrap(ResearchIntegrityEngine.grimTest(reportedMean: 3.44, sampleSize: 18, decimalPlaces: 2))
+        XCTAssertTrue(grimPass.isPossible)
+
+        let cff = ResearchIntegrityEngine.generateCitationCFF(
+            title: "Scientifica",
+            version: "2.0.0",
+            authors: [(given: "Albert", family: "Researcher", orcid: "0000-0002-1825-0097")],
+            repositoryURL: "https://github.com/alikatgh/scientifica"
+        )
+        XCTAssertTrue(cff.contains("cff-version: 1.2.0"))
+        XCTAssertGreaterThanOrEqual(OmniCommandCatalog.totalIndexedCapabilitiesCount, 500)
+        XCTAssertFalse(OmniCommandCatalog.search(query: "MW H2SO4").isEmpty)
+        XCTAssertFalse(OmniCommandCatalog.search(query: "grim 3.45 18").isEmpty)
+        XCTAssertFalse(OmniCommandCatalog.search(query: "37 C to K").isEmpty)
+    }
 }

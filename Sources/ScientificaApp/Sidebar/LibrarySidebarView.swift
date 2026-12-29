@@ -44,6 +44,8 @@ struct LibrarySidebarView: View {
                         .tag(SidebarDestination.peerReview)
                     sidebarRow("Collaboration", symbol: "person.2.wave.2", count: state.labRooms.count)
                         .tag(SidebarDestination.collaboration)
+                    sidebarRow("Toolkit (⌘K)", symbol: "wrench.and.screwdriver", count: 0)
+                        .tag(SidebarDestination.scientificToolkit)
                 }
 
                 Section {

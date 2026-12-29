@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0 — 2026-12-29
+
+Multi-platform scientific ecosystem release — quiet, minimalist default UX with 510+ verified offline scientific capabilities one `⌘K` away across macOS, iOS/iPadOS, Android, Linux, and Windows.
+
+### Highlights
+- **⌘K Scientific Command Palette & Progressive-Disclosure Toolkit:** Keeps the main screen serene while providing instant inline evaluation (`532 nm to eV`, `37 C to K`, `MW CuSO4·5H2O`, `grim 3.45 18`, `dna ATGC`, `codon AUG`, `EcoRI`, `hbar`) and 6 deep offline discipline workbenches.
+- **510+ Verified Offline Capabilities in `ScientificaCore`:** 118 IUPAC elements & hydrate/parentheses formula parser, 15 classic wet-lab buffers, Henderson-Hasselbalch/Beer-Lambert/RCF↔RPM/Gibbs/Nernst/decay; 45 CODATA 2022 constants & 112 dimensional units; 64 codons, 20 amino acids, 20 restriction enzymes, DNA/protein analytics, Needleman-Wunsch alignment, qPCR $\Delta\Delta C_t$, NGS coverage; One-Way ANOVA, Pearson/Spearman/OLS, Mann-Whitney $U$, Fisher's Exact 2×2, clinical epidemiology (Sensitivity/Specificity/OR/RR/NNT/MCC/Bayes) & Schoenfeld survival; Shannon/KL/JS divergence & Transformer VRAM/Chinchilla FLOPs estimator; GRIM test, 7 EQUATOR checklists (CONSORT, PRISMA, STROBE, ARRIVE, TRIPOD+AI, STARD, CARE), CRediT 14-role statements, `CITATION.cff` v1.2.0 & BibTeX auditor.
+- **Native iOS & iPadOS Target (`ScientificaMobile`):** Native SwiftUI companion sharing `ScientificaCore` directly (PDFKit reader, PRISMA screening, bench ELN SHA-256 seals, 510+ offline tools, Cloudflare Lab Rooms).
+- **Native Android Project (`android/`):** Clean-room Kotlin + Jetpack Compose Material 3 companion with matching scientific numerics, SHA-256 bench notes, PRISMA screening, and Cloudflare Lab Room sync.
+- **Linux & Windows Zero-Dependency Rust CLI (`scientifica-cli/`):** Pure-Rust HPC/terminal workbench compiling offline in ~1s on Linux clusters, Windows, and macOS (`.scientifica-pack` inspection, BibTeX audit, RFC-6234 SHA-256, formula molar mass, GRIM, Welch $t$, ASCII Forest Plots).
+
 ## 1.1.0 — 2026-12-29
 
 Major scientific environment expansion — turning Scientifica from a literature workspace into a complete, brutally honest native macOS research & collaboration environment.

@@ -150,9 +150,14 @@ public final class ManagedFileVault: @unchecked Sendable {
     public func resolveURL(for attachment: Attachment) -> URL? {
         if let bookmark = attachment.bookmarkData {
             var stale = false
+            #if os(macOS)
+            let options: URL.BookmarkResolutionOptions = [.withSecurityScope]
+            #else
+            let options: URL.BookmarkResolutionOptions = []
+            #endif
             if let resolved = try? URL(
                 resolvingBookmarkData: bookmark,
-                options: [.withSecurityScope],
+                options: options,
                 relativeTo: nil,
                 bookmarkDataIsStale: &stale
             ) {

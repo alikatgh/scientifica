@@ -1,8 +1,15 @@
 # Scientifica
 
-**One native macOS research environment—from literature triage and PRISMA 2020 screening to lab notebooks, biostatistics, peer-review rebuttals, and lab collaboration.**
+**Quiet and minimal on the surface. 510+ verified scientific tools one `⌘K` away — across macOS, iOS, Android, Linux, and Windows.**
 
-Scientifica is a clean-room, local-first scientific research workspace built in Swift for macOS 14+ (SwiftUI + AppKit + PDFKit + SQLite3 WAL/FTS5 + macOS Keychain). It speaks the language of working researchers and is brutally honest about what it replaces—and what it deliberately does not.
+Scientifica is a clean-room, local-first, open-source scientific research ecosystem by Aulenor LLC:
+- **macOS (`Sources/ScientificaApp/` — The Research Brain):** Native SwiftUI + AppKit + PDFKit + SQLite3 WAL/FTS5 + macOS Keychain, with the calm **`⌘K` Scientific Command Palette** revealing 510+ offline tools, PRISMA 2020, SHA-256 ELN, Biostatistics & Forest Plots, Rebuttals, Evidence Matrix, and BYOK AI.
+- **iOS & iPadOS (`Sources/ScientificaMobile/`):** Native SwiftUI field & bench companion sharing 100% of `ScientificaCore` (PDFKit reader, DOI lookup, PRISMA screening, SHA-256 bench notes, 510+ tools, Lab Rooms).
+- **Android (`android/`):** Native Kotlin + Jetpack Compose Material 3 companion with matching scientific numerics, SHA-256 bench notes, PRISMA screening, and Lab Rooms.
+- **Linux & Windows (`scientifica-cli/`):** Clean-room, **zero-dependency pure Rust** CLI & scientific core compiling offline in ~1s on any Linux HPC/Slurm cluster, Windows workstation, or macOS — `.scientifica-pack` verification, BibTeX audit, RFC-6234 SHA-256, GRIM, Welch *t*, formula stoichiometry, and ASCII terminal Forest Plots.
+- **Cloudflare Edge Infrastructure (`collab-worker/` + `gateway-worker/`):** Live per-room SQLite Durable Objects for blind PRISMA Lab Rooms (`https://collab.scientifica.aulenor.com`) plus optional Zero Trust AI DLP Gateway (`GatewayMiddleware`).
+
+See the full 5-platform roadmap at [https://scientifica.aulenor.com/roadmap.html](https://scientifica.aulenor.com/roadmap.html).
 
 ## Get Scientifica
 

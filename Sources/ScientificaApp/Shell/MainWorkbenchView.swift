@@ -55,6 +55,12 @@ struct MainWorkbenchView: View {
         .sheet(item: $state.activeSheet) { sheet in
             sheetView(for: sheet)
         }
+        .overlay {
+            if state.showCommandPalette {
+                CommandPaletteOverlay(state: state)
+                    .transition(.opacity)
+            }
+        }
     }
 
     @ViewBuilder
@@ -86,6 +92,8 @@ struct MainWorkbenchView: View {
                 PeerReviewStudioView(state: state)
             case .collaboration:
                 CollaborationView(state: state)
+            case .scientificToolkit:
+                ScientificToolkitView(state: state)
             default:
                 PublicationTableView(state: state)
             }
@@ -175,6 +183,27 @@ struct DocumentTabStripView: View {
             }
 
             Spacer(minLength: 8)
+
+            Button {
+                state.showCommandPalette.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                    Text("Tools & Constants")
+                        .font(.system(size: 11))
+                    Text("⌘K")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(ScientificaTheme.secondarySurface)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(ScientificaTheme.separator, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .help("Open Scientific Command Palette — 500+ Offline Tools, Constants & Units (⌘K)")
 
             // Bloomberg-style Workspace Preset Switcher
             Menu {

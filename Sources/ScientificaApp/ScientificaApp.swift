@@ -44,6 +44,13 @@ struct ScientificaApp: App {
             }
 
             CommandMenu("Library") {
+                Button("Scientific Command Palette (500+ Tools)…") {
+                    appState.showCommandPalette.toggle()
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+
+                Divider()
+
                 Button("Advanced Search…") {
                     appState.activeSheet = .advancedSearch(nil)
                 }

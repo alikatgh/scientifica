@@ -17,3 +17,8 @@ xcuserdata/
 dist/
 node_modules/
 .wrangler/
+.gradle/
+android/app/build/
+android/build/
+android/local.properties
+scientifica-cli/target/

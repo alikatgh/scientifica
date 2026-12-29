@@ -23,10 +23,11 @@ public enum SidebarDestination: Hashable, Sendable {
     case statsWorkbench
     case peerReview
     case collaboration
+    case scientificToolkit
 
     public var isResearchStudio: Bool {
         switch self {
-        case .prismaReview, .labNotebook, .statsWorkbench, .peerReview, .collaboration:
+        case .prismaReview, .labNotebook, .statsWorkbench, .peerReview, .collaboration, .scientificToolkit:
             return true
         default:
             return false
@@ -196,6 +197,8 @@ public final class AppState {
 
     // UI Status & Sheets
     public var activeSheet: ActiveSheet? = nil
+    public var showCommandPalette: Bool = false
+    public var selectedToolkitTab: String = "chemistry"
     public var statusBanner: String? = nil
 
     public init(baseDirectory: URL? = nil) {
@@ -351,7 +354,7 @@ public final class AppState {
             }
         case .feed:
             base = activePublications
-        case .prismaReview, .labNotebook, .statsWorkbench, .peerReview, .collaboration:
+        case .prismaReview, .labNotebook, .statsWorkbench, .peerReview, .collaboration, .scientificToolkit:
             base = activePublications
         }
 

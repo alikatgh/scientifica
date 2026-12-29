@@ -1,0 +1,11 @@
+[package]
+name = "scientifica-cli"
+version = "2.0.0"
+edition = "2021"
+authors = ["Aulenor LLC <scientifica@aulenor.com>"]
+license = "AGPL-3.0-or-later"
+description = "Clean-room zero-dependency Rust scientific CLI & HPC workbench for Linux, Windows, and macOS — 100% compatible with Scientifica .scientifica-pack research folders."
+
+[[bin]]
+name = "scientifica"
+path = "src/main.rs"

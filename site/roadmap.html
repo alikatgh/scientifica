@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica Ecosystem Roadmap — macOS, Linux, Windows, iOS &amp; Android</title>
+  <meta name="description" content="Open-source multi-platform engineering roadmap for the Scientifica scientific research ecosystem across macOS, Linux HPC & Desktop, Windows, iOS/iPadOS, Android, and self-hostable Cloudflare Lab Rooms.">
+  <style>
+    :root { --bg:#FAF9F6; --surface:#FFFFFF; --alt:#F2F5F4; --ink:#141C1B; --muted:#52615F; --accent:#0F766E; --border:#DDE5E3; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--ink); line-height:1.65; }
+    .container { max-width:960px; margin:0 auto; padding:42px 24px 72px; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    h1, h2, h3 { font-family:"Iowan Old Style",Georgia,serif; }
+    .status { display:inline-block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; padding:3px 8px; border-radius:4px; }
+    .live { background:#DCFCE7; color:#166534; }
+    .beta { background:#E0F2FE; color:#075985; }
+    .next { background:#FEF3C7; color:#92400E; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:18px; margin:24px 0 36px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:20px; }
+    .card h3 { margin:10px 0 6px; font-size:18px; }
+    .card p { margin:0; font-size:14px; color:var(--muted); }
+    table { width:100%; border-collapse:collapse; background:var(--surface); border:1px solid var(--border); border-radius:8px; overflow:hidden; font-size:14px; }
+    th, td { padding:12px 14px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+    th { background:var(--alt); }
+    code { font-family:ui-monospace,Menlo,monospace; font-size:12.5px; background:var(--alt); padding:2px 5px; border-radius:4px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <p><a href="index.html">← Back to Scientifica</a> &nbsp;·&nbsp; <a href="changelog.html">Changelog</a> &nbsp;·&nbsp; <a href="blog/scientifica-2-0-frontier-science-ecosystem.html">v2.0 Manifesto</a></p>
+    <h1>Scientifica Open-Source Scientific Ecosystem Roadmap</h1>
+    <p style="color:var(--muted);max-width:740px;">
+      Science runs across MacBooks, Linux HPC clusters, Windows university workstations, iPads at conferences, and Android phones at the wet-lab bench.
+      Every platform in the Scientifica ecosystem is clean-room open source under Aulenor LLC—sharing one deterministic file format (<code>.scientifica-pack</code>) and one self-hostable Cloudflare edge sync protocol (<code>collab.scientifica.aulenor.com</code>).
+      Purchasing the official convenience apps funds ongoing frontier open-source tooling for science.
+    </p>
+
+    <div class="grid">
+      <div class="card">
+        <span class="status live">Shipped · v2.0</span>
+        <h3>macOS — The Research Brain</h3>
+        <p>Native SwiftUI + AppKit + PDFKit + SQLite3 WAL/FTS5. Universal Apple Silicon &amp; Intel. Quiet UI with <code>⌘K</code> Omni-Search across 510+ offline scientific tools, PRISMA 2020, SHA-256 ELN, Forest Plots, Rebuttals &amp; BYOK AI. ($99 Mac App Store / Free source on GitHub).</p>
+      </div>
+      <div class="card">
+        <span class="status beta">In Repo · v2.0 Target</span>
+        <h3>iOS &amp; iPadOS — Field &amp; Bench Companion</h3>
+        <p>Native SwiftUI <code>ScientificaMobile</code> sharing 100% of <code>ScientificaCore</code>: PDFKit reader, DOI/arXiv quick-add, one-handed PRISMA screening, bench ELN + SHA-256 seals, 510+ offline tools, and live Lab Room sync with macOS.</p>
+      </div>
+      <div class="card">
+        <span class="status beta">In Repo · v2.0 Target</span>
+        <h3>Android — Native Kotlin + Compose M3</h3>
+        <p>Native Material 3 Kotlin app (<code>android/</code>) for wet-lab capture, PRISMA screening, offline molarity/formula/GRIM/DNA/Welch calculators, SHA-256 bench witnessing, and live Cloudflare Lab Room sync.</p>
+      </div>
+      <div class="card">
+        <span class="status live">Shipped · Zero-Dep Rust</span>
+        <h3>Linux — HPC, Slurm, SSH &amp; Desktop</h3>
+        <p><strong>Linux is the primary OS of science.</strong> <code>scientifica-cli</code> is a zero-dependency pure-Rust binary compiling offline in ~1s on any air-gapped HPC node: <code>.scientifica-pack</code> verification, BibTeX audit, RFC-6234 SHA-256 ELN checks, GRIM, Welch <em>t</em>, and ASCII terminal Forest Plots.</p>
+      </div>
+      <div class="card">
+        <span class="status next">Phase 2 · Shared Rust Core</span>
+        <h3>Linux &amp; Windows Native GUI Desktop</h3>
+        <p>Built cleanly atop our clean-room Rust core (<code>scientifica-cli</code> → <code>scientifica-core-rs</code>): native Wayland/X11 Linux AppImage/Flatpak/Debian packages and signed Windows MSIX/Winget desktop app sharing the exact same SQLite + <code>.scientifica-pack</code> schema.</p>
+      </div>
+      <div class="card">
+        <span class="status live">Live on Edge · Self-Hostable</span>
+        <h3>Cloudflare Lab Rooms &amp; Zero Trust Gateway</h3>
+        <p>Per-room SQLite Durable Objects at <code>collab.scientifica.aulenor.com</code> (server-enforced blind PRISMA voting + PDF-page anchored threads) plus optional Cloudflare One <code>GatewayMiddleware</code> for institutional AI PHI/API-key DLP.</p>
+      </div>
+    </div>
+
+    <h2>Interoperability Architecture (Zero Vendor Lock-In)</h2>
+    <table>
+      <thead>
+        <tr><th>Layer</th><th>Open Specification</th><th>Supported Platforms</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Local Library</td><td>SQLite3 WAL + FTS5 + SHA-256 Managed Vault</td><td>macOS, iOS, iPadOS, Linux/Windows (Phase 2)</td></tr>
+        <tr><td>Git / Air-Gapped Sync</td><td><code>.scientifica-pack</code> (1 JSON/paper, <code>references.bib</code>, <code>evidence-matrix.csv</code>, Markdown ELN/rebuttals, zero secrets)</td><td>macOS, Linux CLI, Windows CLI, GitHub, GitLab</td></tr>
+        <tr><td>Real-Time Lab Rooms</td><td>HTTPS JSON over SQLite Durable Objects (<code>collab-worker/</code>, self-hostable)</td><td>macOS, iOS, Android, Institutional Workers</td></tr>
+        <tr><td>Citations &amp; Software</td><td>BibTeX, RIS, CSL-JSON, Live <code>.bib</code>, 8 styles, <code>CITATION.cff</code> v1.2.0, CRediT</td><td>All platforms</td></tr>
+      </tbody>
+    </table>
+
+    <h2 style="margin-top:36px;">Phased Delivery Milestones (Honest Status)</h2>
+    <table>
+      <thead>
+        <tr><th>Phase</th><th>Scope</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>v1.0 – v1.1</strong></td><td>Clean-room macOS Brain, Reference PDF retrieval, Evidence Matrix, PRISMA 2020, ELN SHA-256, Biostatistics &amp; Forest Plots, Rebuttals, Live Cloudflare Lab Rooms, Zero Trust Gateway</td><td><span class="status live">Live &amp; Verified</span></td></tr>
+        <tr><td><strong>v2.0 (Now)</strong></td><td>Quiet <code>⌘K</code> Omni-Palette + 510+ offline scientific tools (Chemistry/118 Elements, CODATA 2022/112 Units, Genomics/Alignment/Restriction Enzymes, ANOVA/Fisher/Clinical 2×2/Bayes, ML VRAM/KL, GRIM/EQUATOR/CRediT/CFF); native iOS/iPadOS target; native Android Kotlin/Compose project; zero-dependency Linux/Windows Rust CLI</td><td><span class="status live">In Main Repo</span></td></tr>
+        <tr><td><strong>v2.1</strong></td><td>App Store Connect &amp; Google Play releases for macOS, iOS/iPadOS, and Android; notarized Linux <code>.deb</code>/<code>.rpm</code>/AppImage + Windows Winget CLI binaries; encrypted E2EE room attachment relay (optional R2)</td><td><span class="status next">Next Up</span></td></tr>
+        <tr><td><strong>v2.2 – v3.0</strong></td><td>Full native Linux (Wayland/GTK4/Iced) &amp; Windows desktop GUI powered by <code>scientifica-core-rs</code>; Jupyter/Quarto/RStudio bridge; Z3/SciPy optional local kernel runners; institutional campus site licenses</td><td><span class="status next">Planned</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

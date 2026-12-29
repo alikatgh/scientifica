@@ -1,0 +1,142 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+
+import Foundation
+import Observation
+import PDFKit
+import ScientificaCore
+import SwiftUI
+import UIKit
+
+@MainActor
+@Observable
+public final class MobileAppState {
+    public let store: SQLiteStore
+    public let vault: ManagedFileVault
+    public let metadataService = ScholarlyMetadataService()
+    public let collaborationService = CollaborationService()
+
+    public var publications: [Publication] = []
+    public var attachments: [Attachment] = []
+    public var screeningRecords: [ScreeningRecord] = []
+    public var labEntries: [LabNotebookEntry] = []
+    public var labRooms: [LabRoom] = []
+    public var activeSnapshot: RemoteRoomSnapshot? = nil
+    public var reviewerName: String = "Mobile Researcher"
+    public var statusMessage: String? = nil
+    public var isBusy: Bool = false
+
+    public init() {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        let root = docs.appendingPathComponent("ScientificaMobile", isDirectory: true)
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        self.store = try! SQLiteStore(databaseURL: root.appendingPathComponent("library.sqlite"))
+        self.vault = try! ManagedFileVault(vaultDirectory: root.appendingPathComponent("Vault", isDirectory: true))
+        try? SampleLibrarySeeder.seedIfEmpty(store: store)
+        reload()
+    }
+
+    public func reload() {
+        publications = (try? store.fetchPublications(includeDeleted: false)) ?? []
+        attachments = (try? store.fetchAttachments()) ?? []
+        screeningRecords = (try? store.fetchScreeningRecords()) ?? []
+        labEntries = (try? store.fetchLabEntries()) ?? []
+        labRooms = (try? store.fetchLabRooms()) ?? []
+        if let saved = try? store.loadSetting(String.self, forKey: "mobile_reviewer_name"), !saved.isEmpty {
+            reviewerName = saved
+        }
+    }
+
+    public func resolveAndAdd(identifier: String) async {
+        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let hit = try await metadataService.resolve(identifier: trimmed)
+            try store.savePublication(hit.publication)
+            if let pdfURL = hit.openAccessPDFURL, let data = try? await metadataService.downloadPDF(from: pdfURL) {
+                let (att, inspection) = try vault.storePDF(data: data, suggestedFilename: "\(hit.publication.citekey).pdf", publicationID: hit.publication.id)
+                try store.saveAttachment(att)
+                try store.indexPDFPages(attachmentID: att.id, publicationID: hit.publication.id, pages: inspection.pages)
+            }
+            reload()
+            statusMessage = "Added '\(hit.publication.title.prefix(40))'"
+        } catch {
+            statusMessage = "Lookup failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func screeningRecord(for pubID: UUID) -> ScreeningRecord {
+        screeningRecords.first(where: { $0.publicationID == pubID }) ?? ScreeningRecord(publicationID: pubID)
+    }
+
+    public func castPrismaVote(pubID: UUID, decision: ScreeningDecision, reason: ExclusionReason? = nil) {
+        var rec = screeningRecord(for: pubID)
+        rec.votes.removeAll { $0.reviewerName.caseInsensitiveCompare(reviewerName) == .orderedSame }
+        rec.votes.append(ReviewerVote(reviewerName: reviewerName, decision: decision, exclusionReason: decision == .exclude ? (reason ?? .other) : nil))
+        rec.finalDecision = decision
+        rec.finalExclusionReason = decision == .exclude ? (reason ?? .other) : nil
+        rec.stage = decision == .include ? .included : (decision == .exclude ? .excluded : .titleAbstract)
+        rec.updatedAt = Date()
+        try? store.saveScreeningRecord(rec)
+        reload()
+    }
+
+    public func createAndSaveLabEntry(title: String, hypothesis: String, observations: String, sealNow: Bool) {
+        var entry = LabNotebookEntry(
+            title: title.isEmpty ? "Bench Note \(labEntries.count + 1)" : title,
+            projectCode: "MOB-\(String(format: "%03d", labEntries.count + 1))",
+            authorName: reviewerName,
+            hypothesis: hypothesis,
+            observations: observations
+        )
+        if sealNow { entry.sealWitness() }
+        try? store.saveLabEntry(entry)
+        reload()
+    }
+
+    public func sealEntry(_ entry: LabNotebookEntry) {
+        var copy = entry
+        copy.sealWitness()
+        try? store.saveLabEntry(copy)
+        reload()
+    }
+
+    public func joinRoom(inviteCode: String) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let room = try await collaborationService.joinRoom(inviteCode: inviteCode, memberName: reviewerName)
+            try store.saveLabRoom(room)
+            reload()
+            activeSnapshot = try await collaborationService.fetchSnapshot(room: room)
+            statusMessage = "Connected to '\(room.name)'"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshRoom(_ room: LabRoom) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            activeSnapshot = try await collaborationService.fetchSnapshot(room: room)
+            statusMessage = "Synced \(activeSnapshot?.publications.count ?? 0) papers"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+}
+
+@main
+struct ScientificaMobileApp: App {
+    @State private var state = MobileAppState()
+
+    var body: some Scene {
+        WindowGroup {
+            MobileRootTabView(state: state)
+                .tint(Color(red: 0.06, green: 0.46, blue: 0.43))
+        }
+    }
+}
