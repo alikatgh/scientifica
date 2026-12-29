@@ -240,15 +240,15 @@
             <text x="504" y="104" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">Bench Capture &amp; PRISMA</text>
             <text x="504" y="122" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="10.5">Offline Calculators + Rooms</text>
 
-            <!-- Node 4: Linux/Windows Rust CLI -->
+            <!-- Node 4: Linux/Windows GPUI + Rust CLI -->
             <rect x="725" y="38" width="215" height="104" rx="8" fill="#ffffff" stroke="#12161d" stroke-width="1.5"/>
             <rect x="725" y="38" width="215" height="28" rx="8" fill="#12151b"/>
             <rect x="725" y="58" width="215" height="8" fill="#12151b"/>
-            <text x="739" y="56" fill="#f2f5f8" font-family="Aulenor, system-ui, sans-serif" font-size="12.5" font-weight="700">Linux / Win Rust CLI</text>
+            <text x="739" y="56" fill="#f2f5f8" font-family="Aulenor, system-ui, sans-serif" font-size="12.5" font-weight="700">Linux / Win GPUI + CLI</text>
             <text x="898" y="56" fill="#52b788" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">LIVE</text>
-            <text x="739" y="86" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">scientifica-cli (0 deps)</text>
-            <text x="739" y="104" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">RFC-6234 SHA-256 Verify</text>
-            <text x="739" y="122" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="10.5">Slurm / Air-Gapped HPC</text>
+            <text x="739" y="86" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">Zed GPUI 0.3 + PDFium</text>
+            <text x="739" y="104" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">scientifica-core (Apache-2.0)</text>
+            <text x="739" y="122" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="10.5">Vulkan / DX12 / Slurm CLI</text>
 
             <!-- Vertical connectors from clients down to interchange bus -->
             <line x1="127" y1="142" x2="127" y2="196" stroke="#5c636e" stroke-width="1.5" marker-start="url(#arrowMuted)" marker-end="url(#arrowMuted)"/>
@@ -344,12 +344,21 @@
             </tr>
             <tr>
               <td>
-                <strong>Linux &amp; Windows HPC CLI</strong>
-                <span class="rm-sub"><code>scientifica-cli/</code></span>
+                <strong>Linux &amp; Windows Native Desktop</strong>
+                <span class="rm-sub"><code>crates/scientifica-desktop/</code> · Zed GPUI 0.3 + PDFium</span>
               </td>
-              <td>Zero-dependency pure Rust; compiles offline in ~1s on Slurm nodes</td>
-              <td>Pack schema verification, RFC-6234 SHA-256 seal audit, GRIM checks, Welch's t, and terminal ASCII Forest Plots.</td>
-              <td><span class="status-chip status-live">Shipped</span></td>
+              <td>Clean-room Rust (Apache-2.0), Zed GPUI 0.3 (Vulkan/Wayland/X11 &amp; DX12/Win32), PDFium GPU tiles, SQLite WAL+FTS5</td>
+              <td>Full 3-pane Archival Reading Room workbench, <code>Ctrl+K</code> 510+ offline tools, PDFium studio with Pin Page Peek, PRISMA 2020, SHA-256 ELN, Forest Plots, and Rebuttals.</td>
+              <td><span class="status-chip status-live">Shipped (v2.5)</span></td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Shared Core &amp; HPC CLI</strong>
+                <span class="rm-sub"><code>crates/scientifica-core/</code> + <code>scientifica-cli/</code></span>
+              </td>
+              <td>Clean-room Rust (Apache-2.0) + C-ABI / UniFFI header &amp; UDL for Swift/Kotlin</td>
+              <td>Single scientific brain powering GPUI Desktop, Slurm/terminal CLI (<code>eval</code>, Welch <em>t</em>, BH-FDR, GRIM, BibTeX, SHA-256, ASCII Forest Plots), and native mobile bindings.</td>
+              <td><span class="status-chip status-live">Shipped (v2.5)</span></td>
             </tr>
             <tr>
               <td>
@@ -451,13 +460,18 @@
               <td><span class="status-chip status-live">Shipped</span></td>
             </tr>
             <tr>
-              <td class="rm-mono">v2.3</td>
-              <td>App Store Connect and Google Play distribution for macOS, iOS/iPadOS, and Android; signed Linux <code>.deb</code>, <code>.rpm</code>, and AppImage packages plus Windows Winget CLI releases.</td>
+              <td class="rm-mono">v2.5</td>
+              <td>Clean-room shared Rust brain (<code>scientifica-core</code>, Apache-2.0) + native GPU-accelerated Linux &amp; Windows desktop workbench on <strong>Zed GPUI 0.3 + PDFium</strong>, upgraded CLI, C-ABI/UniFFI bindings, and cross-platform CI.</td>
+              <td><span class="status-chip status-live">Shipped</span></td>
+            </tr>
+            <tr>
+              <td class="rm-mono">v2.6</td>
+              <td>App Store Connect and Google Play distribution for macOS, iOS/iPadOS, and Android; signed Linux <code>.deb</code>, <code>.rpm</code>, and AppImage packages plus Windows Winget desktop &amp; CLI releases.</td>
               <td><span class="status-chip status-next">Next up</span></td>
             </tr>
             <tr>
               <td class="rm-mono">v3.0</td>
-              <td>Full native Linux (Wayland/GTK4/Iced) and Windows desktop GUI powered by <code>scientifica-core-rs</code>, Jupyter/Quarto/RStudio bridge, and institutional campus licensing.</td>
+              <td>Full Jupyter/Quarto/RStudio live bridge, UniFFI XCFramework/JNI unified bindings across iOS/Android, and institutional campus licensing.</td>
               <td><span class="status-chip status-next">Planned</span></td>
             </tr>
           </tbody>
@@ -481,7 +495,7 @@
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Browser App</a>
         <a href="/changelog.html">Changelog</a>
-        <a href="/blog/scientifica-2-0-frontier-science-ecosystem.html">Blog</a>
+        <a href="/blog/scientifica-2-5-gpui-rust-core.html">Blog</a>
         <a href="/privacy.html">Privacy</a>
         <a href="mailto:scientifica@aulenor.com">scientifica@aulenor.com</a>
       </nav>

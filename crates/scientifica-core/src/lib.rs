@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Clean-room shared Rust scientific brain for Scientifica across Linux, Windows, macOS, iOS, Android & Web.
+
+pub mod biostats;
+pub mod chemistry;
+pub mod citations;
+pub mod ffi;
+pub mod genomics;
+pub mod integrity;
+pub mod omni;
+pub mod pdf_engine;
+pub mod physics;
+pub mod storage;
+
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

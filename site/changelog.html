@@ -181,6 +181,7 @@
         Engineering releases across the native macOS Brain, zero-install Browser Workbench, iOS and Android companions, zero-dependency Linux/Windows Rust CLI, and Cloudflare Lab Rooms.
       </p>
       <nav class="cl-jump" aria-label="Jump to release version">
+        <a href="#v2-5-0">v2.5.0</a>
         <a href="#v2-2-0">v2.2.0</a>
         <a href="#v2-1-0">v2.1.0</a>
         <a href="#v2-0-0">v2.0.0</a>
@@ -190,11 +191,43 @@
     </header>
 
     <div class="cl-timeline">
+      <article class="changelog-entry" id="v2-5-0">
+        <div class="changelog-date">
+          <span class="cl-version">v2.5.0</span>
+          <time class="cl-date" datetime="2026-12-29">2026-12-29</time>
+          <span class="status-chip status-live">Latest release</span>
+        </div>
+        <div class="changelog-content">
+          <h2>Clean-Room Shared Rust Core &amp; Zed GPUI + PDFium Native Desktop</h2>
+          <p class="cl-summary">
+            Unified Scientifica's domain brain in clean-room Apache-2.0 Rust (<code>scientifica-core</code>) and shipped a GPU-accelerated Zed GPUI 0.3 + PDFium native desktop workbench for Linux &amp; Windows alongside native SwiftUI/PDFKit on macOS and iPadOS.
+          </p>
+          <dl class="cl-changes">
+            <div class="cl-change-row">
+              <dt>Shared Rust Core</dt>
+              <dd>Built <code>crates/scientifica-core</code> (Apache-2.0): SQLite WAL + FTS5 store, 118 IUPAC elements, wet-lab buffers, CODATA 2022 constants, Welch's <em>t</em> with exact incomplete-beta <em>p</em>-values, Benjamini-Hochberg FDR, DerSimonian-Laird meta-analysis, 64-codon genomics + Needleman-Wunsch, RFC-6234 SHA-256 ELN sealing, PRISMA Cohen's κ, 8 citation styles, and C-ABI/UniFFI bindings for Swift &amp; Kotlin.</dd>
+            </div>
+            <div class="cl-change-row">
+              <dt>GPUI + PDFium App</dt>
+              <dd>Launched <code>crates/scientifica-desktop</code> on standalone <code>gpui 0.3.0</code> (Apache-2.0) + <code>pdfium-render</code> (Apache-2.0/BSD-3): Archival Reading Room Light/Dark 3-pane workbench, 120 FPS GPU PDFium tile viewer with Pin Page Peek &amp; highlights, live <code>Ctrl+K</code> / <code>⌘K</code> Omni-Palette, PRISMA 2020, SHA-256 ELN, Forest Plots, and Rebuttals.</dd>
+            </div>
+            <div class="cl-change-row">
+              <dt>CLI 2.5 &amp; CI</dt>
+              <dd>Upgraded <code>scientifica-cli</code> to share <code>scientifica-core</code> (adding <code>scientifica eval</code> and <code>stats fdr</code>), added cross-platform GitHub Actions CI for Linux, Windows, and macOS, and shipped self-healing <code>sw.js</code> v4 + strict 404 asset handling on <code>app.scientifica.aulenor.com</code>.</dd>
+            </div>
+          </dl>
+          <div class="cl-links">
+            <a class="btn btn-primary" href="/blog/scientifica-2-5-gpui-rust-core.html">Read v2.5 Architecture Essay</a>
+            <a class="text-link" href="/roadmap.html">View Ecosystem Roadmap</a>
+          </div>
+        </div>
+      </article>
+
       <article class="changelog-entry" id="v2-2-0">
         <div class="changelog-date">
           <span class="cl-version">v2.2.0</span>
           <time class="cl-date" datetime="2026-12-29">2026-12-29</time>
-          <span class="status-chip status-live">Latest release</span>
+          <span class="status-chip status-live">Web &amp; PDF</span>
         </div>
         <div class="changelog-content">
           <h2>Swiss Laboratory Instrument Web &amp; Workbench Redesign</h2>

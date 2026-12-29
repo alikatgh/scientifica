@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Aulenor LLC. All rights reserved.
+
+[package]
+name = "scientifica-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Clean-room GPU-accelerated native Linux & Windows scientific workbench built with Zed's GPUI (Apache-2.0) and PDFium."
+
+[[bin]]
+name = "scientifica-desktop"
+path = "src/main.rs"
+
+[dependencies]
+scientifica-core = { path = "../scientifica-core" }
+gpui.workspace = true
+gpui_platform.workspace = true
+image.workspace = true
+smallvec.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

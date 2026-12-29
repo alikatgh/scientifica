@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Aulenor LLC. All rights reserved.
+
+[package]
+name = "scientifica-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Clean-room shared Rust scientific brain for Scientifica (SQLite WAL+FTS5, 510+ offline tools, citations, PRISMA 2020, SHA-256 ELN, Biostatistics, Genomics, PDFium engine, C-ABI/UniFFI)."
+
+[lib]
+name = "scientifica_core"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+default = ["pdfium"]
+pdfium = ["dep:pdfium-render"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+pdfium-render = { workspace = true, optional = true }

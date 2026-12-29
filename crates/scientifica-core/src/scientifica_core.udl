@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// UniFFI Interface Definition for Swift (macOS/iOS XCFramework) & Kotlin (Android JNI) bindings.
+
+namespace scientifica_core {
+  string scientifica_core_version();
+  string scientifica_eval_omni_json(string query_utf8);
+  string scientifica_welch_json(string payload_utf8);
+  string scientifica_meta_json(string studies_json);
+};

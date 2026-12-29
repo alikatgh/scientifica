@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Clean-room Scientifica Native Desktop App (Zed GPUI 0.3 Apache-2.0 + PDFium + SQLite WAL).
+
+mod app;
+mod command_palette;
+mod pdf_viewer;
+mod studios;
+mod theme;
+
+use crate::app::{QuitApp, ScientificaWorkbench, TogglePalette, ToggleTheme};
+use gpui::{
+    App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+};
+use gpui_platform::application;
+
+fn main() {
+    application().run(|cx: &mut App| {
+        cx.bind_keys([
+            KeyBinding::new("cmd-k", TogglePalette, None),
+            KeyBinding::new("ctrl-k", TogglePalette, None),
+            KeyBinding::new("cmd-shift-t", ToggleTheme, None),
+            KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
+            KeyBinding::new("cmd-q", QuitApp, None),
+            KeyBinding::new("ctrl-q", QuitApp, None),
+        ]);
+
+        cx.on_window_closed(|cx, _window_id| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Scientifica — Archival Scientific Workbench".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            |window, cx| {
+                cx.activate(true);
+                cx.new(|cx| {
+                    let view = ScientificaWorkbench::new(cx);
+                    view.focus_handle().focus(window, cx);
+                    view
+                })
+            },
+        )
+        .detach_and_log_err(cx);
+    });
+}

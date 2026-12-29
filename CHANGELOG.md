@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0 — 2026-12-29
+
+Clean-room Shared Rust Core (`scientifica-core`) + Native GPU-Accelerated Linux/Windows Desktop Workbench (`scientifica-desktop`, Zed GPUI 0.3 Apache-2.0 + PDFium).
+
+### Highlights
+- **Shared Clean-Room Rust Engine (`crates/scientifica-core`, Apache-2.0):** Local-first SQLite WAL + FTS5 library store, 118 IUPAC elements & hydrate/parentheses molarity, 15 wet-lab buffers, 25 CODATA 2022 constants & dimensional conversions, Welch's *t*-test with exact incomplete-beta *p*-values, Benjamini-Hochberg FDR, DerSimonian-Laird random-effects meta-analysis + ASCII Forest Plots, 64-codon genomics + Needleman-Wunsch alignment + qPCR $2^{-\Delta\Delta C_t}$, RFC-6234 SHA-256 ELN sealing, GRIM audits, PRISMA 2020 Cohen's $\kappa$ + SVG diagrams, 8 scholarly citation styles + BibTeX/RIS/duplicate/artifact extractors, `⌘K`/`Ctrl+K` instant evaluator, PDFium dynamic RGBA rendering engine (`pdfium-render` 0.9, Apache-2.0/BSD-3), and stable C-ABI + UniFFI (`scientifica_core.h` / `scientifica_core.udl`) bindings for Swift & Kotlin.
+- **Zed GPUI 0.3 + PDFium Native Desktop Workbench (`crates/scientifica-desktop`, Apache-2.0):** Native Wayland/X11 + Vulkan (Linux) and Win32 + DirectX (Windows) desktop app styled in Aulenor's Archival Reading Room Light/Dark theme — 3-pane library, GPU-accelerated PDFium page tile viewer with Pin Page Peek & persistent SQLite highlights, live `Ctrl+K` / `⌘K` Scientific Omni-Palette, interactive PRISMA 2020 dual-reviewer voting, live SHA-256 ELN sealing, DerSimonian-Laird Forest Plot studio, and Peer Review LaTeX Rebuttals.
+- **Upgraded `scientifica-cli` 2.5:** Re-architected as a thin CLI over `scientifica-core`, adding `scientifica eval <QUERY>` and `scientifica stats fdr <P_CSV>`.
+- **Self-Healing Browser PWA (`app.scientifica.aulenor.com`):** Upgraded to `sw.js` `v4` with automatic stale-client reload on deploy, strict `no-store` HTML/SW headers, and true `404` on missing hashed chunks.
+- **Cross-Platform CI (`.github/workflows/desktop-rust.yml`):** Automated Linux, Windows, and macOS compilation and test verification for `scientifica-core`, `scientifica-cli`, and `scientifica-desktop`.
+
 ## 2.1.0 — 2026-12-29
 
 Full local-first Browser Workbench (`https://app.scientifica.aulenor.com`) + CORS-enabled Live Lab Rooms.

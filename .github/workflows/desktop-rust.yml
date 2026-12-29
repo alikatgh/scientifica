@@ -1,0 +1,63 @@
+# Copyright (c) 2026 Aulenor LLC. All rights reserved.
+# Cross-platform CI for Clean-Room Scientifica Rust Workspace (scientifica-core, scientifica-cli, GPUI scientifica-desktop).
+
+name: Scientifica Rust & GPUI Desktop CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "scientifica-cli/**"
+      - ".github/workflows/desktop-rust.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "scientifica-cli/**"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core-and-cli:
+    name: Core + CLI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test scientifica-core and scientifica-cli
+        run: cargo test -p scientifica-core -p scientifica-cli --locked
+      - name: Smoke test CLI commands
+        run: |
+          cargo run -p scientifica-cli -- eval "532 nm to eV"
+          cargo run -p scientifica-cli -- eval "MW CuSO4·5H2O"
+          cargo run -p scientifica-cli -- grim 3.45 18
+
+  gpui-desktop:
+    name: GPUI Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux Wayland/X11/Vulkan dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libfontconfig1-dev libfreetype6-dev libvulkan-dev pkg-config
+      - name: Test and compile scientifica-desktop (Zed GPUI 0.3 Apache-2.0 + PDFium)
+        run: cargo test -p scientifica-desktop --locked && cargo build -p scientifica-desktop --release --locked

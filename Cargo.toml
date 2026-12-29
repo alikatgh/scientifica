@@ -1,0 +1,35 @@
+# Copyright (c) 2026 Aulenor LLC. All rights reserved.
+# Clean-room Scientifica Rust workspace — zero third-party AGPL dependencies.
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/scientifica-core",
+    "crates/scientifica-desktop",
+    "scientifica-cli",
+]
+
+[workspace.package]
+version = "2.5.0"
+edition = "2021"
+authors = ["Aulenor LLC <scientifica@aulenor.com>"]
+license = "Apache-2.0"
+repository = "https://github.com/alikatgh/scientifica"
+homepage = "https://scientifica.aulenor.com"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rusqlite = { version = "0.43", features = ["bundled"] }
+thiserror = "2.0"
+chrono = { version = "0.4", features = ["serde"] }
+pdfium-render = "0.9"
+gpui = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", features = ["wayland", "x11", "runtime_shaders"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+smallvec = "1.13"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+codegen-units = 1
