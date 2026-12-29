@@ -4,68 +4,87 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Changelog — Scientifica</title>
-  <style>
-    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#FAF9F6; color:#141C1B; line-height:1.65; }
-    .container { max-width:760px; margin:0 auto; padding:48px 24px; }
-    a { color:#0F766E; text-decoration:none; }
-    a:hover { text-decoration:underline; }
-    h1, h2 { font-family:"Iowan Old Style",Georgia,serif; }
-    .badge { display:inline-block; font-size:12px; font-weight:600; padding:3px 8px; border-radius:4px; background:#E6F4F2; color:#0F766E; }
-    ul { padding-left:20px; }
-    li { margin-bottom:8px; }
-    hr { border:none; border-top:1px solid #DDE5E3; margin:36px 0; }
-  </style>
+  <meta name="description" content="Complete version changelog for Scientifica across macOS, Browser PWA, iOS, Android, Linux/Windows Rust CLI, and Cloudflare Lab Rooms.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="container">
-    <p><a href="index.html">← Back to Scientifica</a></p>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap nav-bar">
+      <a class="brand" href="/">
+        <img class="brand-mark" src="/favicon.svg" alt="Scientifica mark" width="28" height="28">
+        <span>Scientifica</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Overview</a>
+        <a href="/#studios">Studios</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/changelog.html" aria-current="page">Changelog</a>
+        <a href="/privacy.html">Privacy</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap-narrow article-wrap article-body">
+    <p class="mono-tag">RELEASE LEDGER · SCIENTIFICA</p>
     <h1>Changelog</h1>
+    <div class="article-meta">Updated December 29, 2026 · Aulenor LLC · Clean-Room Open-Source Scientific Ecosystem</div>
 
-    <p><span class="badge">v2.1.0</span> &nbsp; December 29, 2026 &nbsp; · &nbsp; <a href="https://app.scientifica.aulenor.com">Open Browser Workbench →</a> &nbsp; · &nbsp; <a href="blog/scientifica-browser-app-launch.html">Release post →</a></p>
-    <h2>Scientifica 2.1.0 — Full Local-First Browser Workbench (<code>app.scientifica.aulenor.com</code>)</h2>
+    <h2>v2.2.0 — Swiss Laboratory Instrument Web &amp; Workbench Redesign</h2>
+    <p class="mono-tag" style="margin-bottom:14px;">December 29, 2026 · <a href="https://app.scientifica.aulenor.com">Open Browser Workbench</a></p>
     <ul>
-      <li><strong>Zero-Install Browser PWA:</strong> Runs the quiet Scientifica 3-pane workbench and <code>⌘K</code> / <code>Ctrl+K</code> 510+ offline scientific palette directly inside any browser on Linux, Windows, macOS, iOS, and Android.</li>
-      <li><strong>Local-First IndexedDB &amp; Local PDF Reader:</strong> Store papers, Evidence Matrix fields, notes, and attached local PDFs offline in IndexedDB without uploading private manuscripts; exchange full workspaces via zero-credential <code>.scientifica-pack</code> JSON.</li>
-      <li><strong>All Research Studios in Browser:</strong> PRISMA 2020 with Cohen's κ &amp; SVG export, Web Crypto SHA-256 Electronic Lab Notebook, Biostatistics &amp; inline SVG Forest Plots, Peer Review LaTeX Rebuttal Studio, and 6-discipline Scientific Toolkit.</li>
-      <li><strong>Live Lab Rooms &amp; Optional Aulenor SSO/2FA:</strong> CORS-enabled sync with <code>collab.scientifica.aulenor.com</code> (server-enforced blind PRISMA voting) plus optional Google/GitHub/Apple sign-in and opt-in TOTP 2FA via <code>auth.aulenor.com</code>.</li>
+      <li><strong>Interactive Marketing Instrument Hero:</strong> Try real offline <code>⌘K</code> conversions (<code>532 nm to eV</code>, <code>MW CuSO4·5H2O</code>, <code>grim 3.45 18</code>), toggle studies in a live DerSimonian Laird SVG Forest Plot, simulate blind PRISMA Cohen's κ agreement, and inspect real <code>scientifica-cli</code> terminal output directly on <code>scientifica.aulenor.com</code>.</li>
+      <li><strong>Swiss Laboratory Instrument Design System:</strong> Distinct cool porcelain + obsidian instrument palette with Prussian blueprint cobalt accents, <code>Manrope</code> + <code>JetBrains Mono</code> tabular typography, custom calibration reticle mark, and unified styling across Roadmap, Changelog, Privacy, and all engineering essays.</li>
+      <li><strong>Browser Workbench UI Overhaul (<code>app.scientifica.aulenor.com</code>):</strong> Redesigned top instrument bar with live IndexedDB storage indicator, pinned live answer card inside <code>⌘K</code> with one click starter queries, precision dark/light instrument surfaces, and crisp studio navigation.</li>
     </ul>
 
-    <hr>
-
-    <p><span class="badge">v2.0.0</span> &nbsp; December 29, 2026 &nbsp; · &nbsp; <a href="blog/scientifica-2-0-frontier-science-ecosystem.html">Read v2.0 manifesto →</a> &nbsp; · &nbsp; <a href="roadmap.html">5-Platform Roadmap →</a></p>
-    <h2>Scientifica 2.0.0 — Quiet Surface, 510+ Offline Scientific Tools &amp; Multi-Platform Ecosystem</h2>
+    <h2>v2.1.0 — Full Local-First Browser Workbench (<code>app.scientifica.aulenor.com</code>)</h2>
+    <p class="mono-tag" style="margin-bottom:14px;">December 29, 2026 · <a href="/blog/scientifica-browser-app-launch.html">Read Launch Post</a></p>
     <ul>
-      <li><strong>⌘K Scientific Command Palette (Progressive Disclosure):</strong> Keeps the default workspace serene and uncluttered while exposing 510+ verified offline capabilities, instant inline dimensional conversions (<code>532 nm to eV</code>, <code>37 C to K</code>), molecular formula molar mass parsing (<code>CuSO4·5H2O</code>), GRIM peer-review checks, DNA/codon lookups, and fuzzy library search in under 1 ms.</li>
-      <li><strong>6 Deep Discipline Engines in <code>ScientificaCore</code>:</strong> Complete 118-element IUPAC periodic table &amp; 15 lab buffers; 45 CODATA 2022 constants &amp; 112 units across 14 dimensions; 64 codons, 20 amino acids, 20 restriction enzymes, DNA/protein analytics &amp; Needleman-Wunsch alignment; One-Way ANOVA, Pearson/Spearman/OLS, Mann-Whitney <em>U</em>, Fisher's Exact 2×2, clinical epidemiology (NNT/OR/RR/MCC/Bayes) &amp; Schoenfeld survival; Shannon/KL/JS information theory &amp; Transformer VRAM/FLOPs estimator; GRIM test, 7 EQUATOR reporting checklists, CRediT statements &amp; <code>CITATION.cff</code> v1.2.0.</li>
-      <li><strong>Native iOS &amp; iPadOS App (<code>ScientificaMobile</code>):</strong> Native SwiftUI mobile companion sharing 100% of <code>ScientificaCore</code> (native PDFKit reader, DOI lookup, PRISMA screening, SHA-256 bench ELN, 510+ offline tools &amp; live Lab Room sync).</li>
-      <li><strong>Native Android App (<code>android/</code>):</strong> Clean-room Kotlin + Jetpack Compose Material 3 companion with matching scientific numerics, SHA-256 bench witnessing, PRISMA screening, and Cloudflare Lab Room sync.</li>
-      <li><strong>Linux &amp; Windows Zero-Dependency Rust CLI (<code>scientifica-cli/</code>):</strong> Pure-Rust HPC/terminal workbench compiling offline in ~1 second for Linux clusters, Windows &amp; macOS — <code>.scientifica-pack</code> verification, BibTeX audit, RFC-6234 SHA-256, GRIM, Welch <em>t</em>, formula molar mass, and ASCII terminal Forest Plots.</li>
+      <li><strong>Zero-Install Browser PWA:</strong> Runs the quiet Scientifica 3 pane workbench and <code>⌘K</code> / <code>Ctrl+K</code> 510+ offline scientific palette directly inside any browser on Linux, Windows, macOS, iOS, and Android.</li>
+      <li><strong>Local-First IndexedDB &amp; Local PDF Reader:</strong> Store papers, Evidence Matrix fields, notes, and attached local PDFs offline in IndexedDB without uploading private manuscripts; exchange full workspaces via zero credential <code>.scientifica-pack</code> JSON.</li>
+      <li><strong>All Research Studios in Browser:</strong> PRISMA 2020 with Cohen's κ &amp; SVG export, Web Crypto SHA-256 Electronic Lab Notebook, Biostatistics &amp; inline SVG Forest Plots, Peer Review LaTeX Rebuttal Studio, and 6 discipline Scientific Toolkit.</li>
+      <li><strong>Live Lab Rooms &amp; Optional Aulenor SSO/2FA:</strong> CORS enabled sync with <code>collab.scientifica.aulenor.com</code> plus optional Google/GitHub/Apple sign in and opt in TOTP 2FA via <code>auth.aulenor.com</code>.</li>
     </ul>
 
-    <hr>
-
-    <p><span class="badge">v1.1.0</span> &nbsp; December 29, 2026 &nbsp; · &nbsp; <a href="blog/scientifica-1-1-complete-research-environment.html">Read v1.1 release post →</a></p>
-    <h2>Scientifica 1.1.0 — Complete Research Studio &amp; Dual-Mode Collaboration</h2>
+    <h2>v2.0.0 — Quiet Surface, 510+ Offline Tools &amp; Multi-Platform Ecosystem</h2>
+    <p class="mono-tag" style="margin-bottom:14px;">December 29, 2026 · <a href="/blog/scientifica-2-0-frontier-science-ecosystem.html">Read v2.0 Manifesto</a></p>
     <ul>
-      <li><strong>PRISMA 2020 Systematic Review Studio:</strong> Dual-reviewer Title/Abstract &amp; Full-Text screening queue, standardized exclusion taxonomy, conflict detection &amp; adjudication, exact Cohen's κ (Landis &amp; Koch benchmarks), and 1-click PRISMA 2020 SVG diagram export.</li>
-      <li><strong>Reproducible Electronic Lab Notebook (ELN):</strong> Hypotheses, protocols, key/value/unit parameters, observations, linked supporting &amp; contradicting library papers, and tamper-evident local SHA-256 witness seals.</li>
-      <li><strong>Pure-Swift Biostatistics &amp; Meta-Analysis Workbench (100% Offline):</strong> Descriptives, Welch's two-sample <em>t</em>-test, Cohen's <em>d</em> &amp; Hedges' <em>g</em>, Bonferroni/Holm/Benjamini-Hochberg FDR, sample size &amp; power calculator, DerSimonian-Laird random-effects meta-analysis (<em>I</em>², <em>τ</em>², <em>Q</em>) with native SwiftUI Forest Plots, and bench dilution/molarity helpers.</li>
-      <li><strong>Peer Review &amp; Reviewer Rebuttal Studio:</strong> Track referee comments by reviewer, code, severity, status, and assignee; link library <code>\cite{key}</code> references; export formatted LaTeX and Markdown responses.</li>
-      <li><strong>Dual-Mode Scientific Collaboration:</strong> Live Cloudflare Lab Rooms (<code>collab.scientifica.aulenor.com</code>, backed by SQLite Durable Objects with server-enforced blind PRISMA voting and PDF-page anchored threads — also self-hostable) plus deterministic, zero-cloud <code>.scientifica-pack</code> Git-Native Research Packs for GitHub, GitLab, and air-gapped labs.</li>
-      <li><strong>Brutal Honesty Documentation:</strong> Published explicit technical boundaries detailing what Scientifica does and deliberately does not replace.</li>
+      <li><strong>⌘K Scientific Command Palette:</strong> Exposes 510+ verified offline capabilities, instant inline dimensional conversions, hydrate formula stoichiometry, GRIM checks, DNA/codon lookups, and fuzzy library search in under 1 ms.</li>
+      <li><strong>Six Discipline Engines:</strong> Complete 118 element IUPAC periodic table &amp; 15 lab buffers; 45 CODATA 2022 constants &amp; 112 units; 64 codons, 20 amino acids, 20 restriction enzymes &amp; Needleman-Wunsch alignment; ANOVA, Fisher's Exact, clinical 2×2 &amp; Bayes; Transformer VRAM &amp; KL/JS divergence; GRIM, 7 EQUATOR checklists, CRediT &amp; <code>CITATION.cff</code> v1.2.0.</li>
+      <li><strong>Native iOS/iPadOS, Android &amp; Linux/Windows Rust CLI:</strong> Added <code>ScientificaMobile</code>, Kotlin/Compose M3 <code>android/</code>, and zero dependency pure Rust <code>scientifica-cli/</code>.</li>
     </ul>
 
-    <hr>
-
-    <p><span class="badge">v1.0.0</span> &nbsp; December 29, 2026 &nbsp; · &nbsp; <a href="blog/introducing-scientifica-1-0.html">Read v1.0 release post →</a></p>
-    <h2>Scientifica 1.0.0 — Clean-Room Native macOS Release</h2>
+    <h2>v1.1.0 — Complete Research Studio &amp; Dual-Mode Collaboration</h2>
+    <p class="mono-tag" style="margin-bottom:14px;">December 29, 2026 · <a href="/blog/scientifica-1-1-complete-research-environment.html">Read v1.1 Post</a></p>
     <ul>
-      <li><strong>Native Swift macOS 14+ Application:</strong> Built cleanly from scratch by Aulenor LLC using SwiftUI, AppKit, PDFKit, SQLite3 WAL + FTS5, and macOS Keychain with full App Sandbox and Hardened Runtime.</li>
-      <li><strong>Automatic Reference PDF Retrieval &amp; Citation Lineage:</strong> Resolve DOI, arXiv, PMID, PMCID, and ISBN records; retrieve legal open-access PDFs from arXiv, OpenAlex, Unpaywall, and Europe PMC; verify Crossref/OpenAlex retractions &amp; preprint upgrades; explore forward Cited-By lineage graphs.</li>
-      <li><strong>Evidence Synthesis Matrix &amp; Native PDFKit Reader:</strong> Inline scholarly matrix (LaTeX/Markdown/CSV/Journal Club Brief), Pin Page Peek, split comparison, 5-color highlights, offline Read Aloud, and script-disabled HTML/EPUB reading.</li>
-      <li><strong>Explicit-Ask Scientific AI Chat &amp; Institutional Zero Trust Gateway:</strong> Direct streaming for Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, and local Ollama/LM Studio with Keychain storage and optional Cloudflare One <code>GatewayMiddleware</code> DLP Worker.</li>
-      <li><strong>Citations, Live .bib Sync &amp; Migration:</strong> 8 scholarly styles in Plain Text/HTML/RTF, BibTeX/RIS/CSL-JSON, Live Auto-Sync <code>.bib</code>, Manuscript Citation Scanner, Duplicate Detector, and strictly read-only external SQLite import.</li>
+      <li>Added PRISMA 2020 Systematic Review Studio, SHA-256 Electronic Lab Notebook, pure Swift Biostatistics &amp; Forest Plots, Peer Review Rebuttal Studio, Cloudflare SQLite Durable Object Lab Rooms, and Git native <code>.scientifica-pack</code> export.</li>
     </ul>
-  </div>
+
+    <h2>v1.0.0 — Clean-Room Native macOS Release</h2>
+    <p class="mono-tag" style="margin-bottom:14px;">December 29, 2026 · <a href="/blog/introducing-scientifica-1-0.html">Read v1.0 Post</a></p>
+    <ul>
+      <li>Initial clean room native Swift macOS 14+ application with PDFKit reader, legal open access reference PDF retrieval, retraction verification, Evidence Matrix, Live Auto Sync <code>.bib</code>, explicit ask Keychain BYOK AI, and optional Cloudflare Zero Trust Gateway DLP Worker.</li>
+    </ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>© 2026 Aulenor LLC · Scientifica</div>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Browser App</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/privacy.html">Privacy</a>
+      </nav>
+    </div>
+  </footer>
 </body>
 </html>

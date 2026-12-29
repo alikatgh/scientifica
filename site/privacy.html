@@ -4,28 +4,64 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy Policy — Scientifica</title>
-  <style>
-    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#FAF9F6; color:#141C1B; line-height:1.65; }
-    .container { max-width:760px; margin:0 auto; padding:48px 24px; }
-    a { color:#0F766E; text-decoration:none; }
-    h1, h2 { font-family:"Iowan Old Style",Georgia,serif; }
-  </style>
+  <meta name="description" content="Zero telemetry, local-first storage, Keychain BYOK AI, and opt-in collaboration privacy policy for Scientifica.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="container">
-    <p><a href="index.html">← Back to Scientifica</a></p>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap nav-bar">
+      <a class="brand" href="/">
+        <img class="brand-mark" src="/favicon.svg" alt="Scientifica mark" width="28" height="28">
+        <span>Scientifica</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Overview</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/privacy.html" aria-current="page">Privacy</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap-narrow article-wrap article-body">
+    <p class="mono-tag">PRIVACY SPECIFICATION · ZERO TELEMETRY</p>
     <h1>Scientifica Privacy Policy</h1>
-    <p>Effective December 29, 2026 (Updated for v1.1.0) · Published by Aulenor LLC (scientifica@aulenor.com)</p>
+    <div class="article-meta">Effective December 29, 2026 · Published by Aulenor LLC · scientifica@aulenor.com</div>
+
     <h2>Zero Telemetry</h2>
-    <p>Scientifica collects zero analytics, zero usage telemetry, zero crash reports, and zero personal tracking data.</p>
+    <p>Scientifica collects zero analytics, zero usage telemetry, zero crash reports, and zero personal tracking data across macOS, browser, iOS, Android, and CLI editions.</p>
+
     <h2>Local-First Storage</h2>
-    <p>Your research library, PDFs, annotations, notes, PRISMA screening ledgers, Electronic Lab Notebook entries, peer-review rebuttals, and SQLite FTS5 index remain locally on your Mac inside the macOS App Sandbox container.</p>
-    <h2>Opt-In Collaboration &amp; Zero-Cloud Git Research Packs</h2>
-    <p>Collaboration is strictly opt-in. If you choose <strong>Git-Native Research Packs</strong>, zero network calls occur and exported folders explicitly exclude Keychain credentials. If you explicitly create or join a <strong>Live Lab Room</strong>, only the room name, chosen display name/ORCID, explicitly synced publication metadata, posted room comments, and PRISMA votes are stored inside that room's isolated SQLite Durable Object on <code>collab.scientifica.aulenor.com</code> (or your lab's own self-hosted Worker). Raw local PDF files are never uploaded automatically.</p>
+    <p>Your research library, attached PDFs, annotations, notes, PRISMA screening ledgers, Electronic Lab Notebook entries, and peer review rebuttals remain locally on your device—inside the macOS App Sandbox SQLite WAL + FTS5 container or your browser's local IndexedDB vault.</p>
+
+    <h2>Opt-In Collaboration &amp; Zero-Cloud Git Packs</h2>
+    <p>Collaboration is strictly opt in. Git Native Research Packs perform zero network calls and explicitly strip Keychain credentials. If you explicitly create or join a Live Lab Room, only the room name, chosen display name/ORCID, explicitly synced bibliographic metadata, room comments, and PRISMA votes are stored inside that room's isolated SQLite Durable Object on <code>collab.scientifica.aulenor.com</code> (or your own self hosted Worker). Raw local PDF files are never uploaded automatically.</p>
+
     <h2>Keychain Credentials &amp; Explicit-Ask AI</h2>
-    <p>Optional AI provider API keys are stored strictly in macOS Keychain and never written to SQLite, UserDefaults, or exported files. Selecting text in a PDF or staging papers never sends network requests; requests are dispatched to your configured provider only when you explicitly press Ask.</p>
+    <p>Optional AI provider API keys are stored strictly in macOS Keychain and never written to SQLite, UserDefaults, or exported packs. Selecting text or staging papers never sends network requests; requests dispatch only when you explicitly press Ask.</p>
+
     <h2>Read-Only External Imports</h2>
-    <p>External PDFs, BibTeX/RIS/CSL-JSON files, and external SQLite databases selected via macOS Open Panel are read safely without modifying your original files.</p>
-  </div>
+    <p>External PDFs, BibTeX/RIS/CSL-JSON files, and external SQLite libraries selected via system open panels are read without altering your original files.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>© 2026 Aulenor LLC · Scientifica</div>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Browser App</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </footer>
 </body>
 </html>

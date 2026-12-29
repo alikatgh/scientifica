@@ -15,12 +15,23 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
+const STARTER_QUERIES = [
+  "532 nm to eV",
+  "MW CuSO4·5H2O",
+  "grim 3.45 18",
+  "37 C to K",
+  "codon AUG",
+  "EcoRI",
+  "hbar",
+];
+
 export function CommandPalette({ open, onClose, publications, onNavigate, onOpenPaper, onToast }: Props) {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const results = useMemo(() => searchOmniCatalog(query, publications, 24), [query, publications]);
+  const liveAnswer = query.trim().length > 0 && results[0] && !results[0].action ? results[0] : null;
 
   useEffect(() => {
     if (open) {
@@ -51,15 +62,15 @@ export function CommandPalette({ open, onClose, publications, onNavigate, onOpen
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/35 pt-20 px-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 px-4 pt-16 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
         className="w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3">
-          <Search className="h-4 w-4 text-[var(--accent)] shrink-0" />
+        <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3.5">
+          <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" />
           <input
             ref={inputRef}
             value={query}
@@ -70,16 +81,51 @@ export function CommandPalette({ open, onClose, publications, onNavigate, onOpen
               else if (e.key === "ArrowUp") { e.preventDefault(); setIdx(i => Math.max(0, i - 1)); }
               else if (e.key === "Enter" && results[idx]) { e.preventDefault(); execute(results[idx]!); }
             }}
-            placeholder="Try: 532 nm to eV · MW CuSO4·5H2O · grim 3.45 18 · codon AUG · EcoRI · hbar · paper title…"
-            className="w-full bg-transparent text-sm outline-none placeholder:text-[var(--muted)]"
+            placeholder="Compute or jump: 532 nm to eV · MW CuSO4·5H2O · grim 3.45 18 · EcoRI · paper title…"
+            className="w-full bg-transparent font-mono text-[13.5px] outline-none placeholder:font-sans placeholder:text-[var(--muted)]"
           />
-          <span className="shrink-0 rounded bg-[var(--surface-alt)] px-2 py-0.5 font-mono text-[11px] text-[var(--muted)]">
+          <span className="shrink-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--muted)]">
             {TOTAL_INDEXED_CAPABILITIES}+ tools
           </span>
-          <button onClick={onClose} className="text-[var(--muted)] hover:text-[var(--ink)]" aria-label="Close palette">
+          <button onClick={onClose} className="rounded p-1 text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]" aria-label="Close palette">
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {/* Starter Discovery Chips when empty */}
+        {!query.trim() && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2.5">
+            <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-[var(--muted)]">Try instant:</span>
+            {STARTER_QUERIES.map(sq => (
+              <button
+                key={sq}
+                onClick={() => { setQuery(sq); inputRef.current?.focus(); }}
+                className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                {sq}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Pinned Live Calculation Result Banner */}
+        {liveAnswer && (
+          <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--accent)]/8 px-4 py-3">
+            <div className="min-w-0">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                Instant Offline Answer · {liveAnswer.category}
+              </div>
+              <div className="mt-0.5 truncate font-mono text-base font-bold text-[var(--ink)]">{liveAnswer.title}</div>
+              <div className="truncate text-xs text-[var(--muted)]">{liveAnswer.subtitle}</div>
+            </div>
+            <button
+              onClick={() => execute(liveAnswer)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy
+            </button>
+          </div>
+        )}
 
         <div className="max-h-96 overflow-y-auto p-2">
           {results.map((item, i) => (
@@ -87,16 +133,16 @@ export function CommandPalette({ open, onClose, publications, onNavigate, onOpen
               key={item.id}
               onMouseEnter={() => setIdx(i)}
               onClick={() => execute(item)}
-              className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition ${
+              className={`flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition ${
                 i === idx ? "bg-[var(--accent)]/12" : "hover:bg-[var(--surface-alt)]"
               }`}
             >
               <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium text-[var(--ink)]">{item.title}</div>
+                <div className="truncate text-[13px] font-semibold text-[var(--ink)]">{item.title}</div>
                 <div className="truncate text-xs text-[var(--muted)]">{item.subtitle}</div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                <span className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--muted)]">
                   {item.category}
                 </span>
                 {item.action ? <ArrowRight className="h-3.5 w-3.5 text-[var(--muted)]" /> : <Copy className="h-3.5 w-3.5 text-[var(--accent)]" />}
@@ -105,11 +151,11 @@ export function CommandPalette({ open, onClose, publications, onNavigate, onOpen
           ))}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface-alt)]/60 px-4 py-2 text-[11px] text-[var(--muted)]">
-          <span>↵ Execute or copy · ↑↓ Navigate · Esc Close · 100% offline execution</span>
+        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg)] px-4 py-2 font-mono text-[10.5px] text-[var(--muted)]">
+          <span>↵ Execute or copy · ↑↓ Navigate · Esc Close</span>
           <button
             onClick={() => { onNavigate("toolkit", "chemistry"); onClose(); }}
-            className="font-medium text-[var(--accent)] hover:underline"
+            className="font-sans text-xs font-semibold text-[var(--accent)] hover:underline"
           >
             Open Full Toolkit →
           </button>
