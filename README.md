@@ -1,28 +1,46 @@
 # Scientifica
 
-**Your paper. Its references. One native macOS research workspace.**
+**One native macOS research environment—from literature triage and PRISMA 2020 screening to lab notebooks, biostatistics, peer-review rebuttals, and lab collaboration.**
 
-Scientifica is a clean-room, local-first scholarly library, native PDF reader, reference PDF retriever, and explicit-Ask scientific AI workspace built in Swift for macOS (SwiftUI + AppKit + PDFKit + SQLite FTS5 + macOS Keychain).
+Scientifica is a clean-room, local-first scientific research workspace built in Swift for macOS 14+ (SwiftUI + AppKit + PDFKit + SQLite3 WAL/FTS5 + macOS Keychain). It speaks the language of working researchers and is brutally honest about what it replaces—and what it deliberately does not.
 
 ## Get Scientifica
 
-- **Mac App Store ($99 one-time):** Signed, sandboxed, ready to run with automatic updates — directly supports independent development.
-- **Compile from Source (Free on GitHub):** The complete source code is open and auditable here. Prebuilt binaries and DMGs are intentionally not published on GitHub.
+- **Mac App Store ($99 one-time):** Signed, sandboxed, Universal (Apple Silicon + Intel), ready to open immediately — directly funds independent scientific software development.
+- **Compile from Source (Free on GitHub):** Complete auditable source under AGPL-3.0-or-later. Prebuilt DMGs and binaries are intentionally not distributed on GitHub.
 
-## Core Capabilities
+## Complete Research Lifecycle in One Uncluttered App
 
-- **Native macOS Research Library:** Hierarchical nested collections, color-coded tags, saved Boolean searches, arXiv & journal RSS/Atom feeds, duplicate detection with lossless merge, soft-delete Trash/Restore, and SQLite WAL + FTS5 full-text search across titles, notes, and extracted PDF pages.
-- **Automatic Reference PDF Retrieval:** Add any paper by DOI, arXiv ID, PMID, PMCID, ISBN, or PDF drag-and-drop. Scientifica resolves deposited bibliographies (or PDF references fallback), fetches legal open-access PDFs (arXiv, OpenAlex OA, Unpaywall, Europe PMC), verifies PDF bytes, and organizes them into a dedicated per-paper collection.
-- **Native PDFKit Reader & Sandboxed Snapshot Reader:** Vertical continuous, Horizontal continuous, and Two-Page spread flows; 5-color highlights, underlines, strikethroughs, annotation export to Markdown notes, figure snapshots for Vision AI, In-PDF Find, Table of Contents outline, side-by-side paper comparison, offline macOS Read Aloud speech, and script-disabled local HTML/EPUB reading.
-- **Cursor-Style Research Inspector & Explicit-Ask AI Chat:** Connect Anthropic (Claude), OpenAI, Google Gemini, DeepSeek, OpenRouter, or a local Ollama / LM Studio server. API keys stay strictly in **macOS Keychain**. Selecting PDF text or staging papers never sends anything automatically—requests fire only when you explicitly press **Ask (`⌘↩`)**, with clickable `[p. N]` page citations.
-- **Citations, Manuscripts & Interoperability:** Built-in citation and bibliography engine for **APA 7th, IEEE, Nature, Chicago (Author-Date & Notes), MLA 9th, Vancouver, and Harvard** (Plain Text, Rich HTML, RTF), plus **BibTeX, RIS, CSL-JSON**, **Live Auto-Sync `.bib`** for LaTeX/Overleaf/Typst/Quarto, `⌘⌥C` Quick Cite (`\cite{key}`, `@key`, `[@key]`), a **Markdown/RTF/LaTeX Manuscript Citation Scanner** with automatic retraction checks, and a **read-only external SQLite library migrator** that never modifies your original database.
-- **Built for the Scientific Community (Zero Bloat):**
-  - **Citation Integrity & Preprint→Published Tracker:** Live Crossref & OpenAlex retraction/concern checks plus 1-click arXiv→Published record upgrade (preserving notes & highlights).
-  - **Interactive Citation Lineage (`References` | `Cited By` | `Graph`):** Explore backward bibliography, OpenAlex forward high-impact citing papers, and a native interactive 2D citation graph.
-  - **Evidence Synthesis Matrix:** Switch any collection between `List` and `Evidence Matrix` to compare *Research Question, Method, Dataset/Cohort, Key Result, Limitations, and Code/Data Artifacts* — with 1-click **LaTeX `\begin{tabular}`**, **Markdown**, **CSV**, and **Journal Club Brief** exports.
-  - **Reproducibility Artifacts & Focused Reading:** Auto-extracts GitHub, GitLab, Hugging Face, Zenodo, OSF, Dryad, and ClinicalTrials (`NCT...`) links from PDFs & abstracts; includes `Reading Queue`, estimated reading time remaining, and **Pin Page Peek** for figures/equations.
-  - **Institutional Zero Trust Governance ([gateway-worker/](gateway-worker/README.md)):** Optional Cloudflare One Gateway Forward Worker (`GatewayMiddleware` RPC entrypoint with `@cloudflare/zt-types`) for institutional identity/posture coaching, pre-upstream JSON PHI/API-key DLP redaction, streaming passthrough, and structured R2/Workers Logs compliance trails.
-- **Configurable Research Workspaces:** Save, switch, rename, and export/import named layout presets (Standard Library, Deep Reading + Copilot, Literature Review, Side-by-Side Comparison) without embedding library content or credentials.
+1. **Literature Library & Automatic Reference PDF Retrieval:**
+   - Resolve DOI (including SICI), arXiv ID, PMID, PMCID, and ISBN; trace deposited bibliographies (with PDF reference fallback) and retrieve **legal open-access PDFs** (arXiv, OpenAlex OA, Unpaywall, Europe PMC) into per-paper collections.
+   - Live Crossref/OpenAlex **Retraction & Preprint→Published Upgrade** checks, forward **Cited By** lineage, interactive **Citation Graph**, **Evidence Synthesis Matrix** (LaTeX `\begin{tabular}` / Markdown / CSV / Journal Club Brief), and auto-extracted reproducibility artifacts (GitHub, GitLab, Hugging Face, Zenodo, OSF, Dryad, `NCT` trials).
+2. **Native PDFKit Reader & Explicit-Ask BYOK AI:**
+   - Vertical, horizontal, and two-page flows; side-by-side paper comparison; **Pin Page Peek** for figures/equations; 5-color highlights; annotation-to-note export; figure crops for Vision models; offline macOS Read Aloud; and script-disabled HTML/EPUB reading.
+   - Direct streaming for Anthropic Claude, OpenAI, Google Gemini, DeepSeek, OpenRouter, and local Ollama / LM Studio. API keys stay strictly in **macOS Keychain**. Zero auto-send on selection—requests fire only on explicit **Ask (`⌘↩`)** with clickable `[p. N]` citations.
+3. **PRISMA 2020 Systematic Review Studio:**
+   - Title/Abstract and Full-Text eligibility screening queue, standardized exclusion taxonomy, independent dual-reviewer voting, conflict detection & adjudication, exact **Cohen's κ** (Landis & Koch interpretation), and 1-click **PRISMA 2020 SVG** flow diagram export.
+4. **Reproducible Electronic Lab Notebook (ELN):**
+   - Structured hypotheses & status tracking, protocols, typed experimental parameters (key/value/unit), observations, linked supporting & contradicting papers from your library, and tamper-evident **SHA-256 content witness seals** that immediately flag post-seal edits.
+5. **Pure-Swift Biostatistics & Meta-Analysis Workbench (100% Offline):**
+   - Descriptive statistics (Mean, SD, SEM, Median, IQR, 95% CI), **Welch's two-sample *t*-test** (exact regularized incomplete beta *p*-value), **Cohen's *d*** & **Hedges' *g***, **Bonferroni / Holm / Benjamini-Hochberg FDR**, **Sample Size & Power** (Acklam inverse normal), **DerSimonian-Laird Random-Effects Meta-Analysis** ($I^2$, $\tau^2$, Cochran's $Q$, native SwiftUI **Forest Plot**), and bench dilution ($C_1V_1 = C_2V_2$) / molarity helpers.
+6. **Peer Review & Point-by-Point Rebuttal Studio:**
+   - Track referee comments by reviewer, code (`R1.1`), severity, status, and assignee; link supporting library `\cite{citekey}` references; export formatted **LaTeX** and **Markdown** response-to-reviewers documents.
+7. **Dual-Mode Scientific Collaboration:**
+   - **Live Lab Rooms ([collab-worker/](collab-worker/)):** Cloudflare Workers + SQLite-backed Durable Objects (`https://collab.scientifica.aulenor.com`, or self-hosted institutional Worker) with invite-code auth, shared bibliographic metadata, PDF-page anchored discussions, and **server-enforced blind PRISMA screening** (other reviewers' votes remain masked until you submit your own vote on that paper).
+   - **Git-Native Research Packs (`.scientifica-pack`):** Deterministic, merge-friendly folder of per-paper JSON, `references.bib`, `evidence-matrix.csv`, `prisma-screening.json`, Markdown lab notes, and rebuttals for GitHub, GitLab, and air-gapped/HIPAA labs (zero credentials exported).
+8. **Institutional Zero Trust Governance ([gateway-worker/](gateway-worker/README.md)):**
+   - Optional Cloudflare One Gateway Forward Worker (`GatewayMiddleware`) for institutional AI DLP redaction (PHI/MRN/SSN/API keys), device posture coaching, and compliance audit logging.
+
+## Brutal Honesty: What Scientifica Does Not Do
+
+| Question | Honest Answer |
+| --- | --- |
+| Does it replace R, Python, or Stan? | **No.** The Biostatistics Workbench is for fast, verified quantitative checks while reading, reviewing, or synthesizing. Complex mixed models, Bayesian MCMC, and omics pipelines belong in R/Python/Stan. |
+| Does it bypass publisher paywalls? | **No.** Reference retrieval fetches strictly legal open-access copies (arXiv, Europe PMC, OpenAlex OA, Unpaywall). Paywalled papers open the publisher DOI or accept your institutional PDF. |
+| Are ELN SHA-256 seals FDA 21 CFR Part 11 certified? | **No.** Local SHA-256 witness seals verify content integrity and detect post-seal tampering, but regulated GLP/GMP trials still require validated institutional e-signature infrastructure. |
+| Does it trust LLM outputs automatically? | **No.** LLMs hallucinate. Scientifica never sends text silently and attaches clickable `[p. N]` jumps so you verify every claim against the primary PDF. |
+| Does it ship a Microsoft Word plugin? | **No.** Instead of brittle Word plugins, Scientifica provides Live Auto-Sync `.bib` for LaTeX/Typst/Quarto, `⌘⌥C` Quick Cite, 8 RTF/HTML citation styles, and a Manuscript Citation Scanner with retraction checks. |
+| Is it cross-platform? | **macOS 14+ native only today.** Built in Swift/AppKit/PDFKit instead of Electron for speed and longevity. |
 
 ## Build from Source
 
@@ -33,7 +51,7 @@ brew install xcodegen
 ./scripts/build-local.sh
 ```
 
-Run core unit tests directly via SwiftPM:
+Run SwiftPM core tests:
 
 ```sh
 cd Packages/ScientificaCore

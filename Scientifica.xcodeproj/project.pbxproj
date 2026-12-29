@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		01107791C13565AD1B08C765 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = F4BC6911FEDAC38FF885CC71 /* libsqlite3.tbd */; };
+		0970B926B7404AC6A2BAF59F /* CollaborationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A2505409765F348A57D81B /* CollaborationView.swift */; };
 		138CEB4DBBF32EBBB02D0D52 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 989D8A6E770864D1C534C1DF /* AVFoundation.framework */; };
 		15B7B288FA11A04EDA4257B3 /* ReferencesInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13208DD21756EC1676742707 /* ReferencesInspectorView.swift */; };
 		18BFF77163EF73C98DA5A567 /* EvidenceMatrixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4964DE408C580D5ABCA6290 /* EvidenceMatrixView.swift */; };
@@ -19,6 +20,7 @@
 		41D90BC910769D95477704FE /* ScientificaCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1BA87B6C76435C162A2635AC /* ScientificaCore */; };
 		4A8BB5A83B7BCCF05AE902F5 /* ScholarlySheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B44F91EC7956A7EE98C5200C /* ScholarlySheets.swift */; };
 		4C0E4DD7513DC344086C23AF /* ScientificaSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20581B47D60C92352188B8EF /* ScientificaSettingsView.swift */; };
+		56EB8D774CFB1D75FAE55574 /* PeerReviewStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C58995F6F4C5E508FE1AE242 /* PeerReviewStudioView.swift */; };
 		619A1C8C4C4D1FE3235EA65E /* ScientificaAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAFEBDB241217F23FE5F8558 /* ScientificaAppTests.swift */; };
 		649E737064AEFCACFBD790E1 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF69A93CB7FD44200CD91C95 /* Theme.swift */; };
 		7622D5697E2524DEBBA9B1B6 /* MainWorkbenchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02828B00959784D926EA3802 /* MainWorkbenchView.swift */; };
@@ -26,12 +28,15 @@
 		784C3FA9C2698D2772D295BF /* InspectorSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0404A641FEDC76DC90E48B0A /* InspectorSidebarView.swift */; };
 		8C3D8E281F023E9D5EABA92D /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C41EFDDC09114BF9B157D34F /* WebKit.framework */; };
 		8D6D1BD97BA764B4E91AC3DB /* PDFReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B0AD92123443F857397CB1A /* PDFReaderView.swift */; };
+		AB2610E2920C523593CD19EA /* LabNotebookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033972A4E060D74C4FC1E2F0 /* LabNotebookView.swift */; };
 		B165BC2040AE99080A9FF893 /* ScientificaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1583D5A463D137DAD1E47AA0 /* ScientificaApp.swift */; };
 		BE389498E73408E74B2C2BE6 /* PDFKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A4A4A6CC50A6231CF705C6FF /* PDFKit.framework */; };
 		CED11F89261B1800BB6F440A /* NotesInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C21BA20B059E564D7BC4294A /* NotesInspectorView.swift */; };
 		CFBC4E695814AD30703BAF2B /* AIChatAndConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E42C9B85B7DC6D8F93F7524 /* AIChatAndConnectionsView.swift */; };
+		D2F00A9D6DE7FEB191AF64F2 /* StatsWorkbenchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 038741FF8EA1C71C2D4DF42A /* StatsWorkbenchView.swift */; };
 		E13AB29649CB86EE94C918FE /* LibrarySidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5560203B68957E07A483D211 /* LibrarySidebarView.swift */; };
 		E274BAE005C1E00DC18F38CC /* PublicationTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D5F5E30E28DE22AFA9E033C /* PublicationTableView.swift */; };
+		E3D1B689B644740B262D390B /* PrismaScreeningView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF8A566DFACD9125D7A45017 /* PrismaScreeningView.swift */; };
 		E884FCCA5E5947A5A2A456C0 /* InfoInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1DD0119B7AB5C2667C126EE /* InfoInspectorView.swift */; };
 		F5AF43A1532C722536576B00 /* SearchAndCitationSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C461BCBA3CD0A0B83C066B86 /* SearchAndCitationSheets.swift */; };
 		FD323450163AF5C7F2DD5421 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 390333123D81F9ED063909FB /* Security.framework */; };
@@ -49,6 +54,8 @@
 
 /* Begin PBXFileReference section */
 		02828B00959784D926EA3802 /* MainWorkbenchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWorkbenchView.swift; sourceTree = "<group>"; };
+		033972A4E060D74C4FC1E2F0 /* LabNotebookView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabNotebookView.swift; sourceTree = "<group>"; };
+		038741FF8EA1C71C2D4DF42A /* StatsWorkbenchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsWorkbenchView.swift; sourceTree = "<group>"; };
 		0404A641FEDC76DC90E48B0A /* InspectorSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorSidebarView.swift; sourceTree = "<group>"; };
 		13208DD21756EC1676742707 /* ReferencesInspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReferencesInspectorView.swift; sourceTree = "<group>"; };
 		1583D5A463D137DAD1E47AA0 /* ScientificaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScientificaApp.swift; sourceTree = "<group>"; };
@@ -68,6 +75,7 @@
 		A4964DE408C580D5ABCA6290 /* EvidenceMatrixView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvidenceMatrixView.swift; sourceTree = "<group>"; };
 		A4A4A6CC50A6231CF705C6FF /* PDFKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PDFKit.framework; path = System/Library/Frameworks/PDFKit.framework; sourceTree = SDKROOT; };
 		A65FE714FBDA293405968B6E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A6A2505409765F348A57D81B /* CollaborationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollaborationView.swift; sourceTree = "<group>"; };
 		AD807A4F6465287F26BF3F9C /* Scientifica.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Scientifica.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B44F91EC7956A7EE98C5200C /* ScholarlySheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScholarlySheets.swift; sourceTree = "<group>"; };
 		BA3F6C295F0465A178B56F49 /* ResearchDiscoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchDiscoveryView.swift; sourceTree = "<group>"; };
@@ -76,8 +84,10 @@
 		C21BA20B059E564D7BC4294A /* NotesInspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesInspectorView.swift; sourceTree = "<group>"; };
 		C41EFDDC09114BF9B157D34F /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		C461BCBA3CD0A0B83C066B86 /* SearchAndCitationSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchAndCitationSheets.swift; sourceTree = "<group>"; };
+		C58995F6F4C5E508FE1AE242 /* PeerReviewStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerReviewStudioView.swift; sourceTree = "<group>"; };
 		DF69A93CB7FD44200CD91C95 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		F4BC6911FEDAC38FF885CC71 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
+		FF8A566DFACD9125D7A45017 /* PrismaScreeningView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrismaScreeningView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -114,6 +124,18 @@
 			path = Tests/ScientificaAppTests;
 			sourceTree = "<group>";
 		};
+		1E9434D39CB27F92A3681143 /* Studios */ = {
+			isa = PBXGroup;
+			children = (
+				A6A2505409765F348A57D81B /* CollaborationView.swift */,
+				033972A4E060D74C4FC1E2F0 /* LabNotebookView.swift */,
+				C58995F6F4C5E508FE1AE242 /* PeerReviewStudioView.swift */,
+				FF8A566DFACD9125D7A45017 /* PrismaScreeningView.swift */,
+				038741FF8EA1C71C2D4DF42A /* StatsWorkbenchView.swift */,
+			);
+			path = Studios;
+			sourceTree = "<group>";
+		};
 		3505812AE775CCA7E8E55EDC /* ScientificaApp */ = {
 			isa = PBXGroup;
 			children = (
@@ -125,6 +147,7 @@
 				D215AA41ABFD045E5D00C3E3 /* Sheets */,
 				49D68AEEE913ED63F1B306F2 /* Shell */,
 				BD3E3B058889383453CCE44F /* Sidebar */,
+				1E9434D39CB27F92A3681143 /* Studios */,
 				E09AB53EB9815D09F4ED6FD1 /* Theme */,
 			);
 			name = ScientificaApp;
@@ -382,13 +405,17 @@
 				CFBC4E695814AD30703BAF2B /* AIChatAndConnectionsView.swift in Sources */,
 				779C638D33DD17B9A2EE5409 /* AppState.swift in Sources */,
 				3C26364088FDCCB1A21E3088 /* CitationGraphView.swift in Sources */,
+				0970B926B7404AC6A2BAF59F /* CollaborationView.swift in Sources */,
 				18BFF77163EF73C98DA5A567 /* EvidenceMatrixView.swift in Sources */,
 				E884FCCA5E5947A5A2A456C0 /* InfoInspectorView.swift in Sources */,
 				784C3FA9C2698D2772D295BF /* InspectorSidebarView.swift in Sources */,
+				AB2610E2920C523593CD19EA /* LabNotebookView.swift in Sources */,
 				E13AB29649CB86EE94C918FE /* LibrarySidebarView.swift in Sources */,
 				7622D5697E2524DEBBA9B1B6 /* MainWorkbenchView.swift in Sources */,
 				CED11F89261B1800BB6F440A /* NotesInspectorView.swift in Sources */,
 				8D6D1BD97BA764B4E91AC3DB /* PDFReaderView.swift in Sources */,
+				56EB8D774CFB1D75FAE55574 /* PeerReviewStudioView.swift in Sources */,
+				E3D1B689B644740B262D390B /* PrismaScreeningView.swift in Sources */,
 				E274BAE005C1E00DC18F38CC /* PublicationTableView.swift in Sources */,
 				15B7B288FA11A04EDA4257B3 /* ReferencesInspectorView.swift in Sources */,
 				1BC5E1E5EEFDCFED9D047DBE /* ResearchDiscoveryView.swift in Sources */,
@@ -397,6 +424,7 @@
 				4C0E4DD7513DC344086C23AF /* ScientificaSettingsView.swift in Sources */,
 				F5AF43A1532C722536576B00 /* SearchAndCitationSheets.swift in Sources */,
 				2B4DB9DEEBF1A67851C88EBB /* SnapshotWebReaderView.swift in Sources */,
+				D2F00A9D6DE7FEB191AF64F2 /* StatsWorkbenchView.swift in Sources */,
 				649E737064AEFCACFBD790E1 /* Theme.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -447,7 +475,7 @@
 				CODE_SIGN_ENTITLEMENTS = Scientifica.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 9M2B2P4KSA;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -457,7 +485,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aulenor.scientifica;
 				PRODUCT_NAME = Scientifica;
 				SDKROOT = macosx;
@@ -591,7 +619,7 @@
 				CODE_SIGN_ENTITLEMENTS = Scientifica.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 9M2B2P4KSA;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -601,7 +629,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aulenor.scientifica;
 				PRODUCT_NAME = Scientifica;
 				SDKROOT = macosx;

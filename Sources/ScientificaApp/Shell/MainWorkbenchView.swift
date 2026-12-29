@@ -75,7 +75,20 @@ struct MainWorkbenchView: View {
                 readerView(for: attachment)
             }
         } else {
-            PublicationTableView(state: state)
+            switch state.sidebarDestination {
+            case .prismaReview:
+                PrismaScreeningView(state: state)
+            case .labNotebook:
+                LabNotebookView(state: state)
+            case .statsWorkbench:
+                StatsWorkbenchView(state: state)
+            case .peerReview:
+                PeerReviewStudioView(state: state)
+            case .collaboration:
+                CollaborationView(state: state)
+            default:
+                PublicationTableView(state: state)
+            }
         }
     }
 

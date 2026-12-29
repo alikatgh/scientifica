@@ -1,0 +1,414 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Scientifica Collaboration Engine — Pure HTTP Router, Auth & Blind PRISMA Logic.
+
+export const MAX_BODY_BYTES = 524_288; // 512 KiB strict cap per request
+export const MAX_SYNC_PUBLICATIONS = 200;
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Unambiguous charset (no 0/O/1/I)
+
+export interface RoomSummary {
+  roomId: string;
+  name: string;
+  inviteCode: string;
+  blindScreening: boolean;
+}
+
+export interface SharedRoomMemberDTO {
+  memberName: string;
+  memberORCID: string;
+  role: string;
+  joinedAt: string;
+}
+
+export interface PaperDiscussionCommentDTO {
+  id: string;
+  roomID: string;
+  publicationKey: string;
+  publicationTitle: string;
+  pageNumber: number | null;
+  quotedPassage: string;
+  authorName: string;
+  authorORCID: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface PrismaVoteRecord {
+  id: string;
+  publicationKey: string;
+  reviewerName: string;
+  decision: string;
+  exclusionReason: string | null;
+  rationale: string;
+  votedAt: string;
+}
+
+export interface RemoteRoomSnapshotDTO {
+  roomId: string;
+  roomName: string;
+  inviteCode: string;
+  blindScreening: boolean;
+  members: SharedRoomMemberDTO[];
+  publications: unknown[];
+  comments: PaperDiscussionCommentDTO[];
+  prismaVotes: PrismaVoteRecord[];
+}
+
+export interface CollabBackend {
+  createRoom(input: {
+    roomId: string;
+    name: string;
+    inviteCode: string;
+    memberName: string;
+    memberORCID: string;
+    blindScreening: boolean;
+    now: string;
+  }): Promise<RoomSummary>;
+
+  joinRoom(input: {
+    inviteCode: string;
+    memberName: string;
+    memberORCID: string;
+    role: string;
+    now: string;
+  }): Promise<RoomSummary | null>;
+
+  getSnapshot(input: {
+    roomId: string;
+    inviteCode: string;
+    reviewer: string;
+  }): Promise<{ status: "ok"; snapshot: RemoteRoomSnapshotDTO } | { status: "not_found" | "forbidden" }>;
+
+  syncPublications(input: {
+    roomId: string;
+    inviteCode: string;
+    memberName: string;
+    publications: Array<{ id: string; payload: Record<string, unknown> }>;
+    now: string;
+  }): Promise<{ status: "ok"; syncedCount: number } | { status: "not_found" | "forbidden" }>;
+
+  postComment(input: {
+    roomId: string;
+    inviteCode: string;
+    comment: PaperDiscussionCommentDTO;
+  }): Promise<{ status: "ok"; id: string } | { status: "not_found" | "forbidden" }>;
+
+  submitPrismaVote(input: {
+    roomId: string;
+    inviteCode: string;
+    vote: PrismaVoteRecord;
+  }): Promise<{ status: "ok"; votedAt: string } | { status: "not_found" | "forbidden" }>;
+}
+
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function isoNowNoFractional(): string {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export function normalizeISO8601(raw: string | undefined): string {
+  if (!raw || typeof raw !== "string") return isoNowNoFractional();
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) return isoNowNoFractional();
+  return new Date(parsed).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export function generateInviteCode(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let raw = "";
+  for (const b of bytes) {
+    raw += INVITE_ALPHABET[b % INVITE_ALPHABET.length];
+  }
+  return `SCI-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}
+
+export async function timingSafeEqualStrings(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const arrA = new Uint8Array(hashA);
+  const arrB = new Uint8Array(hashB);
+  if (arrA.length !== arrB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < arrA.length; i++) {
+    diff |= (arrA[i] ?? 0) ^ (arrB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+/**
+ * Enforces blind dual-reviewer PRISMA screening:
+ * When blindScreening is enabled, other reviewers' votes for a publicationKey remain hidden
+ * until the requesting reviewer has submitted their own vote for that publicationKey.
+ */
+export function filterBlindPrismaVotes(
+  votes: PrismaVoteRecord[],
+  blindScreening: boolean,
+  requestingReviewer: string
+): PrismaVoteRecord[] {
+  const normalizedRequester = requestingReviewer.trim().toLowerCase();
+  const votedPubKeys = new Set<string>();
+  if (blindScreening && normalizedRequester.length > 0) {
+    for (const v of votes) {
+      if (v.reviewerName.trim().toLowerCase() === normalizedRequester) {
+        votedPubKeys.add(v.publicationKey);
+      }
+    }
+  }
+
+  return votes
+    .filter((v) => {
+      if (!blindScreening) return true;
+      if (normalizedRequester.length === 0) return false;
+      if (v.reviewerName.trim().toLowerCase() === normalizedRequester) return true;
+      return votedPubKeys.has(v.publicationKey);
+    })
+    .map((v) => ({
+      ...v,
+      exclusionReason: v.exclusionReason && v.exclusionReason.length > 0 ? v.exclusionReason : null,
+      votedAt: normalizeISO8601(v.votedAt),
+    }));
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+async function readBoundedJSON(request: Request): Promise<Record<string, unknown>> {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength && Number(contentLength) > MAX_BODY_BYTES) {
+    throw new HttpError(413, "Request payload exceeds 512 KiB limit.");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return {};
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel();
+        throw new HttpError(413, "Request payload exceeds 512 KiB limit.");
+      }
+      chunks.push(value);
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder().decode(merged).trim();
+  if (!text) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "Malformed JSON payload.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new HttpError(400, "JSON body must be an object.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function requireNonEmptyString(val: unknown, field: string, maxLen = 400): string {
+  if (typeof val !== "string") throw new HttpError(400, `Field '${field}' is required.`);
+  const trimmed = val.trim();
+  if (trimmed.length === 0) throw new HttpError(400, `Field '${field}' must not be empty.`);
+  if (trimmed.length > maxLen) throw new HttpError(400, `Field '${field}' exceeds maximum length (${maxLen}).`);
+  return trimmed;
+}
+
+function optionalString(val: unknown, maxLen = 2000): string {
+  if (typeof val !== "string") return "";
+  return val.trim().slice(0, maxLen);
+}
+
+export async function handleCollabRequest(request: Request, backend: CollabBackend): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+
+  try {
+    if (method === "GET" && (path === "/health" || path === "/")) {
+      return jsonResponse({
+        status: "ok",
+        service: "scientifica-collab-worker",
+        version: "1.1.0",
+        storage: "sqlite-durable-objects",
+        blindScreeningSupported: true,
+        timestamp: isoNowNoFractional(),
+      });
+    }
+
+    if (method === "POST" && path === "/api/rooms") {
+      const body = await readBoundedJSON(request);
+      const name = requireNonEmptyString(body.name, "name", 160);
+      const memberName = requireNonEmptyString(body.memberName, "memberName", 120);
+      const memberORCID = optionalString(body.memberORCID, 64);
+      const blindScreening = body.blindScreening === false ? false : true;
+
+      const created = await backend.createRoom({
+        roomId: crypto.randomUUID(),
+        name,
+        inviteCode: generateInviteCode(),
+        memberName,
+        memberORCID,
+        blindScreening,
+        now: isoNowNoFractional(),
+      });
+      console.log(JSON.stringify({ event: "room_created", roomId: created.roomId, blindScreening: created.blindScreening }));
+      return jsonResponse(created, 201);
+    }
+
+    if (method === "POST" && path === "/api/rooms/join") {
+      const body = await readBoundedJSON(request);
+      const inviteCode = requireNonEmptyString(body.inviteCode, "inviteCode", 64).toUpperCase();
+      const memberName = requireNonEmptyString(body.memberName, "memberName", 120);
+      const memberORCID = optionalString(body.memberORCID, 64);
+      const role = optionalString(body.role, 40) || "Co-Author";
+
+      const joined = await backend.joinRoom({
+        inviteCode,
+        memberName,
+        memberORCID,
+        role,
+        now: isoNowNoFractional(),
+      });
+      if (!joined) throw new HttpError(404, "No lab room matches that invite code.");
+      console.log(JSON.stringify({ event: "room_joined", roomId: joined.roomId, role }));
+      return jsonResponse(joined);
+    }
+
+    const roomMatch = /^\/api\/rooms\/([a-zA-Z0-9-]+)\/(snapshot|sync|comments|prisma-vote)$/.exec(path);
+    if (!roomMatch) {
+      throw new HttpError(404, "Endpoint not found.");
+    }
+    const roomId = roomMatch[1] ?? "";
+    const action = roomMatch[2] ?? "";
+
+    if (method === "GET" && action === "snapshot") {
+      const inviteCode = url.searchParams.get("inviteCode") ?? "";
+      const reviewer = url.searchParams.get("reviewer") ?? "";
+      const res = await backend.getSnapshot({ roomId, inviteCode, reviewer });
+      if (res.status !== "ok") {
+        throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
+      }
+      return jsonResponse(res.snapshot);
+    }
+
+    if (method === "POST" && action === "sync") {
+      const body = await readBoundedJSON(request);
+      const inviteCode = requireNonEmptyString(body.inviteCode, "inviteCode", 64);
+      const memberName = requireNonEmptyString(body.memberName, "memberName", 120);
+      if (!Array.isArray(body.publications)) {
+        throw new HttpError(400, "Field 'publications' must be an array.");
+      }
+      if (body.publications.length > MAX_SYNC_PUBLICATIONS) {
+        throw new HttpError(400, `At most ${MAX_SYNC_PUBLICATIONS} publications may be synced per request.`);
+      }
+      const pubs: Array<{ id: string; payload: Record<string, unknown> }> = [];
+      for (const pub of body.publications) {
+        if (!pub || typeof pub !== "object" || Array.isArray(pub)) continue;
+        const pubObj = pub as Record<string, unknown>;
+        const pubId = typeof pubObj.id === "string" && pubObj.id.trim().length > 0 ? pubObj.id.trim() : crypto.randomUUID();
+        pubs.push({ id: pubId, payload: pubObj });
+      }
+      const res = await backend.syncPublications({
+        roomId,
+        inviteCode,
+        memberName,
+        publications: pubs,
+        now: isoNowNoFractional(),
+      });
+      if (res.status !== "ok") {
+        throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
+      }
+      console.log(JSON.stringify({ event: "room_synced", roomId, count: res.syncedCount }));
+      return jsonResponse({ ok: true, syncedCount: res.syncedCount });
+    }
+
+    if (method === "POST" && action === "comments") {
+      const body = await readBoundedJSON(request);
+      const inviteCode = requireNonEmptyString(body.inviteCode, "inviteCode", 64);
+      const comment = body.comment as Record<string, unknown> | undefined;
+      if (!comment || typeof comment !== "object") {
+        throw new HttpError(400, "Field 'comment' is required.");
+      }
+      const dto: PaperDiscussionCommentDTO = {
+        id: optionalString(comment.id, 64) || crypto.randomUUID(),
+        roomID: roomId,
+        publicationKey: requireNonEmptyString(comment.publicationKey, "comment.publicationKey", 200),
+        publicationTitle: requireNonEmptyString(comment.publicationTitle, "comment.publicationTitle", 300),
+        pageNumber: typeof comment.pageNumber === "number" && Number.isInteger(comment.pageNumber) ? comment.pageNumber : null,
+        quotedPassage: optionalString(comment.quotedPassage, 2000),
+        authorName: requireNonEmptyString(comment.authorName, "comment.authorName", 120),
+        authorORCID: optionalString(comment.authorORCID, 64),
+        body: requireNonEmptyString(comment.body, "comment.body", 4000),
+        createdAt: normalizeISO8601(typeof comment.createdAt === "string" ? comment.createdAt : undefined),
+      };
+      const res = await backend.postComment({ roomId, inviteCode, comment: dto });
+      if (res.status !== "ok") {
+        throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
+      }
+      console.log(JSON.stringify({ event: "comment_posted", roomId, hasPageAnchor: dto.pageNumber !== null }));
+      return jsonResponse({ ok: true, id: res.id }, 201);
+    }
+
+    if (method === "POST" && action === "prisma-vote") {
+      const body = await readBoundedJSON(request);
+      const inviteCode = requireNonEmptyString(body.inviteCode, "inviteCode", 64);
+      const publicationKey = requireNonEmptyString(body.publicationKey, "publicationKey", 200);
+      const reviewerName = requireNonEmptyString(body.reviewerName, "reviewerName", 120);
+      const decision = requireNonEmptyString(body.decision, "decision", 32);
+      const allowedDecisions = new Set(["Include", "Exclude", "Maybe", "Undecided"]);
+      if (!allowedDecisions.has(decision)) {
+        throw new HttpError(400, "Decision must be one of Include, Exclude, Maybe, Undecided.");
+      }
+      const exclusionReason = optionalString(body.exclusionReason, 120) || null;
+      const rationale = optionalString(body.rationale, 2000);
+      const vote: PrismaVoteRecord = {
+        id: crypto.randomUUID(),
+        publicationKey,
+        reviewerName,
+        decision,
+        exclusionReason,
+        rationale,
+        votedAt: isoNowNoFractional(),
+      };
+      const res = await backend.submitPrismaVote({ roomId, inviteCode, vote });
+      if (res.status !== "ok") {
+        throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
+      }
+      console.log(JSON.stringify({ event: "prisma_vote_recorded", roomId, decision }));
+      return jsonResponse({ ok: true, votedAt: res.votedAt });
+    }
+
+    throw new HttpError(405, `Method ${method} not allowed for ${path}.`);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return jsonResponse({ error: err.message }, err.status);
+    }
+    console.error(JSON.stringify({ event: "unhandled_error", message: err instanceof Error ? err.message : String(err) }));
+    return jsonResponse({ error: "Internal server error." }, 500);
+  }
+}

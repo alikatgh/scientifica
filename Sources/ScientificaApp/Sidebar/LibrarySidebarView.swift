@@ -33,6 +33,19 @@ struct LibrarySidebarView: View {
                         .tag(SidebarDestination.trash)
                 }
 
+                Section("Research Studio") {
+                    sidebarRow("PRISMA Review", symbol: "checklist", count: state.prismaFlowCounts.conflictCount)
+                        .tag(SidebarDestination.prismaReview)
+                    sidebarRow("Lab Notebook", symbol: "flask", count: state.labEntries.count)
+                        .tag(SidebarDestination.labNotebook)
+                    sidebarRow("Biostatistics", symbol: "chart.bar.xaxis", count: 0)
+                        .tag(SidebarDestination.statsWorkbench)
+                    sidebarRow("Peer Review", symbol: "text.bubble", count: state.rebuttalProjects.count)
+                        .tag(SidebarDestination.peerReview)
+                    sidebarRow("Collaboration", symbol: "person.2.wave.2", count: state.labRooms.count)
+                        .tag(SidebarDestination.collaboration)
+                }
+
                 Section {
                     ForEach(rootCollections) { col in
                         collectionTreeRows(collection: col, depth: 0)

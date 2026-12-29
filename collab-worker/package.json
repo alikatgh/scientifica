@@ -1,0 +1,19 @@
+{
+  "name": "scientifica-collab-worker",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Workers + D1 live collaboration backend for Scientifica Lab Rooms, anchored PDF discussions, and blind dual-reviewer PRISMA screening.",
+  "scripts": {
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "deploy:dry-run": "wrangler deploy --dry-run",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0",
+    "wrangler": "^4.14.0"
+  }
+}

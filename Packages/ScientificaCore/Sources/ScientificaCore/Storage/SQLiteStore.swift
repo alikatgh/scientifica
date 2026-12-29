@@ -480,6 +480,60 @@ public final class SQLiteStore: @unchecked Sendable {
         try deleteRecord(kind: "feed", id: id.uuidString)
     }
 
+    // MARK: - PRISMA Screening, Lab Notebook (ELN), Peer Review Rebuttals & Lab Rooms
+
+    public func saveScreeningRecord(_ record: ScreeningRecord) throws {
+        try upsertRecord(kind: "prisma_screening", id: record.publicationID.uuidString, updatedAt: record.updatedAt, value: record)
+    }
+
+    public func fetchScreeningRecords() throws -> [ScreeningRecord] {
+        try fetchRecords(kind: "prisma_screening")
+    }
+
+    public func saveLabEntry(_ entry: LabNotebookEntry) throws {
+        try upsertRecord(kind: "lab_entry", id: entry.id.uuidString, updatedAt: entry.updatedAt, value: entry)
+    }
+
+    public func fetchLabEntries() throws -> [LabNotebookEntry] {
+        try fetchRecords(kind: "lab_entry")
+    }
+
+    public func deleteLabEntry(id: UUID) throws {
+        try deleteRecord(kind: "lab_entry", id: id.uuidString)
+    }
+
+    public func saveRebuttalProject(_ project: RebuttalProject) throws {
+        try upsertRecord(kind: "rebuttal_project", id: project.id.uuidString, updatedAt: project.updatedAt, value: project)
+    }
+
+    public func fetchRebuttalProjects() throws -> [RebuttalProject] {
+        try fetchRecords(kind: "rebuttal_project")
+    }
+
+    public func deleteRebuttalProject(id: UUID) throws {
+        try deleteRecord(kind: "rebuttal_project", id: id.uuidString)
+    }
+
+    public func saveLabRoom(_ room: LabRoom) throws {
+        try upsertRecord(kind: "lab_room", id: room.id, updatedAt: room.lastSyncedAt ?? Date(), value: room)
+    }
+
+    public func fetchLabRooms() throws -> [LabRoom] {
+        try fetchRecords(kind: "lab_room")
+    }
+
+    public func deleteLabRoom(id: String) throws {
+        try deleteRecord(kind: "lab_room", id: id)
+    }
+
+    public func saveDiscussionComment(_ comment: PaperDiscussionComment) throws {
+        try upsertRecord(kind: "discussion_comment", id: comment.id, parentID: comment.roomID, updatedAt: comment.createdAt, value: comment)
+    }
+
+    public func fetchDiscussionComments(roomID: String? = nil) throws -> [PaperDiscussionComment] {
+        try fetchRecords(kind: "discussion_comment", parentID: roomID)
+    }
+
     // MARK: - Key-Value Settings
 
     public func saveSetting<T: Encodable>(_ value: T, forKey key: String) throws {

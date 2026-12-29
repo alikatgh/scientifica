@@ -18,6 +18,20 @@ public enum SidebarDestination: Hashable, Sendable {
     case collection(UUID)
     case savedSearch(UUID)
     case feed(UUID)
+    case prismaReview
+    case labNotebook
+    case statsWorkbench
+    case peerReview
+    case collaboration
+
+    public var isResearchStudio: Bool {
+        switch self {
+        case .prismaReview, .labNotebook, .statsWorkbench, .peerReview, .collaboration:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 public enum LibraryDisplayMode: String, CaseIterable, Identifiable, Sendable {
@@ -95,6 +109,7 @@ public final class AppState {
     public let referenceEngine: ReferenceRetrievalEngine
     public let aiService: AIChatService
     public let keychain: KeychainService
+    public let collaborationService: CollaborationService
 
     // Domain Data
     public var publications: [Publication] = []
@@ -110,6 +125,20 @@ public final class AppState {
     public var chatSessions: [ChatSession] = []
     public var usageLedger: [UsageLedgerEntry] = []
     public var indexStats: FullTextIndexStats = FullTextIndexStats()
+
+    // Research Studio & Collaboration State (v1.1)
+    public var screeningRecords: [ScreeningRecord] = []
+    public var labEntries: [LabNotebookEntry] = []
+    public var rebuttalProjects: [RebuttalProject] = []
+    public var labRooms: [LabRoom] = []
+    public var discussionComments: [PaperDiscussionComment] = []
+    public var activeRoomSnapshot: RemoteRoomSnapshot? = nil
+    public var isSyncingRoom: Bool = false
+    public var activeReviewerName: String = {
+        let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+        return full.isEmpty ? "Reviewer 1" : full
+    }()
+    public var activeReviewerORCID: String = ""
 
     // Navigation & Selection
     public var sidebarDestination: SidebarDestination = .allPapers
@@ -185,6 +214,7 @@ public final class AppState {
         self.referenceEngine = ReferenceRetrievalEngine(metadataService: metadataService, store: store, vault: vault)
         self.aiService = AIChatService()
         self.keychain = KeychainService()
+        self.collaborationService = CollaborationService()
 
         try? SampleLibrarySeeder.seedIfEmpty(store: store)
         loadAllData()
@@ -201,6 +231,17 @@ public final class AppState {
             chatSessions = try store.fetchChatSessions()
             usageLedger = try store.fetchUsageLedger()
             indexStats = try store.fullTextStats()
+            screeningRecords = try store.fetchScreeningRecords()
+            labEntries = try store.fetchLabEntries()
+            rebuttalProjects = try store.fetchRebuttalProjects()
+            labRooms = try store.fetchLabRooms()
+            discussionComments = try store.fetchDiscussionComments()
+            if let savedReviewer = try store.loadSetting(String.self, forKey: "active_reviewer_name"), !savedReviewer.isEmpty {
+                activeReviewerName = savedReviewer
+            }
+            if let savedORCID = try store.loadSetting(String.self, forKey: "active_reviewer_orcid") {
+                activeReviewerORCID = savedORCID
+            }
 
             let customPresets = try store.fetchWorkspacePresets()
             workspacePresets = WorkspacePreset.builtInPresets + customPresets.filter { !$0.isBuiltIn }
@@ -309,6 +350,8 @@ public final class AppState {
                 base = activePublications
             }
         case .feed:
+            base = activePublications
+        case .prismaReview, .labNotebook, .statsWorkbench, .peerReview, .collaboration:
             base = activePublications
         }
 
@@ -1272,5 +1315,390 @@ public final class AppState {
                 statusBanner = error.localizedDescription
             }
         }
+    }
+
+    // MARK: - PRISMA 2020 Systematic Review & Dual-Reviewer Screening
+
+    public func saveReviewerIdentity(name: String, orcid: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            activeReviewerName = trimmed
+            try? store.saveSetting(trimmed, forKey: "active_reviewer_name")
+        }
+        let cleanORCID = orcid.trimmingCharacters(in: .whitespacesAndNewlines)
+        activeReviewerORCID = cleanORCID
+        try? store.saveSetting(cleanORCID, forKey: "active_reviewer_orcid")
+    }
+
+    public func screeningRecord(for publicationID: UUID) -> ScreeningRecord {
+        if let existing = screeningRecords.first(where: { $0.publicationID == publicationID }) {
+            return existing
+        }
+        return ScreeningRecord(publicationID: publicationID)
+    }
+
+    public var prismaFlowCounts: PrismaFlowCounts {
+        let dupExcess = duplicateGroups.reduce(0) { $0 + max(0, $1.publicationIDs.count - 1) }
+        return PrismaEngine.computeFlowCounts(
+            totalPublications: activePublications.count,
+            duplicateGroupExcess: dupExcess,
+            records: screeningRecords
+        )
+    }
+
+    public func recordPrismaVote(
+        publicationID: UUID,
+        reviewerName: String,
+        decision: ScreeningDecision,
+        exclusionReason: ExclusionReason?,
+        rationale: String,
+        stage: ScreeningStage
+    ) {
+        var record = screeningRecord(for: publicationID)
+        let reviewer = reviewerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? activeReviewerName : reviewerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vote = ReviewerVote(
+            reviewerName: reviewer,
+            decision: decision,
+            exclusionReason: decision == .exclude ? (exclusionReason ?? .other) : nil,
+            rationale: rationale.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        record.votes.removeAll { $0.reviewerName.caseInsensitiveCompare(reviewer) == .orderedSame }
+        record.votes.append(vote)
+        record.stage = stage
+        record.updatedAt = Date()
+
+        // If all substantive votes agree (and there is no conflict), reflect consensus automatically
+        let substantive = Set(record.votes.map(\.decision).filter { $0 == .include || $0 == .exclude })
+        if substantive.count == 1, let consensus = substantive.first {
+            record.finalDecision = consensus
+            record.finalExclusionReason = consensus == .exclude ? vote.exclusionReason : nil
+            if consensus == .include && stage == .fullText {
+                record.stage = .included
+            } else if consensus == .exclude && stage == .titleAbstract {
+                record.stage = .excluded
+            }
+        } else if substantive.count > 1 {
+            record.finalDecision = .undecided
+        }
+
+        saveScreeningRecord(record)
+        statusBanner = "Recorded \(reviewer)'s PRISMA vote (\(decision.rawValue))."
+    }
+
+    public func resolvePrismaDecision(
+        publicationID: UUID,
+        finalDecision: ScreeningDecision,
+        exclusionReason: ExclusionReason?,
+        stage: ScreeningStage
+    ) {
+        var record = screeningRecord(for: publicationID)
+        record.finalDecision = finalDecision
+        record.finalExclusionReason = finalDecision == .exclude ? (exclusionReason ?? .other) : nil
+        record.stage = finalDecision == .include ? .included : (finalDecision == .exclude ? .excluded : stage)
+        record.updatedAt = Date()
+        saveScreeningRecord(record)
+        statusBanner = "Adjudicated PRISMA decision: \(finalDecision.rawValue)."
+    }
+
+    private func saveScreeningRecord(_ record: ScreeningRecord) {
+        do {
+            try store.saveScreeningRecord(record)
+            if let idx = screeningRecords.firstIndex(where: { $0.publicationID == record.publicationID }) {
+                screeningRecords[idx] = record
+            } else {
+                screeningRecords.append(record)
+            }
+        } catch {
+            statusBanner = "Failed to save PRISMA record: \(error.localizedDescription)"
+        }
+    }
+
+    public func exportPrismaSVG(title: String = "PRISMA 2020 Flow Diagram") {
+        let svg = PrismaEngine.exportPRISMASVG(counts: prismaFlowCounts, title: title)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "prisma-2020-flow.svg"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try ManagedFileVault.writeCreateOnly(data: Data(svg.utf8), to: url)
+                statusBanner = "Exported PRISMA 2020 SVG diagram to \(url.lastPathComponent)."
+            } catch {
+                statusBanner = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Reproducible Electronic Lab Notebook (ELN)
+
+    @discardableResult
+    public func createLabEntry(title: String, projectCode: String) -> LabNotebookEntry {
+        let entry = LabNotebookEntry(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Experiment" : title.trimmingCharacters(in: .whitespacesAndNewlines),
+            projectCode: projectCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "EXP-\(String(format: "%03d", labEntries.count + 1))" : projectCode.trimmingCharacters(in: .whitespacesAndNewlines),
+            authorName: activeReviewerName
+        )
+        saveLabEntry(entry)
+        return entry
+    }
+
+    public func saveLabEntry(_ entry: LabNotebookEntry) {
+        var copy = entry
+        copy.updatedAt = Date()
+        do {
+            try store.saveLabEntry(copy)
+            if let idx = labEntries.firstIndex(where: { $0.id == copy.id }) {
+                labEntries[idx] = copy
+            } else {
+                labEntries.insert(copy, at: 0)
+            }
+        } catch {
+            statusBanner = "Failed to save lab entry: \(error.localizedDescription)"
+        }
+    }
+
+    public func sealLabEntry(_ id: UUID) {
+        guard var entry = labEntries.first(where: { $0.id == id }) else { return }
+        entry.sealWitness()
+        saveLabEntry(entry)
+        statusBanner = "Sealed SHA-256 witness for \(entry.projectCode): \(String((entry.witnessSHA256 ?? "").prefix(16)))…"
+    }
+
+    public func deleteLabEntry(_ id: UUID) {
+        try? store.deleteLabEntry(id: id)
+        labEntries.removeAll { $0.id == id }
+    }
+
+    // MARK: - Peer Review & Point-by-Point Reviewer Rebuttal Studio
+
+    @discardableResult
+    public func createRebuttalProject(title: String, targetJournal: String, roundLabel: String = "Revision 1") -> RebuttalProject {
+        let project = RebuttalProject(
+            manuscriptTitle: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Manuscript" : title.trimmingCharacters(in: .whitespacesAndNewlines),
+            targetJournal: targetJournal.trimmingCharacters(in: .whitespacesAndNewlines),
+            roundLabel: roundLabel,
+            comments: [
+                ReviewerCommentItem(
+                    reviewerLabel: "Reviewer 1",
+                    commentCode: "R1.1",
+                    severity: .major,
+                    status: .open,
+                    reviewerComment: "Please clarify the statistical power analysis and sensitivity checks for the primary outcome."
+                )
+            ]
+        )
+        saveRebuttalProject(project)
+        return project
+    }
+
+    public func saveRebuttalProject(_ project: RebuttalProject) {
+        var copy = project
+        copy.updatedAt = Date()
+        do {
+            try store.saveRebuttalProject(copy)
+            if let idx = rebuttalProjects.firstIndex(where: { $0.id == copy.id }) {
+                rebuttalProjects[idx] = copy
+            } else {
+                rebuttalProjects.insert(copy, at: 0)
+            }
+        } catch {
+            statusBanner = "Failed to save rebuttal project: \(error.localizedDescription)"
+        }
+    }
+
+    public func deleteRebuttalProject(_ id: UUID) {
+        try? store.deleteRebuttalProject(id: id)
+        rebuttalProjects.removeAll { $0.id == id }
+    }
+
+    public func copyRebuttalLaTeX(_ project: RebuttalProject) {
+        let tex = RebuttalExporter.toLaTeX(project)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(tex, forType: .string)
+        statusBanner = "Copied LaTeX rebuttal for '\(project.manuscriptTitle.prefix(36))'."
+    }
+
+    public func exportRebuttalMarkdown(_ project: RebuttalProject) {
+        let md = RebuttalExporter.toMarkdown(project)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "response-to-reviewers.md"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try ManagedFileVault.writeCreateOnly(data: Data(md.utf8), to: url)
+                statusBanner = "Exported Markdown rebuttal to \(url.lastPathComponent)."
+            } catch {
+                statusBanner = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Dual-Mode Collaboration (Live Lab Rooms + Git-Native Research Packs)
+
+    public func createLabRoom(name: String, serverURL: String = CollaborationService.defaultServerURL, blindScreening: Bool = true) async {
+        isSyncingRoom = true
+        defer { isSyncingRoom = false }
+        do {
+            let room = try await collaborationService.createRoom(
+                serverBaseURL: serverURL,
+                name: name,
+                memberName: activeReviewerName,
+                memberORCID: activeReviewerORCID,
+                blindScreening: blindScreening
+            )
+            try store.saveLabRoom(room)
+            labRooms.insert(room, at: 0)
+            statusBanner = "Created Lab Room '\(room.name)' (Invite: \(room.inviteCode))."
+            await refreshLabRoom(room)
+        } catch {
+            statusBanner = "Create Lab Room failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func joinLabRoom(inviteCode: String, serverURL: String = CollaborationService.defaultServerURL, role: CollabRole = .coAuthor) async {
+        isSyncingRoom = true
+        defer { isSyncingRoom = false }
+        do {
+            let room = try await collaborationService.joinRoom(
+                serverBaseURL: serverURL,
+                inviteCode: inviteCode,
+                memberName: activeReviewerName,
+                memberORCID: activeReviewerORCID,
+                role: role
+            )
+            try store.saveLabRoom(room)
+            if let idx = labRooms.firstIndex(where: { $0.id == room.id }) {
+                labRooms[idx] = room
+            } else {
+                labRooms.insert(room, at: 0)
+            }
+            statusBanner = "Joined Lab Room '\(room.name)'."
+            await refreshLabRoom(room)
+        } catch {
+            statusBanner = "Join Lab Room failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func refreshLabRoom(_ room: LabRoom) async {
+        isSyncingRoom = true
+        defer { isSyncingRoom = false }
+        do {
+            let snap = try await collaborationService.fetchSnapshot(room: room)
+            activeRoomSnapshot = snap
+            var updated = room
+            updated.lastSyncedAt = Date()
+            try? store.saveLabRoom(updated)
+            if let idx = labRooms.firstIndex(where: { $0.id == room.id }) {
+                labRooms[idx] = updated
+            }
+            for comment in snap.comments {
+                try? store.saveDiscussionComment(comment)
+                if !discussionComments.contains(where: { $0.id == comment.id }) {
+                    discussionComments.insert(comment, at: 0)
+                }
+            }
+            statusBanner = "Synced '\(snap.roomName)': \(snap.members.count) member(s), \(snap.publications.count) paper(s), \(snap.comments.count) comment(s)."
+        } catch {
+            statusBanner = "Room sync failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func syncPublicationsToRoom(_ room: LabRoom, publications pubs: [Publication]) async {
+        guard !pubs.isEmpty else { return }
+        isSyncingRoom = true
+        defer { isSyncingRoom = false }
+        do {
+            try await collaborationService.syncPublications(room: room, publications: Array(pubs.prefix(200)))
+            statusBanner = "Synced \(min(pubs.count, 200)) paper(s) to '\(room.name)'."
+            await refreshLabRoom(room)
+        } catch {
+            statusBanner = "Failed to sync papers: \(error.localizedDescription)"
+        }
+    }
+
+    public func postRoomComment(
+        room: LabRoom,
+        publication: Publication,
+        pageNumber: Int?,
+        quotedPassage: String,
+        body: String
+    ) async {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let comment = PaperDiscussionComment(
+            roomID: room.id,
+            publicationKey: publication.doi ?? publication.citekey,
+            publicationTitle: publication.title,
+            pageNumber: pageNumber,
+            quotedPassage: quotedPassage.trimmingCharacters(in: .whitespacesAndNewlines),
+            authorName: activeReviewerName,
+            authorORCID: activeReviewerORCID,
+            body: trimmed
+        )
+        isSyncingRoom = true
+        defer { isSyncingRoom = false }
+        do {
+            try await collaborationService.postComment(room: room, comment: comment)
+            try? store.saveDiscussionComment(comment)
+            discussionComments.insert(comment, at: 0)
+            await refreshLabRoom(room)
+        } catch {
+            statusBanner = "Failed to post comment: \(error.localizedDescription)"
+        }
+    }
+
+    public func submitRemotePrismaVote(room: LabRoom, publication: Publication, vote: ReviewerVote) async {
+        let key = publication.doi ?? publication.id.uuidString
+        do {
+            try await collaborationService.submitPrismaVote(room: room, publicationKey: key, vote: vote)
+            await refreshLabRoom(room)
+        } catch {
+            statusBanner = "Failed to push PRISMA vote: \(error.localizedDescription)"
+        }
+    }
+
+    public func deleteLabRoom(_ room: LabRoom) {
+        try? store.deleteLabRoom(id: room.id)
+        labRooms.removeAll { $0.id == room.id }
+        if activeRoomSnapshot?.roomId == room.id {
+            activeRoomSnapshot = nil
+        }
+    }
+
+    @discardableResult
+    public func exportGitResearchPack(projectName: String, to parentFolderURL: URL) throws -> GitResearchPackSummary {
+        let summary = try collaborationService.exportGitResearchPack(
+            to: parentFolderURL,
+            projectName: projectName,
+            publications: activePublications,
+            screeningRecords: screeningRecords,
+            labEntries: labEntries,
+            rebuttals: rebuttalProjects
+        )
+        statusBanner = "Exported Git Research Pack (\(summary.publicationCount) papers, \(summary.labEntryCount) lab entries, \(summary.rebuttalCount) rebuttals)."
+        return summary
+    }
+
+    @discardableResult
+    public func importGitResearchPack(from packURL: URL) throws -> GitResearchPackSummary {
+        let imported = try collaborationService.importGitResearchPack(from: packURL)
+        for pub in imported.publications {
+            savePublication(pub)
+        }
+        for rec in imported.screeningRecords {
+            saveScreeningRecord(rec)
+        }
+        for entry in imported.labEntries {
+            saveLabEntry(entry)
+        }
+        for reb in imported.rebuttals {
+            saveRebuttalProject(reb)
+        }
+        let summary = GitResearchPackSummary(
+            publicationCount: imported.publications.count,
+            screeningCount: imported.screeningRecords.count,
+            labEntryCount: imported.labEntries.count,
+            rebuttalCount: imported.rebuttals.count,
+            directoryPath: packURL.path
+        )
+        statusBanner = "Imported Git Research Pack: \(summary.publicationCount) papers, \(summary.screeningCount) PRISMA records, \(summary.labEntryCount) lab entries."
+        return summary
     }
 }

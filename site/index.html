@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scientifica — Native macOS Research Library, PDF Reader &amp; Reference Retriever</title>
-  <meta name="description" content="Clean-room native macOS research workspace built in Swift with PDFKit, SQLite FTS5 full-text search, automatic open-access reference PDF retrieval, Evidence Matrix, Citation Lineage Graph, and Keychain-secured BYOK AI chat.">
+  <title>Scientifica 1.1 — Native macOS Research Environment for Working Scientists</title>
+  <meta name="description" content="Clean-room native macOS research environment in Swift: PDFKit reader, legal open-access reference retrieval, PRISMA 2020 screening with Cohen's kappa, SHA-256 lab notebook, offline biostatistics & forest plots, peer-review rebuttal studio, and dual-mode collaboration.">
   <style>
     :root {
       --bg: #FAF9F6;
@@ -14,6 +14,8 @@
       --muted: #52615F;
       --accent: #0F766E;
       --accent-dark: #0B5953;
+      --warn: #9A3412;
+      --warn-bg: #FFF7ED;
       --border: #DDE5E3;
     }
     * { box-sizing: border-box; }
@@ -48,22 +50,22 @@
       display: inline-flex; align-items: center; justify-content: center;
       font-family: -apple-system, sans-serif; font-size: 13px; font-weight: 700;
     }
-    .nav-links { display: flex; gap: 22px; font-size: 14px; align-items: center; }
+    .nav-links { display: flex; gap: 22px; font-size: 14px; align-items: center; flex-wrap: wrap; }
     .nav-links a { color: var(--muted); }
     .nav-links a:hover { color: var(--ink); text-decoration: none; }
-    .hero { padding: 72px 0 56px; border-bottom: 1px solid var(--border); }
+    .hero { padding: 68px 0 54px; border-bottom: 1px solid var(--border); }
     .eyebrow {
       font-size: 12px; font-weight: 600; letter-spacing: 0.08em;
       text-transform: uppercase; color: var(--accent); margin-bottom: 14px;
     }
     h1 {
       font-family: "Iowan Old Style", Georgia, serif;
-      font-size: clamp(36px, 5vw, 54px);
-      line-height: 1.08; letter-spacing: -0.02em;
-      margin: 0 0 20px; max-width: 780px; font-weight: 600;
+      font-size: clamp(34px, 5vw, 52px);
+      line-height: 1.09; letter-spacing: -0.02em;
+      margin: 0 0 20px; max-width: 820px; font-weight: 600;
     }
     .lead {
-      font-size: 18px; color: var(--muted); max-width: 680px; margin: 0 0 30px;
+      font-size: 18px; color: var(--muted); max-width: 720px; margin: 0 0 30px;
     }
     .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
     .btn {
@@ -78,12 +80,12 @@
     .btn-secondary { background: var(--surface); color: var(--ink); }
     .btn-secondary:hover { background: var(--surface-alt); text-decoration: none; }
     .meta-note { font-size: 13px; color: var(--muted); margin-top: 14px; }
-    section { padding: 56px 0; border-bottom: 1px solid var(--border); }
+    section { padding: 54px 0; border-bottom: 1px solid var(--border); }
     h2 {
       font-family: "Iowan Old Style", Georgia, serif;
       font-size: 28px; margin: 0 0 12px; font-weight: 600;
     }
-    .section-sub { color: var(--muted); margin: 0 0 28px; max-width: 660px; }
+    .section-sub { color: var(--muted); margin: 0 0 28px; max-width: 700px; }
     .grid-2 {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 20px;
@@ -94,16 +96,26 @@
     }
     .panel h3 { margin: 0 0 8px; font-size: 16px; }
     .panel p { margin: 0; font-size: 14px; color: var(--muted); }
+    .tag-pill {
+      display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+      text-transform: uppercase; color: var(--accent); background: #E6F4F2;
+      padding: 2px 7px; border-radius: 4px; margin-bottom: 8px;
+    }
     .spec-table {
       width: 100%; border-collapse: collapse; background: var(--surface);
       border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
       font-size: 14px;
     }
     .spec-table th, .spec-table td {
-      padding: 13px 16px; border-bottom: 1px solid var(--border); text-align: left;
+      padding: 13px 16px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top;
     }
     .spec-table th { background: var(--surface-alt); font-weight: 600; }
     .spec-table tr:last-child td { border-bottom: none; }
+    .honesty-box {
+      background: var(--warn-bg); border: 1px solid #FED7AA;
+      border-radius: 8px; padding: 16px 20px; margin-bottom: 24px;
+      font-size: 14px; color: var(--warn);
+    }
     .pricing-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 20px;
@@ -112,9 +124,7 @@
       font-family: "Iowan Old Style", Georgia, serif;
       font-size: 36px; font-weight: 700; margin: 10px 0 4px;
     }
-    .price-card-featured {
-      border: 2px solid var(--accent);
-    }
+    .price-card-featured { border: 2px solid var(--accent); }
     ul.clean { padding-left: 18px; margin: 14px 0 0; font-size: 14px; color: var(--muted); }
     ul.clean li { margin-bottom: 6px; }
     code {
@@ -134,10 +144,11 @@
         <span>Scientifica</span>
       </div>
       <nav class="nav-links">
-        <a href="#workflows">Workflows</a>
+        <a href="#studios">Research Studio</a>
+        <a href="#honesty">Brutal Honesty</a>
         <a href="#pricing">Get Scientifica</a>
         <a href="changelog.html">Changelog</a>
-        <a href="blog/introducing-scientifica-1-0.html">Release Post</a>
+        <a href="blog/scientifica-1-1-complete-research-environment.html">v1.1 Essay</a>
         <a href="privacy.html">Privacy</a>
       </nav>
     </div>
@@ -146,87 +157,129 @@
   <main>
     <div class="hero">
       <div class="container">
-        <div class="eyebrow">Scientifica 1.0 · Native macOS 14+ · Clean-Room Swift</div>
-        <h1>Your paper. Its references. One native research workspace.</h1>
+        <div class="eyebrow">Scientifica 1.1 · Native macOS 14+ · Clean-Room Swift</div>
+        <h1>The research lifecycle shouldn't be scattered across seven fragile tools.</h1>
         <p class="lead">
-          A local-first scholarly library, native PDFKit reader, automatic open-access reference PDF retriever,
-          Evidence Synthesis Matrix, Citation Lineage Graph, and explicit-Ask scientific AI copilot—built cleanly
-          in Swift with SQLite FTS5 and macOS Keychain. Zero Electron. Zero telemetry. Zero subscriptions.
+          One native macOS environment for reading primary literature, running PRISMA 2020 systematic reviews,
+          keeping a SHA-256 witnessed Electronic Lab Notebook, checking effect sizes and DerSimonian-Laird forest plots offline,
+          drafting point-by-point peer-review rebuttals, and collaborating over live Cloudflare Lab Rooms or zero-cloud Git Research Packs.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#pricing">Mac App Store — $99 One-Time</a>
-          <a class="btn btn-secondary" href="https://github.com/alikatgh/scientifica">View Source on GitHub</a>
+          <a class="btn btn-secondary" href="https://github.com/alikatgh/scientifica">Audit Source on GitHub</a>
+          <a class="btn btn-secondary" href="blog/scientifica-1-1-complete-research-environment.html">Read the v1.1 Release Notes</a>
         </div>
         <p class="meta-note">
-          Built cleanly from scratch by Aulenor LLC. Source code is open on GitHub (compile free with Xcode; no prebuilt DMGs).
+          100% clean-room Swift by Aulenor LLC. Zero Electron. Zero telemetry. Zero recurring subscription. Source open on GitHub (compile free with Xcode; no prebuilt DMGs).
         </p>
       </div>
     </div>
 
-    <section id="workflows">
+    <section id="studios">
       <div class="container">
-        <h2>Engineered for the scientific community—without bloat</h2>
+        <h2>Everything a working researcher needs in one coherent workbench</h2>
         <p class="section-sub">
-          Every workflow runs natively on macOS with App Sandbox, full keyboard navigation, and durable local SQLite storage.
+          No bloat, no forced cloud lock-in, and no gimmicks—every studio shares the same local SQLite WAL + FTS5 database and citekey graph.
         </p>
         <div class="grid-2">
           <div class="panel">
-            <h3>Automatic Reference PDF Retrieval</h3>
+            <div class="tag-pill">New in 1.1</div>
+            <h3>PRISMA 2020 Systematic Review &amp; Cohen's κ</h3>
             <p>
-              Paste any DOI, arXiv ID, PMID, PMCID, or ISBN—or drag in a PDF. Scientifica resolves deposited bibliographies
-              and retrieves legal open-access PDFs from arXiv, OpenAlex, Unpaywall, and Europe PMC into a per-paper collection.
+              Screen Title/Abstract and Full-Text cohorts with standardized exclusion reasons, independent dual-reviewer votes,
+              conflict adjudication, exact Cohen's κ (Landis &amp; Koch scale), and 1-click PRISMA 2020 SVG flow diagram export.
             </p>
           </div>
           <div class="panel">
-            <h3>Citation Integrity &amp; Lineage Graph</h3>
+            <div class="tag-pill">New in 1.1</div>
+            <h3>Electronic Lab Notebook (ELN) + SHA-256 Witness</h3>
             <p>
-              Verify papers against Crossref &amp; OpenAlex for retractions and arXiv→Published upgrades, explore backward references
-              and forward high-impact Cited-By papers in an interactive native citation graph.
+              Track hypotheses, protocols, typed experimental parameters, observations, and supporting vs. contradicting papers from your library—then seal entries with a tamper-evident local SHA-256 hash that immediately flags post-seal edits.
             </p>
           </div>
           <div class="panel">
-            <h3>Evidence Synthesis Matrix &amp; Journal Club Briefs</h3>
+            <div class="tag-pill">New in 1.1</div>
+            <h3>Offline Biostatistics &amp; Meta-Analysis Forest Plots</h3>
             <p>
-              Toggle any collection between List and Evidence Matrix to compare Research Question, Method, Dataset/Cohort,
-              Key Result, Limitations, and Code/Data links—export directly to LaTeX <code>\begin{tabular}</code>, Markdown, CSV, or a Journal Club Brief.
+              Pure-Swift verified numerics: Welch's <em>t</em>-test, Cohen's <em>d</em> &amp; Hedges' <em>g</em>, Bonferroni/Holm/Benjamini-Hochberg FDR, sample size &amp; power, DerSimonian-Laird random-effects meta-analysis (<em>I</em>², <em>τ</em>², Cochran's <em>Q</em>) with a native Forest Plot, plus bench C₁V₁=C₂V₂ &amp; molarity helpers.
             </p>
           </div>
           <div class="panel">
-            <h3>Native PDFKit Reader, Pin Page Peek &amp; Split View</h3>
+            <div class="tag-pill">New in 1.1</div>
+            <h3>Peer Review &amp; Point-by-Point Rebuttal Studio</h3>
             <p>
-              Vertical, horizontal, and two-page reading; side-by-side comparison; 5-color highlights; Pin Page Peek to keep Figure 2
-              or Equation 4 visible while reading ahead; reading time remaining; and offline macOS Read Aloud.
+              Log referee comments by reviewer, code (<code>R1.1</code>), severity, status, and assignee; attach library <code>\cite{key}</code> evidence; copy clean LaTeX rebuttals or export Markdown response letters.
             </p>
           </div>
           <div class="panel">
-            <h3>Explicit-Ask Scientific AI (BYOK &amp; Local)</h3>
+            <div class="tag-pill">New in 1.1</div>
+            <h3>Dual-Mode Collaboration: Live Rooms or Git Packs</h3>
             <p>
-              Connect Anthropic Claude, OpenAI, Google Gemini, DeepSeek, OpenRouter, or a local Ollama / LM Studio server.
-              Keys live strictly in macOS Keychain. Selecting PDF passages stages context chips—nothing sends until you press Ask.
+              Spin up a Cloudflare SQLite Durable Object Lab Room (<code>collab.scientifica.aulenor.com</code> or self-hosted) with server-enforced blind PRISMA voting and PDF-page threads—or export a zero-cloud, diff-friendly <code>.scientifica-pack</code> folder for GitHub, GitLab, and air-gapped labs.
             </p>
           </div>
           <div class="panel">
-            <h3>8 Citation Styles, Live .bib Sync &amp; Manuscript Scan</h3>
+            <div class="tag-pill">Core v1.0</div>
+            <h3>Reference PDF Retrieval, Integrity &amp; Evidence Matrix</h3>
             <p>
-              Format Plain Text, Rich HTML, and RTF in APA 7, IEEE, Nature, Chicago, MLA 9, Vancouver, and Harvard; keep a live
-              <code>references.bib</code> synced for LaTeX/Typst/Quarto; copy <code>\cite{key}</code> with ⌘⌥C; and scan manuscripts with automatic retraction alerts.
+              Resolve DOI/arXiv/PMID/PMCID/ISBN, fetch legal open-access reference PDFs, verify Crossref/OpenAlex retractions and arXiv→Published upgrades, explore forward Cited-By lineage graphs, and export Evidence Matrices to LaTeX <code>\begin{tabular}</code>.
             </p>
           </div>
           <div class="panel">
-            <h3>Reproducibility Artifacts &amp; SQLite FTS5 Search</h3>
+            <div class="tag-pill">Core v1.0</div>
+            <h3>Native PDFKit Reader, Pin Page Peek &amp; Live .bib Sync</h3>
             <p>
-              Auto-extracts GitHub, GitLab, Hugging Face, Zenodo, OSF, Dryad, and ClinicalTrials (<code>NCT...</code>) links from PDFs,
-              and indexes every PDF page and note locally in SQLite WAL + FTS5 for instant BM25 search.
+              Vertical/Horizontal/Two-Page flows, split comparison, Pin Page Peek for figures/equations, 5-color highlights, offline Read Aloud, 8 citation styles, <code>⌘⌥C</code> Quick Cite, Live Auto-Sync <code>.bib</code>, and Manuscript Retraction Scanner.
             </p>
           </div>
           <div class="panel">
-            <h3>Configurable Research Workspaces</h3>
+            <div class="tag-pill">Core v1.0</div>
+            <h3>Explicit-Ask BYOK / Local AI &amp; Zero Trust Gateway</h3>
             <p>
-              Switch instantly between Standard Library, Deep Reading + Copilot, Literature Review, and Side-by-Side Comparison
-              layouts—or save and export custom layout JSON presets without embedding papers or credentials.
+              Connect Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, or local Ollama/LM Studio with macOS Keychain storage. Nothing sends on selection—explicit Ask only with clickable <code>[p. N]</code> jumps. Optional Cloudflare One Gateway Worker for institutional PHI/API-key DLP.
             </p>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section id="honesty">
+      <div class="container">
+        <h2>Brutal honesty: what Scientifica does—and does not—do</h2>
+        <div class="honesty-box">
+          Scientists spot exaggerated software claims in ten seconds. Here are the exact technical boundaries of Scientifica 1.1, with zero marketing spin.
+        </div>
+        <table class="spec-table">
+          <thead>
+            <tr><th style="width:32%;">Boundary</th><th>Honest Engineering Reality</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Not a replacement for R, Python, or Stan</strong></td>
+              <td>The Biostatistics Workbench gives verified, zero-latency checks (Welch <em>t</em>, BH-FDR, DerSimonian-Laird forest plots, power) while reading or refereeing. Keep doing hierarchical mixed models, MCMC, and omics in R/Python/Stan.</td>
+            </tr>
+            <tr>
+              <td><strong>Never bypasses publisher paywalls</strong></td>
+              <td>Automatic reference retrieval strictly queries legal open-access repositories (arXiv, Europe PMC, OpenAlex OA, Unpaywall). For paywalled articles, Scientifica opens the publisher DOI or lets you attach your institutional PDF.</td>
+            </tr>
+            <tr>
+              <td><strong>ELN SHA-256 seals ≠ FDA 21 CFR Part 11</strong></td>
+              <td>Local SHA-256 content hashes prove an entry hasn't been altered since witnessing—ideal for academic rigor and lab provenance. Regulated GLP/GMP clinical trials still require validated third-party timestamp authorities and institutional QA sign-off.</td>
+            </tr>
+            <tr>
+              <td><strong>Zero blind trust in LLMs</strong></td>
+              <td>Language models hallucinate—even with citations. Scientifica never sends text automatically on selection, shows exact staged context, and makes every <code>[p. N]</code> citation jump straight to the primary PDF page so you verify it yourself.</td>
+            </tr>
+            <tr>
+              <td><strong>No fragile Microsoft Word plugin</strong></td>
+              <td>Instead of injecting add-ins that break on every Office update, Scientifica provides Live Auto-Sync <code>.bib</code> (for LaTeX, Overleaf, Typst, Quarto), <code>⌘⌥C</code> Quick Cite, 8 formatted RTF/HTML citation styles, and a Manuscript Citation Scanner.</td>
+            </tr>
+            <tr>
+              <td><strong>macOS 14+ native only today</strong></td>
+              <td>There is no Windows, Linux, or iPad app yet. We chose native Swift/AppKit/PDFKit speed and reliability over shipping a slow cross-platform Electron wrapper.</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -234,8 +287,8 @@
       <div class="container">
         <h2>Transparent open-source sustainability</h2>
         <p class="section-sub">
-          Scientists deserve open, auditable tools that outlive any subscription. Build free from source on GitHub,
-          or purchase the signed Mac App Store edition to support ongoing independent development.
+          Research tools shouldn't hold your library hostage behind monthly subscriptions. Compile free from auditable GitHub source,
+          or purchase the signed Mac App Store edition to fund ongoing independent development.
         </p>
         <div class="pricing-grid">
           <div class="panel price-card-featured">
@@ -245,8 +298,8 @@
             <p>One-time purchase · No subscription · Universal Apple Silicon &amp; Intel macOS 14+</p>
             <ul class="clean">
               <li>Official Apple-signed, sandboxed macOS app with automatic updates</li>
-              <li>Zero setup — install and open immediately, no Xcode required</li>
-              <li>All features unlocked: PDF reader, reference retrieval, Evidence Matrix, BYOK AI, workspaces</li>
+              <li>Every studio included: Library, PDF Reader, PRISMA 2020, ELN, Biostatistics, Rebuttals, Collaboration</li>
+              <li>Zero telemetry, zero mandatory account, full local SQLite ownership</li>
               <li>100% funds independent development by Aulenor LLC</li>
             </ul>
           </div>
@@ -254,43 +307,26 @@
             <div class="eyebrow" style="margin-bottom:4px;color:var(--muted);">Self-Compile · Source Only</div>
             <h3>GitHub Source Code</h3>
             <div class="price-tag">$0</div>
-            <p>Full auditable Swift source under AGPL-3.0-or-later · Compile locally with Xcode</p>
+            <p>Complete Swift &amp; Cloudflare Worker source under AGPL-3.0-or-later</p>
             <ul class="clean">
-              <li>Inspect every line of networking, SQLite, Keychain, and citation logic</li>
+              <li>Audit every line of SQLite, Keychain, statistical numerics, and Worker code</li>
               <li>Build locally with <code>brew install xcodegen &amp;&amp; ./scripts/build-local.sh</code></li>
-              <li>Prebuilt binaries and DMGs are intentionally not published on GitHub</li>
-              <li>Full local-first ownership of all your research data forever</li>
+              <li>Self-host your lab's own collaboration Worker in one Wrangler deploy</li>
+              <li>Prebuilt DMGs and binaries are intentionally not published on GitHub</li>
             </ul>
           </div>
         </div>
-      </div>
-    </section>
-
-    <section>
-      <div class="container">
-        <h2>Architecture &amp; Privacy Guarantees</h2>
-        <table class="spec-table">
-          <thead>
-            <tr><th>Area</th><th>Scientifica 1.0 Implementation</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>Runtime</td><td>100% native Swift (SwiftUI + AppKit + PDFKit + WebKit + AVFoundation), macOS 14.0+</td></tr>
-            <tr><td>Storage &amp; Search</td><td>Local SQLite3 (WAL mode) with FTS5 full-text indexing across metadata, notes, and PDF pages</td></tr>
-            <tr><td>Credentials</td><td>Stored exclusively in macOS Keychain (<code>kSecAttrAccessibleWhenUnlockedThisDeviceOnly</code>)</td></tr>
-            <tr><td>AI Policy</td><td>Bring your own API key or local Ollama/LM Studio; zero auto-send on selection; explicit Ask only</td></tr>
-            <tr><td>Telemetry</td><td>None — zero analytics, zero tracking, zero mandatory cloud account</td></tr>
-          </tbody>
-        </table>
       </div>
     </section>
   </main>
 
   <footer>
     <div class="container footer-row">
-      <div>© 2026 Aulenor LLC · Scientifica 1.0.0</div>
+      <div>© 2026 Aulenor LLC · Scientifica 1.1.0</div>
       <div class="nav-links">
         <a href="changelog.html">Changelog</a>
-        <a href="blog/introducing-scientifica-1-0.html">Release Notes</a>
+        <a href="blog/scientifica-1-1-complete-research-environment.html">v1.1 Release Post</a>
+        <a href="blog/introducing-scientifica-1-0.html">v1.0 Post</a>
         <a href="privacy.html">Privacy</a>
         <a href="mailto:scientifica@aulenor.com">scientifica@aulenor.com</a>
       </div>

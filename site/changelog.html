@@ -8,25 +8,40 @@
     body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#FAF9F6; color:#141C1B; line-height:1.65; }
     .container { max-width:760px; margin:0 auto; padding:48px 24px; }
     a { color:#0F766E; text-decoration:none; }
+    a:hover { text-decoration:underline; }
     h1, h2 { font-family:"Iowan Old Style",Georgia,serif; }
     .badge { display:inline-block; font-size:12px; font-weight:600; padding:3px 8px; border-radius:4px; background:#E6F4F2; color:#0F766E; }
     ul { padding-left:20px; }
     li { margin-bottom:8px; }
+    hr { border:none; border-top:1px solid #DDE5E3; margin:36px 0; }
   </style>
 </head>
 <body>
   <div class="container">
     <p><a href="index.html">← Back to Scientifica</a></p>
     <h1>Changelog</h1>
-    <p><span class="badge">v1.0.0</span> &nbsp; December 29, 2026</p>
+
+    <p><span class="badge">v1.1.0</span> &nbsp; December 29, 2026 &nbsp; · &nbsp; <a href="blog/scientifica-1-1-complete-research-environment.html">Read v1.1 release post →</a></p>
+    <h2>Scientifica 1.1.0 — Complete Research Studio &amp; Dual-Mode Collaboration</h2>
+    <ul>
+      <li><strong>PRISMA 2020 Systematic Review Studio:</strong> Dual-reviewer Title/Abstract &amp; Full-Text screening queue, standardized exclusion taxonomy, conflict detection &amp; adjudication, exact Cohen's κ (Landis &amp; Koch benchmarks), and 1-click PRISMA 2020 SVG diagram export.</li>
+      <li><strong>Reproducible Electronic Lab Notebook (ELN):</strong> Hypotheses, protocols, key/value/unit parameters, observations, linked supporting &amp; contradicting library papers, and tamper-evident local SHA-256 witness seals.</li>
+      <li><strong>Pure-Swift Biostatistics &amp; Meta-Analysis Workbench (100% Offline):</strong> Descriptives, Welch's two-sample <em>t</em>-test, Cohen's <em>d</em> &amp; Hedges' <em>g</em>, Bonferroni/Holm/Benjamini-Hochberg FDR, sample size &amp; power calculator, DerSimonian-Laird random-effects meta-analysis (<em>I</em>², <em>τ</em>², <em>Q</em>) with native SwiftUI Forest Plots, and bench dilution/molarity helpers.</li>
+      <li><strong>Peer Review &amp; Reviewer Rebuttal Studio:</strong> Track referee comments by reviewer, code, severity, status, and assignee; link library <code>\cite{key}</code> references; export formatted LaTeX and Markdown responses.</li>
+      <li><strong>Dual-Mode Scientific Collaboration:</strong> Live Cloudflare Lab Rooms (<code>collab.scientifica.aulenor.com</code>, backed by SQLite Durable Objects with server-enforced blind PRISMA voting and PDF-page anchored threads — also self-hostable) plus deterministic, zero-cloud <code>.scientifica-pack</code> Git-Native Research Packs for GitHub, GitLab, and air-gapped labs.</li>
+      <li><strong>Brutal Honesty Documentation:</strong> Published explicit technical boundaries detailing what Scientifica does and deliberately does not replace.</li>
+    </ul>
+
+    <hr>
+
+    <p><span class="badge">v1.0.0</span> &nbsp; December 29, 2026 &nbsp; · &nbsp; <a href="blog/introducing-scientifica-1-0.html">Read v1.0 release post →</a></p>
     <h2>Scientifica 1.0.0 — Clean-Room Native macOS Release</h2>
     <ul>
       <li><strong>Native Swift macOS 14+ Application:</strong> Built cleanly from scratch by Aulenor LLC using SwiftUI, AppKit, PDFKit, SQLite3 WAL + FTS5, and macOS Keychain with full App Sandbox and Hardened Runtime.</li>
-      <li><strong>Automatic Reference PDF Retrieval:</strong> Resolve DOI, arXiv, PMID, PMCID, and ISBN records; trace deposited bibliographies (plus PDF fallback extraction); retrieve legal open-access PDFs from arXiv, OpenAlex, Unpaywall, and Europe PMC into per-paper collections.</li>
-      <li><strong>Native PDFKit Reader &amp; Sandboxed Snapshot Viewer:</strong> Vertical, horizontal, and two-page continuous reading; side-by-side comparison; 5-color highlights &amp; underlines; annotation export to Markdown notes; figure snapshots for Vision AI; In-PDF Find; offline Read Aloud; and script-disabled local HTML/EPUB reading.</li>
-      <li><strong>Explicit-Ask Scientific AI Chat &amp; Connections:</strong> Direct streaming integration for Anthropic Claude, OpenAI, Google Gemini, DeepSeek, OpenRouter, and local Ollama / LM Studio servers with Keychain key storage, staged context chips, token meter, usage ledger, and clickable page citations.</li>
-      <li><strong>Citations, Codecs &amp; Migration:</strong> 8 scholarly styles (APA 7, IEEE, Nature, Chicago Author-Date &amp; Notes, MLA 9, Vancouver, Harvard) in Plain Text, Rich HTML, and RTF; BibTeX, RIS, and CSL-JSON import/export; Manuscript Citation Scanner; Duplicate Detector with lossless merge; and strictly read-only external SQLite database migration.</li>
-      <li><strong>Research Workspaces:</strong> Built-in and custom saved workspace presets with portable JSON export/import free of library data or credentials.</li>
+      <li><strong>Automatic Reference PDF Retrieval &amp; Citation Lineage:</strong> Resolve DOI, arXiv, PMID, PMCID, and ISBN records; retrieve legal open-access PDFs from arXiv, OpenAlex, Unpaywall, and Europe PMC; verify Crossref/OpenAlex retractions &amp; preprint upgrades; explore forward Cited-By lineage graphs.</li>
+      <li><strong>Evidence Synthesis Matrix &amp; Native PDFKit Reader:</strong> Inline scholarly matrix (LaTeX/Markdown/CSV/Journal Club Brief), Pin Page Peek, split comparison, 5-color highlights, offline Read Aloud, and script-disabled HTML/EPUB reading.</li>
+      <li><strong>Explicit-Ask Scientific AI Chat &amp; Institutional Zero Trust Gateway:</strong> Direct streaming for Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, and local Ollama/LM Studio with Keychain storage and optional Cloudflare One <code>GatewayMiddleware</code> DLP Worker.</li>
+      <li><strong>Citations, Live .bib Sync &amp; Migration:</strong> 8 scholarly styles in Plain Text/HTML/RTF, BibTeX/RIS/CSL-JSON, Live Auto-Sync <code>.bib</code>, Manuscript Citation Scanner, Duplicate Detector, and strictly read-only external SQLite import.</li>
     </ul>
   </div>
 </body>

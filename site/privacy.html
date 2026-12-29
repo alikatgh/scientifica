@@ -15,11 +15,13 @@
   <div class="container">
     <p><a href="index.html">← Back to Scientifica</a></p>
     <h1>Scientifica Privacy Policy</h1>
-    <p>Effective December 29, 2026 · Published by Aulenor LLC (scientifica@aulenor.com)</p>
+    <p>Effective December 29, 2026 (Updated for v1.1.0) · Published by Aulenor LLC (scientifica@aulenor.com)</p>
     <h2>Zero Telemetry</h2>
-    <p>Scientifica collects zero analytics, zero usage telemetry, zero crash reports, and zero personal data.</p>
+    <p>Scientifica collects zero analytics, zero usage telemetry, zero crash reports, and zero personal tracking data.</p>
     <h2>Local-First Storage</h2>
-    <p>Your research library, PDFs, annotations, notes, and SQLite FTS5 full-text index remain locally on your Mac inside the macOS App Sandbox container.</p>
+    <p>Your research library, PDFs, annotations, notes, PRISMA screening ledgers, Electronic Lab Notebook entries, peer-review rebuttals, and SQLite FTS5 index remain locally on your Mac inside the macOS App Sandbox container.</p>
+    <h2>Opt-In Collaboration &amp; Zero-Cloud Git Research Packs</h2>
+    <p>Collaboration is strictly opt-in. If you choose <strong>Git-Native Research Packs</strong>, zero network calls occur and exported folders explicitly exclude Keychain credentials. If you explicitly create or join a <strong>Live Lab Room</strong>, only the room name, chosen display name/ORCID, explicitly synced publication metadata, posted room comments, and PRISMA votes are stored inside that room's isolated SQLite Durable Object on <code>collab.scientifica.aulenor.com</code> (or your lab's own self-hosted Worker). Raw local PDF files are never uploaded automatically.</p>
     <h2>Keychain Credentials &amp; Explicit-Ask AI</h2>
     <p>Optional AI provider API keys are stored strictly in macOS Keychain and never written to SQLite, UserDefaults, or exported files. Selecting text in a PDF or staging papers never sends network requests; requests are dispatched to your configured provider only when you explicitly press Ask.</p>
     <h2>Read-Only External Imports</h2>

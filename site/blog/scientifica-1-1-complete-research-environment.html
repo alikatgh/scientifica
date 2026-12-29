@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 1.1: Speaking the Real Language of Working Scientists</title>
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#FAF9F6; color:#141C1B; line-height:1.72; }
+    .container { max-width:740px; margin:0 auto; padding:48px 24px 72px; }
+    a { color:#0F766E; text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    h1, h2, h3 { font-family:"Iowan Old Style",Georgia,serif; line-height:1.22; }
+    h1 { font-size:36px; margin-bottom:10px; }
+    h2 { margin-top:34px; }
+    .meta { color:#52615F; font-size:14px; margin-bottom:28px; }
+    blockquote { border-left:3px solid #0F766E; margin:20px 0; padding:4px 16px; color:#33413F; background:#F2F5F4; border-radius:0 6px 6px 0; }
+    code { font-family:ui-monospace,Menlo,monospace; font-size:13px; background:#F2F5F4; padding:2px 5px; border-radius:4px; }
+    ul { padding-left:20px; }
+    li { margin-bottom:8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <p><a href="../index.html">← Scientifica</a> &nbsp;·&nbsp; <a href="../changelog.html">Changelog</a></p>
+    <h1>Scientifica 1.1: Speaking the Real Language of Working Scientists</h1>
+    <div class="meta">December 29, 2026 · Aulenor LLC · Release v1.1.0</div>
+
+    <p>
+      Most software marketed to scientists treats research as a PDF filing cabinet. Real research doesn't stop once a PDF lands in a folder.
+      A working scientist triages hundreds of abstracts for a systematic review, argues with a co-author over exclusion criteria, logs an experiment's
+      exact parameters and negative results, double-checks whether a paper's headline <em>p</em>-value survives Benjamini-Hochberg FDR correction,
+      pools effect sizes into a forest plot, and spends two stressful weeks writing a point-by-point rebuttal to Reviewer 2.
+    </p>
+    <p>
+      Today we are releasing <strong>Scientifica 1.1</strong>—bringing those core research workflows into one calm, fast, native macOS Swift environment,
+      paired with dual-mode collaboration and brutal honesty about where Scientifica ends and your specialized lab stack begins.
+    </p>
+
+    <h2>1. PRISMA 2020 Systematic Review Studio</h2>
+    <p>
+      Systematic reviews and scoping reviews shouldn't require a $500/year web subscription just to screen abstracts cleanly.
+      Scientifica 1.1 introduces a dedicated <strong>PRISMA Review</strong> studio wired directly to your library:
+      Title/Abstract and Full-Text stages, standardized exclusion reasons (Wrong Population, Wrong Comparator, Wrong Outcome, Retracted, etc.),
+      independent dual-reviewer voting, conflict filtering &amp; adjudication, exact <strong>Cohen's κ</strong> (with Landis &amp; Koch benchmarks),
+      and 1-click export of a clean <strong>PRISMA 2020 SVG</strong> flow diagram ready for your manuscript.
+    </p>
+
+    <h2>2. Reproducible Electronic Lab Notebook (ELN) with SHA-256 Witnessing</h2>
+    <p>
+      Your experiments should live next to the literature that motivated—or contradicted—them. Scientifica's new <strong>Lab Notebook</strong>
+      captures project codes, hypotheses &amp; status (Proposed, Investigating, Supported, Refuted, Inconclusive), protocols, structured parameters
+      (key, value, unit), observations, and direct links to supporting and contradicting papers in your library.
+      When an experiment is complete, clicking <strong>Seal SHA-256 Witness</strong> computes a canonical cryptographic digest of the record.
+      Any subsequent edit immediately flags the entry as modified since sealing.
+    </p>
+
+    <h2>3. Pure-Swift Biostatistics &amp; Meta-Analysis Workbench (100% Offline)</h2>
+    <p>
+      When reading a paper or refereeing a submission, you frequently need fast, verified quantitative sanity checks without spinning up a notebook:
+    </p>
+    <ul>
+      <li><strong>Two-Sample &amp; Effect Sizes:</strong> Mean, SD, SEM, Median, IQR, 95% CI, Welch's two-sample <em>t</em>-test (exact regularized incomplete beta <em>p</em>-value), Cohen's <em>d</em>, and small-sample bias-corrected Hedges' <em>g</em>.</li>
+      <li><strong>Meta-Analysis &amp; Native Forest Plot:</strong> DerSimonian-Laird random-effects pooling with Cochran's <em>Q</em>, heterogeneity <em>I</em>², between-study variance <em>τ</em>², inverse-variance study weights, and a crisp native SwiftUI Forest Plot canvas.</li>
+      <li><strong>Multiple Testing &amp; Power:</strong> Bonferroni, Holm-Bonferroni, and Benjamini-Hochberg FDR <em>q</em>-values; two-sample power and sample-size planning via Acklam's inverse normal approximation.</li>
+      <li><strong>Bench Helpers:</strong> Stock dilution (C₁V₁ = C₂V₂) and molarity solution mass calculators.</li>
+    </ul>
+
+    <h2>4. Peer Review &amp; Point-by-Point Rebuttal Studio</h2>
+    <p>
+      Log every referee point with reviewer label, comment code (<code>R1.1</code>, <code>R2.3</code>), severity (Major, Minor, Statistical/Methods, Editorial),
+      status (Open, Drafting, Experiment Running, Resolved), assignee, manuscript revision location, and supporting <code>\cite{citekey}</code> links pulled
+      straight from your library. When you're ready to resubmit, copy a cleanly escaped <strong>LaTeX</strong> rebuttal or export <strong>Markdown</strong> in one click.
+    </p>
+
+    <h2>5. Dual-Mode Collaboration: Live Cloudflare Lab Rooms + Git-Native Research Packs</h2>
+    <p>
+      Scientific teams have radically different security postures. A clinical or defense lab cannot upload unpublished work to a third-party cloud;
+      an international multi-institution meta-analysis needs real-time blind screening. Scientifica 1.1 supports both:
+    </p>
+    <ul>
+      <li><strong>Live Lab Rooms (<code>collab.scientifica.aulenor.com</code>):</strong> Built on Cloudflare Workers + per-room SQLite Durable Objects (open-source in <code>collab-worker/</code> so any university IT team can self-host). Share bibliographic metadata, anchor page-level discussion threads with quoted passages, and run <strong>server-enforced blind PRISMA voting</strong>—other reviewers' votes stay masked on the server until you cast your own vote on that paper.</li>
+      <li><strong>Git-Native Research Packs (<code>.scientifica-pack</code>):</strong> Export your study as a deterministic, merge-friendly folder containing one JSON file per paper, canonical <code>references.bib</code>, <code>evidence-matrix.csv</code>, <code>prisma-screening.json</code>, and human-readable Markdown lab notes &amp; rebuttals—strictly excluding Keychain API keys. Commit directly to GitHub, GitLab, or an air-gapped lab server.</li>
+    </ul>
+
+    <h2>6. Being Brutally Honest About What Scientifica Does Not Replace</h2>
+    <blockquote>
+      Trust in scientific software comes from stating its boundaries plainly, not promising magic.
+    </blockquote>
+    <ul>
+      <li><strong>Not a replacement for R, Python, or Stan:</strong> Use the Biostatistics Workbench for rapid quantitative verification and standard meta-analyses; keep hierarchical mixed models, MCMC, and large-scale pipelines in R/Python/Stan.</li>
+      <li><strong>No paywall circumvention:</strong> Automatic PDF retrieval uses strictly legal open-access sources (arXiv, Europe PMC, OpenAlex OA, Unpaywall).</li>
+      <li><strong>Local SHA-256 seals are not FDA 21 CFR Part 11 e-signatures:</strong> They detect local tampering and strengthen academic reproducibility; regulated clinical trials still need validated institutional QA systems.</li>
+      <li><strong>AI is an explicit assistant, never an oracle:</strong> Nothing is sent on selection, and every <code>[p. N]</code> citation jumps to the actual PDF page so you verify the primary text yourself.</li>
+    </ul>
+
+    <p>
+      Scientifica 1.1 is available as a <strong>$99 one-time Mac App Store edition</strong> (supporting independent development with zero subscription),
+      and its complete Swift &amp; Cloudflare Worker source code is open on <a href="https://github.com/alikatgh/scientifica">GitHub</a> under AGPL-3.0-or-later.
+    </p>
+  </div>
+</body>
+</html>

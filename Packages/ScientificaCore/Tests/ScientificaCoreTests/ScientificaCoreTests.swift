@@ -444,6 +444,148 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertEqual(ReadingTimeEstimator.remainingMinutes(totalMinutes: 20, currentPage: 11, totalPages: 20), 10)
     }
 
+    // MARK: - PRISMA 2020 + Exact Cohen's Kappa, ELN SHA-256 Witness, Biostatistics, Rebuttal & Git Pack
+
+    func testPrismaScreeningFlowAndCohensKappa() {
+        let ids = (0..<10).map { _ in UUID() }
+        var records: [ScreeningRecord] = []
+        // 8 agreements (5 include/include, 3 exclude/exclude), 2 disagreements (1 inc/exc, 1 exc/inc)
+        // po = 0.80, pAInc = 0.6, pBInc = 0.6 -> pe = 0.36 + 0.16 = 0.52 -> kappa = (0.80 - 0.52) / 0.48 = 0.583333...
+        let pairs: [(ScreeningDecision, ScreeningDecision)] = [
+            (.include, .include), (.include, .include), (.include, .include), (.include, .include), (.include, .include),
+            (.exclude, .exclude), (.exclude, .exclude), (.exclude, .exclude),
+            (.include, .exclude), (.exclude, .include)
+        ]
+        for (idx, pair) in pairs.enumerated() {
+            let finalDec: ScreeningDecision = pair.0 == pair.1 ? pair.0 : .undecided
+            let stage: ScreeningStage = finalDec == .include ? .included : (finalDec == .exclude ? .excluded : .titleAbstract)
+            records.append(ScreeningRecord(
+                publicationID: ids[idx],
+                stage: stage,
+                finalDecision: finalDec,
+                finalExclusionReason: finalDec == .exclude ? .wrongStudyDesign : nil,
+                votes: [
+                    ReviewerVote(reviewerName: "Dr. Ada", decision: pair.0),
+                    ReviewerVote(reviewerName: "Dr. Lin", decision: pair.1)
+                ]
+            ))
+        }
+
+        let kappa = PrismaEngine.cohensKappa(records: records, reviewerA: "Dr. Ada", reviewerB: "Dr. Lin")
+        XCTAssertNotNil(kappa)
+        XCTAssertEqual(kappa!.pairedItems, 10)
+        XCTAssertEqual(kappa!.observedAgreement, 0.80, accuracy: 1e-6)
+        XCTAssertEqual(kappa!.cohensKappa, 0.5833333, accuracy: 1e-4)
+
+        let flow = PrismaEngine.computeFlowCounts(totalPublications: 12, duplicateGroupExcess: 2, records: records)
+        XCTAssertEqual(flow.screened, 10)
+        XCTAssertEqual(flow.included, 5)
+        XCTAssertEqual(flow.conflictCount, 2)
+        XCTAssertTrue(PrismaEngine.exportPRISMASVG(counts: flow).contains("n = 5"))
+    }
+
+    func testLabNotebookSHA256WitnessDetectsTampering() {
+        var entry = LabNotebookEntry(
+            title: "CRISPR Off-Target Assay #12",
+            projectCode: "BIO-012",
+            authorName: "Dr. Curie",
+            hypothesis: "Guide RNA v3 reduces off-target cleavage >50%.",
+            hypothesisStatus: .supported,
+            protocolSteps: "1. Transfect HEK293T. 2. Run GUIDE-seq.",
+            observations: "Off-target count dropped from 18 to 3."
+        )
+        XCTAssertFalse(entry.isWitnessed)
+        entry.sealWitness()
+        XCTAssertTrue(entry.isWitnessed)
+        XCTAssertTrue(entry.verifyWitnessIntegrity())
+
+        entry.observations = "Tampered post-hoc observation."
+        XCTAssertFalse(entry.verifyWitnessIntegrity(), "Modifying witnessed ELN entry must invalidate SHA-256 seal")
+    }
+
+    func testBiostatisticsWelchTTestFDRPowerAndDerSimonianLairdMetaAnalysis() {
+        let welch = StatsWorkbench.welchTTest(
+            groupA: [12.1, 13.4, 11.8, 12.9, 13.1, 12.5],
+            groupB: [9.4, 10.1, 9.8, 10.5, 9.2, 10.0]
+        )
+        XCTAssertNotNil(welch)
+        XCTAssertGreaterThan(welch!.welchT, 8.0)
+        XCTAssertLessThan(welch!.twoTailedPValue, 0.0001)
+        XCTAssertGreaterThan(welch!.hedgesG, 3.0)
+        XCTAssertLessThan(welch!.hedgesG, welch!.cohensD)
+
+        let adj = StatsWorkbench.adjustPValues([
+            ("Gene A", 0.001),
+            ("Gene B", 0.02),
+            ("Gene C", 0.04),
+            ("Gene D", 0.50)
+        ])
+        XCTAssertEqual(adj[0].bonferroniP, 0.004, accuracy: 1e-6)
+        XCTAssertEqual(adj[0].bhFDRQ, 0.004, accuracy: 1e-6)
+        XCTAssertEqual(adj[1].bhFDRQ, 0.04, accuracy: 1e-6)
+        XCTAssertEqual(adj[2].bhFDRQ, 0.053333, accuracy: 1e-4)
+
+        let power = StatsWorkbench.requiredSampleSizeTwoSample(effectSizeD: 0.5, alpha: 0.05, power: 0.80)
+        XCTAssertNotNil(power)
+        XCTAssertEqual(power!.requiredPerGroup, 63)
+
+        let meta = StatsWorkbench.randomEffectsMetaAnalysis([
+            MetaStudyInput(studyLabel: "Trial A (2021)", effectSize: 0.45, standardError: 0.12),
+            MetaStudyInput(studyLabel: "Trial B (2022)", effectSize: 0.62, standardError: 0.15),
+            MetaStudyInput(studyLabel: "Trial C (2024)", effectSize: 0.30, standardError: 0.10),
+        ])
+        XCTAssertNotNil(meta)
+        XCTAssertGreaterThan(meta!.randomEffect, 0.35)
+        XCTAssertLessThan(meta!.randomEffect, 0.55)
+        XCTAssertLessThan(meta!.twoTailedPValue, 0.01)
+        XCTAssertEqual(StatsWorkbench.dilutionStockVolume(stockConc: 10.0, targetConc: 0.5, targetVolume: 100.0) ?? 0, 5.0, accuracy: 1e-6)
+        XCTAssertEqual(StatsWorkbench.molarityMassGrams(molarityM: 0.5, volumeLiters: 0.25, molecularWeightGPerMol: 58.44) ?? 0, 7.305, accuracy: 1e-6)
+    }
+
+    func testRebuttalExporterAndGitResearchPackRoundTrip() throws {
+        let dir = try makeTempDir()
+        let pub = Publication(title: "Sparse Protein Attention", creators: [Creator(firstName: "A.", lastName: "Turing")], year: 2025, citekey: "turing2025sparse")
+        var lab = LabNotebookEntry(title: "Ablation Run 1", projectCode: "ML-001", authorName: "A. Turing")
+        lab.sealWitness()
+        let rebuttal = RebuttalProject(
+            manuscriptTitle: "Sparse Protein Attention",
+            targetJournal: "Nature Methods",
+            comments: [
+                ReviewerCommentItem(
+                    reviewerLabel: "Reviewer 1",
+                    commentCode: "R1.1",
+                    severity: .statistical,
+                    status: .resolved,
+                    reviewerComment: "Please report Benjamini-Hochberg FDR q-values.",
+                    authorResponse: "We added BH-FDR correction in Table 2.",
+                    manuscriptChange: "Added q-value column on page 7.",
+                    evidenceCitekeys: ["turing2025sparse"]
+                )
+            ]
+        )
+        XCTAssertTrue(RebuttalExporter.toLaTeX(rebuttal).contains("\\cite{turing2025sparse}"))
+        XCTAssertTrue(RebuttalExporter.toMarkdown(rebuttal).contains("Table 2"))
+
+        let collab = CollaborationService()
+        let summary = try collab.exportGitResearchPack(
+            to: dir,
+            projectName: "lab-study",
+            publications: [pub],
+            screeningRecords: [ScreeningRecord(publicationID: pub.id, stage: .included, finalDecision: .include)],
+            labEntries: [lab],
+            rebuttals: [rebuttal]
+        )
+        XCTAssertEqual(summary.publicationCount, 1)
+        XCTAssertEqual(summary.labEntryCount, 1)
+
+        let imported = try collab.importGitResearchPack(from: URL(fileURLWithPath: summary.directoryPath))
+        XCTAssertEqual(imported.publications.count, 1)
+        XCTAssertEqual(imported.screeningRecords.count, 1)
+        XCTAssertEqual(imported.labEntries.count, 1)
+        XCTAssertTrue(imported.labEntries[0].verifyWitnessIntegrity())
+        XCTAssertEqual(imported.rebuttals.count, 1)
+    }
+
     private func makeSyntheticPDF(text: String) -> Data {
         let escaped = text
             .replacingOccurrences(of: "\\", with: "\\\\")
