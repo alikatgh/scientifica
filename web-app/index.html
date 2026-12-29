@@ -16,6 +16,37 @@
   </head>
   <body class="bg-[#f6f5f0] text-[#12161d] dark:bg-[#12151b] dark:text-[#f2f5f8] antialiased selection:bg-[#284b7a]/20 dark:selection:bg-[#7ea8e0]/25">
     <div id="root"></div>
+    <script>
+      (function () {
+        var key = "scientifica_asset_recover";
+        window.addEventListener(
+          "error",
+          function (e) {
+            var target = e && e.target;
+            if (
+              target &&
+              (target.tagName === "SCRIPT" || target.tagName === "LINK") &&
+              /\/assets\//.test(target.src || target.href || "")
+            ) {
+              try {
+                if (sessionStorage.getItem(key)) return;
+                sessionStorage.setItem(key, "1");
+              } catch (_) {}
+              if ("caches" in window) {
+                caches.keys().then(function (ks) {
+                  return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+                }).finally(function () {
+                  location.reload();
+                });
+              } else {
+                location.reload();
+              }
+            }
+          },
+          true
+        );
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
