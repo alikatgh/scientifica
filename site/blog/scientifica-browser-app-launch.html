@@ -5,21 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scientifica in Your Browser: Local-First, Offline-Capable &amp; Zero Install</title>
   <meta name="description" content="How Scientifica v2.1 brings 510+ offline tools, IndexedDB local PDF reading, PRISMA 2020, SHA-256 ELN, and Cloudflare Lab Rooms to any browser with zero install.">
+  <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
   <style>
     .essay-back {
       display: inline-block;
       font-size: 13.5px;
       font-weight: 600;
-      color: var(--muted, #526074);
+      color: var(--color-stone, #5c636e);
       margin-bottom: 18px;
       text-decoration: none;
     }
-    .essay-back:hover { color: var(--accent, #1456d9); text-decoration: none; }
+    .essay-back:hover { color: var(--color-accent, #284b7a); text-decoration: none; }
     .essay-meta {
       display: flex;
       flex-wrap: wrap;
@@ -28,59 +29,59 @@
       font-family: "JetBrains Mono", ui-monospace, monospace;
       font-size: 12.5px;
       font-variant-numeric: tabular-nums;
-      color: var(--muted, #526074);
+      color: var(--color-stone, #5c636e);
       margin: 18px 0 36px;
       padding-bottom: 20px;
-      border-bottom: 1px solid var(--border, #d8dee8);
+      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
     }
     .essay-prose { max-width: 65ch; }
     .essay-prose p { max-width: 65ch; }
     .essay-spec {
       margin: 26px 0 32px;
-      border-top: 1px solid var(--border, #d8dee8);
+      border-top: 1px solid var(--color-smoke, #d4d0c5);
     }
     .essay-spec-row {
       display: grid;
       grid-template-columns: 164px minmax(0, 1fr);
       gap: 10px 22px;
       padding: 15px 0;
-      border-bottom: 1px solid var(--border, #d8dee8);
+      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
       align-items: baseline;
     }
     .essay-spec-row dt {
       font-family: "JetBrains Mono", ui-monospace, monospace;
       font-size: 12px;
       font-weight: 600;
-      color: var(--ink, #0e1116);
+      color: var(--color-snow, #12161d);
     }
     .essay-spec-row dd {
       margin: 0;
       font-size: 15px;
       line-height: 1.64;
-      color: var(--ink-secondary, #334155);
+      color: var(--color-fog, #383f49);
     }
     .essay-callout {
       margin: 30px 0;
       padding: 20px 22px;
-      background: var(--surface-alt, #eef1f6);
-      border: 1px solid var(--border-strong, #bcc6d6);
+      background: var(--color-soot, #eeece5);
+      border: 1px solid var(--color-smoke, #d4d0c5);
       border-radius: 8px;
     }
     .essay-callout h3 {
       font-size: 15.5px;
       margin: 0 0 8px;
-      color: var(--ink, #0e1116);
+      color: var(--color-snow, #12161d);
     }
     .essay-callout p {
       margin: 0;
       font-size: 14.5px;
       line-height: 1.64;
-      color: var(--ink-secondary, #334155);
+      color: var(--color-fog, #383f49);
     }
     .continue-reading {
       margin-top: 56px;
       padding-top: 32px;
-      border-top: 1px solid var(--border-strong, #bcc6d6);
+      border-top: 1px solid var(--color-smoke, #d4d0c5);
     }
     .continue-reading h2 {
       font-size: 18px;
@@ -97,21 +98,21 @@
       flex-direction: column;
       gap: 6px;
       padding: 16px 18px;
-      background: var(--surface, #ffffff);
-      border: 1px solid var(--border, #d8dee8);
+      background: var(--color-onyx, #ffffff);
+      border: 1px solid var(--color-smoke, #d4d0c5);
       border-radius: 8px;
       text-decoration: none;
       transition: border-color 150ms ease;
     }
-    .continue-card:hover { border-color: var(--accent, #1456d9); text-decoration: none; }
+    .continue-card:hover { border-color: var(--color-accent, #284b7a); text-decoration: none; }
     .continue-ver {
       font-family: "JetBrains Mono", ui-monospace, monospace;
       font-size: 11.5px;
-      color: var(--accent, #1456d9);
+      color: var(--color-accent, #284b7a);
       font-weight: 600;
     }
-    .continue-card strong { font-size: 14.5px; line-height: 1.35; color: var(--ink, #0e1116); }
-    .continue-card span.continue-sub { font-size: 13px; color: var(--muted, #526074); }
+    .continue-card strong { font-size: 14.5px; line-height: 1.35; color: var(--color-snow, #12161d); }
+    .continue-card span.continue-sub { font-size: 13px; color: var(--color-stone, #5c636e); }
     @media (max-width: 680px) {
       .essay-spec-row, .continue-grid { grid-template-columns: 1fr; }
     }

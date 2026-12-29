@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" fill="none" role="img" aria-label="Scientifica local-first data and scientific engine architecture">
+  <rect width="880" height="220" rx="8" fill="#0D1117"/>
+  <!-- Subtle grid ticks on edges only (no background graph-paper slop) -->
+  <line x1="228" y1="110" x2="288" y2="110" stroke="#4D8BFF" stroke-width="1.5"/>
+  <path d="M282 105 L289 110 L282 115" stroke="#4D8BFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="592" y1="74" x2="646" y2="74" stroke="#34D399" stroke-width="1.5"/>
+  <path d="M640 69 L647 74 L640 79" stroke="#34D399" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="592" y1="146" x2="646" y2="146" stroke="#4D8BFF" stroke-width="1.5"/>
+  <path d="M640 141 L647 146 L640 151" stroke="#4D8BFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Left: Input Formats -->
+  <g transform="translate(24, 34)">
+    <rect width="204" height="152" rx="6" fill="#151B23" stroke="#283140"/>
+    <text x="18" y="28" fill="#8B96A8" font-family="JetBrains Mono, monospace" font-size="10.5">PRIMARY INPUTS</text>
+    <rect x="18" y="42" width="168" height="26" rx="4" fill="#1C232E" stroke="#283140"/>
+    <text x="30" y="59" fill="#F0F4F8" font-family="JetBrains Mono, monospace" font-size="11">Local PDFs &amp; OA Papers</text>
+    <rect x="18" y="76" width="168" height="26" rx="4" fill="#1C232E" stroke="#283140"/>
+    <text x="30" y="93" fill="#F0F4F8" font-family="JetBrains Mono, monospace" font-size="11">DOI · arXiv · PMID · BibTeX</text>
+    <rect x="18" y="110" width="168" height="26" rx="4" fill="#1C232E" stroke="#283140"/>
+    <text x="30" y="127" fill="#F0F4F8" font-family="JetBrains Mono, monospace" font-size="11">RIS · CSL-JSON · .tex</text>
+  </g>
+
+  <!-- Center: Local-First Core -->
+  <g transform="translate(288, 22)">
+    <rect width="304" height="176" rx="8" fill="#151B23" stroke="#4D8BFF" stroke-width="1.3"/>
+    <text x="20" y="30" fill="#4D8BFF" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">LOCAL-FIRST SCIENTIFIC ENGINE</text>
+    <text x="20" y="50" fill="#F0F4F8" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="700">SQLite WAL / Browser IndexedDB</text>
+
+    <g transform="translate(20, 68)">
+      <rect width="126" height="40" rx="4" fill="#0D1117" stroke="#283140"/>
+      <text x="10" y="18" fill="#F0F4F8" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="600">PDF Studio</text>
+      <text x="10" y="32" fill="#8B96A8" font-family="JetBrains Mono, monospace" font-size="9.5">Pin Peek · 5-Color</text>
+    </g>
+    <g transform="translate(158, 68)">
+      <rect width="126" height="40" rx="4" fill="#0D1117" stroke="#283140"/>
+      <text x="10" y="18" fill="#F0F4F8" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="600">510+ ⌘K Tools</text>
+      <text x="10" y="32" fill="#8B96A8" font-family="JetBrains Mono, monospace" font-size="9.5">Chem · Bio · Stats</text>
+    </g>
+    <g transform="translate(20, 118)">
+      <rect width="126" height="40" rx="4" fill="#0D1117" stroke="#283140"/>
+      <text x="10" y="18" fill="#F0F4F8" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="600">PRISMA &amp; ELN</text>
+      <text x="10" y="32" fill="#8B96A8" font-family="JetBrains Mono, monospace" font-size="9.5">Cohen κ · SHA-256</text>
+    </g>
+    <g transform="translate(158, 118)">
+      <rect width="126" height="40" rx="4" fill="#0D1117" stroke="#283140"/>
+      <text x="10" y="18" fill="#F0F4F8" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="600">Forest &amp; Audit</text>
+      <text x="10" y="32" fill="#8B96A8" font-family="JetBrains Mono, monospace" font-size="9.5">DL I² · GRIM · .bib</text>
+    </g>
+  </g>
+
+  <!-- Right: Sync & Outputs -->
+  <g transform="translate(646, 34)">
+    <rect width="210" height="68" rx="6" fill="#151B23" stroke="#34D399" stroke-width="1"/>
+    <text x="16" y="26" fill="#34D399" font-family="JetBrains Mono, monospace" font-size="10.5">AIR-GAPPED GIT SYNC</text>
+    <text x="16" y="48" fill="#F0F4F8" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="600">.scientifica-pack + Live .bib</text>
+
+    <rect y="84" width="210" height="68" rx="6" fill="#151B23" stroke="#283140"/>
+    <text x="16" y="110" fill="#4D8BFF" font-family="JetBrains Mono, monospace" font-size="10.5">OPT-IN EDGE SYNC</text>
+    <text x="16" y="132" fill="#F0F4F8" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="600">Cloudflare Lab Rooms (DO)</text>
+  </g>
+</svg>

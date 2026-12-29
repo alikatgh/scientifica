@@ -4,8 +4,8 @@
   "description": "Local-first scientific research environment with 510+ offline tools, PRISMA 2020, SHA-256 ELN, Biostatistics & Forest Plots, Rebuttals, and Lab Rooms.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0B0E14",
-  "theme_color": "#1456D9",
+  "background_color": "#f6f5f0",
+  "theme_color": "#284b7a",
   "icons": [
     {
       "src": "/favicon.svg",

@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>404 — Route Not Found — Scientifica</title>
   <meta name="description" content="The requested document route does not exist on scientifica.aulenor.com.">
+  <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
   <style>
     .nf-wrap {
@@ -20,9 +21,9 @@
       font-size: 13px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
-      color: var(--accent, #1456d9);
-      background: var(--accent-soft, #e9f0fe);
-      border: 1px solid var(--border-strong, #bcc6d6);
+      color: var(--color-accent, #284b7a);
+      background: var(--color-accent-subtle, rgba(40, 75, 122, 0.09));
+      border: 1px solid var(--color-smoke, #d4d0c5);
       border-radius: 6px;
       padding: 4px 10px;
       margin-bottom: 18px;
@@ -37,7 +38,7 @@
     .nf-lead {
       font-size: 16.5px;
       line-height: 1.65;
-      color: var(--ink-secondary, #334155);
+      color: var(--color-fog, #383f49);
       max-width: 54ch;
       margin: 0 0 28px;
     }
@@ -49,7 +50,7 @@
       margin-bottom: 48px;
     }
     .nf-routes {
-      border-top: 1px solid var(--border, #d8dee8);
+      border-top: 1px solid var(--color-smoke, #d4d0c5);
       padding-top: 24px;
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -61,24 +62,24 @@
       flex-direction: column;
       gap: 3px;
       padding: 12px 14px;
-      background: var(--surface, #ffffff);
-      border: 1px solid var(--border, #d8dee8);
+      background: var(--color-onyx, #ffffff);
+      border: 1px solid var(--color-smoke, #d4d0c5);
       border-radius: 6px;
       text-decoration: none;
       transition: border-color 150ms ease;
     }
     .nf-route:hover {
-      border-color: var(--accent, #1456d9);
+      border-color: var(--color-accent, #284b7a);
       text-decoration: none;
     }
     .nf-route strong {
       font-size: 14.5px;
-      color: var(--ink, #0e1116);
+      color: var(--color-snow, #12161d);
     }
     .nf-route span {
       font-family: "JetBrains Mono", ui-monospace, monospace;
       font-size: 12px;
-      color: var(--muted, #526074);
+      color: var(--color-stone, #5c636e);
     }
     @media (max-width: 600px) {
       .nf-routes {

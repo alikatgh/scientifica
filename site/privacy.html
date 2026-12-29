@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy Specification — Scientifica</title>
   <meta name="description" content="Zero telemetry, local-first SQLite and IndexedDB storage, macOS Keychain BYOK AI, and opt-in Lab Room privacy specification for Scientifica.">
+  <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
   <style>
     .priv-meta {
@@ -18,10 +19,10 @@
       align-items: center;
       font-family: "JetBrains Mono", ui-monospace, monospace;
       font-size: 12.5px;
-      color: var(--muted, #526074);
+      color: var(--color-stone, #5c636e);
       margin: 16px 0 32px;
       padding-bottom: 20px;
-      border-bottom: 1px solid var(--border, #d8dee8);
+      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
     }
     .priv-matrix-wrap {
       margin: 28px 0 44px;
@@ -29,20 +30,20 @@
     .priv-callout {
       margin: 28px 0 36px;
       padding: 20px 22px;
-      background: var(--surface-alt, #eef1f6);
-      border: 1px solid var(--border-strong, #bcc6d6);
+      background: var(--color-soot, #eeece5);
+      border: 1px solid var(--color-smoke, #d4d0c5);
       border-radius: 8px;
     }
     .priv-callout h3 {
       font-size: 15.5px;
       margin: 0 0 8px;
-      color: var(--ink, #0e1116);
+      color: var(--color-snow, #12161d);
     }
     .priv-callout p {
       margin: 0;
       font-size: 14.5px;
       line-height: 1.62;
-      color: var(--ink-secondary, #334155);
+      color: var(--color-fog, #383f49);
       max-width: 64ch;
     }
     .priv-prose p {

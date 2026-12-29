@@ -6,197 +6,240 @@
   <title>Scientifica — Local-First Scientific Workbench with 510+ Offline Tools</title>
   <meta name="description" content="Clean-room native macOS, browser PWA, iOS, Android, and Linux/Windows Rust scientific research environment: PDFKit reader, PRISMA 2020 with Cohen's kappa, SHA-256 ELN, DerSimonian-Laird forest plots, and 510+ offline tools behind Cmd+K.">
   <meta property="og:title" content="Scientifica — Local-First Scientific Workbench">
-  <meta property="og:description" content="Local-first open-source research workbench for macOS, browser, iOS, Android, and Linux HPC.">
+  <meta property="og:description" content="Quiet while you read. 510+ offline scientific instruments behind Cmd+K for macOS, browser, iOS, Android, and Linux HPC.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://scientifica.aulenor.com">
+  <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
 
-  <header class="site-header">
-    <div class="wrap nav-bar">
-      <a class="brand" href="/">
-        <img class="brand-mark" src="/favicon.svg" alt="Scientifica calibration reticle" width="28" height="28">
+  <!-- Canonical Aulenor Hairline Masthead -->
+  <header class="site-nav" id="siteNav">
+    <div class="site-nav-bar">
+      <a class="site-nav-brand" href="/">
+        <img src="/favicon.svg" alt="Scientifica calibration reticle" width="28" height="28">
         <span>Scientifica</span>
+        <span class="site-nav-brand-sub">by Aulenor</span>
       </a>
 
-      <nav class="nav-links" id="navLinks" aria-label="Primary">
+      <nav class="site-nav-links" aria-label="Primary">
         <a href="#workbench">Workbench</a>
-        <a href="#engines">Tools</a>
-        <a href="#ecosystem">Ecosystem</a>
+        <a href="#studios">Studios</a>
+        <a href="#engines">510+ Tools</a>
         <a href="#boundaries">Boundaries</a>
         <a href="/roadmap.html">Roadmap</a>
         <a href="/changelog.html">Changelog</a>
       </nav>
 
-      <div class="nav-actions">
-        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
-        <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks">Menu</button>
+      <div class="site-nav-actions">
+        <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle dark reading room theme" aria-pressed="false" title="Toggle light / dark theme">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.5"/>
+            <line x1="12" y1="2.5" x2="12" y2="5"/>
+            <line x1="12" y1="19" x2="12" y2="21.5"/>
+            <line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/>
+            <line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/>
+            <line x1="2.5" y1="12" x2="5" y2="12"/>
+            <line x1="19" y1="12" x2="21.5" y2="12"/>
+            <line x1="4.93" y1="19.07" x2="6.7" y2="17.3"/>
+            <line x1="17.3" y1="6.7" x2="19.07" y2="4.93"/>
+          </svg>
+        </button>
+        <a class="nav-cta" href="https://app.scientifica.aulenor.com">Open Workbench</a>
+        <button class="nav-menu-btn" id="menuToggle" type="button" aria-expanded="false" aria-controls="mobileMenu">Menu</button>
       </div>
     </div>
+
+    <nav class="site-nav-menu" id="mobileMenu" aria-label="Mobile navigation">
+      <a href="#workbench">Workbench</a>
+      <a href="#studios">Studios</a>
+      <a href="#engines">510+ Tools</a>
+      <a href="#boundaries">Boundaries</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">GitHub Source</a>
+    </nav>
   </header>
 
   <main id="main">
-    <!-- Hero + Real Multi-Pane Interactive Scientifica Workbench -->
-    <section class="hero">
-      <div class="wrap">
-        <div class="hero-lead">
-          <h1 class="hero-title">Quiet while you read. 510+ instruments one ⌘K away.</h1>
-          <p class="hero-sub">
-            A clean-room, local-first research workbench for macOS, browser, iOS, Android, and Linux HPC. Screen PRISMA 2020 cohorts, witness lab protocols with SHA-256, run DerSimonian-Laird forest plots, and check stoichiometry without leaving your paper.
+    <!-- Section 1: Canonical Aulenor Studio Hero + Spotlight Stage -->
+    <section class="studio-hero" id="workbench">
+      <div class="studio-hero-layout">
+        <div class="studio-intro">
+          <p class="studio-kicker">
+            <span aria-hidden="true">+</span>
+            Local-first scientific workbench · v2.2
           </p>
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Open Browser Workbench</a>
-            <a class="text-link" href="#pricing">Mac App Store — $99 once</a>
-            <a class="text-link" href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">Inspect source on GitHub</a>
-          </div>
-          <div class="hero-specs">
-            <span>Zero telemetry</span>
-            <span>Local SQLite WAL &amp; IndexedDB</span>
-            <span>Clean-room Swift &amp; Rust</span>
+          <h1>
+            <span>Quiet reading.</span>
+            <em>510+ instruments underneath.</em>
+          </h1>
+          <p class="studio-description">
+            A clean-room, local-first research environment for macOS, browser, iOS, Android, and Linux HPC. Screen PRISMA 2020 cohorts, witness lab protocols with SHA-256, plot DerSimonian-Laird meta-analyses, and check stoichiometry without leaving your paper.
+          </p>
+          <div class="studio-actions">
+            <a class="studio-primary" href="https://app.scientifica.aulenor.com">
+              <span>Open Browser Workbench</span>
+              <span aria-hidden="true">→</span>
+            </a>
+            <a class="studio-contact" href="#pricing">Mac App Store — $99 once</a>
           </div>
         </div>
 
-        <!-- Realistic Multi-Pane Scientifica App Frame -->
-        <div class="app-frame" id="workbench">
-          <div class="app-topbar">
-            <div class="app-workspace-id">
-              <img src="/favicon.svg" alt="" width="16" height="16">
-              <span>Scientifica</span>
-              <span class="app-workspace-path">~/Research/cohort-2026.sqlite</span>
+        <!-- Aulenor Spotlight Stage: Real 2.7K Optical Bench Plate + 4 Live Interactive Instruments -->
+        <div class="studio-spotlight">
+          <div class="spotlight-stage">
+            <div class="spotlight-header">
+              <span class="spotlight-kicker" id="spotlightKicker">Optical Laboratory Plate</span>
+              <span class="spotlight-counter" id="spotlightCounter">01 / 05</span>
             </div>
-            <div class="app-topbar-meta">
-              <span class="app-status-ok"><span class="app-status-dot" aria-hidden="true"></span>Offline engine ready</span>
-              <span>48 papers indexed</span>
-            </div>
-          </div>
 
-          <div class="app-shell">
-            <aside class="app-rail" aria-label="Workbench views">
-              <div>
-                <div class="rail-group-label">Workspace</div>
-                <div class="rail-tabs" role="tablist" aria-label="Interactive Scientifica views">
-                  <button class="rail-tab" role="tab" aria-selected="true" aria-controls="panel-cmd" id="tab-cmd" data-tab="cmd" type="button">
-                    <span>Command Palette</span>
-                    <span class="rail-key">⌘K</span>
-                  </button>
-                  <button class="rail-tab" role="tab" aria-selected="false" aria-controls="panel-forest" id="tab-forest" data-tab="forest" type="button">
-                    <span>Meta-Analysis</span>
-                    <span class="rail-key">DL</span>
-                  </button>
-                  <button class="rail-tab" role="tab" aria-selected="false" aria-controls="panel-prisma" id="tab-prisma" data-tab="prisma" type="button">
-                    <span>PRISMA Screening</span>
-                    <span class="rail-key">κ</span>
-                  </button>
-                  <button class="rail-tab" role="tab" aria-selected="false" aria-controls="panel-cli" id="tab-cli" data-tab="cli" type="button">
-                    <span>Linux Rust CLI</span>
-                    <span class="rail-key">$_</span>
-                  </button>
+            <div class="spotlight-frame">
+              <!-- Panel 01: Real Gemini Ultra 2.7K Optical Bench Photograph + Veo Video Hook -->
+              <div class="spotlight-panel active" id="panel-plate" role="tabpanel" aria-labelledby="tab-plate">
+                <div class="spotlight-plate-wrap">
+                  <img
+                    class="spotlight-photo"
+                    src="/media/scientifica-lab-bench.jpg"
+                    alt="Precision optical prism and micrometer translation stage resting on a brushed aluminum laboratory bench beside a notebook computer"
+                    width="1408"
+                    height="768"
+                    fetchpriority="high"
+                  >
+                  <video
+                    id="heroVideo"
+                    class="spotlight-video"
+                    src="/media/scientifica-instrument-motion.mp4"
+                    autoplay
+                    muted
+                    loop
+                    playsinline
+                    preload="metadata"
+                    poster="/media/scientifica-lab-bench.jpg"
+                    style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"
+                    aria-label="Precision optical physics bench with crystal prism refracting a crisp archival blue beam"
+                  ></video>
                 </div>
               </div>
 
-              <div class="rail-foot">
-                <div class="rail-foot-row"><span>Engine</span><strong>SQLite FTS5</strong></div>
-                <div class="rail-foot-row"><span>Instruments</span><strong>510 offline</strong></div>
-                <div class="rail-foot-row"><span>Sync format</span><strong>.scientifica-pack</strong></div>
-              </div>
-            </aside>
-
-            <div class="app-stage">
-              <!-- View 1: Live Working ⌘K Command Palette + Library Matches -->
-              <div class="inst-panel active" id="panel-cmd" role="tabpanel" aria-labelledby="tab-cmd">
-                <div class="pane-head">
-                  <span class="pane-title">Quick Command &amp; Local Library Search</span>
-                  <span class="pane-hint">Type a calculation, constant, or citekey</span>
-                </div>
-
-                <div class="cmd-input-wrap">
-                  <span class="cmd-kbd" aria-hidden="true">⌘K</span>
-                  <input id="liveCmdInput" class="cmd-input" type="text" value="532 nm to eV" autocomplete="off" spellcheck="false" aria-label="Run a live offline scientific calculation or filter local papers">
-                  <span class="cmd-engine-tag">Local JS/Rust parity</span>
-                </div>
-
-                <div class="cmd-chips" aria-label="Example calculations">
-                  <button class="cmd-chip" type="button" data-q="532 nm to eV">532 nm to eV</button>
-                  <button class="cmd-chip" type="button" data-q="MW CuSO4·5H2O">MW CuSO4·5H2O</button>
-                  <button class="cmd-chip" type="button" data-q="grim 3.45 18">grim 3.45 18</button>
-                  <button class="cmd-chip" type="button" data-q="37 C to K">37 C to K</button>
-                  <button class="cmd-chip" type="button" data-q="codon AUG">codon AUG</button>
-                  <button class="cmd-chip" type="button" data-q="hbar">hbar</button>
-                </div>
-
-                <div class="cmd-result-card" aria-live="polite">
+              <!-- Panel 02: Live ⌘K Offline Engine -->
+              <div class="spotlight-panel" id="panel-cmd" role="tabpanel" aria-labelledby="tab-cmd">
+                <div class="inst-pane">
                   <div>
-                    <div class="cmd-ans-cat" id="cmdCat">Physics — Photon Energy (CODATA 2022)</div>
-                    <div class="cmd-ans-val" id="cmdVal">2.3305 eV</div>
-                    <div class="cmd-ans-detail" id="cmdDetail">hc / λ = 1239.841984 eV·nm / 532 nm, frequency 563.52 THz (green Nd:YAG second harmonic)</div>
-                  </div>
-                  <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Open full palette</a>
-                </div>
+                    <div class="pane-head" style="margin-bottom:12px;">
+                      <span class="pane-title">Quick Command &amp; Local Library Search</span>
+                      <span class="pane-hint">Type a formula, constant, or citekey</span>
+                    </div>
 
-                <div class="cmd-library-head">
-                  <span>Indexed library matches (cohort-2026.sqlite)</span>
-                  <span id="paperMatchCount">3 papers</span>
-                </div>
-                <div class="cmd-paper-list" id="cmdPaperList"></div>
-              </div>
+                    <div class="cmd-input-wrap">
+                      <span class="cmd-kbd" aria-hidden="true">⌘K</span>
+                      <input id="liveCmdInput" class="cmd-input" type="text" value="532 nm to eV" autocomplete="off" spellcheck="false" aria-label="Run a live offline scientific calculation or filter local papers">
+                      <span class="cmd-engine-tag">JS / Rust parity</span>
+                    </div>
 
-              <!-- View 2: Live DerSimonian-Laird Forest Plot -->
-              <div class="inst-panel" id="panel-forest" role="tabpanel" aria-labelledby="tab-forest">
-                <div class="pane-head">
-                  <span class="pane-title">DerSimonian-Laird Random-Effects Meta-Analysis</span>
-                  <span class="pane-hint">Toggle studies to recompute pooled effect, I², τ², and Q</span>
-                </div>
-                <div class="forest-grid">
-                  <div class="study-list" id="studyList"></div>
-                  <div class="forest-canvas">
-                    <svg id="forestSvg" viewBox="0 0 560 220" width="100%" height="220" role="img" aria-label="Interactive DerSimonian-Laird random-effects forest plot"></svg>
-                    <div class="forest-metrics" id="forestMetrics" aria-live="polite"></div>
-                  </div>
-                </div>
-              </div>
+                    <div class="cmd-chips" style="margin:10px 0 12px;" aria-label="Example calculations">
+                      <button class="cmd-chip" type="button" data-q="532 nm to eV">532 nm to eV</button>
+                      <button class="cmd-chip" type="button" data-q="MW CuSO4·5H2O">MW CuSO4·5H2O</button>
+                      <button class="cmd-chip" type="button" data-q="grim 3.45 18">grim 3.45 18</button>
+                      <button class="cmd-chip" type="button" data-q="37 C to K">37 C to K</button>
+                      <button class="cmd-chip" type="button" data-q="codon AUG">codon AUG</button>
+                      <button class="cmd-chip" type="button" data-q="hbar">hbar</button>
+                    </div>
 
-              <!-- View 3: Live PRISMA 2020 Blind Dual-Reviewer Screening -->
-              <div class="inst-panel" id="panel-prisma" role="tabpanel" aria-labelledby="tab-prisma">
-                <div class="pane-head">
-                  <span class="pane-title">PRISMA 2020 Dual-Reviewer Blind Screening</span>
-                  <span class="pane-hint">Click Reviewer 2 votes to recalculate exact Cohen's κ</span>
-                </div>
-                <div class="prisma-grid">
-                  <div class="prisma-table-wrap">
-                    <table class="prisma-table">
-                      <thead>
-                        <tr>
-                          <th>Cohort record</th>
-                          <th>Reviewer 1</th>
-                          <th>Reviewer 2 (click)</th>
-                        </tr>
-                      </thead>
-                      <tbody id="prismaBody"></tbody>
-                    </table>
+                    <div class="cmd-result-card" aria-live="polite">
+                      <div class="cmd-ans-cat" id="cmdCat">Physics — Photon Energy (CODATA 2022)</div>
+                      <div class="cmd-ans-val" id="cmdVal">2.3305 eV</div>
+                      <div class="cmd-ans-detail" id="cmdDetail">hc / λ = 1239.841984 eV·nm / 532 nm, frequency 563.52 THz</div>
+                    </div>
                   </div>
-                  <div class="kappa-panel" aria-live="polite">
-                    <div class="kappa-label">Exact Cohen's Kappa</div>
-                    <div class="kappa-score" id="kappaVal">κ = 0.67</div>
-                    <div class="kappa-bench" id="kappaBench">Substantial agreement (Landis &amp; Koch)</div>
-                    <div class="kappa-counts" id="kappaCounts">Agreed 5/6, conflicts 1</div>
-                    <p class="kappa-note">Cloudflare Durable Object Lab Rooms redact peer votes on the server until both reviewers submit for a record.</p>
+
+                  <div>
+                    <div class="cmd-library-head">
+                      <span>Indexed library matches (cohort-2026.sqlite)</span>
+                      <span id="paperMatchCount">3 papers</span>
+                    </div>
+                    <div class="cmd-paper-list" id="cmdPaperList"></div>
                   </div>
                 </div>
               </div>
 
-              <!-- View 4: Linux HPC Rust CLI -->
-              <div class="inst-panel" id="panel-cli" role="tabpanel" aria-labelledby="tab-cli">
-                <div class="pane-head">
-                  <span class="pane-title">Zero-Dependency Rust CLI (scientifica-cli)</span>
-                  <span class="pane-hint">Compiles offline in ~1s on air-gapped Slurm nodes</span>
+              <!-- Panel 03: Live DerSimonian-Laird Forest Plot -->
+              <div class="spotlight-panel" id="panel-forest" role="tabpanel" aria-labelledby="tab-forest">
+                <div class="inst-pane">
+                  <div class="pane-head">
+                    <span class="pane-title">DerSimonian-Laird Random-Effects Meta-Analysis</span>
+                    <span class="pane-hint">Toggle studies to recompute pooled ES, I², τ², Q</span>
+                  </div>
+                  <div class="forest-grid">
+                    <div class="study-list" id="studyList"></div>
+                    <div class="forest-canvas">
+                      <svg id="forestSvg" viewBox="0 0 560 220" width="100%" height="215" role="img" aria-label="Interactive DerSimonian-Laird random-effects forest plot"></svg>
+                      <div class="forest-metrics" id="forestMetrics" aria-live="polite"></div>
+                    </div>
+                  </div>
                 </div>
-                <pre class="cli-pre"><span class="cli-prompt">$</span> scientifica-cli verify-pack ./cohort-2026.scientifica-pack
+              </div>
+
+              <!-- Panel 04: Live PRISMA 2020 Blind Dual-Reviewer Screening -->
+              <div class="spotlight-panel" id="panel-prisma" role="tabpanel" aria-labelledby="tab-prisma">
+                <div class="inst-pane">
+                  <div class="pane-head">
+                    <span class="pane-title">PRISMA 2020 Dual-Reviewer Blind Screening</span>
+                    <span class="pane-hint">Click Reviewer 2 votes to recalculate exact Cohen's κ</span>
+                  </div>
+                  <div class="prisma-grid">
+                    <div class="prisma-table-wrap">
+                      <table class="prisma-table">
+                        <thead>
+                          <tr>
+                            <th>Cohort record</th>
+                            <th>Reviewer 1</th>
+                            <th>Reviewer 2</th>
+                          </tr>
+                        </thead>
+                        <tbody id="prismaBody"></tbody>
+                      </table>
+                    </div>
+                    <div class="kappa-panel" aria-live="polite">
+                      <div class="kappa-label">Exact Cohen's Kappa</div>
+                      <div class="kappa-score" id="kappaVal">κ = 0.67</div>
+                      <div class="kappa-bench" id="kappaBench">Substantial agreement (Landis &amp; Koch)</div>
+                      <div class="kappa-counts" id="kappaCounts">Agreed 5/6, conflicts 1</div>
+                      <p class="kappa-note">Cloudflare Durable Object Lab Rooms redact peer votes on the server until both reviewers submit for a record.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel 05: Linux HPC Rust CLI -->
+              <div class="spotlight-panel" id="panel-cli" role="tabpanel" aria-labelledby="tab-cli">
+                <div class="inst-pane">
+                  <div class="pane-head">
+                    <span class="pane-title">Zero-Dependency Rust CLI (scientifica-cli)</span>
+                    <span class="pane-hint">Compiles offline in ~1s on air-gapped Slurm nodes</span>
+                  </div>
+                  <pre class="cli-pre"><span class="cli-prompt">$</span> scientifica-cli verify-pack ./cohort-2026.scientifica-pack
 <span class="cli-ok">[ok]</span> Schema v1 | 48 papers | 0 Keychain secrets | 12 ELN SHA-256 seals verified
 
 <span class="cli-prompt">$</span> scientifica-cli forest --studies "0.42:0.14,0.58:0.18,0.31:0.12,0.51:0.15"
@@ -209,117 +252,202 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
 <span class="cli-ok">Pooled    [ 0.29,  0.57]   0.43   |        &lt;==◆==&gt;   I² = 0.0%   Q = 1.82</span>
 
 <span class="cli-prompt">$</span> scientifica-cli grim --mean 3.45 --n 18
-<span class="cli-warn">[!]</span> INCONSISTENT | 3.45 x 18 = 62.10 (62/18 = 3.444, 63/18 = 3.500; impossible for integer items)</pre>
+<span class="cli-warn">[!]</span> INCONSISTENT | 3.45 × 18 = 62.10 (62/18 = 3.444, 63/18 = 3.500; impossible)</pre>
+                </div>
+              </div>
+            </div>
+
+            <div class="spotlight-meta">
+              <div class="spotlight-text">
+                <div class="spotlight-title-row">
+                  <h2 id="spotlightTitle">Calibrated instrument discipline</h2>
+                  <span class="spotlight-status" id="spotlightStatus">SQLite WAL · IndexedDB</span>
+                </div>
+                <p id="spotlightDesc">Silent while you read; switch modes below to test the live ⌘K evaluator, DerSimonian-Laird plot, Cohen's κ, or Rust CLI right here.</p>
+              </div>
+              <div class="spotlight-cta-row">
+                <a class="spotlight-launch" href="https://app.scientifica.aulenor.com">Launch App ↗</a>
               </div>
             </div>
           </div>
+
+          <!-- Interactive 5-Mode Spotlight Tabs -->
+          <div class="spotlight-tabs" role="tablist" aria-label="Scientifica interactive showcase">
+            <button class="spotlight-tab is-selected" role="tab" aria-selected="true" aria-controls="panel-plate" id="tab-plate" data-mode="plate" type="button">
+              <span class="spotlight-tab-num">01</span>
+              <span class="spotlight-tab-name">Laboratory Plate</span>
+            </button>
+            <button class="spotlight-tab" role="tab" aria-selected="false" aria-controls="panel-cmd" id="tab-cmd" data-mode="cmd" type="button">
+              <span class="spotlight-tab-num">02</span>
+              <span class="spotlight-tab-name">⌘K Live Engine</span>
+            </button>
+            <button class="spotlight-tab" role="tab" aria-selected="false" aria-controls="panel-forest" id="tab-forest" data-mode="forest" type="button">
+              <span class="spotlight-tab-num">03</span>
+              <span class="spotlight-tab-name">Forest Plot</span>
+            </button>
+            <button class="spotlight-tab" role="tab" aria-selected="false" aria-controls="panel-prisma" id="tab-prisma" data-mode="prisma" type="button">
+              <span class="spotlight-tab-num">04</span>
+              <span class="spotlight-tab-name">PRISMA κ</span>
+            </button>
+            <button class="spotlight-tab" role="tab" aria-selected="false" aria-controls="panel-cli" id="tab-cli" data-mode="cli" type="button">
+              <span class="spotlight-tab-num">05</span>
+              <span class="spotlight-tab-name">Rust CLI</span>
+            </button>
+          </div>
         </div>
+      </div>
+
+      <div class="studio-colophon">
+        <div class="studio-colophon-specs">
+          <span>Zero telemetry</span>
+          <span>Local SQLite WAL &amp; IndexedDB</span>
+          <span>Clean-room Swift, Rust &amp; TypeScript</span>
+        </div>
+        <a href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">
+          <span>Inspect AGPL-3.0 source on GitHub</span>
+          <span aria-hidden="true">→</span>
+        </a>
       </div>
     </section>
 
-    <!-- Calm Asymmetric Statement Band (Progressive Disclosure) -->
-    <section class="statement-band" aria-label="Interface philosophy">
-      <div class="wrap statement-grid">
-        <p class="statement-quote">Research software should behave like a calibrated instrument, not an analytics dashboard. Silent while you read, exact the moment you ask.</p>
-        <div class="statement-note">
-          <p class="statement-note-title">Progressive disclosure via ⌘K</p>
-          <p>Most scientific suites bury papers behind toolbars, ribbons, and floating inspectors. Scientifica keeps the reading pane clear and tucks 510+ local calculators, constants, and verification checks behind a single keyboard invocation.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Core Research Workflows (Hairline Architectural Rows) -->
-    <section class="workflows-section" id="workflows">
-      <div class="wrap">
-        <div class="workflows-intro">
-          <h2>One local graph. Every workflow speaks the same citekey.</h2>
-          <p>Papers, annotations, PRISMA decisions, SHA-256 lab entries, forest plots, and referee rebuttals share one local SQLite WAL + FTS5 or browser IndexedDB store.</p>
+    <!-- Section 2: Tonal Linen Band — PDF Studio & Research Workflows -->
+    <div class="band-linen" id="studios">
+      <section class="studio-section" id="workflows">
+        <span class="section-kicker">PDF Studio &amp; unified research graph</span>
+        <div class="section-head-split">
+          <h2 class="section-display">One local graph.<br><em>Every studio shares the citekey.</em></h2>
+          <p class="section-lead">
+            Most research tools fracture reading, screening, lab notebooks, statistics, and referee rebuttals across five disconnected subscriptions. Scientifica binds every studio to one local SQLite WAL or browser IndexedDB store.
+          </p>
         </div>
 
-        <div class="workflow-rows">
-          <article class="workflow-row">
-            <div class="workflow-heading">
-              <h3>Reading &amp; Retraction Integrity</h3>
-              <span class="workflow-scope">PDFKit &amp; local browser viewer</span>
+        <figure class="diagram-plate">
+          <div class="diagram-plate-canvas">
+            <img
+              src="/media/pdf-studio-diagram.svg"
+              alt="Scientifica PDF Studio anatomy showing the primary PDFKit and pdfjs reading canvas, docked Pin Page Peek figure panel, 5-color highlights ledger, and page-grounded explicit-ask citations"
+              width="820"
+              height="230"
+              loading="lazy"
+            >
+          </div>
+          <figcaption class="diagram-plate-caption">
+            <span><strong>PLATE I</strong> — PDF Studio anatomy: 2× HiDPI canvas, docked Pin Page Peek, 5-color highlights ledger, and explicit-ask [p. N] citations.</span>
+            <span>macOS PDFKit · Browser pdfjs-dist</span>
+          </figcaption>
+        </figure>
+
+        <div class="studio-principles" id="ecosystem">
+          <article class="studio-principle">
+            <div class="studio-principle-meta">
+              <span class="studio-principle-number">01</span>
+              <svg class="principle-icon" aria-hidden="true"><use href="/media/icons.svg#sc-pdf"/></svg>
             </div>
-            <div class="workflow-detail">
-              <p>Resolve DOI, arXiv, PMID, PMCID, and ISBN records, retrieve legal open-access PDFs, check Crossref and OpenAlex retractions automatically, pin equations or figures with Pin Page Peek, and maintain a live auto-syncing BibTeX file.</p>
-              <div class="workflow-specs">
-                <span>Live .bib sync</span>
-                <span>8 citation styles</span>
-                <span>Retraction scanner</span>
-                <span>Forward Cited-By graph</span>
-              </div>
+            <h3>Reading &amp; retraction integrity</h3>
+            <p>Resolve DOI, arXiv, PMID, PMCID, and ISBN records, retrieve legal open-access PDFs, scan Crossref and OpenAlex retractions automatically, dock equations with Pin Page Peek, and maintain a live auto-syncing BibTeX file.</p>
+            <div class="principle-tags">
+              <span>Live .bib sync</span>
+              <span>8 citation styles</span>
+              <span>Retraction scanner</span>
             </div>
           </article>
 
-          <article class="workflow-row">
-            <div class="workflow-heading">
-              <h3>PRISMA 2020 &amp; Evidence Matrix</h3>
-              <span class="workflow-scope">Systematic review screening</span>
+          <article class="studio-principle">
+            <div class="studio-principle-meta">
+              <span class="studio-principle-number">02</span>
+              <svg class="principle-icon" aria-hidden="true"><use href="/media/icons.svg#sc-prisma"/></svg>
             </div>
-            <div class="workflow-detail">
-              <p>Screen Title/Abstract and Full-Text cohorts with structured exclusion reasons, independent blind dual-reviewer voting, conflict adjudication, exact Cohen's κ on the Landis &amp; Koch scale, and one-click PRISMA 2020 SVG export.</p>
-              <div class="workflow-specs">
-                <span>Blind Lab Rooms</span>
-                <span>Exact Cohen's κ</span>
-                <span>PRISMA 2020 SVG</span>
-                <span>LaTeX tabular export</span>
-              </div>
+            <h3>PRISMA 2020 &amp; blind screening</h3>
+            <p>Screen Title/Abstract and Full-Text cohorts with structured exclusion reasons, server-enforced blind dual-reviewer voting inside Cloudflare Lab Rooms, conflict adjudication, exact Cohen's κ, and one-click PRISMA SVG export.</p>
+            <div class="principle-tags">
+              <span>Blind Lab Rooms</span>
+              <span>Exact Cohen's κ</span>
+              <span>PRISMA 2020 SVG</span>
             </div>
           </article>
 
-          <article class="workflow-row">
-            <div class="workflow-heading">
-              <h3>SHA-256 ELN &amp; Biostatistics</h3>
-              <span class="workflow-scope">Tamper-evident notebook &amp; offline stats</span>
+          <article class="studio-principle">
+            <div class="studio-principle-meta">
+              <span class="studio-principle-number">03</span>
+              <svg class="principle-icon" aria-hidden="true"><use href="/media/icons.svg#sc-eln"/></svg>
             </div>
-            <div class="workflow-detail">
-              <p>Record hypotheses, protocols, typed parameters, and supporting vs. contradicting papers, then seal entries with tamper-evident local SHA-256 content hashes. Run Welch's t, Benjamini-Hochberg FDR, sample size, and DerSimonian-Laird forest plots offline.</p>
-              <div class="workflow-specs">
-                <span>SHA-256 ELN seals</span>
-                <span>DerSimonian-Laird I²/τ²</span>
-                <span>Benjamini-Hochberg FDR</span>
-                <span>C₁V₁=C₂V₂ bench math</span>
-              </div>
+            <h3>SHA-256 electronic lab notebook</h3>
+            <p>Record hypotheses, bench protocols, typed parameters, and supporting versus contradicting literature, then seal entries with local tamper-evident SHA-256 content hashes using Apple CryptoKit, Rust RFC-6234, or Web Crypto.</p>
+            <div class="principle-tags">
+              <span>SHA-256 ELN seals</span>
+              <span>Protocol lineage</span>
+              <span>Markdown export</span>
             </div>
           </article>
 
-          <article class="workflow-row">
-            <div class="workflow-heading">
-              <h3>Peer Review Rebuttals &amp; Lab Rooms</h3>
-              <span class="workflow-scope">Referee tracking &amp; dual-mode sync</span>
+          <article class="studio-principle">
+            <div class="studio-principle-meta">
+              <span class="studio-principle-number">04</span>
+              <svg class="principle-icon" aria-hidden="true"><use href="/media/icons.svg#sc-forest"/></svg>
             </div>
-            <div class="workflow-detail">
-              <p>Track referee comments by code (R1.1), severity, and assignee with direct library citekey links and clean LaTeX rebuttal export. Sync over Cloudflare SQLite Durable Object Lab Rooms or air-gapped Git-native .scientifica-pack folders.</p>
-              <div class="workflow-specs">
-                <span>LaTeX rebuttal export</span>
-                <span>Cloudflare Durable Objects</span>
-                <span>.scientifica-pack Git sync</span>
-                <span>Explicit-ask BYOK AI</span>
-              </div>
+            <h3>Offline biostatistics &amp; forest plots</h3>
+            <p>Verify manuscripts and bench calculations locally in under a millisecond: DerSimonian-Laird random-effects forest plots with I² and τ², Welch's t, Benjamini-Hochberg FDR, sample size power, and C₁V₁ = C₂V₂ dilutions.</p>
+            <div class="principle-tags">
+              <span>DerSimonian-Laird</span>
+              <span>BH-FDR &amp; Welch t</span>
+              <span>Publication SVG</span>
+            </div>
+          </article>
+
+          <article class="studio-principle">
+            <div class="studio-principle-meta">
+              <span class="studio-principle-number">05</span>
+              <svg class="principle-icon" aria-hidden="true"><use href="/media/icons.svg#sc-rebuttal"/></svg>
+            </div>
+            <h3>Peer review rebuttals &amp; lab rooms</h3>
+            <p>Track referee critiques by code (R1.1), severity, and owner with direct library citekey links and clean LaTeX rebuttal export. Collaborate over self-hostable Cloudflare Durable Object Lab Rooms or air-gapped Git packs.</p>
+            <div class="principle-tags">
+              <span>LaTeX rebuttals</span>
+              <span>Cloudflare DO</span>
+              <span>Gateway DLP</span>
+            </div>
+          </article>
+
+          <article class="studio-principle">
+            <div class="studio-principle-meta">
+              <span class="studio-principle-number">06</span>
+              <svg class="principle-icon" aria-hidden="true"><use href="/media/icons.svg#sc-terminal"/></svg>
+            </div>
+            <h3>Five-platform open ecosystem</h3>
+            <p>Start immediately in the zero-install Browser Workbench, run native SwiftUI on macOS 14+, carry iOS and Android Compose field companions, or compile the zero-dependency Rust CLI in ~1 second on air-gapped Slurm HPC clusters.</p>
+            <div class="principle-tags">
+              <span>macOS · Web PWA</span>
+              <span>iOS · Android</span>
+              <span>Linux Rust CLI</span>
             </div>
           </article>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
 
-    <!-- Interactive 6-Discipline Engine Explorer (Dark Instrument Band) -->
-    <section class="engines-section" id="engines">
-      <div class="wrap">
-        <div class="engines-top">
+    <!-- Section 3: 510+ Offline Engines — Dark Reading Room Panel (#12151b) -->
+    <div class="engines-band" id="engines">
+      <section class="studio-section">
+        <span class="section-kicker">Progressive disclosure behind ⌘K</span>
+        <div class="section-head-split">
+          <h2 class="section-display">510+ offline engines.<br><em>Zero network dependency.</em></h2>
           <div>
-            <h2>510+ verified offline tools tucked cleanly behind ⌘K.</h2>
-            <p>Every constant, formula parser, sequence aligner, and statistical check executes locally with zero network dependency, whether you are on a flight or an air-gapped HPC node.</p>
-          </div>
-          <div class="engines-metrics">
-            <div>
-              <span class="engine-stat-val">&lt; 1 ms</span>
-              <span class="engine-stat-label">local evaluation</span>
-            </div>
-            <div>
-              <span class="engine-stat-val">0 bytes</span>
-              <span class="engine-stat-label">telemetry sent</span>
+            <p class="section-lead">
+              Every fundamental constant, formula parser, sequence aligner, and statistical check executes locally on your CPU—whether you are reading at 35,000 feet or auditing datasets on an air-gapped compute node.
+            </p>
+            <div class="engines-metrics">
+              <div>
+                <span class="engine-stat-val">&lt; 1 ms</span>
+                <span class="engine-stat-label">local evaluation</span>
+              </div>
+              <div>
+                <span class="engine-stat-val">0 bytes</span>
+                <span class="engine-stat-label">telemetry sent</span>
+              </div>
+              <div>
+                <span class="engine-stat-val">6 domains</span>
+                <span class="engine-stat-label">verified against R / SciPy</span>
+              </div>
             </div>
           </div>
         </div>
@@ -331,147 +459,132 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
             <button class="disc-btn" role="tab" aria-selected="false" data-disc="bio" type="button"><span>Genomics &amp; Bio</span><span class="disc-count">108+</span></button>
             <button class="disc-btn" role="tab" aria-selected="false" data-disc="stats" type="button"><span>Biostatistics &amp; Clinical</span><span class="disc-count">46+</span></button>
             <button class="disc-btn" role="tab" aria-selected="false" data-disc="ml" type="button"><span>ML &amp; Info Theory</span><span class="disc-count">32+</span></button>
-            <button class="disc-btn" role="tab" aria-selected="false" data-disc="pub" type="button"><span>Publishing &amp; Forensics</span><span class="disc-count">34+</span></button>
+            <button class="disc-btn" role="tab" aria-selected="false" data-disc="pub" type="button"><span>Peer Review Forensics</span><span class="disc-count">34+</span></button>
           </div>
 
           <div class="disc-detail" id="discDetail" aria-live="polite"></div>
         </div>
-      </div>
-    </section>
 
-    <!-- Asymmetric 5-Platform Ecosystem Architecture Spread -->
-    <section class="ecosystem-section" id="ecosystem">
-      <div class="wrap">
-        <div class="ecosystem-head">
-          <h2>One open ecosystem across every operating system of science.</h2>
-          <a class="text-link" href="/roadmap.html">Read full multi-platform roadmap</a>
+        <figure class="arch-plate-dark">
+          <div class="arch-plate-dark-canvas">
+            <img
+              src="/media/architecture-plate.svg"
+              alt="Scientifica local-first data architecture showing PDF, DOI, and BibTeX inputs flowing into SQLite WAL and IndexedDB engines and syncing via air-gapped .scientifica-pack Git folders or opt-in Cloudflare Durable Object Lab Rooms"
+              width="880"
+              height="220"
+              loading="lazy"
+            >
+          </div>
+          <figcaption class="arch-plate-dark-caption">
+            <span><strong>PLATE II</strong> — Deterministic local-first core with zero-credential <code>.scientifica-pack</code> Git sync and opt-in edge Lab Rooms.</span>
+            <a href="/roadmap.html">Read full multi-platform architecture →</a>
+          </figcaption>
+        </figure>
+      </section>
+    </div>
+
+    <!-- Section 4: Tonal Linen Band — "Honest Boundaries." (Canonical Aulenor Vision Grid + Hairline Principles) -->
+    <div class="band-linen" id="boundaries">
+      <section class="studio-vision">
+        <div class="studio-vision-grid">
+          <div class="studio-vision-copy">
+            <span class="studio-vision-kicker">Engineering scope</span>
+            <h2>Honest<br><em>boundaries.</em></h2>
+            <p>
+              Working scientists spot inflated claims immediately. Here is what Scientifica intentionally does not replace, and how each boundary is engineered.
+            </p>
+            <a href="/roadmap.html">
+              <span>Read the full roadmap</span>
+              <span aria-hidden="true">→</span>
+            </a>
+          </div>
+
+          <div class="studio-vision-plate">
+            <img
+              src="/media/scientifica-research-desk.jpg"
+              alt="Clean laboratory desk with a borosilicate Erlenmeyer flask, printed regression error-bar plots, steel Vernier caliper, and a black clothbound notebook"
+              width="1408"
+              height="768"
+              loading="lazy"
+            >
+          </div>
         </div>
 
-        <div class="ecosystem-grid">
-          <article class="eco-cell eco-browser">
-            <div class="eco-top">
-              <span class="status-chip status-live">Live now</span>
-              <h3>Browser Workbench (app.scientifica.aulenor.com)</h3>
-              <p>Zero-install local-first React PWA with IndexedDB library and private local PDF viewing, ⌘K 510+ offline tools, PRISMA 2020, Web Crypto SHA-256 ELN, inline SVG Forest Plots, live Cloudflare Lab Rooms, and optional Aulenor SSO with opt-in TOTP 2FA.</p>
-            </div>
-            <div><a class="text-link" href="https://app.scientifica.aulenor.com">Open Browser Workbench</a></div>
+        <div class="studio-principles">
+          <article class="studio-principle studio-principle--plain">
+            <span class="studio-principle-number">01</span>
+            <h3>Not R, Python, or Stan</h3>
+            <p>The Biostatistics Workbench gives verified, zero-latency checks (Welch's t, Benjamini-Hochberg FDR, DerSimonian-Laird forest plots, power) while reading or refereeing. Keep running hierarchical mixed models, MCMC, and omics pipelines in R, Python, or Stan.</p>
           </article>
 
-          <article class="eco-cell eco-macos">
-            <div class="eco-top">
-              <span class="status-chip status-live">Shipped</span>
-              <h3>macOS Brain</h3>
-              <p>Native SwiftUI, AppKit, PDFKit, and SQLite WAL + FTS5. Live auto-syncing .bib, macOS Keychain BYOK AI, and sub-millisecond ⌘K instruments.</p>
-            </div>
-            <div class="eco-meta">Universal Apple Silicon &amp; Intel, macOS 14+</div>
+          <article class="studio-principle studio-principle--plain">
+            <span class="studio-principle-number">02</span>
+            <h3>No paywall bypass</h3>
+            <p>Automatic retrieval queries strictly legal open-access repositories (arXiv, Europe PMC, OpenAlex OA, Unpaywall). For paywalled literature, Scientifica opens the publisher DOI or attaches your own institutional PDF locally.</p>
           </article>
 
-          <article class="eco-cell eco-cli">
-            <div class="eco-top">
-              <span class="status-chip status-live">Shipped</span>
-              <h3>Linux &amp; Windows Rust CLI</h3>
-              <p>Zero-dependency Rust binary that compiles offline in ~1s on air-gapped Slurm clusters: pack verification, RFC-6234 SHA-256, GRIM, Welch t, and ASCII Forest Plots.</p>
-            </div>
-            <div class="eco-meta">scientifica-cli (pure Rust)</div>
+          <article class="studio-principle studio-principle--plain">
+            <span class="studio-principle-number">03</span>
+            <h3>Not 21 CFR Part 11 GMP</h3>
+            <p>Local SHA-256 content seals prove an electronic lab notebook entry has not been altered since witnessing. That delivers strong academic provenance and reproducibility, not a regulated clinical GMP or GLP validated timestamp authority.</p>
           </article>
 
-          <article class="eco-cell eco-mobile">
-            <div class="eco-top">
-              <span class="status-chip status-next">In repo</span>
-              <h3>iOS, iPadOS &amp; Android</h3>
-              <p>Native SwiftUI (ScientificaMobile) and Kotlin/Compose Material 3 field companions sharing live Lab Rooms, one-handed PRISMA screening, and offline bench math.</p>
-            </div>
-            <div class="eco-meta">SwiftUI + Kotlin Compose M3</div>
+          <article class="studio-principle studio-principle--plain">
+            <span class="studio-principle-number">04</span>
+            <h3>Explicit-ask AI only</h3>
+            <p>Nothing is sent to any language model on text selection or background indexing. Bring-your-own-key requests fire strictly on explicit Ask, display the exact staged context, and wire every [p. N] citation straight back to the primary PDF page.</p>
           </article>
 
-          <article class="eco-cell eco-edge">
-            <div class="eco-top">
-              <span class="status-chip status-live">Self-hostable</span>
-              <h3>Cloudflare Lab Rooms &amp; Gateway DLP</h3>
-              <p>Per-room SQLite Durable Objects for server-enforced blind PRISMA voting, plus optional Cloudflare One GatewayMiddleware for institutional PHI and API-key DLP.</p>
-            </div>
-            <div class="eco-meta">collab-worker/ + gateway-dlp/</div>
+          <article class="studio-principle studio-principle--plain">
+            <span class="studio-principle-number">05</span>
+            <h3>No fragile Word COM add-ins</h3>
+            <p>Instead of injecting binary plugins that break across Office updates, Scientifica maintains a Live Auto-Sync <code>.bib</code> file for LaTeX, Overleaf, Typst, and Quarto alongside Quick Cite, 8 formatted RTF/HTML styles, and a Manuscript Citation Scanner.</p>
+          </article>
+
+          <article class="studio-principle studio-principle--plain">
+            <span class="studio-principle-number">06</span>
+            <h3>Native Linux &amp; Windows GUIs next</h3>
+            <p>macOS and the local-first Browser PWA are complete today, while native iOS, native Android, and the pure Rust CLI live in the public repository. Native Linux and Windows desktop GUIs follow on the <a href="/roadmap.html">public roadmap</a>.</p>
           </article>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
 
-    <!-- Engineering Boundaries ("Brutal Honesty" Specification Sheet) -->
-    <section class="boundaries-section" id="boundaries">
-      <div class="wrap">
-        <div class="boundaries-intro">
-          <h2>Engineering boundaries.</h2>
-          <p>Working scientists spot inflated claims immediately. Here is what Scientifica intentionally does not replace, and how each boundary is engineered.</p>
+    <!-- Section 5: Open-Source Sustainability & Technical FAQ -->
+    <div class="pricing-band" id="pricing">
+      <section class="studio-section">
+        <span class="section-kicker">Open-source sustainability</span>
+        <div class="section-head-split">
+          <h2 class="section-display">Own your library.<br><em>Zero subscription rent.</em></h2>
+          <p class="section-lead">
+            Run the local-first browser workbench free with IndexedDB storage, audit and compile the complete AGPL-3.0 source on GitHub, or buy the Apple-signed macOS edition once to fund independent scientific software.
+          </p>
         </div>
 
-        <div class="spec-sheet">
-          <table>
-            <thead>
-              <tr>
-                <th style="width:32%;">What it does not replace</th>
-                <th>Honest reality</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>R, Python, or Stan statistical modeling</td>
-                <td>The Biostatistics Workbench delivers verified, zero-latency checks (Welch t, Benjamini-Hochberg FDR, DerSimonian-Laird forest plots, power) while reading or refereeing. Keep running hierarchical mixed models, MCMC, and omics pipelines in R, Python, or Stan.</td>
-              </tr>
-              <tr>
-                <td>Institutional library access or paywall bypass</td>
-                <td>Automatic reference retrieval queries strictly legal open-access repositories (arXiv, Europe PMC, OpenAlex OA, Unpaywall). For paywalled papers, Scientifica opens the publisher DOI or attaches your local institutional PDF.</td>
-              </tr>
-              <tr>
-                <td>FDA 21 CFR Part 11 clinical compliance</td>
-                <td>Local SHA-256 content seals prove an ELN entry has not changed since witnessing. That provides strong academic provenance, not a regulated clinical GMP or GLP validated timestamp authority.</td>
-              </tr>
-              <tr>
-                <td>Human verification of LLM outputs</td>
-                <td>Nothing is transmitted to an AI model on text selection. Requests fire only on explicit Ask, display exact staged context, and turn every [p. N] citation into a direct jump to the primary PDF page.</td>
-              </tr>
-              <tr>
-                <td>Legacy Microsoft Word COM add-ins</td>
-                <td>Instead of injecting plugins that break on Office updates, Scientifica provides Live Auto-Sync .bib (for LaTeX, Overleaf, Typst, Quarto), Quick Cite, 8 formatted RTF/HTML styles, and a Manuscript Citation Scanner.</td>
-              </tr>
-              <tr>
-                <td>Native Linux &amp; Windows desktop GUIs (today)</td>
-                <td>macOS and the Browser PWA are complete today. Native iOS, native Android, and the Linux/Windows Rust CLI live in the public repository; native Linux and Windows desktop GUIs are scheduled on the <a href="/roadmap.html">Roadmap</a>.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- Pricing & Technical FAQ -->
-    <section class="pricing-section" id="pricing">
-      <div class="wrap">
-        <div class="pricing-intro">
-          <h2>Own your research library. Zero subscription rent.</h2>
-          <p>Use the local-first browser workbench free, audit and compile the AGPL-3.0 source on GitHub, or buy the signed macOS app once to fund independent scientific software.</p>
-        </div>
-
-        <div class="pricing-pair">
-          <div class="tier tier-dark">
+        <div class="pricing-spread">
+          <article class="tier-panel tier-panel--dark">
             <div>
-              <div class="tier-kicker">Signed macOS desktop app</div>
+              <div class="tier-kicker">Apple-signed native macOS app</div>
               <h3>Mac App Store Edition</h3>
               <div class="tier-price-row">
                 <span class="tier-price">$99</span>
                 <span class="tier-cadence">one-time purchase</span>
               </div>
               <p class="tier-sub">Universal Apple Silicon &amp; Intel binary for macOS 14+</p>
-              <ul>
+              <ul class="tier-list">
                 <li>Apple-signed, sandboxed native Swift app with automatic updates</li>
                 <li>All studios: PDFKit Reader, PRISMA 2020, SHA-256 ELN, Forest Plots, Rebuttals, 510+ ⌘K tools</li>
-                <li>Live auto-syncing .bib files and local macOS Keychain BYOK AI</li>
+                <li>Live auto-syncing <code>.bib</code> files and local macOS Keychain BYOK AI</li>
                 <li>Zero telemetry, zero recurring fees, 100% local SQLite ownership</li>
               </ul>
             </div>
-            <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Open Browser Workbench</a>
-          </div>
+            <a class="tier-cta-dark" href="https://app.scientifica.aulenor.com">
+              <span>Open Browser Workbench</span>
+              <span aria-hidden="true">→</span>
+            </a>
+          </article>
 
-          <div class="tier">
+          <article class="tier-panel">
             <div>
               <div class="tier-kicker">AGPL-3.0-or-later source &amp; web app</div>
               <h3>Open Source &amp; Browser App</h3>
@@ -480,19 +593,27 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
                 <span class="tier-cadence">forever</span>
               </div>
               <p class="tier-sub">Complete Swift, Rust, Kotlin, React, and Cloudflare Worker source</p>
-              <ul>
+              <ul class="tier-list">
                 <li>Audit every line of SQLite, numerics, cryptography, and sync code</li>
-                <li>Run app.scientifica.aulenor.com free with local IndexedDB storage</li>
-                <li>Build macOS locally via XcodeGen or compile scientifica-cli in ~1s</li>
+                <li>Run <code>app.scientifica.aulenor.com</code> free with local IndexedDB storage</li>
+                <li>Build macOS locally via XcodeGen or compile <code>scientifica-cli</code> in ~1s</li>
                 <li>No prebuilt DMGs on GitHub Releases; Mac App Store funds maintenance</li>
               </ul>
             </div>
-            <a class="btn btn-outline" href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">Inspect source on GitHub</a>
-          </div>
+            <a class="studio-outline" href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">
+              <span>Inspect source on GitHub</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          </article>
         </div>
 
-        <div class="faq-wrap" id="faq">
-          <h2>Technical questions researchers ask</h2>
+        <div class="faq-layout" id="faq">
+          <div class="faq-intro">
+            <span class="section-kicker">Technical verification</span>
+            <h2>Questions researchers ask</h2>
+            <p>Direct answers on migration safety, clean-room authorship, local storage, blind PRISMA voting, and self-hosting.</p>
+          </div>
+
           <div class="faq-list">
             <details class="faq-item" open>
               <summary>Can I migrate an existing Zotero or BibTeX library safely?</summary>
@@ -504,7 +625,7 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
             </details>
             <details class="faq-item">
               <summary>Where is my data stored when I use the Browser Workbench?</summary>
-              <div class="faq-body">Inside your own browser's local IndexedDB storage, including attached local PDFs. No account is required, and you can export or import a zero-credential .scientifica-pack JSON archive anytime to move cleanly between macOS, browser, and the Linux CLI.</div>
+              <div class="faq-body">Inside your own browser's local IndexedDB storage, including attached local PDFs. No account is required, and you can export or import a zero-credential <code>.scientifica-pack</code> JSON archive anytime to move cleanly between macOS, browser, and the Linux CLI.</div>
             </details>
             <details class="faq-item">
               <summary>How does blind PRISMA screening work in Live Lab Rooms?</summary>
@@ -516,12 +637,24 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
             </details>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap footer-grid">
+  <!-- Section 6: Canonical Aulenor Closing Masthead & Colophon Footer -->
+  <footer id="footer" class="band-linen">
+    <div class="studio-contact-copy">
+      <div>
+        <h2>Open the<br><em>workbench.</em></h2>
+        <p>Zero install, local IndexedDB storage, and 510+ offline scientific instruments ready in your browser.</p>
+      </div>
+      <a href="https://app.scientifica.aulenor.com">
+        app.scientifica.aulenor.com
+        <span aria-hidden="true">↗</span>
+      </a>
+    </div>
+
+    <div class="studio-footer-bar">
       <div class="footer-brand">
         <span>© 2026 Aulenor LLC</span>
         <span class="footer-version">Scientifica 2.2</span>
@@ -532,6 +665,7 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
         <a href="/changelog.html">Changelog</a>
         <a href="/blog/scientifica-browser-app-launch.html">Blog</a>
         <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">GitHub</a>
         <a href="https://retypeset.aulenor.com">Retypeset</a>
         <a href="mailto:scientifica@aulenor.com">scientifica@aulenor.com</a>
       </nav>
@@ -539,32 +673,110 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
   </footer>
 
   <script>
+    // Scroll hairline state for Aulenor masthead
+    const siteNav = document.getElementById("siteNav");
+    function syncNavScroll() {
+      if (window.scrollY > 12) siteNav.classList.add("is-scrolled");
+      else siteNav.classList.remove("is-scrolled");
+    }
+    window.addEventListener("scroll", syncNavScroll, { passive: true });
+    syncNavScroll();
+
     // Mobile menu toggle
     const menuBtn = document.getElementById("menuToggle");
-    const navLinks = document.getElementById("navLinks");
+    const mobileMenu = document.getElementById("mobileMenu");
     menuBtn.addEventListener("click", () => {
-      const open = navLinks.classList.toggle("open");
+      const open = siteNav.classList.toggle("is-open");
       menuBtn.setAttribute("aria-expanded", String(open));
       menuBtn.textContent = open ? "Close" : "Menu";
     });
-    navLinks.querySelectorAll("a").forEach((a) => {
+    mobileMenu.querySelectorAll("a").forEach((a) => {
       a.addEventListener("click", () => {
-        navLinks.classList.remove("open");
+        siteNav.classList.remove("is-open");
         menuBtn.setAttribute("aria-expanded", "false");
         menuBtn.textContent = "Menu";
       });
     });
 
-    // Workbench Left Rail Navigation
-    const railTabs = document.querySelectorAll(".rail-tab");
-    const instPanels = document.querySelectorAll(".inst-panel");
-    railTabs.forEach((btn) => {
+    // Light / Dark Archival Reading Room Theme Toggle
+    const themeToggle = document.getElementById("themeToggle");
+    function syncThemeButton() {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      themeToggle.setAttribute("aria-pressed", String(isDark));
+    }
+    syncThemeButton();
+    themeToggle.addEventListener("click", () => {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      if (isDark) {
+        document.documentElement.removeAttribute("data-theme");
+        try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+      } else {
+        document.documentElement.setAttribute("data-theme", "dark");
+        try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+      }
+      syncThemeButton();
+    });
+
+    // Spotlight Stage Mode Switcher (Photo Plate + 4 Live Instruments)
+    const SPOTLIGHT_MODES = {
+      plate: {
+        kicker: "Optical Laboratory Plate",
+        counter: "01 / 05",
+        title: "Calibrated instrument discipline",
+        status: "SQLite WAL · IndexedDB",
+        desc: "Silent while you read; switch modes below to test the live ⌘K evaluator, DerSimonian-Laird plot, Cohen's κ, or Rust CLI right here."
+      },
+      cmd: {
+        kicker: "⌘K Offline Scientific Engine",
+        counter: "02 / 05",
+        title: "510+ local calculators & library search",
+        status: "Sub-millisecond JS/Rust parity",
+        desc: "Evaluate stoichiometry, CODATA 2022 photon energy, GRIM forensics, and local FTS5 paper matches without leaving your manuscript."
+      },
+      forest: {
+        kicker: "DerSimonian-Laird Meta-Analysis",
+        counter: "03 / 05",
+        title: "Interactive random-effects forest plot",
+        status: "Live I², τ², and Cochran's Q",
+        desc: "Include or exclude cohort studies in real time to verify heterogeneity, inverse-variance weights, and pooled 95% confidence diamonds."
+      },
+      prisma: {
+        kicker: "PRISMA 2020 Dual-Reviewer Blind Screening",
+        counter: "04 / 05",
+        title: "Exact Cohen's κ & conflict adjudication",
+        status: "Cloudflare Durable Object Rooms",
+        desc: "Click Reviewer 2 decisions to recalculate exact inter-rater reliability on the Landis & Koch scale with server-enforced vote redaction."
+      },
+      cli: {
+        kicker: "Linux & Windows Rust CLI",
+        counter: "05 / 05",
+        title: "Air-gapped Slurm cluster companion",
+        status: "Zero dependencies · ~1s compile",
+        desc: "Verify .scientifica-pack SHA-256 ELN seals, render ASCII forest plots, and audit GRIM granularity directly from HPC terminals."
+      }
+    };
+
+    const spotlightTabs = document.querySelectorAll(".spotlight-tab");
+    const spotlightPanels = document.querySelectorAll(".spotlight-panel");
+    spotlightTabs.forEach((btn) => {
       btn.addEventListener("click", () => {
-        railTabs.forEach((b) => b.setAttribute("aria-selected", "false"));
-        instPanels.forEach((p) => p.classList.remove("active"));
+        const mode = btn.dataset.mode;
+        const meta = SPOTLIGHT_MODES[mode];
+        if (!meta) return;
+        spotlightTabs.forEach((b) => {
+          b.classList.remove("is-selected");
+          b.setAttribute("aria-selected", "false");
+        });
+        spotlightPanels.forEach((p) => p.classList.remove("active"));
+        btn.classList.add("is-selected");
         btn.setAttribute("aria-selected", "true");
-        const target = document.getElementById("panel-" + btn.dataset.tab);
+        const target = document.getElementById("panel-" + mode);
         if (target) target.classList.add("active");
+        document.getElementById("spotlightKicker").textContent = meta.kicker;
+        document.getElementById("spotlightCounter").textContent = meta.counter;
+        document.getElementById("spotlightTitle").textContent = meta.title;
+        document.getElementById("spotlightStatus").textContent = meta.status;
+        document.getElementById("spotlightDesc").textContent = meta.desc;
       });
     });
 
@@ -733,7 +945,7 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
             <input type="checkbox" ${s.on ? "checked" : ""} data-idx="${i}">
             <span>${s.name}</span>
           </span>
-          <span class="study-meta">d=${s.es.toFixed(2)} (SE ${s.se.toFixed(2)})</span>
+          <span class="study-meta">d=${s.es.toFixed(2)}</span>
         </label>
       `).join("");
       list.querySelectorAll("input").forEach((inp) => {
@@ -746,7 +958,7 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
       const active = STUDIES.filter((s) => s.on);
       const svg = document.getElementById("forestSvg");
       if (active.length < 2) {
-        svg.innerHTML = `<text x="20" y="110" fill="#8b96a8" font-family="JetBrains Mono" font-size="13">Select at least 2 studies to compute random-effects pooling.</text>`;
+        svg.innerHTML = `<text x="20" y="110" fill="#959fad" font-family="JetBrains Mono" font-size="13">Select at least 2 studies to compute random-effects pooling.</text>`;
         document.getElementById("forestMetrics").innerHTML = "<span>Minimum 2 studies required.</span>";
         return;
       }
@@ -766,7 +978,7 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
       const pooledSE = Math.sqrt(1 / sumWRE);
       const xScale = (v) => 185 + ((v + 0.3) / 1.4) * 335;
 
-      let rows = `<line x1="${xScale(0)}" y1="16" x2="${xScale(0)}" y2="188" stroke="#283140" stroke-dasharray="4 4"/>`;
+      let rows = `<line x1="${xScale(0)}" y1="16" x2="${xScale(0)}" y2="188" stroke="#333b49" stroke-dasharray="4 4"/>`;
       active.forEach((s, i) => {
         const y = 30 + i * 28;
         const lo = s.es - 1.96 * s.se;
@@ -774,9 +986,9 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
         const weightShare = wRE[i] / sumWRE;
         const boxSize = Math.max(6, Math.min(11, 5 + weightShare * 18));
         rows += `
-          <text x="12" y="${y + 4}" fill="#cbd5e1" font-family="Plus Jakarta Sans" font-size="11.5">${s.name}</text>
-          <line x1="${xScale(lo)}" y1="${y}" x2="${xScale(hi)}" y2="${y}" stroke="#8b96a8" stroke-width="1.6"/>
-          <rect x="${xScale(s.es) - boxSize / 2}" y="${y - boxSize / 2}" width="${boxSize}" height="${boxSize}" fill="#4d8bff"/>
+          <text x="12" y="${y + 4}" fill="#bcc4d0" font-family="Aulenor, sans-serif" font-size="11.5">${s.name}</text>
+          <line x1="${xScale(lo)}" y1="${y}" x2="${xScale(hi)}" y2="${y}" stroke="#959fad" stroke-width="1.6"/>
+          <rect x="${xScale(s.es) - boxSize / 2}" y="${y - boxSize / 2}" width="${boxSize}" height="${boxSize}" fill="#7ea8e0"/>
         `;
       });
       const py = 176;
@@ -784,12 +996,12 @@ Study 4   [ 0.22,  0.80]   0.51   |         ---■---
       const pHi = xScale(pooled + 1.96 * pooledSE);
       const pMid = xScale(pooled);
       rows += `
-        <line x1="12" y1="158" x2="544" y2="158" stroke="#283140"/>
-        <text x="12" y="${py + 4}" fill="#f0f4f8" font-family="Plus Jakarta Sans" font-weight="700" font-size="12">Pooled (DL)</text>
-        <polygon points="${pLo},${py} ${pMid},${py - 7} ${pHi},${py} ${pMid},${py + 7}" fill="#34d399"/>
-        <text x="${xScale(0) - 6}" y="206" fill="#8b96a8" font-family="JetBrains Mono" font-size="10">0.0</text>
-        <text x="${xScale(0.5) - 9}" y="206" fill="#8b96a8" font-family="JetBrains Mono" font-size="10">0.5</text>
-        <text x="${xScale(1.0) - 9}" y="206" fill="#8b96a8" font-family="JetBrains Mono" font-size="10">1.0</text>
+        <line x1="12" y1="158" x2="544" y2="158" stroke="#333b49"/>
+        <text x="12" y="${py + 4}" fill="#f2f5f8" font-family="Aulenor, sans-serif" font-weight="600" font-size="12">Pooled (DL)</text>
+        <polygon points="${pLo},${py} ${pMid},${py - 7} ${pHi},${py} ${pMid},${py + 7}" fill="#52b788"/>
+        <text x="${xScale(0) - 6}" y="206" fill="#959fad" font-family="JetBrains Mono" font-size="10">0.0</text>
+        <text x="${xScale(0.5) - 9}" y="206" fill="#959fad" font-family="JetBrains Mono" font-size="10">0.5</text>
+        <text x="${xScale(1.0) - 9}" y="206" fill="#959fad" font-family="JetBrains Mono" font-size="10">1.0</text>
       `;
       svg.innerHTML = rows;
       document.getElementById("forestMetrics").innerHTML = `
