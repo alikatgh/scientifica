@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { ELEMENTS, CODATA_2022, UNITS, TOTAL_INDEXED_CAPABILITIES } from "./scientificData";
+import {
+  adjustPValues,
+  analyze2x2,
+  analyzeDNA,
+  analyzeFormula,
+  analyzeInfoTheory,
+  analyzeProtein,
+  canonicalLabEntryHash,
+  cohensKappa,
+  derSimonianLaird,
+  estimateTransformerVRAM,
+  evaluateInlineConversion,
+  grimTest,
+  needlemanWunsch,
+  oneWayANOVA,
+  searchOmniCatalog,
+  welchTTest,
+} from "./scientificMath";
+import type { LabEntry, ScreeningRecord } from "./types";
+
+describe("Scientifica Web 510+ Scientific Engines", () => {
+  it("indexes 510+ real offline capabilities and parses nested/hydrate formulas", () => {
+    expect(ELEMENTS).toHaveLength(118);
+    expect(CODATA_2022.length).toBeGreaterThanOrEqual(45);
+    expect(UNITS.length).toBeGreaterThanOrEqual(100);
+    expect(TOTAL_INDEXED_CAPABILITIES).toBeGreaterThanOrEqual(500);
+
+    const hydrate = analyzeFormula("CuSO4·5H2O");
+    expect(hydrate?.molarMass).toBeCloseTo(249.68, 1);
+    const caoh2 = analyzeFormula("Ca(OH)2");
+    expect(caoh2?.molarMass).toBeCloseTo(74.093, 2);
+  });
+
+  it("converts dimensional units, photon dispersion, DNA/protein, and pairwise alignment", () => {
+    expect(evaluateInlineConversion("37 C to K")?.result).toBeCloseTo(310.15, 5);
+    expect(evaluateInlineConversion("532 nm to eV")?.result).toBeCloseTo(2.3305, 3);
+
+    const dna = analyzeDNA("ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG");
+    expect(dna?.length).toBe(39);
+    expect(dna?.frame1.startsWith("MAIVMGR*")).toBe(true);
+
+    const prot = analyzeProtein("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSG");
+    expect(prot?.mw).toBeGreaterThan(5000);
+    expect(prot?.pI).toBeGreaterThan(6);
+
+    const aln = needlemanWunsch("GATTACA", "GCATGCU");
+    expect(aln?.alignedA.length).toBe(aln?.alignedB.length);
+  });
+
+  it("verifies Welch t, BH-FDR, DerSimonian-Laird, ANOVA, Fisher Exact, Info Theory, VRAM & GRIM", async () => {
+    const w = welchTTest([12.4, 13.1, 11.8, 14.0, 12.9], [10.2, 9.8, 11.1, 10.5, 9.9])!;
+    expect(w.p).toBeLessThan(0.01);
+    expect(w.cohensD).toBeGreaterThan(2.0);
+
+    const adj = adjustPValues([{ label: "A", p: 0.004 }, { label: "B", p: 0.04 }, { label: "C", p: 0.40 }]);
+    expect(adj[0]!.bhFDR).toBeCloseTo(0.012, 4);
+
+    const meta = derSimonianLaird([
+      { id: "1", label: "A", effect: 0.42, se: 0.14 },
+      { id: "2", label: "B", effect: 0.58, se: 0.18 },
+      { id: "3", label: "C", effect: 0.25, se: 0.12 },
+    ])!;
+    expect(meta.randomEffect).toBeGreaterThan(0.3);
+    expect(meta.p).toBeLessThan(0.01);
+
+    const anova = oneWayANOVA([[10, 11, 12], [15, 16, 17], [20, 21, 22]])!;
+    expect(anova.p).toBeLessThan(0.001);
+
+    const diag = analyze2x2(3, 1, 1, 3)!;
+    expect(diag.fisherP).toBeCloseTo(0.4857, 3);
+
+    const info = analyzeInfoTheory([0.5, 0.5], [0.25, 0.75])!;
+    expect(info.hP).toBeCloseTo(1.0, 5);
+    expect(estimateTransformerVRAM(14, 2, 8192).weightsGB).toBeGreaterThan(25);
+
+    expect(grimTest(3.45, 18)?.isPossible).toBe(false);
+    expect(grimTest(3.44, 18)?.isPossible).toBe(true);
+
+    const recs: ScreeningRecord[] = Array.from({ length: 10 }, (_, i) => ({
+      publicationID: `p-${i}`,
+      stage: "Title & Abstract",
+      finalDecision: "Undecided",
+      updatedAt: "2026-12-29T00:00:00Z",
+      votes: [
+        { id: `a-${i}`, reviewerName: "A", decision: i < 6 ? "Include" : "Exclude", rationale: "", votedAt: "" },
+        { id: `b-${i}`, reviewerName: "B", decision: i < 5 || i === 6 ? "Include" : "Exclude", rationale: "", votedAt: "" },
+      ],
+    }));
+    expect(cohensKappa(recs, "A", "B")?.kappa).toBeCloseTo(0.5833, 3);
+
+    const entry: LabEntry = {
+      id: "e1", projectCode: "EXP-1", title: "Assay", authorName: "Dr. A",
+      hypothesis: "H1", hypothesisStatus: "Supported", protocolSteps: "Step 1",
+      observations: "Result", parameters: [], supportingPubIDs: [], contradictingPubIDs: [],
+      updatedAt: "2026-12-29T00:00:00Z",
+    };
+    const h1 = await canonicalLabEntryHash(entry);
+    const h2 = await canonicalLabEntryHash({ ...entry, observations: "Tampered" });
+    expect(h1).toHaveLength(64);
+    expect(h1).not.toBe(h2);
+
+    expect(searchOmniCatalog("MW H2SO4").length).toBeGreaterThan(0);
+    expect(searchOmniCatalog("grim 3.45 18").length).toBeGreaterThan(0);
+  });
+});

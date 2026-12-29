@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 — 2026-12-29
+
+Full local-first Browser Workbench (`https://app.scientifica.aulenor.com`) + CORS-enabled Live Lab Rooms.
+
+### Highlights
+- **Zero-Install Offline-Capable Browser PWA (`web-app/`):** Quiet 3-pane Scientifica workbench + `⌘K` / `Ctrl+K` 510+ offline scientific palette, local IndexedDB library & PDF viewer, Evidence Matrix, PRISMA 2020 (Cohen's $\kappa$ + SVG export), Web Crypto SHA-256 ELN, Biostatistics & inline SVG Forest Plots, Peer Review LaTeX Rebuttals, Live Lab Rooms, `.scientifica-pack` JSON interchange, and optional `auth.aulenor.com` SSO + opt-in TOTP 2FA.
+- **Browser CORS Support on `collab-worker`:** Strict `*.aulenor.com` / `localhost` CORS + `OPTIONS` preflight headers deployed to `https://collab.scientifica.aulenor.com`.
+
 ## 2.0.0 — 2026-12-29
 
 Multi-platform scientific ecosystem release — quiet, minimalist default UX with 510+ verified offline scientific capabilities one `⌘K` away across macOS, iOS/iPadOS, Android, Linux, and Windows.

@@ -1,0 +1,706 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Pure-TypeScript verified offline scientific engines matching ScientificaCore (Swift) & scientifica-cli (Rust).
+
+import {
+  AMINO_ACIDS,
+  CODATA_2022,
+  CODON_TABLE,
+  ELEMENT_BY_SYMBOL,
+  ELEMENTS,
+  JOURNAL_BUDGETS,
+  LAB_BUFFERS,
+  REPORTING_CHECKLISTS,
+  RESTRICTION_ENZYMES,
+  UNITS,
+} from "./scientificData";
+import type { LabEntry, Publication, RebuttalProject, ScreeningRecord } from "./types";
+
+// MARK: - Special Math Functions (Lanczos lgamma, erf, Acklam inverse normal, regularized incomplete beta)
+
+function lgamma(z: number): number {
+  const g = 7;
+  const p = [
+    0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+    771.32342877765313, -176.61502916214059, 12.507343278686905,
+    -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
+  ];
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
+  }
+  const zm = z - 1;
+  let x = p[0]!;
+  for (let i = 1; i < p.length; i++) x += p[i]! / (zm + i);
+  const t = zm + g + 0.5;
+  return 0.5 * Math.log(2 * Math.PI) + (zm + 0.5) * Math.log(t) - t + Math.log(x);
+}
+
+function erf(x: number): number {
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * ax);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
+  return sign * y;
+}
+
+export function standardNormalCDF(x: number): number {
+  return 0.5 * (1 + erf(x / Math.SQRT2));
+}
+
+export function inverseStandardNormal(p: number): number {
+  const c0 = Math.min(1 - 1e-15, Math.max(1e-15, p));
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.3577518672690, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-7.784894002430293e-3, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [7.784695709041462e-3, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  if (c0 < 0.02425) {
+    const q = Math.sqrt(-2 * Math.log(c0));
+    return (((((c[0]! * q + c[1]!) * q + c[2]!) * q + c[3]!) * q + c[4]!) * q + c[5]!) / ((((d[0]! * q + d[1]!) * q + d[2]!) * q + d[3]!) * q + 1);
+  }
+  if (c0 <= 1 - 0.02425) {
+    const q = c0 - 0.5;
+    const r = q * q;
+    return (((((a[0]! * r + a[1]!) * r + a[2]!) * r + a[3]!) * r + a[4]!) * r + a[5]!) * q / (((((b[0]! * r + b[1]!) * r + b[2]!) * r + b[3]!) * r + b[4]!) * r + 1);
+  }
+  const q = Math.sqrt(-2 * Math.log(1 - c0));
+  return -(((((c[0]! * q + c[1]!) * q + c[2]!) * q + c[3]!) * q + c[4]!) * q + c[5]!) / ((((d[0]! * q + d[1]!) * q + d[2]!) * q + d[3]!) * q + 1);
+}
+
+function regularizedBeta(x: number, a: number, b: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  const cf = (xv: number, av: number, bv: number) => {
+    const eps = 3e-12, fpMin = 1e-30;
+    const qab = av + bv, qap = av + 1, qam = av - 1;
+    let c = 1, d = 1 - (qab * xv) / qap;
+    if (Math.abs(d) < fpMin) d = fpMin;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= 200; m++) {
+      const m2 = 2 * m;
+      let aa = (m * (bv - m) * xv) / ((qam + m2) * (av + m2));
+      d = 1 + aa * d; if (Math.abs(d) < fpMin) d = fpMin;
+      c = 1 + aa / c; if (Math.abs(c) < fpMin) c = fpMin;
+      d = 1 / d; h *= d * c;
+      aa = (-(av + m) * (qab + m) * xv) / ((av + m2) * (qap + m2));
+      d = 1 + aa * d; if (Math.abs(d) < fpMin) d = fpMin;
+      c = 1 + aa / c; if (Math.abs(c) < fpMin) c = fpMin;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < eps) break;
+    }
+    return h;
+  };
+  return x < (a + 1) / (a + b + 2) ? (bt * cf(x, a, b)) / a : 1 - (bt * cf(1 - x, b, a)) / b;
+}
+
+export function twoTailedStudentTPValue(tAbs: number, df: number): number {
+  if (df <= 0) return 1;
+  const x = df / (df + tAbs * tAbs);
+  return Math.min(1, Math.max(0, regularizedBeta(x, df / 2, 0.5)));
+}
+
+export function parseNumbers(raw: string): number[] {
+  return raw
+    .split(/[,;\s]+/)
+    .map(s => Number(s.trim()))
+    .filter(n => Number.isFinite(n) && sNotEmpty(raw));
+}
+function sNotEmpty(raw: string) { return raw.trim().length > 0; }
+
+// MARK: - Chemistry: Molecular Formula Parser (Parentheses + Hydrates)
+
+export interface FormulaAnalysis {
+  formula: string;
+  molarMass: number;
+  counts: Record<string, number>;
+  percents: Array<{ symbol: string; count: number; percent: number }>;
+}
+
+export function analyzeFormula(raw: string): FormulaAnalysis | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  const segments = cleaned.replace(/·|\*/g, ".").split(".");
+  const total: Record<string, number> = {};
+  for (const seg of segments) {
+    const s = seg.trim();
+    if (!s) continue;
+    let idx = 0, mult = 0;
+    while (idx < s.length && /\d/.test(s[idx]!)) {
+      mult = mult * 10 + Number(s[idx]);
+      idx++;
+    }
+    const factor = mult > 0 ? mult : 1;
+    const parsed = parseSegment(s.slice(idx));
+    if (!parsed) return null;
+    for (const [k, v] of Object.entries(parsed)) {
+      total[k] = (total[k] ?? 0) + v * factor;
+    }
+  }
+  const keys = Object.keys(total);
+  if (keys.length === 0) return null;
+  let mass = 0;
+  for (const k of keys) {
+    const el = ELEMENT_BY_SYMBOL.get(k);
+    if (!el) return null;
+    mass += el.mass * total[k]!;
+  }
+  const percents = keys.sort().map(k => ({
+    symbol: k,
+    count: total[k]!,
+    percent: (ELEMENT_BY_SYMBOL.get(k)!.mass * total[k]! / mass) * 100,
+  }));
+  return { formula: cleaned, molarMass: mass, counts: total, percents };
+}
+
+function parseSegment(s: string): Record<string, number> | null {
+  let i = 0;
+  const stack: Array<Record<string, number>> = [{}];
+  const readInt = () => {
+    let v = 0;
+    while (i < s.length && /\d/.test(s[i]!)) { v = v * 10 + Number(s[i]); i++; }
+    return v > 0 ? v : 1;
+  };
+  while (i < s.length) {
+    const ch = s[i]!;
+    if (ch === "(" || ch === "[") {
+      stack.push({}); i++;
+    } else if (ch === ")" || ch === "]") {
+      if (stack.length <= 1) return null;
+      i++;
+      const m = readInt();
+      const grp = stack.pop()!;
+      const top = stack[stack.length - 1]!;
+      for (const [k, v] of Object.entries(grp)) top[k] = (top[k] ?? 0) + v * m;
+    } else if (/[A-Z]/.test(ch)) {
+      let sym = ch; i++;
+      while (i < s.length && /[a-z]/.test(s[i]!)) { sym += s[i]; i++; }
+      if (!ELEMENT_BY_SYMBOL.has(sym)) return null;
+      const cnt = readInt();
+      const top = stack[stack.length - 1]!;
+      top[sym] = (top[sym] ?? 0) + cnt;
+    } else {
+      return null;
+    }
+  }
+  return stack.length === 1 ? stack[0]! : null;
+}
+
+// MARK: - Units & Physics Conversions
+
+export function evaluateInlineConversion(query: string): { result: number; formatted: string } | null {
+  const norm = query.replace(/\s+in\s+/i, " to ");
+  const parts = norm.split(/\s+to\s+/i);
+  if (parts.length !== 2) return null;
+  const lhs = parts[0]!.trim().split(/\s+/);
+  if (lhs.length < 2) return null;
+  const val = Number(lhs[0]);
+  if (!Number.isFinite(val)) return null;
+  const fromTok = lhs.slice(1).join(" ");
+  const toTok = parts[1]!.trim();
+
+  if (fromTok.toLowerCase() === "nm" && toTok.toLowerCase() === "ev" && val > 0) {
+    const ev = 1239.8419843320026 / val;
+    return { result: ev, formatted: `${val} nm photon = ${ev.toPrecision(6)} eV` };
+  }
+  if (fromTok.toLowerCase() === "ev" && toTok.toLowerCase() === "nm" && val > 0) {
+    const nm = 1239.8419843320026 / val;
+    return { result: nm, formatted: `${val} eV photon = ${nm.toPrecision(6)} nm` };
+  }
+  const findU = (tok: string) =>
+    UNITS.find(u => u.symbol === tok || u.aliases.includes(tok)) ??
+    UNITS.find(u => u.symbol.toLowerCase() === tok.toLowerCase() || u.aliases.some(a => a.toLowerCase() === tok.toLowerCase()) || u.name.toLowerCase() === tok.toLowerCase());
+  const uFrom = findU(fromTok);
+  const uTo = findU(toTok);
+  if (!uFrom || !uTo || uFrom.dimension !== uTo.dimension) return null;
+
+  let res: number;
+  if (uFrom.dimension === "Temperature") {
+    const k = uFrom.symbol === "K" ? val : uFrom.symbol === "°C" ? val + 273.15 : ((val - 32) * 5) / 9 + 273.15;
+    res = uTo.symbol === "K" ? k : uTo.symbol === "°C" ? k - 273.15 : ((k - 273.15) * 9) / 5 + 32;
+  } else {
+    res = val * (uFrom.toBase / uTo.toBase);
+  }
+  return { result: res, formatted: `${val} ${uFrom.symbol} = ${Number(res.toPrecision(8))} ${uTo.symbol}` };
+}
+
+// MARK: - Genomics (DNA, Protein, Needleman-Wunsch, qPCR)
+
+export function analyzeDNA(raw: string, naMolar = 0.05) {
+  const dna = raw.split(/\r?\n/).filter(l => !l.trim().startsWith(">")).join("").toUpperCase().replace(/U/g, "T").replace(/[^ATGCN]/g, "");
+  if (!dna) return null;
+  const n = dna.length;
+  const g = (dna.match(/G/g) ?? []).length;
+  const c = (dna.match(/C/g) ?? []).length;
+  const a = (dna.match(/A/g) ?? []).length;
+  const t = (dna.match(/T/g) ?? []).length;
+  const gcPercent = ((g + c) / n) * 100;
+  const map: Record<string, string> = { A: "T", T: "A", G: "C", C: "G", N: "N" };
+  const reverseComplement = [...dna].reverse().map(ch => map[ch] ?? "N").join("");
+  let frame1 = "";
+  for (let i = 0; i + 2 < n; i += 3) frame1 += CODON_TABLE[dna.slice(i, i + 3)] ?? "X";
+  const saltTmC = 81.5 + 16.6 * Math.log10(Math.max(1e-6, naMolar)) + 0.41 * gcPercent - 675 / n;
+  const mw = Math.max(0, a * 313.21 + t * 304.2 + g * 329.21 + c * 289.18 - 61.96);
+  return { length: n, gcPercent, reverseComplement, frame1, saltTmC, mw };
+}
+
+export function analyzeProtein(raw: string) {
+  const seq = raw.split(/\r?\n/).filter(l => !l.trim().startsWith(">")).join("").toUpperCase().replace(/[^A-Z]/g, "");
+  const aaMap = new Map(AMINO_ACIDS.map(a => [a.code1, a]));
+  const residues = [...seq].map(ch => aaMap.get(ch)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  if (residues.length === 0) return null;
+  const mw = residues.reduce((s, r) => s + r.mw, 0) - (residues.length - 1) * 18.01528;
+  const gravy = residues.reduce((s, r) => s + r.kd, 0) / residues.length;
+  const trp = [...seq].filter(c => c === "W").length;
+  const tyr = [...seq].filter(c => c === "Y").length;
+  const extReduced = trp * 5500 + tyr * 1490;
+  const charge = (pH: number) => {
+    let q = 1 / (1 + 10 ** (pH - 8.6)) - 1 / (1 + 10 ** (3.6 - pH));
+    for (const ch of seq) {
+      if (ch === "K") q += 1 / (1 + 10 ** (pH - 10.8));
+      else if (ch === "R") q += 1 / (1 + 10 ** (pH - 12.5));
+      else if (ch === "H") q += 1 / (1 + 10 ** (pH - 6.5));
+      else if (ch === "D") q -= 1 / (1 + 10 ** (3.9 - pH));
+      else if (ch === "E") q -= 1 / (1 + 10 ** (4.1 - pH));
+      else if (ch === "C") q -= 1 / (1 + 10 ** (8.5 - pH));
+      else if (ch === "Y") q -= 1 / (1 + 10 ** (10.1 - pH));
+    }
+    return q;
+  };
+  let lo = 0, hi = 14;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (charge(mid) > 0) lo = mid; else hi = mid;
+  }
+  return { length: residues.length, mw, pI: (lo + hi) / 2, extReduced, gravy, chargePH74: charge(7.4) };
+}
+
+export function needlemanWunsch(seqA: string, seqB: string, match = 2, mismatch = -1, gap = -2) {
+  const a = seqA.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 300);
+  const b = seqB.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 300);
+  if (!a || !b) return null;
+  const m = a.length, n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++) dp[i]![0] = i * gap;
+  for (let j = 1; j <= n; j++) dp[0]![j] = j * gap;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i]![j] = Math.max(
+        dp[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? match : mismatch),
+        dp[i - 1]![j]! + gap,
+        dp[i]![j - 1]! + gap
+      );
+    }
+  }
+  const aa: string[] = [], bb: string[] = [];
+  let i = m, j = n, matches = 0;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && dp[i]![j] === dp[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? match : mismatch)) {
+      aa.push(a[i - 1]!); bb.push(b[j - 1]!);
+      if (a[i - 1] === b[j - 1]) matches++;
+      i--; j--;
+    } else if (i > 0 && dp[i]![j] === dp[i - 1]![j]! + gap) {
+      aa.push(a[i - 1]!); bb.push("-"); i--;
+    } else {
+      aa.push("-"); bb.push(b[j - 1]!); j--;
+    }
+  }
+  return {
+    score: dp[m]![n]!,
+    identityPercent: (matches / Math.max(1, aa.length)) * 100,
+    alignedA: aa.reverse().join(""),
+    alignedB: bb.reverse().join(""),
+  };
+}
+
+// MARK: - Biostatistics, Meta-Analysis, ANOVA, Fisher's Exact, GRIM & Cohen's Kappa
+
+export function welchTTest(a: number[], b: number[]) {
+  if (a.length < 2 || b.length < 2) return null;
+  const na = a.length, nb = b.length;
+  const ma = a.reduce((s, v) => s + v, 0) / na;
+  const mb = b.reduce((s, v) => s + v, 0) / nb;
+  const va = a.reduce((s, v) => s + (v - ma) ** 2, 0) / (na - 1);
+  const vb = b.reduce((s, v) => s + (v - mb) ** 2, 0) / (nb - 1);
+  const se = Math.sqrt(va / na + vb / nb);
+  if (se <= 0) return null;
+  const t = (ma - mb) / se;
+  const num = (va / na + vb / nb) ** 2;
+  const den = (va / na) ** 2 / (na - 1) + (vb / nb) ** 2 / (nb - 1);
+  const df = den > 0 ? num / den : na + nb - 2;
+  const p = twoTailedStudentTPValue(Math.abs(t), df);
+  const pooledSD = Math.sqrt(Math.max(1e-18, ((na - 1) * va + (nb - 1) * vb) / (na + nb - 2)));
+  const cohensD = (ma - mb) / pooledSD;
+  const hedgesG = cohensD * (1 - 3 / (4 * (na + nb - 2) - 1));
+  return { ma, mb, sda: Math.sqrt(va), sdb: Math.sqrt(vb), t, df, p, cohensD, hedgesG };
+}
+
+export interface MetaStudyInput {
+  id: string;
+  label: string;
+  effect: number;
+  se: number;
+}
+
+export function derSimonianLaird(studies: MetaStudyInput[]) {
+  const valid = studies.filter(s => s.se > 0 && Number.isFinite(s.effect));
+  if (valid.length < 2) return null;
+  const w = valid.map(s => 1 / (s.se * s.se));
+  const sumW = w.reduce((s, v) => s + v, 0);
+  const sumW2 = w.reduce((s, v) => s + v * v, 0);
+  const fe = valid.reduce((s, st, i) => s + w[i]! * st.effect, 0) / sumW;
+  const q = valid.reduce((s, st, i) => s + w[i]! * (st.effect - fe) ** 2, 0);
+  const df = valid.length - 1;
+  const c = sumW - sumW2 / sumW;
+  const tau2 = c > 0 ? Math.max(0, (q - df) / c) : 0;
+  const i2 = q > 0 ? Math.max(0, ((q - df) / q) * 100) : 0;
+  const rw = valid.map(s => 1 / (s.se * s.se + tau2));
+  const sumRW = rw.reduce((s, v) => s + v, 0);
+  const re = valid.reduce((s, st, i) => s + rw[i]! * st.effect, 0) / sumRW;
+  const rse = Math.sqrt(1 / sumRW);
+  const z = re / rse;
+  const p = 2 * (1 - standardNormalCDF(Math.abs(z)));
+  return {
+    studies: valid,
+    randomEffect: re,
+    randomSE: rse,
+    ciLow: re - 1.959964 * rse,
+    ciHigh: re + 1.959964 * rse,
+    z,
+    p,
+    q,
+    i2,
+    tau2,
+    weightsPct: rw.map(x => (x / sumRW) * 100),
+  };
+}
+
+export function adjustPValues(items: Array<{ label: string; p: number }>) {
+  const m = items.length;
+  if (m === 0) return [];
+  const indexed = items.map((it, idx) => ({ idx, label: it.label, p: Math.min(1, Math.max(0, it.p)) }));
+  const sorted = [...indexed].sort((a, b) => a.p - b.p);
+  const holm = Array(m).fill(1);
+  let rMax = 0;
+  for (let i = 0; i < m; i++) { rMax = Math.max(rMax, Math.min(1, sorted[i]!.p * (m - i))); holm[i] = rMax; }
+  const bh = Array(m).fill(1);
+  let rMin = 1;
+  for (let i = m - 1; i >= 0; i--) { rMin = Math.min(rMin, (sorted[i]!.p * m) / (i + 1)); bh[i] = Math.min(1, rMin); }
+  return sorted
+    .map((item, rank) => ({
+      idx: item.idx,
+      label: item.label,
+      rawP: item.p,
+      bonferroni: Math.min(1, item.p * m),
+      holm: holm[rank]!,
+      bhFDR: bh[rank]!,
+    }))
+    .sort((a, b) => a.idx - b.idx);
+}
+
+export function oneWayANOVA(groups: number[][]) {
+  const valid = groups.filter(g => g.length >= 2);
+  if (valid.length < 2) return null;
+  const all = valid.flat();
+  const nTotal = all.length, k = valid.length;
+  if (nTotal <= k) return null;
+  const grand = all.reduce((s, v) => s + v, 0) / nTotal;
+  let ssb = 0, ssw = 0;
+  for (const g of valid) {
+    const gm = g.reduce((s, v) => s + v, 0) / g.length;
+    ssb += g.length * (gm - grand) ** 2;
+    for (const v of g) ssw += (v - gm) ** 2;
+  }
+  const dfB = k - 1, dfW = nTotal - k;
+  const msB = ssb / dfB, msW = ssw / dfW;
+  if (msW <= 0) return null;
+  const f = msB / msW;
+  const p = regularizedBeta(dfW / (dfW + dfB * f), dfW / 2, dfB / 2);
+  return { dfB, dfW, f, p, eta2: ssb / (ssb + ssw), omega2: Math.max(0, (ssb - dfB * msW) / (ssb + ssw + msW)) };
+}
+
+export function analyze2x2(tp: number, fp: number, fn: number, tn: number) {
+  const n = tp + fp + fn + tn;
+  if (n <= 0 || tp < 0 || fp < 0 || fn < 0 || tn < 0) return null;
+  const sens = tp + fn > 0 ? tp / (tp + fn) : 0;
+  const spec = fp + tn > 0 ? tn / (fp + tn) : 0;
+  const ppv = tp + fp > 0 ? tp / (tp + fp) : 0;
+  const npv = fn + tn > 0 ? tn / (fn + tn) : 0;
+  const f1 = 2 * tp + fp + fn > 0 ? (2 * tp) / (2 * tp + fp + fn) : 0;
+  const mccDen = Math.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn));
+  const mcc = mccDen > 0 ? (tp * tn - fp * fn) / mccDen : 0;
+  const aa = tp === 0 || fp === 0 || fn === 0 || tn === 0 ? tp + 0.5 : tp;
+  const bb = tp === 0 || fp === 0 || fn === 0 || tn === 0 ? fp + 0.5 : fp;
+  const cc = tp === 0 || fp === 0 || fn === 0 || tn === 0 ? fn + 0.5 : fn;
+  const dd = tp === 0 || fp === 0 || fn === 0 || tn === 0 ? tn + 0.5 : tn;
+  const or = (aa * dd) / (bb * cc);
+  const logChoose = (nv: number, kv: number) => (kv < 0 || kv > nv ? -Infinity : lgamma(nv + 1) - lgamma(kv + 1) - lgamma(nv - kv + 1));
+  const r1 = tp + fp, r2 = fn + tn, c1 = tp + fn;
+  const hg = (k: number) => Math.exp(logChoose(r1, k) + logChoose(r2, c1 - k) - logChoose(n, c1));
+  const pObs = hg(tp);
+  let fisherP = 0;
+  for (let k = Math.max(0, c1 - r2); k <= Math.min(r1, c1); k++) {
+    const pk = hg(k);
+    if (pk <= pObs + 1e-12) fisherP += pk;
+  }
+  return { sens, spec, ppv, npv, f1, mcc, youdenJ: sens + spec - 1, or, fisherP: Math.min(1, fisherP) };
+}
+
+export function grimTest(reportedMean: number, sampleSize: number, decimals = 2) {
+  if (sampleSize <= 0) return null;
+  const scale = 10 ** decimals;
+  if (sampleSize >= scale) {
+    return { isPossible: true, nearest: reportedMean, explanation: `GRIM is uninformative when n (${sampleSize}) ≥ 10^${decimals}.` };
+  }
+  const target = reportedMean * sampleSize;
+  const lo = Math.floor(target), hi = Math.ceil(target);
+  const half = 0.5 / scale + 1e-9;
+  let possible = false, best = lo / sampleSize, bestDiff = Infinity;
+  for (const c of [lo, hi]) {
+    const m = c / sampleSize;
+    const d = Math.abs(m - reportedMean);
+    if (d < bestDiff) { bestDiff = d; best = m; }
+    if (d <= half) possible = true;
+  }
+  const nearest = Math.round(best * scale) / scale;
+  const explanation = possible
+    ? `GRIM Pass: integer sum ${Math.round(best * sampleSize)} / ${sampleSize} rounds to ${reportedMean.toFixed(decimals)}.`
+    : `GRIM FAIL: no integer sum / ${sampleSize} rounds to ${reportedMean.toFixed(decimals)} (nearest valid: ${nearest.toFixed(decimals)}).`;
+  return { isPossible: possible, nearest, explanation };
+}
+
+export function cohensKappa(records: ScreeningRecord[], reviewerA: string, reviewerB: string) {
+  let a1b1 = 0, a1b0 = 0, a0b1 = 0, a0b0 = 0;
+  for (const r of records) {
+    const va = [...r.votes].reverse().find(v => v.reviewerName === reviewerA);
+    const vb = [...r.votes].reverse().find(v => v.reviewerName === reviewerB);
+    if (!va || !vb) continue;
+    if (!["Include", "Exclude"].includes(va.decision) || !["Include", "Exclude"].includes(vb.decision)) continue;
+    if (va.decision === "Include" && vb.decision === "Include") a1b1++;
+    else if (va.decision === "Include" && vb.decision === "Exclude") a1b0++;
+    else if (va.decision === "Exclude" && vb.decision === "Include") a0b1++;
+    else a0b0++;
+  }
+  const n = a1b1 + a1b0 + a0b1 + a0b0;
+  if (n === 0) return null;
+  const po = (a1b1 + a0b0) / n;
+  const pa = (a1b1 + a1b0) / n;
+  const pb = (a1b1 + a0b1) / n;
+  const pe = pa * pb + (1 - pa) * (1 - pb);
+  const kappa = Math.abs(1 - pe) < 1e-12 ? 1 : (po - pe) / (1 - pe);
+  const interp = kappa < 0 ? "Poor" : kappa < 0.2 ? "Slight" : kappa < 0.4 ? "Fair" : kappa < 0.6 ? "Moderate" : kappa < 0.8 ? "Substantial" : "Almost Perfect";
+  return { paired: n, po, kappa, interpretation: interp };
+}
+
+export function analyzeInfoTheory(rawP: number[], rawQ: number[]) {
+  const n = Math.min(rawP.length, rawQ.length);
+  if (n < 2) return null;
+  const sp = rawP.slice(0, n).reduce((s, v) => s + Math.max(0, v), 0);
+  const sq = rawQ.slice(0, n).reduce((s, v) => s + Math.max(0, v), 0);
+  if (sp <= 0 || sq <= 0) return null;
+  const p = rawP.slice(0, n).map(v => Math.max(0, v) / sp);
+  const q = rawQ.slice(0, n).map(v => Math.max(0, v) / sq);
+  let hP = 0, kl = 0, js = 0;
+  for (let i = 0; i < n; i++) {
+    const pi = p[i]!, qi = q[i]!, mi = 0.5 * (pi + qi);
+    if (pi > 0) {
+      hP -= pi * Math.log2(pi);
+      kl += pi * Math.log2(pi / Math.max(1e-12, qi));
+      js += 0.5 * pi * Math.log2(pi / Math.max(1e-12, mi));
+    }
+    if (qi > 0) js += 0.5 * qi * Math.log2(qi / Math.max(1e-12, mi));
+  }
+  return { hP, kl: Math.max(0, kl), js: Math.max(0, js), ppl: 2 ** hP };
+}
+
+export function estimateTransformerVRAM(paramsB: number, bytesPerWeight = 2, ctx = 8192) {
+  const weightsGB = (paramsB * 1e9 * bytesPerWeight) / 1073741824;
+  const kvGB = (2 * 40 * 8 * 128 * ctx * 2) / 1073741824;
+  const infGB = weightsGB + kvGB + Math.max(0.5, weightsGB * 0.12);
+  const loraGB = weightsGB + kvGB + Math.max(2, paramsB * 0.28);
+  const fullAdamGB = (paramsB * 1e9 * 18) / 1073741824 + kvGB * 2;
+  return { weightsGB, kvGB, infGB, loraGB, fullAdamGB };
+}
+
+// MARK: - Web Crypto SHA-256 ELN Witnessing
+
+export async function canonicalLabEntryHash(entry: LabEntry): Promise<string> {
+  const paramBlob = [...entry.parameters]
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map(p => `${p.key}=${p.value}|${p.unit}`)
+    .join(";");
+  const canonical = [
+    entry.id, entry.projectCode, entry.title, entry.authorName,
+    entry.hypothesis, entry.hypothesisStatus, entry.protocolSteps, entry.observations,
+    paramBlob,
+    [...entry.supportingPubIDs].sort().join(","),
+    [...entry.contradictingPubIDs].sort().join(","),
+  ].join("\n---\n");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// MARK: - Exporters (BibTeX, Rebuttal LaTeX/MD, Evidence Matrix, PRISMA SVG, CITATION.cff)
+
+export function exportBibTeX(pubs: Publication[]): string {
+  return pubs
+    .map(p => `@article{${p.citekey || p.id.slice(0, 8)},\n  title = {${p.title}},\n  author = {${p.authors}},\n  journal = {${p.venue}},\n  year = {${p.year ?? ""}}${p.doi ? `,\n  doi = {${p.doi}}` : ""}\n}`)
+    .join("\n\n");
+}
+
+export function exportRebuttalLaTeX(project: RebuttalProject): string {
+  const esc = (s: string) => s.replace(/\\/g, "\\textbackslash{}").replace(/&/g, "\\&").replace(/%/g, "\\%").replace(/_/g, "\\_").replace(/#/g, "\\#");
+  const lines = [
+    "% Generated by Scientifica Web Peer Review Studio",
+    "\\section*{Point-by-Point Response to Reviewers}",
+    `\\textbf{Manuscript:} ${esc(project.manuscriptTitle)}\\\\`,
+    project.targetJournal ? `\\textbf{Venue:} ${esc(project.targetJournal)} (${esc(project.roundLabel)})\\\\` : "",
+    "", esc(project.coverLetterOpening), "",
+  ];
+  for (const c of project.comments) {
+    lines.push(`\\paragraph{[${esc(c.commentCode)}] (${esc(c.reviewerLabel)} — ${esc(c.severity)})}`);
+    lines.push(`\\begin{quote}\\itshape ${esc(c.reviewerComment)}\\end{quote}`);
+    const cites = c.evidenceCitekeys.length ? ` \\cite{${c.evidenceCitekeys.join(", ")}}` : "";
+    lines.push(`\\textbf{Response:} ${esc(c.authorResponse)}${cites}`);
+    if (c.manuscriptChange) lines.push(`\\\\\\textbf{Revision:} ${esc(c.manuscriptChange)}`);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+export function exportPrismaSVG(counts: { identified: number; screened: number; excluded: number; included: number }): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 380" font-family="-apple-system,sans-serif">
+  <rect width="700" height="380" fill="#FAF9F6"/>
+  <text x="350" y="34" text-anchor="middle" font-size="17" font-weight="700" fill="#141C1B">PRISMA 2020 Flow Diagram</text>
+  <rect x="60" y="60" width="270" height="62" rx="8" fill="#FFF" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="195" y="86" text-anchor="middle" font-size="13" font-weight="600">Records Identified</text>
+  <text x="195" y="108" text-anchor="middle" font-size="14" fill="#0F766E">n = ${counts.identified}</text>
+  <line x1="195" y1="122" x2="195" y2="160" stroke="#64748B" stroke-width="1.5"/>
+  <rect x="60" y="160" width="270" height="62" rx="8" fill="#FFF" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="195" y="186" text-anchor="middle" font-size="13" font-weight="600">Records Screened</text>
+  <text x="195" y="208" text-anchor="middle" font-size="14" fill="#0F766E">n = ${counts.screened}</text>
+  <line x1="330" y1="191" x2="380" y2="191" stroke="#64748B" stroke-width="1.5"/>
+  <rect x="380" y="160" width="260" height="62" rx="8" fill="#FFF" stroke="#991B1B" stroke-width="1.3"/>
+  <text x="510" y="186" text-anchor="middle" font-size="13" font-weight="600">Records Excluded</text>
+  <text x="510" y="208" text-anchor="middle" font-size="14" fill="#991B1B">n = ${counts.excluded}</text>
+  <line x1="195" y1="222" x2="195" y2="264" stroke="#64748B" stroke-width="1.5"/>
+  <rect x="60" y="264" width="270" height="66" rx="8" fill="#0F766E"/>
+  <text x="195" y="292" text-anchor="middle" font-size="14" font-weight="700" fill="#FFF">Studies Included</text>
+  <text x="195" y="314" text-anchor="middle" font-size="15" font-weight="600" fill="#E6F4F2">n = ${counts.included}</text>
+</svg>`;
+}
+
+export function generateCitationCFF(title: string, version: string, authorName: string, repo: string): string {
+  const parts = authorName.trim().split(/\s+/);
+  const given = parts[0] ?? "Researcher";
+  const family = parts.slice(1).join(" ") || given;
+  const date = new Date().toISOString().slice(0, 10);
+  return `cff-version: 1.2.0\nmessage: "If you use this software, please cite it as below."\ntitle: "${title}"\nversion: "${version}"\ndate-released: ${date}\nlicense: AGPL-3.0-or-later\nrepository-code: "${repo}"\nauthors:\n  - family-names: "${family}"\n    given-names: "${given}"\n`;
+}
+
+// MARK: - Unified ⌘K Omni-Search Evaluator (510+ Offline Capabilities)
+
+export interface OmniResult {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  copyValue?: string;
+  action?: { type: "nav"; dest: string; subtab?: string } | { type: "paper"; id: string };
+}
+
+export function searchOmniCatalog(rawQuery: string, publications: Publication[] = [], limit = 24): OmniResult[] {
+  const q = rawQuery.trim();
+  const launchers: OmniResult[] = [
+    { id: "nav:library", title: "Research Library & Evidence Matrix", subtitle: "Browse papers, drag-and-drop local PDFs, cite in 8 styles & resolve DOIs", category: "Workspace", action: { type: "nav", dest: "library" } },
+    { id: "nav:prisma", title: "PRISMA 2020 Systematic Review", subtitle: "Dual-reviewer screening, exclusion taxonomy, Cohen's κ & SVG flow export", category: "Research Studio", action: { type: "nav", dest: "prisma" } },
+    { id: "nav:eln", title: "Electronic Lab Notebook (ELN)", subtitle: "Hypotheses, protocols, parameters & Web Crypto SHA-256 witness seals", category: "Research Studio", action: { type: "nav", dest: "eln" } },
+    { id: "nav:stats", title: "Biostatistics & Meta-Analysis Forest Plots", subtitle: "Welch t-test, BH-FDR, Power, DerSimonian-Laird SVG Forest Plot & bench helpers", category: "Research Studio", action: { type: "nav", dest: "stats" } },
+    { id: "nav:rebuttal", title: "Peer Review & Rebuttal Studio", subtitle: "Track referee comments, attach library citekeys & export LaTeX / Markdown", category: "Research Studio", action: { type: "nav", dest: "rebuttal" } },
+    { id: "nav:collab", title: "Collaboration: Live Lab Rooms & Git Packs", subtitle: "Connect to collab.scientifica.aulenor.com (blind PRISMA) or export .scientifica-pack", category: "Research Studio", action: { type: "nav", dest: "collab" } },
+    { id: "tk:chem", title: "Chemistry, Periodic Table (118) & Buffers", subtitle: "Formula molar mass parser, Henderson-Hasselbalch, RPM↔RCF & 15 buffers", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "chemistry" } },
+    { id: "tk:phys", title: "Physics, CODATA 2022 & 112 Units", subtitle: "Dimensional converter, photon nm↔eV, Lorentz γ, Wien λ_max", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "physics" } },
+    { id: "tk:gen", title: "Genomics, DNA/Protein & Alignment", subtitle: "64 codons, 20 restriction enzymes, GC/Tm, protein pI/ε₂₈₀ & Needleman-Wunsch", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "genomics" } },
+    { id: "tk:epi", title: "ANOVA, Fisher's Exact & Clinical 2×2", subtitle: "One-Way ANOVA, Sensitivity/Specificity/OR/NNT/MCC & Bayes post-test", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "epidemiology" } },
+    { id: "tk:ml", title: "ML, Information Theory & GPU VRAM", subtitle: "Shannon/KL/JS divergence & Transformer VRAM / KV-cache estimator", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "ml" } },
+    { id: "tk:int", title: "Integrity: GRIM, EQUATOR Checklists & CFF", subtitle: "Peer-review GRIM mean test, CONSORT/PRISMA/TRIPOD+AI & CITATION.cff", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "integrity" } },
+  ];
+  if (!q) return launchers;
+
+  const out: OmniResult[] = [];
+  const conv = evaluateInlineConversion(q);
+  if (conv) {
+    out.push({ id: "inline:conv", title: conv.formatted, subtitle: "Instant dimensional conversion · Click or Enter to copy", category: "Instant Answer", copyValue: String(conv.result) });
+  }
+  const mwRaw = q.toLowerCase().startsWith("mw ") ? q.slice(3).trim() : q;
+  if (q.toLowerCase().startsWith("mw ") || (mwRaw.length >= 2 && /\d/.test(mwRaw))) {
+    const f = analyzeFormula(mwRaw);
+    if (f) {
+      out.push({
+        id: `inline:mw:${mwRaw}`,
+        title: `${f.formula} → ${f.molarMass.toFixed(4)} g/mol`,
+        subtitle: f.percents.map(p => `${p.symbol}: ${p.percent.toFixed(1)}%`).join(" · "),
+        category: "Instant Chemistry",
+        copyValue: f.molarMass.toFixed(4),
+      });
+    }
+  }
+  if (q.toLowerCase().startsWith("grim ")) {
+    const parts = q.slice(5).trim().split(/\s+/);
+    const m = Number(parts[0]), n = Number(parts[1]);
+    if (Number.isFinite(m) && Number.isInteger(n) && n > 0) {
+      const g = grimTest(m, n);
+      if (g) out.push({ id: "inline:grim", title: g.isPossible ? `GRIM Pass (${m}, n=${n})` : `GRIM FAIL (${m}, n=${n})`, subtitle: g.explanation, category: "Peer-Review Forensics", copyValue: g.explanation });
+    }
+  }
+  if (q.toLowerCase().startsWith("dna ")) {
+    const d = analyzeDNA(q.slice(4));
+    if (d) out.push({ id: "inline:dna", title: `${d.length} bp · GC ${d.gcPercent.toFixed(1)}% · Tm ${d.saltTmC.toFixed(1)} °C`, subtitle: `RevComp: ${d.reverseComplement.slice(0, 32)} · Frame 1: ${d.frame1.slice(0, 24)}`, category: "Instant Genomics", copyValue: d.reverseComplement });
+  }
+  const cod = q.toUpperCase().replace(/^CODON\s+/, "").replace(/U/g, "T");
+  if (cod.length === 3 && CODON_TABLE[cod]) {
+    const aa = CODON_TABLE[cod]!;
+    const full = aa === "*" ? "STOP codon" : AMINO_ACIDS.find(a => a.code1 === aa)?.name ?? aa;
+    out.push({ id: `codon:${cod}`, title: `Codon ${cod} → ${full} (${aa})`, subtitle: "Standard Genetic Code", category: "Genomics", copyValue: full });
+  }
+
+  const needle = q.toLowerCase();
+  for (const l of launchers) if (l.title.toLowerCase().includes(needle) || l.subtitle.toLowerCase().includes(needle)) out.push(l);
+  for (const p of publications) {
+    if (p.title.toLowerCase().includes(needle) || p.authors.toLowerCase().includes(needle) || p.citekey.toLowerCase().includes(needle) || (p.doi?.toLowerCase().includes(needle) ?? false)) {
+      out.push({ id: `paper:${p.id}`, title: p.title, subtitle: `${p.authors} (${p.year ?? "n.d."}) · \\cite{${p.citekey}}`, category: "Library Paper", copyValue: p.citekey, action: { type: "paper", id: p.id } });
+    }
+  }
+  for (const c of CODATA_2022) {
+    if (c.symbol.toLowerCase().includes(needle) || c.name.toLowerCase().includes(needle) || c.domain.toLowerCase().includes(needle)) {
+      out.push({ id: `codata:${c.symbol}`, title: `${c.symbol} = ${c.value} ${c.unit}`, subtitle: `${c.name} (CODATA 2022 · ${c.uncertainty})`, category: "CODATA Constant", copyValue: String(c.value) });
+    }
+  }
+  for (const el of ELEMENTS) {
+    if (el.symbol.toLowerCase() === needle || el.name.toLowerCase().includes(needle) || String(el.z) === needle || el.category.toLowerCase().includes(needle)) {
+      out.push({ id: `el:${el.z}`, title: `${el.z} ${el.symbol} — ${el.name} (${el.mass} g/mol)`, subtitle: `${el.category} · Block ${el.block}`, category: "Periodic Table", copyValue: String(el.mass) });
+    }
+  }
+  for (const enz of RESTRICTION_ENZYMES) {
+    if (enz.name.toLowerCase().includes(needle) || enz.site.toLowerCase().includes(needle)) {
+      out.push({ id: `enz:${enz.name}`, title: `${enz.name} — ${enz.site} (${enz.overhang})`, subtitle: `Restriction enzyme · ${enz.tempC} °C`, category: "Molecular Cloning", copyValue: enz.site });
+    }
+  }
+  for (const buf of LAB_BUFFERS) {
+    if (buf.name.toLowerCase().includes(needle) || buf.note.toLowerCase().includes(needle)) {
+      out.push({ id: `buf:${buf.name}`, title: `${buf.name} (pKa ${buf.pKa}, ${buf.range})`, subtitle: `${buf.conc} — ${buf.note}`, category: "Wet-Lab Buffer", copyValue: buf.conc });
+    }
+  }
+  for (const chk of REPORTING_CHECKLISTS) {
+    if (chk.code.toLowerCase().includes(needle) || chk.name.toLowerCase().includes(needle)) {
+      out.push({ id: `chk:${chk.code}`, title: chk.name, subtitle: `${chk.domain} · ${chk.items.length} items`, category: "Reporting Guideline", action: { type: "nav", dest: "toolkit", subtab: "integrity" } });
+    }
+  }
+  for (const jb of JOURNAL_BUDGETS) {
+    if (jb.name.toLowerCase().includes(needle) || needle.includes("journal")) {
+      out.push({ id: `jb:${jb.name}`, title: `${jb.name}: ≤${jb.body} words, ≤${jb.figs} figs, ≤${jb.refs} refs`, subtitle: `Abstract limit: ${jb.abstract} words`, category: "Journal Spec" });
+    }
+  }
+  return out.slice(0, limit);
+}

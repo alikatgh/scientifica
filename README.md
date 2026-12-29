@@ -3,6 +3,7 @@
 **Quiet and minimal on the surface. 510+ verified scientific tools one `⌘K` away — across macOS, iOS, Android, Linux, and Windows.**
 
 Scientifica is a clean-room, local-first, open-source scientific research ecosystem by Aulenor LLC:
+- **Browser Workbench ([https://app.scientifica.aulenor.com](https://app.scientifica.aulenor.com), `web-app/`):** Zero-install, offline-capable React/Vite/Tailwind PWA with local IndexedDB + PDF viewer, `⌘K` 510+ offline tools, PRISMA 2020, Web Crypto SHA-256 ELN, SVG Forest Plots, Rebuttals, Live Lab Rooms & optional `auth.aulenor.com` SSO/2FA.
 - **macOS (`Sources/ScientificaApp/` — The Research Brain):** Native SwiftUI + AppKit + PDFKit + SQLite3 WAL/FTS5 + macOS Keychain, with the calm **`⌘K` Scientific Command Palette** revealing 510+ offline tools, PRISMA 2020, SHA-256 ELN, Biostatistics & Forest Plots, Rebuttals, Evidence Matrix, and BYOK AI.
 - **iOS & iPadOS (`Sources/ScientificaMobile/`):** Native SwiftUI field & bench companion sharing 100% of `ScientificaCore` (PDFKit reader, DOI lookup, PRISMA screening, SHA-256 bench notes, 510+ tools, Lab Rooms).
 - **Android (`android/`):** Native Kotlin + Jetpack Compose Material 3 companion with matching scientific numerics, SHA-256 bench notes, PRISMA screening, and Lab Rooms.

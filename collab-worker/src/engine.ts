@@ -178,13 +178,31 @@ export function filterBlindPrismaVotes(
     }));
 }
 
-function jsonResponse(payload: unknown, status = 200): Response {
+function corsHeaders(origin: string | null): Record<string, string> {
+  const allowed =
+    origin !== null &&
+    (/^https:\/\/([a-z0-9-]+\.)*aulenor\.com$/i.test(origin) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin));
+  const headers: Record<string, string> = {
+    "Vary": "Origin",
+  };
+  if (allowed && origin) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+    headers["Access-Control-Allow-Headers"] = "Content-Type";
+    headers["Access-Control-Max-Age"] = "86400";
+  }
+  return headers;
+}
+
+function jsonResponse(payload: unknown, status = 200, origin: string | null = null): Response {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      ...corsHeaders(origin),
     },
   });
 }
@@ -247,15 +265,23 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method.toUpperCase();
+  const origin = request.headers.get("Origin");
+
+  if (method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders(origin) });
+  }
+
+  const respond = (payload: unknown, status = 200) => jsonResponse(payload, status, origin);
 
   try {
     if (method === "GET" && (path === "/health" || path === "/")) {
-      return jsonResponse({
+      return respond({
         status: "ok",
         service: "scientifica-collab-worker",
-        version: "1.1.0",
+        version: "2.0.0",
         storage: "sqlite-durable-objects",
         blindScreeningSupported: true,
+        browserCorsSupported: true,
         timestamp: isoNowNoFractional(),
       });
     }
@@ -277,7 +303,7 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
         now: isoNowNoFractional(),
       });
       console.log(JSON.stringify({ event: "room_created", roomId: created.roomId, blindScreening: created.blindScreening }));
-      return jsonResponse(created, 201);
+      return respond(created, 201);
     }
 
     if (method === "POST" && path === "/api/rooms/join") {
@@ -296,7 +322,7 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       });
       if (!joined) throw new HttpError(404, "No lab room matches that invite code.");
       console.log(JSON.stringify({ event: "room_joined", roomId: joined.roomId, role }));
-      return jsonResponse(joined);
+      return respond(joined);
     }
 
     const roomMatch = /^\/api\/rooms\/([a-zA-Z0-9-]+)\/(snapshot|sync|comments|prisma-vote)$/.exec(path);
@@ -313,7 +339,7 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       if (res.status !== "ok") {
         throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
       }
-      return jsonResponse(res.snapshot);
+      return respond(res.snapshot);
     }
 
     if (method === "POST" && action === "sync") {
@@ -344,7 +370,7 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
         throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
       }
       console.log(JSON.stringify({ event: "room_synced", roomId, count: res.syncedCount }));
-      return jsonResponse({ ok: true, syncedCount: res.syncedCount });
+      return respond({ ok: true, syncedCount: res.syncedCount });
     }
 
     if (method === "POST" && action === "comments") {
@@ -371,7 +397,7 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
         throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
       }
       console.log(JSON.stringify({ event: "comment_posted", roomId, hasPageAnchor: dto.pageNumber !== null }));
-      return jsonResponse({ ok: true, id: res.id }, 201);
+      return respond({ ok: true, id: res.id }, 201);
     }
 
     if (method === "POST" && action === "prisma-vote") {
@@ -400,15 +426,15 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
         throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Lab room not found." : "Invalid invite code for this lab room.");
       }
       console.log(JSON.stringify({ event: "prisma_vote_recorded", roomId, decision }));
-      return jsonResponse({ ok: true, votedAt: res.votedAt });
+      return respond({ ok: true, votedAt: res.votedAt });
     }
 
     throw new HttpError(405, `Method ${method} not allowed for ${path}.`);
   } catch (err) {
     if (err instanceof HttpError) {
-      return jsonResponse({ error: err.message }, err.status);
+      return respond({ error: err.message }, err.status);
     }
     console.error(JSON.stringify({ event: "unhandled_error", message: err instanceof Error ? err.message : String(err) }));
-    return jsonResponse({ error: "Internal server error." }, 500);
+    return respond({ error: "Internal server error." }, 500);
   }
 }

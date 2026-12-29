@@ -1,0 +1,10 @@
+{
+  "name": "Scientifica — Scientific Research Workbench",
+  "short_name": "Scientifica",
+  "description": "Local-first scientific research environment with 510+ offline tools, PRISMA 2020, SHA-256 ELN, Biostatistics & Forest Plots, Rebuttals, and Lab Rooms.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#0F766E",
+  "icons": []
+}
