@@ -1,0 +1,20 @@
+{
+  "name": "scientifica-gateway-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Gateway Forward Worker (GatewayMiddleware) for institutional Scientifica AI DLP, device posture coaching, and scholarly audit trails.",
+  "scripts": {
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "deploy:dry-run": "wrangler deploy --dry-run",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/zt-types": "latest",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0",
+    "wrangler": "^4.14.0"
+  }
+}

@@ -21,6 +21,7 @@ Scientifica is a clean-room, local-first scholarly library, native PDF reader, r
   - **Interactive Citation Lineage (`References` | `Cited By` | `Graph`):** Explore backward bibliography, OpenAlex forward high-impact citing papers, and a native interactive 2D citation graph.
   - **Evidence Synthesis Matrix:** Switch any collection between `List` and `Evidence Matrix` to compare *Research Question, Method, Dataset/Cohort, Key Result, Limitations, and Code/Data Artifacts* — with 1-click **LaTeX `\begin{tabular}`**, **Markdown**, **CSV**, and **Journal Club Brief** exports.
   - **Reproducibility Artifacts & Focused Reading:** Auto-extracts GitHub, GitLab, Hugging Face, Zenodo, OSF, Dryad, and ClinicalTrials (`NCT...`) links from PDFs & abstracts; includes `Reading Queue`, estimated reading time remaining, and **Pin Page Peek** for figures/equations.
+  - **Institutional Zero Trust Governance ([gateway-worker/](gateway-worker/README.md)):** Optional Cloudflare One Gateway Forward Worker (`GatewayMiddleware` RPC entrypoint with `@cloudflare/zt-types`) for institutional identity/posture coaching, pre-upstream JSON PHI/API-key DLP redaction, streaming passthrough, and structured R2/Workers Logs compliance trails.
 - **Configurable Research Workspaces:** Save, switch, rename, and export/import named layout presets (Standard Library, Deep Reading + Copilot, Literature Review, Side-by-Side Comparison) without embedding library content or credentials.
 
 ## Build from Source
