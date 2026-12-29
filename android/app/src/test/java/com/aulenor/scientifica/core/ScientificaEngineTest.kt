@@ -36,4 +36,30 @@ class ScientificaEngineTest {
         assertTrue(sealed.verifySeal())
         assertFalse(sealed.copy(observations = "Tampered").verifySeal())
     }
+
+    @Test
+    fun statcheckGrimmerAndDoubleBlindParityVerify() {
+        val grimmerFail = ScientificaEngine.grimmerTest(5.00, 1.00, 10)
+        assertTrue(grimmerFail.grimPassed)
+        assertFalse(grimmerFail.passed)
+
+        val grimmerPass = ScientificaEngine.grimmerTest(5.00, 0.94, 10)
+        assertTrue(grimmerPass.passed)
+
+        val stats = ScientificaEngine.runStatCheck(
+            "t(28) = 2.41, p = 0.023. F(2, 45) = 4.10, p = 0.023. t(20) = 1.10, p = 0.012. χ²(1, N = 100) = 6.63, p = 0.010."
+        )
+        assertEquals(4, stats.size)
+        assertEquals("consistent", stats[0].status)
+        assertEquals("consistent", stats[1].status)
+        assertEquals("decisionError", stats[2].status)
+        assertEquals("consistent", stats[3].status)
+
+        val leaks = ScientificaEngine.auditDoubleBlind(
+            "In our previous work: https://github.com/lab/repo (a@mit.edu, 0000-0002-1825-0097).\n\\section*{Acknowledgments}\nMIT.",
+            listOf("MIT")
+        )
+        assertTrue(leaks.size >= 5)
+        assertTrue(ScientificaEngine.auditDoubleBlind("Anonymous: https://anonymous.4open.science/r/123.", listOf("MIT")).isEmpty())
+    }
 }

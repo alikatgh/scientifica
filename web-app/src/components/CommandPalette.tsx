@@ -19,6 +19,7 @@ const STARTER_QUERIES = [
   "532 nm to eV",
   "MW CuSO4·5H2O",
   "grim 3.45 18",
+  "grimmer 5.00 1.00 10",
   "37 C to K",
   "codon AUG",
   "EcoRI",

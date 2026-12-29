@@ -37,7 +37,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { Publication } from "../engines/types";
-import { extractAcronymGlossary } from "../engines/manuscriptEngine";
+import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
 import { loadPDFBlob } from "../services/storage";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -325,9 +325,9 @@ export function PDFStudioReader({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeHitIdx, setActiveHitIdx] = useState(0);
 
-  // 5-Color Highlights, Notes & Verbatim Term Glossary Drawer
+  // 5-Color Highlights, Notes, Verbatim Term Glossary & Live Forensic Audit Drawer
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [drawerTab, setDrawerTab] = useState<"highlights" | "glossary">("highlights");
+  const [drawerTab, setDrawerTab] = useState<"highlights" | "glossary" | "audit">("highlights");
   const [activeColor, setActiveColor] = useState<HighlightColor>("amber");
   const [filterColor, setFilterColor] = useState<HighlightColor | "all">("all");
   const [draftQuote, setDraftQuote] = useState("");
@@ -786,6 +786,12 @@ export function PDFStudioReader({
   const extractedTerms = useMemo(
     () => extractAcronymGlossary(extractedPages.map(p => p.text)),
     [extractedPages]
+  );
+
+  const pdfAudit = useMemo(() => auditPdfPages(extractedPages), [extractedPages]);
+  const pdfAuditAlertCount = useMemo(
+    () => pdfAudit.stats.filter(s => s.status !== "consistent").length,
+    [pdfAudit.stats]
   );
 
   const filteredHighlights = useMemo(
@@ -1703,6 +1709,24 @@ export function PDFStudioReader({
                   <span>Terms</span>
                   <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">{extractedTerms.length}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab("audit")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                    drawerTab === "audit"
+                      ? "bg-[var(--surface)] text-[var(--ink)]"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <span>Audit</span>
+                  <span
+                    className={`font-mono text-[10px] tabular-nums ${
+                      pdfAuditAlertCount > 0 ? "font-semibold text-[var(--danger)]" : "text-[var(--muted)]"
+                    }`}
+                  >
+                    {pdfAudit.stats.length + pdfAudit.captions.length}
+                  </span>
+                </button>
               </div>
               {drawerTab === "highlights" && (
                 <button
@@ -1718,7 +1742,155 @@ export function PDFStudioReader({
               )}
             </div>
 
-            {drawerTab === "glossary" ? (
+            {drawerTab === "audit" ? (
+              <div className="flex-1 space-y-4 overflow-y-auto p-3">
+                {extractingText ? (
+                  <div className="flex items-center gap-2 py-6 text-xs text-[var(--muted)]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Scanning PDF text for statistics, figures &amp; artifacts…</span>
+                  </div>
+                ) : (
+                  <>
+                    {/* 1. Per-Page statcheck */}
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[var(--ink)]">
+                          In-PDF statcheck
+                        </span>
+                        <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                          {pdfAudit.stats.length} {pdfAudit.stats.length === 1 ? "test" : "tests"}
+                        </span>
+                      </div>
+                      {pdfAudit.stats.length === 0 ? (
+                        <div className="rounded border border-dashed border-[var(--border)] p-2.5 text-[11px] text-[var(--muted)]">
+                          No inline APA/journal statistics (<code>t</code>, <code>F</code>, <code>r</code>, <code>&chi;&sup2;</code>, <code>z</code>) detected.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[var(--border)] rounded border border-[var(--border)] bg-[var(--bg)]">
+                          {pdfAudit.stats.map((sf, i) => (
+                            <button
+                              key={`${sf.page}-${sf.line}-${i}`}
+                              type="button"
+                              onClick={() => goToPage(sf.page)}
+                              className="flex w-full items-start justify-between gap-2 px-2.5 py-2 text-left hover:bg-[var(--surface-alt)]"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-mono text-[11px] text-[var(--ink)]">
+                                  {sf.rawExcerpt}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px]">
+                                  <span
+                                    className={
+                                      sf.status === "consistent"
+                                        ? "font-semibold text-[var(--ok)]"
+                                        : sf.status === "decisionError"
+                                          ? "font-semibold text-[var(--danger)]"
+                                          : "font-semibold text-[var(--warn)]"
+                                    }
+                                  >
+                                    {sf.status === "consistent"
+                                      ? "OK"
+                                      : sf.status === "decisionError"
+                                        ? "DECISION ERROR"
+                                        : "INCONSISTENT"}
+                                  </span>
+                                  <span className="text-[var(--muted)]">
+                                    exact p={sf.computedP < 0.0001 ? sf.computedP.toExponential(1) : sf.computedP.toFixed(4)}
+                                  </span>
+                                </div>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-[var(--accent)]">
+                                p. {sf.page}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2. Figures & Tables Jump Index */}
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[var(--ink)]">
+                          Figures &amp; Tables
+                        </span>
+                        <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                          {pdfAudit.captions.length}
+                        </span>
+                      </div>
+                      {pdfAudit.captions.length === 0 ? (
+                        <div className="rounded border border-dashed border-[var(--border)] p-2.5 text-[11px] text-[var(--muted)]">
+                          No Figure/Table captions detected in the PDF text layer.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[var(--border)] rounded border border-[var(--border)] bg-[var(--bg)]">
+                          {pdfAudit.captions.map(cap => (
+                            <button
+                              key={`${cap.kind}-${cap.number}`}
+                              type="button"
+                              onClick={() => goToPage(cap.page)}
+                              className="flex w-full items-start justify-between gap-2 px-2.5 py-2 text-left hover:bg-[var(--surface-alt)]"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-mono text-[11px] font-semibold text-[var(--ink)]">
+                                  {cap.label}
+                                </div>
+                                <div className="line-clamp-2 text-[10.5px] leading-snug text-[var(--muted)]">
+                                  {cap.caption}
+                                </div>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-[var(--accent)]">
+                                p. {cap.page}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 3. Primary Identifiers & Code/Data Artifacts */}
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[var(--ink)]">
+                          Artifacts &amp; Identifiers
+                        </span>
+                        <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                          {pdfAudit.artifacts.length}
+                        </span>
+                      </div>
+                      {pdfAudit.artifacts.length === 0 ? (
+                        <div className="rounded border border-dashed border-[var(--border)] p-2.5 text-[11px] text-[var(--muted)]">
+                          No DOIs, arXiv IDs, clinical trials (NCT), accessions, or code URLs detected.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[var(--border)] rounded border border-[var(--border)] bg-[var(--bg)]">
+                          {pdfAudit.artifacts.slice(0, 30).map((art, i) => (
+                            <button
+                              key={`${art.kind}-${art.value}-${i}`}
+                              type="button"
+                              onClick={() => goToPage(art.page)}
+                              className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--surface-alt)]"
+                            >
+                              <div className="min-w-0">
+                                <span className="mr-1.5 rounded bg-[var(--surface-alt)] px-1 py-0.5 font-mono text-[9.5px] font-semibold text-[var(--muted)]">
+                                  {art.kind}
+                                </span>
+                                <span className="break-all font-mono text-[10.5px] text-[var(--ink)]">
+                                  {art.value}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-[var(--accent)]">
+                                p. {art.page}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : drawerTab === "glossary" ? (
               <div className="flex-1 overflow-y-auto p-3">
                 <p className="mb-2.5 text-[11px] leading-relaxed text-[var(--muted)]">
                   Verbatim <span className="font-mono text-[var(--ink)]">Term (ACRONYM)</span> definitions extracted from

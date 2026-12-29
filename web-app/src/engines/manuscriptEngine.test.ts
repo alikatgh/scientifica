@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 import { describe, expect, it } from "vitest";
 import {
+  auditDoubleBlind,
+  auditPdfPages,
   chiSquareUpperTailP,
   extractAcronymGlossary,
   fUpperTailP,
   formatCreditLaTeX,
   formatCreditProse,
+  grimmerTest,
   pearsonRTwoTailedP,
   runManuscriptFlightCheck,
   runStatCheck,
@@ -120,5 +123,52 @@ describe("manuscriptEngine: statcheck, flight-check, CRediT & PDF glossary", () 
     expect(ece?.occurrences).toBe(3);
     expect(pca?.firstPage).toBe(2);
     expect(pca?.expansion).toBe("Principal Component Analysis");
+  });
+
+  it("verifies GRIMMER SD integer-parity failures, valid SDs, double-blind leaks, and per-page PDF audit", () => {
+    // Textbook Anaya/Allard parity failure: n=10, mean=5.00 (S=50 even), sd=1.00 requires Q=259 (odd)
+    const fail = grimmerTest(5.0, 1.0, 10, 2, 2, true);
+    expect(fail.grimPassed).toBe(true);
+    expect(fail.passed).toBe(false);
+    expect(fail.nearestValidSd).not.toBeNull();
+
+    // Valid SD nearby: Q=258 -> sqrt(8/9) = 0.9428 -> 0.94
+    const pass = grimmerTest(5.0, 0.94, 10, 2, 2, true);
+    expect(pass.grimPassed).toBe(true);
+    expect(pass.passed).toBe(true);
+
+    // GRIM failure fails GRIMMER immediately
+    const grimFail = grimmerTest(3.45, 1.12, 18, 2, 2, true);
+    expect(grimFail.grimPassed).toBe(false);
+    expect(grimFail.passed).toBe(false);
+
+    // Double-blind audit
+    const leaks = auditDoubleBlind(
+      "In our previous work we used https://github.com/my-lab/repo.\nContact a@mit.edu (0000-0002-1825-0097).\n\\section*{Acknowledgments}\nStanford Lab.",
+      ["Stanford"]
+    );
+    expect(leaks.length).toBeGreaterThanOrEqual(5);
+    const cleanLeaks = auditDoubleBlind("Anonymous code at https://anonymous.4open.science/r/test-123.", ["Stanford"]);
+    expect(cleanLeaks).toEqual([]);
+
+    // In-PDF audit: statcheck + Figure/Table captions + DOI/NCT/GitHub artifacts with exact page numbers
+    const pdfAudit = auditPdfPages([
+      {
+        page: 1,
+        text: "Registered as NCT04280705. Code at https://github.com/aulenor/scientifica and DOI 10.1038/s41586-021-03819-2.",
+      },
+      {
+        page: 4,
+        text: "Figure 1: Survival curve across cohorts.\nTable 1: Baseline demographics.\nTreatment effect was significant, t(20) = 1.10, p = 0.012.",
+      },
+    ]);
+    expect(pdfAudit.stats.length).toBe(1);
+    expect(pdfAudit.stats[0]?.page).toBe(4);
+    expect(pdfAudit.stats[0]?.status).toBe("decisionError");
+    expect(pdfAudit.captions.map(c => c.label)).toEqual(["Figure 1", "Table 1"]);
+    expect(pdfAudit.captions[0]?.page).toBe(4);
+    expect(pdfAudit.artifacts.some(a => a.kind === "ClinicalTrial" && a.value === "NCT04280705")).toBe(true);
+    expect(pdfAudit.artifacts.some(a => a.kind === "Code/Data")).toBe(true);
+    expect(pdfAudit.artifacts.some(a => a.kind === "DOI")).toBe(true);
   });
 });

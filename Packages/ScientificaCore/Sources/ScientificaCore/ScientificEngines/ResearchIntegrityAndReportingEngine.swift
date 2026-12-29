@@ -294,4 +294,331 @@ public enum ResearchIntegrityEngine {
         }
         return issues
     }
+
+    // MARK: - GRIMMER Variance / SD Granularity Auditor (Anaya 2016; Allard 2018)
+
+    public struct GrimmerTestResult: Sendable, Equatable {
+        public let passed: Bool
+        public let grimPassed: Bool
+        public let reason: String
+        public let nearestValidSD: Double?
+    }
+
+    public static func grimmerTest(
+        mean: Double,
+        sd: Double,
+        sampleSize n: Int,
+        meanDecimals: Int = 2,
+        sdDecimals: Int = 2,
+        sampleSD: Bool = true
+    ) -> GrimmerTestResult {
+        guard mean.isFinite, sd.isFinite, sd >= 0, n >= 2 else {
+            return GrimmerTestResult(
+                passed: false,
+                grimPassed: false,
+                reason: "Invalid inputs: requires finite mean, sd >= 0, and n >= 2",
+                nearestValidSD: nil
+            )
+        }
+        let dm = max(0, min(6, meanDecimals))
+        let ds = max(0, min(6, sdDecimals))
+        let epsM = 0.5 * pow(10.0, Double(-dm)) + 1e-12
+        let epsS = 0.5 * pow(10.0, Double(-ds)) + 1e-12
+        let nf = Double(n)
+        let denom = sampleSD ? Double(n - 1) : nf
+
+        let sMin = Int(ceil((mean - epsM) * nf))
+        let sMax = Int(floor((mean + epsM) * nf))
+        if sMin > sMax {
+            return GrimmerTestResult(
+                passed: false,
+                grimPassed: false,
+                reason: String(format: "GRIM failed: no integer sum yields mean %.\(dm)f for n = %d", mean, n),
+                nearestValidSD: nil
+            )
+        }
+        if sMax - sMin > 500 {
+            return GrimmerTestResult(
+                passed: true,
+                grimPassed: true,
+                reason: "Granularity non-constraining for large n/precision ratio",
+                nearestValidSD: sd
+            )
+        }
+
+        let sdLo = max(0.0, sd - epsS)
+        let sdHi = sd + epsS
+        var bestNearest: Double? = nil
+        var bestDist = Double.infinity
+
+        for s in sMin...sMax {
+            let sf = Double(s)
+            let q = Int(floor(sf / nf))
+            let r = s - n * q
+            let qMin = (n - r) * q * q + r * (q + 1) * (q + 1)
+            let base = (sf * sf) / nf
+            let qLo = Int(ceil(denom * sdLo * sdLo + base - 1e-9))
+            let qHi = Int(floor(denom * sdHi * sdHi + base + 1e-9))
+            let parity = ((s % 2) + 2) % 2
+
+            let start = max(qLo, qMin)
+            if start <= qHi {
+                let firstValid = (((start % 2) + 2) % 2) == parity ? start : start + 1
+                if firstValid <= qHi {
+                    let exactSD = sqrt(max(0.0, Double(firstValid) - base) / denom)
+                    return GrimmerTestResult(
+                        passed: true,
+                        grimPassed: true,
+                        reason: String(format: "Consistent (S = %d, Q = %d, exact SD = %.4f)", s, firstValid, exactSD),
+                        nearestValidSD: exactSD
+                    )
+                }
+            }
+
+            let targetQ = Int((denom * sd * sd + base).rounded())
+            for offset in -3...3 {
+                let candQ = max(qMin, targetQ + offset)
+                if (((candQ % 2) + 2) % 2) != parity { continue }
+                let candSD = sqrt(max(0.0, Double(candQ) - base) / denom)
+                let dist = abs(candSD - sd)
+                if dist < bestDist {
+                    bestDist = dist
+                    bestNearest = candSD
+                }
+            }
+        }
+
+        let msg: String
+        if let nsd = bestNearest {
+            msg = String(format: "GRIMMER FAIL: SD %.\(ds)f impossible for integer mean %.\(dm)f (n = %d); nearest valid SD = %.\(ds)f", sd, mean, n, nsd)
+        } else {
+            msg = String(format: "GRIMMER FAIL: SD %.\(ds)f impossible for integer mean %.\(dm)f (n = %d)", sd, mean, n)
+        }
+        return GrimmerTestResult(passed: false, grimPassed: true, reason: msg, nearestValidSD: bestNearest)
+    }
+
+    // MARK: - statcheck Statistical Reporting Consistency Auditor (Nuijten et al. 2016)
+
+    public enum StatCheckStatus: String, Sendable, Equatable {
+        case consistent
+        case inconsistency
+        case decisionError
+    }
+
+    public struct StatCheckFinding: Sendable, Equatable {
+        public let line: Int
+        public let rawExcerpt: String
+        public let testKind: String
+        public let reportedP: Double
+        public let computedP: Double
+        public let status: StatCheckStatus
+    }
+
+    private static func logGamma(_ x: Double) -> Double {
+        let g: Double = lgamma(x)
+        return g
+    }
+
+    private static func regularizedBeta(_ x: Double, _ a: Double, _ b: Double) -> Double {
+        if x <= 0 { return 0 }
+        if x >= 1 { return 1 }
+        let bt = exp(logGamma(a + b) - logGamma(a) - logGamma(b) + a * log(x) + b * log(1.0 - x))
+        func cf(_ xv: Double, _ av: Double, _ bv: Double) -> Double {
+            let eps = 3e-12, fpMin = 1e-30
+            let qab = av + bv, qap = av + 1.0, qam = av - 1.0
+            var c = 1.0
+            var d = 1.0 - qab * xv / qap
+            if abs(d) < fpMin { d = fpMin }
+            d = 1.0 / d
+            var h = d
+            for m in 1...200 {
+                let m2 = Double(2 * m)
+                let md = Double(m)
+                var aa = md * (bv - md) * xv / ((qam + m2) * (av + m2))
+                d = 1.0 + aa * d; if abs(d) < fpMin { d = fpMin }
+                c = 1.0 + aa / c; if abs(c) < fpMin { c = fpMin }
+                d = 1.0 / d; h *= d * c
+                aa = -(av + md) * (qab + md) * xv / ((av + m2) * (qap + m2))
+                d = 1.0 + aa * d; if abs(d) < fpMin { d = fpMin }
+                c = 1.0 + aa / c; if abs(c) < fpMin { c = fpMin }
+                d = 1.0 / d
+                let del = d * c
+                h *= del
+                if abs(del - 1.0) < eps { break }
+            }
+            return h
+        }
+        return x < (a + 1.0) / (a + b + 2.0) ? bt * cf(x, a, b) / a : 1.0 - bt * cf(1.0 - x, b, a) / b
+    }
+
+    public static func chiSquareUpperTailP(chi2: Double, df: Double) -> Double {
+        guard chi2.isFinite, df.isFinite, df > 0, chi2 >= 0 else { return 1.0 }
+        if chi2 == 0 { return 1.0 }
+        let a = df / 2.0, x = chi2 / 2.0, gln = logGamma(a)
+        if x < a + 1.0 {
+            var ap = a, sum = 1.0 / a, del = sum
+            for _ in 0..<200 {
+                ap += 1.0; del *= x / ap; sum += del
+                if abs(del) < abs(sum) * 3e-12 { break }
+            }
+            return min(1.0, max(0.0, 1.0 - sum * exp(-x + a * log(x) - gln)))
+        }
+        let fpMin = 1e-30
+        var b = x + 1.0 - a, c = 1.0 / fpMin, d = 1.0 / b, h = d
+        for i in 1...200 {
+            let an = -Double(i) * (Double(i) - a)
+            b += 2.0
+            d = an * d + b; if abs(d) < fpMin { d = fpMin }
+            c = b + an / c; if abs(c) < fpMin { c = fpMin }
+            d = 1.0 / d
+            let del = d * c
+            h *= del
+            if abs(del - 1.0) < 3e-12 { break }
+        }
+        return min(1.0, max(0.0, exp(-x + a * log(x) - gln) * h))
+    }
+
+    public static func runStatCheck(on text: String) -> [StatCheckFinding] {
+        let pattern = #"(?<![A-Za-z0-9])(chi2|Chi2|X2|[tTF]|[r]|[zZ])\s*(?:\(\s*([0-9]+(?:\.[0-9]+)?)(?:\s*,\s*(?:[Nn]\s*=\s*[0-9]+|([0-9]+(?:\.[0-9]+)?)))?\s*\))?\s*=\s*([+-]?[0-9]+(?:\.[0-9]+)?)\s*[,;]\s*[pP]\s*(<=|>=|=|<|>)\s*(0?\.[0-9]+|[01](?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var findings: [StatCheckFinding] = []
+        let lines = text.components(separatedBy: .newlines)
+
+        for (idx, rawLine) in lines.enumerated() {
+            let norm = rawLine
+                .replacingOccurrences(of: "χ²", with: "chi2")
+                .replacingOccurrences(of: "χ2", with: "chi2")
+                .replacingOccurrences(of: "\\chi^2", with: "chi2")
+                .replacingOccurrences(of: "\\chi^{2}", with: "chi2")
+                .replacingOccurrences(of: "−", with: "-")
+                .replacingOccurrences(of: "$", with: " ")
+            let ns = norm as NSString
+            let matches = regex.matches(in: norm, range: NSRange(location: 0, length: ns.length))
+            for m in matches {
+                let sym = ns.substring(with: m.range(at: 1))
+                let df1 = m.range(at: 2).location != NSNotFound ? Double(ns.substring(with: m.range(at: 2))) : nil
+                let df2 = m.range(at: 3).location != NSNotFound ? Double(ns.substring(with: m.range(at: 3))) : nil
+                guard let stat = Double(ns.substring(with: m.range(at: 4))) else { continue }
+                let comp = ns.substring(with: m.range(at: 5))
+                let pTok = ns.substring(with: m.range(at: 6))
+                guard let repP = Double(pTok), repP >= 0, repP <= 1 else { continue }
+
+                let computedP: Double
+                let kind: String
+                switch sym {
+                case "t", "T":
+                    guard let df = df1, df > 0 else { continue }
+                    kind = "t"
+                    computedP = min(1.0, max(0.0, regularizedBeta(df / (df + stat * stat), df / 2.0, 0.5)))
+                case "F":
+                    guard let d1 = df1, let d2 = df2, d1 > 0, d2 > 0, stat >= 0 else { continue }
+                    kind = "F"
+                    computedP = stat == 0 ? 1.0 : min(1.0, max(0.0, regularizedBeta(d2 / (d2 + d1 * stat), d2 / 2.0, d1 / 2.0)))
+                case "r":
+                    guard let df = df1, df > 0, abs(stat) <= 1.0 else { continue }
+                    kind = "r"
+                    let denom = 1.0 - stat * stat
+                    if abs(denom) < 1e-15 {
+                        computedP = 0.0
+                    } else {
+                        let tVal = abs(stat) * sqrt(df / denom)
+                        computedP = min(1.0, max(0.0, regularizedBeta(df / (df + tVal * tVal), df / 2.0, 0.5)))
+                    }
+                case "z", "Z":
+                    kind = "z"
+                    computedP = min(1.0, max(0.0, erfc(abs(stat) / sqrt(2.0))))
+                default:
+                    guard let df = df1, df > 0, stat >= 0 else { continue }
+                    kind = "chi2"
+                    computedP = chiSquareUpperTailP(chi2: stat, df: df)
+                }
+
+                let decimals = pTok.split(separator: ".").count > 1 ? min(6, max(1, pTok.split(separator: ".")[1].count)) : 2
+                let tol = 0.5 * pow(10.0, Double(-decimals)) + 1e-6
+                let isConsistent: Bool
+                if comp == "=" {
+                    isConsistent = abs(computedP - repP) <= tol
+                } else if comp == "<" || comp == "<=" {
+                    isConsistent = computedP <= repP + tol
+                } else {
+                    isConsistent = computedP >= repP - tol
+                }
+
+                let status: StatCheckStatus
+                if isConsistent {
+                    status = .consistent
+                } else {
+                    let repSig = comp == "=" ? repP < 0.05 : (comp == "<" || comp == "<=" ? repP <= 0.05 : false)
+                    let compSig = computedP < 0.05
+                    status = (repSig != compSig) ? .decisionError : .inconsistency
+                }
+
+                findings.append(StatCheckFinding(
+                    line: idx + 1,
+                    rawExcerpt: ns.substring(with: m.range),
+                    testKind: kind,
+                    reportedP: repP,
+                    computedP: computedP,
+                    status: status
+                ))
+            }
+        }
+        return findings
+    }
+
+    // MARK: - Double-Blind Peer-Review Anonymization Auditor
+
+    public struct BlindLeakFinding: Sendable, Equatable {
+        public let line: Int
+        public let category: String
+        public let matched: String
+    }
+
+    public static func auditDoubleBlind(text: String, customDenyTerms: [String] = []) -> [BlindLeakFinding] {
+        var leaks: [BlindLeakFinding] = []
+        let selfPhrases = [
+            "in our previous work", "our previous paper", "our earlier work",
+            "we previously showed", "we previously introduced", "our laboratory",
+            "our lab ", "our institution", "funded by", "supported by grant", "grant no.", "grant #"
+        ]
+        let ackMarkers = ["\\section*{acknowledg", "\\section{acknowledg", "\\begin{acks}", "\\thanks{", "## acknowledg"]
+        let nonAnonHosts = ["github.com/", "gitlab.com/", "bitbucket.org/", "huggingface.co/"]
+        let emailRegex = try? NSRegularExpression(pattern: #"\b[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"#)
+        let orcidRegex = try? NSRegularExpression(pattern: #"\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b"#)
+        let denyLower = customDenyTerms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { $0.count >= 2 }
+
+        for (idx, rawLine) in text.components(separatedBy: .newlines).enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("%") { continue }
+            let lower = rawLine.lowercased()
+            let line = idx + 1
+
+            for phrase in selfPhrases where lower.contains(phrase) {
+                leaks.append(BlindLeakFinding(line: line, category: "Self-Identifying Phrase", matched: phrase))
+                break
+            }
+            for marker in ackMarkers where lower.contains(marker) {
+                leaks.append(BlindLeakFinding(line: line, category: "Acknowledgments / Funding", matched: marker))
+                break
+            }
+            if !lower.contains("anonymous.4open.science") {
+                for host in nonAnonHosts where lower.contains(host) {
+                    leaks.append(BlindLeakFinding(line: line, category: "Non-Anonymous Repository URL", matched: host))
+                    break
+                }
+            }
+            let ns = rawLine as NSString
+            let fullRange = NSRange(location: 0, length: ns.length)
+            if let hit = emailRegex?.firstMatch(in: rawLine, range: fullRange) {
+                leaks.append(BlindLeakFinding(line: line, category: "Author Email Address", matched: ns.substring(with: hit.range)))
+            }
+            if let hit = orcidRegex?.firstMatch(in: rawLine, range: fullRange) {
+                leaks.append(BlindLeakFinding(line: line, category: "Author ORCID", matched: ns.substring(with: hit.range)))
+            }
+            for deny in denyLower where lower.contains(deny) {
+                leaks.append(BlindLeakFinding(line: line, category: "Denied Author / Institution", matched: deny))
+            }
+        }
+        return leaks
+    }
 }

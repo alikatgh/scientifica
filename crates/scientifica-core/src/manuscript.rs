@@ -736,6 +736,312 @@ pub fn format_credit_prose(authors: &[CreditAuthor]) -> String {
         .join(" ")
 }
 
+// MARK: - GRIMMER Variance / SD Granularity Auditor (Anaya 2016; Allard 2018)
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrimmerResult {
+    pub passed: bool,
+    pub grim_passed: bool,
+    pub reason: String,
+    pub nearest_valid_sd: Option<f64>,
+}
+
+/// Checks whether a reported mean and standard deviation (sample `n - 1` or population `n`)
+/// are mathematically possible for `n` integer observations (Likert / count scales).
+/// Verifies both GRIM mean granularity and the integer sum-of-squares parity invariant:
+/// `sum(x_i^2) ≡ sum(x_i) (mod 2)` together with the minimum sum-of-squares bound `Q_min(n, S)`.
+pub fn grimmer_test(
+    mean: f64,
+    sd: f64,
+    n: usize,
+    mean_decimals: u32,
+    sd_decimals: u32,
+    sample_sd: bool,
+) -> GrimmerResult {
+    if !mean.is_finite() || !sd.is_finite() || sd < 0.0 || n < 2 {
+        return GrimmerResult {
+            passed: false,
+            grim_passed: false,
+            reason: "Invalid inputs: requires finite mean, sd >= 0, and n >= 2".into(),
+            nearest_valid_sd: None,
+        };
+    }
+    let dm = mean_decimals.min(6);
+    let ds = sd_decimals.min(6);
+    let eps_m = 0.5 * 10f64.powi(-(dm as i32)) + 1e-12;
+    let eps_s = 0.5 * 10f64.powi(-(ds as i32)) + 1e-12;
+    let nf = n as f64;
+    let denom = if sample_sd { (n - 1) as f64 } else { nf };
+
+    // Step 1: Enumerate all integer sums S consistent with the reported mean within rounding tolerance.
+    let s_min = ((mean - eps_m) * nf).ceil() as i64;
+    let s_max = ((mean + eps_m) * nf).floor() as i64;
+    if s_min > s_max {
+        return GrimmerResult {
+            passed: false,
+            grim_passed: false,
+            reason: format!(
+                "GRIM failed: no integer sum yields mean {:.*} for n = {}",
+                dm as usize, mean, n
+            ),
+            nearest_valid_sd: None,
+        };
+    }
+
+    // For very large n where >500 integer sums round to the same mean, granularity no longer constrains SD.
+    if (s_max - s_min) > 500 {
+        return GrimmerResult {
+            passed: true,
+            grim_passed: true,
+            reason: "Granularity non-constraining for large n/precision ratio".into(),
+            nearest_valid_sd: Some(sd),
+        };
+    }
+
+    let sd_lo = (sd - eps_s).max(0.0);
+    let sd_hi = sd + eps_s;
+    let mut best_nearest_sd: Option<f64> = None;
+    let mut best_dist = f64::INFINITY;
+
+    for s in s_min..=s_max {
+        let sf = s as f64;
+        let q = s.div_euclid(n as i64);
+        let r = s.rem_euclid(n as i64);
+        // Minimum possible sum of squares for n integers summing to s
+        let q_min: i128 = ((n as i64 - r) as i128) * (q as i128).pow(2)
+            + (r as i128) * ((q + 1) as i128).pow(2);
+        let base = (sf * sf) / nf;
+
+        let q_lo = (denom * sd_lo * sd_lo + base - 1e-9).ceil() as i128;
+        let q_hi = (denom * sd_hi * sd_hi + base + 1e-9).floor() as i128;
+        let parity = (s.rem_euclid(2)) as i128;
+
+        // Check if any integer Q in [max(q_lo, q_min), q_hi] matches parity S (mod 2)
+        let start = q_lo.max(q_min);
+        if start <= q_hi {
+            let first_valid = if start.rem_euclid(2) == parity {
+                start
+            } else {
+                start + 1
+            };
+            if first_valid <= q_hi {
+                return GrimmerResult {
+                    passed: true,
+                    grim_passed: true,
+                    reason: format!(
+                        "Consistent (S = {}, Q = {}, exact SD = {:.4})",
+                        s,
+                        first_valid,
+                        (((first_valid as f64 - base).max(0.0)) / denom).sqrt()
+                    ),
+                    nearest_valid_sd: Some((((first_valid as f64 - base).max(0.0)) / denom).sqrt()),
+                };
+            }
+        }
+
+        // Compute nearest mathematically valid SD (respecting Q >= q_min and Q ≡ S mod 2)
+        let target_q = (denom * sd * sd + base).round() as i128;
+        for cand_offset in -3i128..=3i128 {
+            let cand_q = (target_q + cand_offset).max(q_min);
+            if cand_q.rem_euclid(2) != parity {
+                continue;
+            }
+            let cand_sd = (((cand_q as f64 - base).max(0.0)) / denom).sqrt();
+            let dist = (cand_sd - sd).abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best_nearest_sd = Some(cand_sd);
+            }
+        }
+    }
+
+    GrimmerResult {
+        passed: false,
+        grim_passed: true,
+        reason: match best_nearest_sd {
+            Some(nsd) => format!(
+                "GRIMMER FAIL: SD {:.*} impossible for integer mean {:.*} (n = {}); nearest valid SD = {:.*}",
+                ds as usize, sd, dm as usize, mean, n, ds as usize, nsd
+            ),
+            None => format!(
+                "GRIMMER FAIL: SD {:.*} impossible for integer mean {:.*} (n = {})",
+                ds as usize, sd, dm as usize, mean, n
+            ),
+        },
+        nearest_valid_sd: best_nearest_sd,
+    }
+}
+
+// MARK: - Double-Blind Peer-Review Anonymization Auditor
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlindLeakFinding {
+    pub line: usize,
+    pub category: String,
+    pub matched: String,
+    pub excerpt: String,
+}
+
+fn contains_email(line: &str) -> Option<String> {
+    for tok in line.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '{' | '}' | ',' | ';' | '"' | '\'')) {
+        if let Some((local, domain)) = tok.split_once('@') {
+            if !local.is_empty()
+                && !domain.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && local.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+                && domain.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+            {
+                return Some(tok.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn contains_orcid(line: &str) -> Option<String> {
+    let bytes = line.as_bytes();
+    if bytes.len() < 19 {
+        return None;
+    }
+    for i in 0..=bytes.len() - 19 {
+        let s = &bytes[i..i + 19];
+        if s[0..4].iter().all(|b| b.is_ascii_digit())
+            && s[4] == b'-'
+            && s[5..9].iter().all(|b| b.is_ascii_digit())
+            && s[9] == b'-'
+            && s[10..14].iter().all(|b| b.is_ascii_digit())
+            && s[14] == b'-'
+            && s[15..18].iter().all(|b| b.is_ascii_digit())
+            && (s[18].is_ascii_digit() || s[18] == b'X')
+        {
+            if let Ok(found) = std::str::from_utf8(s) {
+                return Some(found.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Audits a LaTeX or Markdown manuscript for double-blind anonymization leaks before submission
+/// to venues such as NeurIPS, ICML, ICLR, ACL, or double-blind Nature/journal tracks.
+pub fn audit_double_blind(text: &str, custom_deny_terms: &[String]) -> Vec<BlindLeakFinding> {
+    let mut findings = Vec::new();
+    let self_cite_phrases = [
+        "in our previous work",
+        "our previous paper",
+        "our earlier work",
+        "we previously showed",
+        "we previously introduced",
+        "our laboratory",
+        "our lab ",
+        "our institution",
+        "funded by",
+        "supported by grant",
+        "grant no.",
+        "grant #",
+    ];
+    let ack_markers = [
+        "\\section*{acknowledg",
+        "\\section{acknowledg",
+        "\\begin{acks}",
+        "\\thanks{",
+        "## acknowledg",
+    ];
+    let non_anon_hosts = [
+        "github.com/",
+        "gitlab.com/",
+        "bitbucket.org/",
+        "huggingface.co/",
+    ];
+
+    let deny_lower: Vec<String> = custom_deny_terms
+        .iter()
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| t.len() >= 2)
+        .collect();
+
+    for (idx, raw_line) in text.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('%') {
+            continue;
+        }
+        let line_no = idx + 1;
+        let lower = raw_line.to_lowercase();
+        let excerpt: String = trimmed.chars().take(100).collect();
+
+        for phrase in &self_cite_phrases {
+            if lower.contains(phrase) {
+                findings.push(BlindLeakFinding {
+                    line: line_no,
+                    category: "Self-Identifying Phrase".into(),
+                    matched: (*phrase).into(),
+                    excerpt: excerpt.clone(),
+                });
+                break;
+            }
+        }
+
+        for marker in &ack_markers {
+            if lower.contains(marker) {
+                findings.push(BlindLeakFinding {
+                    line: line_no,
+                    category: "Acknowledgments / Funding".into(),
+                    matched: (*marker).into(),
+                    excerpt: excerpt.clone(),
+                });
+                break;
+            }
+        }
+
+        if !lower.contains("anonymous.4open.science") {
+            for host in &non_anon_hosts {
+                if lower.contains(host) {
+                    findings.push(BlindLeakFinding {
+                        line: line_no,
+                        category: "Non-Anonymous Repository URL".into(),
+                        matched: (*host).into(),
+                        excerpt: excerpt.clone(),
+                    });
+                    break;
+                }
+            }
+        }
+
+        if let Some(email) = contains_email(raw_line) {
+            findings.push(BlindLeakFinding {
+                line: line_no,
+                category: "Author Email Address".into(),
+                matched: email,
+                excerpt: excerpt.clone(),
+            });
+        }
+
+        if let Some(orcid) = contains_orcid(raw_line) {
+            findings.push(BlindLeakFinding {
+                line: line_no,
+                category: "Author ORCID".into(),
+                matched: orcid,
+                excerpt: excerpt.clone(),
+            });
+        }
+
+        for deny in &deny_lower {
+            if lower.contains(deny.as_str()) {
+                findings.push(BlindLeakFinding {
+                    line: line_no,
+                    category: "Denied Author / Institution".into(),
+                    matched: deny.clone(),
+                    excerpt: excerpt.clone(),
+                });
+            }
+        }
+    }
+
+    findings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,5 +1093,49 @@ mod tests {
         assert_eq!(report.draft_markers.len(), 1);
         assert_eq!(report.stat_findings.len(), 1);
         assert_eq!(report.stat_findings[0].status, StatCheckStatus::DecisionError);
+    }
+
+    #[test]
+    fn grimmer_catches_integer_parity_impossible_sd_and_passes_valid_sd() {
+        // Textbook Anaya/Allard parity failure: n=10, mean=5.00 (S=50 even), sd=1.00 requires Q=259 (odd!)
+        let fail = grimmer_test(5.00, 1.00, 10, 2, 2, true);
+        assert!(fail.grim_passed);
+        assert!(!fail.passed);
+        assert!(fail.nearest_valid_sd.is_some());
+
+        // Valid nearby SD: Q=258 -> sqrt(8/9) = 0.9428 -> 0.94
+        let pass = grimmer_test(5.00, 0.94, 10, 2, 2, true);
+        assert!(pass.grim_passed);
+        assert!(pass.passed);
+
+        // GRIM failure fails GRIMMER immediately
+        let grim_fail = grimmer_test(3.45, 1.12, 18, 2, 2, true);
+        assert!(!grim_fail.grim_passed);
+        assert!(!grim_fail.passed);
+    }
+
+    #[test]
+    fn double_blind_audit_catches_leaks_and_passes_clean_anonymous_draft() {
+        let leaky = "\
+            % Comment mentioning github.com/ignored should not trigger\n\
+            In our previous work we introduced this architecture.\n\
+            Code is hosted at https://github.com/my-lab/secret-repo.\n\
+            Contact alice@stanford.edu (ORCID 0000-0002-1825-0097).\n\
+            \\section*{Acknowledgments}\n\
+            Funded by NSF Grant #12345 at Stanford University.\n";
+        let leaks = audit_double_blind(leaky, &["Stanford".into()]);
+        assert!(leaks.iter().any(|f| f.category == "Self-Identifying Phrase"));
+        assert!(leaks.iter().any(|f| f.category == "Non-Anonymous Repository URL"));
+        assert!(leaks.iter().any(|f| f.category == "Author Email Address"));
+        assert!(leaks.iter().any(|f| f.category == "Author ORCID"));
+        assert!(leaks.iter().any(|f| f.category == "Acknowledgments / Funding"));
+        assert!(leaks.iter().any(|f| f.category == "Denied Author / Institution"));
+
+        let clean = "\
+            \\section{Introduction}\n\
+            Prior studies \\cite{vaswani2017attention} evaluated attention scaling.\n\
+            Code is archived anonymously at https://anonymous.4open.science/r/study-1234.\n";
+        let clean_leaks = audit_double_blind(clean, &["Stanford".into()]);
+        assert!(clean_leaks.is_empty());
     }
 }

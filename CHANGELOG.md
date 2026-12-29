@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.0 — 2026-12-29
+
+In-PDF live forensic audit, GRIMMER variance/SD granularity checking, double-blind submission leak auditing, and full 6-runtime native parity across Rust, Apple SwiftPM, Android Kotlin, and Browser TypeScript.
+
+### Highlights
+- **In-PDF Live Forensic Audit & Figure/Table Jump Index (`PDFStudioReader.tsx`):** Added an **Audit** drawer tab running `statcheck` per page over the attached PDF's real text layer (with 1-click `[p. N]` jump straight to inconsistent or decision-error statistics), plus a verbatim `Figure N` / `Table N` caption jump index and verbatim scholarly artifact index (`DOI`, `arXiv`, `NCT` clinical trial registrations, `GEO`/`SRA`/`PDB` accessions, and GitHub/Zenodo/OSF/Hugging Face URLs).
+- **GRIMMER Variance / SD Granularity Auditor (`scientifica-core`, `scientifica-cli`, `ScientificaCore`, `ScientificaEngine`, `web-app`):** Implements Anaya (2016) / Allard (2018) integer sum-of-squares parity ($\sum x_i^2 \equiv \sum x_i \pmod 2$) and $Q_{\min}(n, S)$ bounds checking for reported mean + SD on integer scales, wired into `scientifica grimmer <MEAN> <SD> <N>` (exits `2` on FAIL), C-ABI `scientifica_grimmer_json`, and `⌘K` / `Ctrl+K` (`grimmer 5.00 1.00 10`).
+- **Double-Blind Peer-Review Anonymization Auditor (`scientifica-core`, `scientifica-cli`, `ScientificaCore`, `ScientificaEngine`, `web-app`):** Flags self-identifying phrases, active Acknowledgments/`\thanks`, non-anonymous repository URLs (permitting `anonymous.4open.science`), author emails, ORCIDs, and custom author/institution deny terms (`scientifica manuscript blind-check <FILE> [--deny "Name,Lab"]`, exits `2` on leaks; toggleable inside Browser Flight-Check).
+- **Full 6-Runtime Native Parity & Verification Ledger (`104 / 104 PASS`):** Ported `statcheck`, `GRIMMER`, and `auditDoubleBlind` natively into Apple `ScientificaCore` (SwiftPM `28/28`) and Android `ScientificaEngine` (Kotlin `12/12`), alongside Rust (`23/23`), Browser PWA (`22/22`), Gateway DLP (`11/11`), and Lab Rooms (`8/8`).
+
 ## 2.6.0 — 2026-12-29
 
 Scientist-first manuscript submission & reading workflows across Rust core, C-ABI, CLI, and Browser PWA — zero marketing slop, zero synthetic outputs.

@@ -6,7 +6,7 @@ use crate::chemistry::formula_molar_mass;
 use crate::citations::audit_bibtex;
 use crate::genomics::dna_summary;
 use crate::integrity::grim_test;
-use crate::manuscript::statcheck_text;
+use crate::manuscript::{audit_double_blind, grimmer_test, statcheck_text};
 use crate::omni::evaluate_omni_query;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -175,6 +175,41 @@ pub unsafe extern "C" fn scientifica_statcheck_json(text_utf8: *const c_char) ->
     let json = std::panic::catch_unwind(|| {
         let findings = statcheck_text(&raw);
         serde_json::to_string(&findings).unwrap_or_else(|_| "[]".into())
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
+}
+
+/// Run GRIMMER variance/SD granularity test (Anaya 2016) and return JSON.
+#[no_mangle]
+pub extern "C" fn scientifica_grimmer_json(
+    mean: f64,
+    sd: f64,
+    n: usize,
+    mean_decimals: u32,
+    sd_decimals: u32,
+) -> *mut c_char {
+    let json = std::panic::catch_unwind(|| {
+        let res = grimmer_test(mean, sd, n, mean_decimals, sd_decimals, true);
+        serde_json::to_string(&res).unwrap_or_else(|_| r#"{"passed":false}"#.into())
+    })
+    .unwrap_or_else(|_| r#"{"passed":false}"#.into());
+    to_c_string(json)
+}
+
+/// Audit a manuscript for double-blind peer-review anonymization leaks and return JSON array.
+///
+/// # Safety
+/// `text_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_blind_audit_json(text_utf8: *const c_char) -> *mut c_char {
+    if text_utf8.is_null() {
+        return to_c_string("[]".into());
+    }
+    let raw = CStr::from_ptr(text_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let leaks = audit_double_blind(&raw, &[]);
+        serde_json::to_string(&leaks).unwrap_or_else(|_| "[]".into())
     })
     .unwrap_or_else(|_| "[]".into());
     to_c_string(json)

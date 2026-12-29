@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 2.7: In-PDF Forensic Audit, GRIMMER &amp; Double-Blind Check Across All 6 Runtimes</title>
+  <meta name="description" content="Technical release notes for Scientifica 2.7: live in-PDF statcheck + Figure/Table/Artifact jump index, GRIMMER SD granularity auditor (Anaya 2016), double-blind peer-review leak audit, and full Swift + Kotlin parity.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.7.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
+        <a href="/#downloads">Downloads</a>
+        <a href="/#methods">Methods</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 2.7: In-PDF Forensic Audit, GRIMMER &amp; Double-Blind Check</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-29">December 29, 2026</time>
+        <strong>v2.7.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 2.7 extends the scientist-first verification pipeline introduced in 2.6 directly into active PDF reading, variance/SD forensic checking, double-blind conference and journal submission checks, and full 6-runtime native parity across Rust, macOS/iOS Swift, Android Kotlin, and the Browser PWA.
+      </p>
+
+      <h2>1. Live In-PDF Forensic Audit &amp; Figure/Table Jump Index</h2>
+      <p>
+        Inside <code>PDFStudioReader</code>, the right-hand drawer now provides three focused views—<strong>Notes</strong>, <strong>Terms</strong>, and <strong>Audit</strong>—computed directly over the attached PDF's real text layer with zero external calls:
+      </p>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Per-Page statcheck</dt>
+          <dd>Runs <code>statcheck</code> across every extracted page, flagging <code>OK</code>, <code>INCONSISTENT</code>, and gross <code>DECISION ERROR</code> (&alpha; = 0.05) results with exact recomputed <em>p</em>-values and 1-click <code>p. N</code> jump to the offending page.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Figures &amp; Tables Index</dt>
+          <dd>Extracts verbatim <code>Figure N</code> / <code>Fig. N</code> / <code>Table N</code> captions with direct page jump so readers do not lose their place when cross-referencing results.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Artifacts &amp; Identifiers</dt>
+          <dd>Indexes verbatim DOIs, arXiv IDs, ClinicalTrials.gov <code>NCT</code> registrations, <code>GEO</code>/<code>SRA</code>/<code>PDB</code> accessions, and code/data URLs (GitHub, Zenodo, OSF, Hugging Face) with exact page provenance.</dd>
+        </div>
+      </dl>
+
+      <h2>2. GRIMMER Variance / SD Granularity Auditor (Anaya 2016)</h2>
+      <p>
+        Complements GRIM by checking whether a reported standard deviation is mathematically possible for <em>n</em> integer observations (Likert/count scales). For every integer sum <em>S</em> matching the reported mean, GRIMMER enforces the exact integer sum-of-squares parity invariant <code>&Sigma;x<sub>i</sub>&sup2; &equiv; &Sigma;x<sub>i</sub> (mod 2)</code> and the minimum sum-of-squares bound <em>Q</em><sub>min</sub>(<em>n</em>, <em>S</em>).
+      </p>
+<pre><code># Textbook parity failure: n = 10, mean = 5.00 (S = 50, even) requires Q = 259 (odd) for SD = 1.00
+$ scientifica grimmer 5.00 1.00 10
+GRIMMER FAIL — GRIMMER FAIL: SD 1.00 impossible for integer mean 5.00 (n = 10); nearest valid SD = 1.05
+# Exits 2 on FAIL; also available in ⌘K / Ctrl+K as `grimmer 5.00 1.00 10`</code></pre>
+
+      <h2>3. Double-Blind Peer-Review Anonymization Auditor</h2>
+      <p>
+        Prevents immediate desk-rejections at double-blind venues (<em>NeurIPS</em>, <em>ICML</em>, <em>ICLR</em>, <em>ACL</em>, and double-blind journal tracks) by flagging self-identifying phrasing (<code>"in our previous work"</code>, <code>"we previously showed"</code>, <code>"funded by"</code>), active <code>Acknowledgments</code> / <code>\thanks</code> sections, non-anonymous repository URLs (<code>github.com/</code>, <code>gitlab.com/</code>, <code>huggingface.co/</code> while permitting <code>anonymous.4open.science</code>), author emails, ORCIDs, and custom author/institution deny lists.
+      </p>
+<pre><code>$ scientifica manuscript blind-check paper.tex --deny "Smith,Stanford"
+L1    [Self-Identifying Phrase] 'in our previous work'
+L1    [Non-Anonymous Repository URL] 'github.com/'
+L1    [Author Email Address] 'alice@stanford.edu'
+L1    [Denied Author / Institution] 'stanford'
+Double-blind audit FAIL: 4 potential anonymization leak(s).   # exits 2</code></pre>
+
+      <h2>4. Full 6-Runtime Native Parity (Swift + Kotlin + Rust + Web)</h2>
+      <p>
+        <code>statcheck</code>, <code>GRIMMER</code>, and <code>auditDoubleBlind</code> are now implemented natively with matching numerical safeguards and unit tests across <code>scientifica-core</code> (Rust + C-ABI <code>scientifica_grimmer_json</code> / <code>scientifica_blind_audit_json</code>), <code>ScientificaCore</code> (Apple SwiftPM for macOS/iOS/iPadOS), <code>ScientificaEngine</code> (Android Kotlin), and the Browser PWA.
+      </p>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v2.7.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/privacy.html">Privacy</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

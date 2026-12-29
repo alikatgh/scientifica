@@ -22,6 +22,8 @@ char *scientifica_grim_json(double mean, size_t n, uint32_t decimals);
 char *scientifica_fdr_json(const char *pvals_json);
 char *scientifica_audit_bibtex_json(const char *bibtex_utf8);
 char *scientifica_statcheck_json(const char *text_utf8);
+char *scientifica_grimmer_json(double mean, double sd, size_t n, uint32_t mean_decimals, uint32_t sd_decimals);
+char *scientifica_blind_audit_json(const char *text_utf8);
 
 #ifdef __cplusplus
 }

@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.6.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.7.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Index</a>
         <a href="/#downloads">Downloads</a>
@@ -46,6 +46,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v2-7-0">v2.7.0</a> &middot;
         <a href="#v2-6-0">v2.6.0</a> &middot;
         <a href="#v2-5-2">v2.5.2</a> &middot;
         <a href="#v2-5-1">v2.5.1</a> &middot;
@@ -57,6 +58,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v2-7-0">
+          <div class="entry-meta">
+            <strong>v2.7.0</strong>
+            <time datetime="2026-12-29">2026-12-29</time>
+            <span>In-PDF Forensic Audit, GRIMMER, Double-Blind Check &amp; 6-Runtime Native Parity</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>PDFStudioReader (Web)</dt>
+              <dd>Added live <strong>Audit</strong> tab alongside Notes &amp; Terms: runs per-page <code>statcheck</code> on the attached PDF's real text layer with 1-click <code>p. N</code> jump, builds a verbatim <code>Figure N</code> / <code>Table N</code> caption jump index, and indexes verbatim DOIs, arXiv IDs, ClinicalTrials <code>NCT</code> IDs, <code>GEO</code>/<code>SRA</code>/<code>PDB</code> accessions, and GitHub/Zenodo/OSF repositories.</dd>
+            </div>
+            <div class="def-row">
+              <dt>scientifica-core / CLI / C-ABI</dt>
+              <dd>Implemented <strong>GRIMMER</strong> (Anaya 2016) integer sum-of-squares parity SD granularity auditor (<code>scientifica grimmer &lt;MEAN&gt; &lt;SD&gt; &lt;N&gt;</code>, <code>scientifica_grimmer_json</code>, and <code>&#8984;K</code> instant eval); implemented <strong>Double-Blind Anonymization Auditor</strong> (<code>scientifica manuscript blind-check &lt;FILE&gt; [--deny A,B]</code>, <code>scientifica_blind_audit_json</code>) catching self-identifying phrasing, non-anonymous repo URLs, emails, ORCIDs, acknowledgments, and custom deny terms (23/23 tests, 0 warnings).</dd>
+            </div>
+            <div class="def-row">
+              <dt>SwiftPM &amp; Android Parity</dt>
+              <dd>Ported exact <code>statcheck</code>, <code>GRIMMER</code>, and <code>auditDoubleBlind</code> natively to Apple <code>ScientificaCore</code> (28/28 tests) and Android <code>ScientificaEngine</code> Kotlin (12/12 tests) for full 104/104 verification across all 6 runtimes. See <a href="/blog/scientifica-2-7-pdf-audit-grimmer-blindcheck.html">v2.7 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v2-6-0">
           <div class="entry-meta">
             <strong>v2.6.0</strong>

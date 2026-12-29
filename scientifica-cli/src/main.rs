@@ -15,7 +15,9 @@ use scientifica_core::integrity::{
     export_research_pack, grim_test, import_research_pack, inspect_research_pack, sha256_hex,
     ResearchPackData,
 };
-use scientifica_core::manuscript::{audit_manuscript, statcheck_text, StatCheckStatus};
+use scientifica_core::manuscript::{
+    audit_double_blind, audit_manuscript, grimmer_test, statcheck_text, StatCheckStatus,
+};
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::physics::convert_units;
 use scientifica_core::storage::ScientificaStore;
@@ -68,8 +70,10 @@ fn print_usage() {
            scientifica units <VAL> <FROM> <TO>             Case-sensitive SI & spectroscopy unit conversion\n\
            scientifica dna <SEQUENCE>                      GC%, Wallace/Salt Tm, reverse complement & Frame 1 protein\n\
            scientifica grim <MEAN> <N> [DECIMALS]          Peer-review GRIM mean granularity test (exits 2 on FAIL)\n\
+           scientifica grimmer <MEAN> <SD> <N>             Peer-review GRIMMER SD granularity test (exits 2 on FAIL)\n\
            scientifica statcheck <FILE>                    Audit reported t/F/r/chi2/z p-values in manuscript (exits 2 on decision error)\n\
            scientifica manuscript check <FILE> [--journal K] Pre-submission flight-check (words, refs, TODOs, compliance, statcheck)\n\
+           scientifica manuscript blind-check <FILE> [--deny A,B] Double-blind anonymization leak audit (exits 2 on leaks)\n\
            scientifica stats desc <CSV>                    Descriptive stats (mean, SD, median, IQR, Student-t 95% CI)\n\
            scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
            scientifica stats fdr <P_CSV>                   Benjamini-Hochberg FDR adjusted q-values\n\
@@ -474,6 +478,39 @@ fn main() {
                 || !rep.draft_markers.is_empty()
                 || stat_dec_err > 0
             {
+                process::exit(2);
+            }
+        }
+        "grimmer" if args.len() >= 4 => {
+            let mean: f64 = args[1].parse().unwrap_or(f64::NAN);
+            let sd: f64 = args[2].parse().unwrap_or(f64::NAN);
+            let n: usize = args[3].parse().unwrap_or(0);
+            let dm = args[1].split_once('.').map(|(_, f)| f.len() as u32).unwrap_or(2);
+            let ds = args[2].split_once('.').map(|(_, f)| f.len() as u32).unwrap_or(2);
+            let res = grimmer_test(mean, sd, n, dm, ds, true);
+            println!("{} — {}", if res.passed { "GRIMMER PASS" } else { "GRIMMER FAIL" }, res.reason);
+            if !res.passed {
+                process::exit(2);
+            }
+        }
+        "manuscript" if args.get(1).map(String::as_str) == Some("blind-check") && args.len() >= 3 => {
+            let content = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
+                eprintln!("Read error: {}", e);
+                process::exit(1);
+            });
+            let deny_terms: Vec<String> = args
+                .windows(2)
+                .find(|w| w[0] == "--deny")
+                .map(|w| w[1].split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default();
+            let leaks = audit_double_blind(&content, &deny_terms);
+            if leaks.is_empty() {
+                println!("Double-blind audit PASS: 0 anonymization leaks detected.");
+            } else {
+                for l in &leaks {
+                    println!("L{:<4} [{}] '{}' — {}", l.line, l.category, l.matched, l.excerpt);
+                }
+                println!("Double-blind audit FAIL: {} potential anonymization leak(s).", leaks.len());
                 process::exit(2);
             }
         }

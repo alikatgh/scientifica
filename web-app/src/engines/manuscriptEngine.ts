@@ -504,3 +504,282 @@ export function extractAcronymGlossary(pageTexts: string[]): ExtractedTerm[] {
     })
     .sort((a, b) => a.firstPage - b.firstPage || a.acronym.localeCompare(b.acronym));
 }
+
+// MARK: - 5. GRIMMER Variance / SD Granularity Auditor (Anaya 2016; Allard 2018)
+
+export interface GrimmerResult {
+  passed: boolean;
+  grimPassed: boolean;
+  reason: string;
+  nearestValidSd: number | null;
+}
+
+export function grimmerTest(
+  mean: number,
+  sd: number,
+  n: number,
+  meanDecimals = 2,
+  sdDecimals = 2,
+  sampleSd = true
+): GrimmerResult {
+  if (!Number.isFinite(mean) || !Number.isFinite(sd) || sd < 0 || !Number.isInteger(n) || n < 2) {
+    return {
+      passed: false,
+      grimPassed: false,
+      reason: "Invalid inputs: requires finite mean, sd >= 0, and integer n >= 2",
+      nearestValidSd: null,
+    };
+  }
+  const dm = Math.min(6, Math.max(0, Math.floor(meanDecimals)));
+  const ds = Math.min(6, Math.max(0, Math.floor(sdDecimals)));
+  const epsM = 0.5 * 10 ** -dm + 1e-12;
+  const epsS = 0.5 * 10 ** -ds + 1e-12;
+  const denom = sampleSd ? n - 1 : n;
+
+  const sMin = Math.ceil((mean - epsM) * n);
+  const sMax = Math.floor((mean + epsM) * n);
+  if (sMin > sMax) {
+    return {
+      passed: false,
+      grimPassed: false,
+      reason: `GRIM failed: no integer sum yields mean ${mean.toFixed(dm)} for n = ${n}`,
+      nearestValidSd: null,
+    };
+  }
+  if (sMax - sMin > 500) {
+    return {
+      passed: true,
+      grimPassed: true,
+      reason: "Granularity non-constraining for large n/precision ratio",
+      nearestValidSd: sd,
+    };
+  }
+
+  const sdLo = Math.max(0, sd - epsS);
+  const sdHi = sd + epsS;
+  let bestNearest: number | null = null;
+  let bestDist = Infinity;
+
+  for (let s = sMin; s <= sMax; s++) {
+    const q = Math.floor(s / n);
+    const r = s - n * q;
+    const qMin = (n - r) * q * q + r * (q + 1) * (q + 1);
+    const base = (s * s) / n;
+    const qLo = Math.ceil(denom * sdLo * sdLo + base - 1e-9);
+    const qHi = Math.floor(denom * sdHi * sdHi + base + 1e-9);
+    const parity = ((s % 2) + 2) % 2;
+
+    const start = Math.max(qLo, qMin);
+    if (start <= qHi) {
+      const firstValid = (((start % 2) + 2) % 2) === parity ? start : start + 1;
+      if (firstValid <= qHi) {
+        const exactSd = Math.sqrt(Math.max(0, firstValid - base) / denom);
+        return {
+          passed: true,
+          grimPassed: true,
+          reason: `Consistent (S = ${s}, Q = ${firstValid}, exact SD = ${exactSd.toFixed(4)})`,
+          nearestValidSd: exactSd,
+        };
+      }
+    }
+
+    const targetQ = Math.round(denom * sd * sd + base);
+    for (let offset = -3; offset <= 3; offset++) {
+      const candQ = Math.max(qMin, targetQ + offset);
+      if ((((candQ % 2) + 2) % 2) !== parity) continue;
+      const candSd = Math.sqrt(Math.max(0, candQ - base) / denom);
+      const dist = Math.abs(candSd - sd);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestNearest = candSd;
+      }
+    }
+  }
+
+  return {
+    passed: false,
+    grimPassed: true,
+    reason:
+      bestNearest !== null
+        ? `GRIMMER FAIL: SD ${sd.toFixed(ds)} impossible for integer mean ${mean.toFixed(dm)} (n = ${n}); nearest valid SD = ${bestNearest.toFixed(ds)}`
+        : `GRIMMER FAIL: SD ${sd.toFixed(ds)} impossible for integer mean ${mean.toFixed(dm)} (n = ${n})`,
+    nearestValidSd: bestNearest,
+  };
+}
+
+// MARK: - 6. Double-Blind Peer-Review Anonymization Auditor
+
+export interface BlindLeakFinding {
+  line: number;
+  category: string;
+  matched: string;
+  excerpt: string;
+}
+
+export function auditDoubleBlind(text: string, customDenyTerms: string[] = []): BlindLeakFinding[] {
+  const leaks: BlindLeakFinding[] = [];
+  const selfPhrases = [
+    "in our previous work",
+    "our previous paper",
+    "our earlier work",
+    "we previously showed",
+    "we previously introduced",
+    "our laboratory",
+    "our lab ",
+    "our institution",
+    "funded by",
+    "supported by grant",
+    "grant no.",
+    "grant #",
+  ];
+  const ackMarkers = [
+    "\\section*{acknowledg",
+    "\\section{acknowledg",
+    "\\begin{acks}",
+    "\\thanks{",
+    "## acknowledg",
+  ];
+  const nonAnonHosts = ["github.com/", "gitlab.com/", "bitbucket.org/", "huggingface.co/"];
+  const emailRe = /\b[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
+  const orcidRe = /\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b/;
+  const denyLower = customDenyTerms.map(t => t.trim().toLowerCase()).filter(t => t.length >= 2);
+
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("%")) continue;
+    const line = i + 1;
+    const lower = raw.toLowerCase();
+    const excerpt = trimmed.slice(0, 100);
+
+    for (const phrase of selfPhrases) {
+      if (lower.includes(phrase)) {
+        leaks.push({ line, category: "Self-Identifying Phrase", matched: phrase, excerpt });
+        break;
+      }
+    }
+    for (const marker of ackMarkers) {
+      if (lower.includes(marker)) {
+        leaks.push({ line, category: "Acknowledgments / Funding", matched: marker, excerpt });
+        break;
+      }
+    }
+    if (!lower.includes("anonymous.4open.science")) {
+      for (const host of nonAnonHosts) {
+        if (lower.includes(host)) {
+          leaks.push({ line, category: "Non-Anonymous Repository URL", matched: host, excerpt });
+          break;
+        }
+      }
+    }
+    const emailHit = emailRe.exec(raw);
+    if (emailHit) {
+      leaks.push({ line, category: "Author Email Address", matched: emailHit[0], excerpt });
+    }
+    const orcidHit = orcidRe.exec(raw);
+    if (orcidHit) {
+      leaks.push({ line, category: "Author ORCID", matched: orcidHit[0], excerpt });
+    }
+    for (const deny of denyLower) {
+      if (lower.includes(deny)) {
+        leaks.push({ line, category: "Denied Author / Institution", matched: deny, excerpt });
+      }
+    }
+  }
+  return leaks;
+}
+
+// MARK: - 7. In-PDF Live Forensic Audit (Per-Page statcheck, Figure/Table Captions & Primary Artifacts)
+
+export interface PdfStatFinding extends StatCheckFinding {
+  page: number;
+}
+
+export interface PdfCaptionItem {
+  kind: "Figure" | "Table";
+  number: number;
+  label: string;
+  caption: string;
+  page: number;
+}
+
+export interface PdfArtifactItem {
+  kind: "DOI" | "arXiv" | "ClinicalTrial" | "Accession" | "Code/Data";
+  value: string;
+  page: number;
+}
+
+export interface PdfAuditReport {
+  stats: PdfStatFinding[];
+  captions: PdfCaptionItem[];
+  artifacts: PdfArtifactItem[];
+}
+
+export function auditPdfPages(pages: Array<{ page: number; text: string }>): PdfAuditReport {
+  const stats: PdfStatFinding[] = [];
+  const captions: PdfCaptionItem[] = [];
+  const seenCaptions = new Set<string>();
+  const artifacts: PdfArtifactItem[] = [];
+  const seenArtifacts = new Set<string>();
+
+  const captionRe = /(?:^|[\r\n.]\s*)(Figure|Fig\.|Table)\s+(\d{1,3})\s*[:.]\s*([^\r\n]{8,140})/gi;
+  const doiRe = /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/g;
+  const arxivRe = /\barXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b/gi;
+  const nctRe = /\b(NCT\d{8})\b/g;
+  const accRe = /\b((?:GSE|GSM|SRR|SRP|PRJNA|ERR)\d{4,}|PDB\s+[0-9][A-Za-z0-9]{3})\b/g;
+  const repoRe = /https?:\/\/(?:github\.com|gitlab\.com|zenodo\.org|osf\.io|huggingface\.co|anonymous\.4open\.science)\/[A-Za-z0-9._/-]{3,80}/gi;
+
+  for (const p of pages) {
+    const text = p.text ?? "";
+    if (!text.trim()) continue;
+
+    // 1. Per-page statcheck
+    for (const f of runStatCheck(text)) {
+      stats.push({ ...f, page: p.page });
+    }
+
+    // 2. Figure / Table caption jump index
+    captionRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = captionRe.exec(text)) !== null) {
+      const kind: "Figure" | "Table" = m[1]!.toLowerCase().startsWith("tab") ? "Table" : "Figure";
+      const num = Number(m[2]);
+      const key = `${kind}:${num}`;
+      if (seenCaptions.has(key) || !Number.isInteger(num)) continue;
+      seenCaptions.add(key);
+      captions.push({
+        kind,
+        number: num,
+        label: `${kind} ${num}`,
+        caption: m[3]!.replace(/\s+/g, " ").trim().slice(0, 110),
+        page: p.page,
+      });
+    }
+
+    // 3. Verbatim scholarly identifiers & code/data repositories
+    const addArtifact = (kind: PdfArtifactItem["kind"], raw: string) => {
+      const cleaned = raw.replace(/[.,;)\]]+$/, "").trim();
+      const key = `${kind}:${cleaned.toLowerCase()}`;
+      if (!cleaned || seenArtifacts.has(key)) return;
+      seenArtifacts.add(key);
+      artifacts.push({ kind, value: cleaned, page: p.page });
+    };
+
+    for (const [re, kind] of [
+      [repoRe, "Code/Data"],
+      [nctRe, "ClinicalTrial"],
+      [accRe, "Accession"],
+      [arxivRe, "arXiv"],
+      [doiRe, "DOI"],
+    ] as Array<[RegExp, PdfArtifactItem["kind"]]>) {
+      re.lastIndex = 0;
+      while ((m = re.exec(text)) !== null) {
+        addArtifact(kind, kind === "arXiv" ? `arXiv:${m[1]!}` : m[0]!);
+      }
+    }
+  }
+
+  captions.sort((a, b) => (a.kind === b.kind ? a.number - b.number : a.kind === "Figure" ? -1 : 1));
+  return { stats, captions, artifacts };
+}

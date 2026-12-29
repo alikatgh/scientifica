@@ -65,6 +65,7 @@ import {
 import {
   CREDIT_ROLES,
   SUBMISSION_JOURNALS,
+  auditDoubleBlind,
   formatCreditLaTeX,
   formatCreditProse,
   runManuscriptFlightCheck,
@@ -1467,6 +1468,8 @@ export function ScholarlyToolsStudio({
   const [draggingManuscript, setDraggingManuscript] = useState(false);
   const [problemsOnly, setProblemsOnly] = useState(false);
   const [targetJournal, setTargetJournal] = useState<string>("nature");
+  const [doubleBlindMode, setDoubleBlindMode] = useState(false);
+  const [blindDenyInput, setBlindDenyInput] = useState("");
 
   const findings = useMemo(
     () => scanManuscriptCitations(manuscriptText, publications),
@@ -1477,6 +1480,15 @@ export function ScholarlyToolsStudio({
     () => runManuscriptFlightCheck(manuscriptText, publications, targetJournal || undefined),
     [manuscriptText, publications, targetJournal]
   );
+
+  const blindLeaks = useMemo(() => {
+    if (!doubleBlindMode) return [];
+    const deny = blindDenyInput
+      .split(",")
+      .map(s => s.trim())
+      .filter(Boolean);
+    return auditDoubleBlind(manuscriptText, deny);
+  }, [doubleBlindMode, blindDenyInput, manuscriptText]);
 
   // --- Tab 4: CRediT 14-Role Author Contributions (ANSI/NISO Z39.104-2022) ---
   const [creditAuthors, setCreditAuthors] = useState<CreditAuthorEntry[]>([
@@ -2156,6 +2168,55 @@ export function ScholarlyToolsStudio({
                       </div>
                     ))}
                   </div>
+                </div>
+
+                {/* Double-Blind Anonymization Audit */}
+                <div className="border-t border-[var(--border)] pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-semibold text-[var(--ink)]">
+                      <input
+                        type="checkbox"
+                        checked={doubleBlindMode}
+                        onChange={e => setDoubleBlindMode(e.target.checked)}
+                        className="rounded"
+                      />
+                      <span>Double-Blind Anonymity Audit</span>
+                    </label>
+                    {doubleBlindMode && (
+                      <span
+                        className={`font-mono text-[10.5px] font-semibold ${
+                          blindLeaks.length > 0 ? "text-[var(--danger)]" : "text-[var(--ok)]"
+                        }`}
+                      >
+                        {blindLeaks.length > 0 ? `${blindLeaks.length} LEAK(S)` : "CLEAN"}
+                      </span>
+                    )}
+                  </div>
+                  {doubleBlindMode && (
+                    <div className="mt-2 space-y-2">
+                      <input
+                        type="text"
+                        value={blindDenyInput}
+                        onChange={e => setBlindDenyInput(e.target.value)}
+                        placeholder="Optional author/lab deny terms (comma-separated)…"
+                        className="w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      />
+                      {blindLeaks.length > 0 ? (
+                        <div className="max-h-36 space-y-1 overflow-y-auto rounded border border-[var(--danger)]/30 bg-[var(--danger-subtle)] p-2 text-[11px]">
+                          {blindLeaks.map((lk, i) => (
+                            <div key={`${lk.line}-${i}`} className="text-[var(--danger)]">
+                              <span className="font-mono font-semibold">L{lk.line}</span> [{lk.category}]:{" "}
+                              <span className="font-mono">{lk.matched}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[var(--ok)]">
+                          Zero self-identifying phrases, emails, ORCIDs, acknowledgments, or non-anonymous repo URLs detected.
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

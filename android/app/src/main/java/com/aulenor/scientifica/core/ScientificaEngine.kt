@@ -7,6 +7,9 @@ import kotlin.math.*
 
 data class FormulaResult(val formula: String, val molarMass: Double, val counts: Map<String, Int>)
 data class GrimResult(val isPossible: Boolean, val nearestMean: Double, val summary: String)
+data class GrimmerResult(val passed: Boolean, val grimPassed: Boolean, val reason: String, val nearestValidSd: Double?)
+data class StatCheckFinding(val line: Int, val rawExcerpt: String, val testKind: String, val reportedP: Double, val computedP: Double, val status: String)
+data class BlindLeakFinding(val line: Int, val category: String, val matched: String)
 data class WelchResult(val tStat: Double, val df: Double, val cohensD: Double, val meanA: Double, val meanB: Double)
 data class DnaResult(val length: Int, val gcPercent: Double, val revComp: String, val saltTmC: Double)
 data class LabNoteRecord(
@@ -257,6 +260,17 @@ object ScientificaEngine {
             val res = parseFormula(q.substring(3))
             return res?.let { String.format(Locale.US, "%s = %.4f g/mol", it.formula, it.molarMass) } ?: "Could not parse formula."
         }
+        if (lower.startsWith("grimmer ")) {
+            val parts = q.substring(8).trim().split(Regex("\\s+"))
+            val mStr = parts.getOrNull(0) ?: ""
+            val sdStr = parts.getOrNull(1) ?: ""
+            val m = mStr.toDoubleOrNull()
+            val sd = sdStr.toDoubleOrNull()
+            val n = parts.getOrNull(2)?.toIntOrNull()
+            val dm = if (mStr.contains(".")) mStr.substringAfter(".").length.coerceIn(0, 6) else 2
+            val ds = if (sdStr.contains(".")) sdStr.substringAfter(".").length.coerceIn(0, 6) else 2
+            if (m != null && sd != null && n != null) return grimmerTest(m, sd, n, dm, ds).reason
+        }
         if (lower.startsWith("grim ")) {
             val parts = q.substring(5).trim().split(Regex("\\s+"))
             val meanStr = parts.getOrNull(0) ?: ""
@@ -284,6 +298,242 @@ object ScientificaEngine {
         }
         val constant = codataConstants.firstOrNull { it.first.equals(q, true) || (q.length >= 4 && it.second.contains(q, true)) }
         if (constant != null) return "${constant.first} (${constant.second}) = ${constant.third}"
-        return "No direct match. Try: MW KMnO4, 532 nm to eV, 37 C to K, grim 3.45 18, dna ATGC, or hbar."
+        return "No direct match. Try: MW KMnO4, 532 nm to eV, 37 C to K, grim 3.45 18, grimmer 5.00 1.00 10, dna ATGC, or hbar."
+    }
+
+    // MARK: - GRIMMER Variance / SD Granularity Auditor (Anaya 2016)
+    fun grimmerTest(mean: Double, sd: Double, n: Int, meanDecimals: Int = 2, sdDecimals: Int = 2, sampleSd: Boolean = true): GrimmerResult {
+        if (!mean.isFinite() || !sd.isFinite() || sd < 0.0 || n < 2) {
+            return GrimmerResult(false, false, "Invalid inputs: requires finite mean, sd >= 0, and n >= 2", null)
+        }
+        val dm = meanDecimals.coerceIn(0, 6)
+        val ds = sdDecimals.coerceIn(0, 6)
+        val epsM = 0.5 * 10.0.pow(-dm) + 1e-12
+        val epsS = 0.5 * 10.0.pow(-ds) + 1e-12
+        val nf = n.toDouble()
+        val denom = if (sampleSd) (n - 1).toDouble() else nf
+
+        val sMin = ceil((mean - epsM) * nf).toLong()
+        val sMax = floor((mean + epsM) * nf).toLong()
+        if (sMin > sMax) {
+            return GrimmerResult(false, false, String.format(Locale.US, "GRIM failed for mean %." + dm + "f (n = %d)", mean, n), null)
+        }
+        if (sMax - sMin > 500L) return GrimmerResult(true, true, "Granularity non-constraining for large n", sd)
+
+        val sdLo = max(0.0, sd - epsS)
+        val sdHi = sd + epsS
+        var bestNearest: Double? = null
+        var bestDist = Double.POSITIVE_INFINITY
+
+        for (s in sMin..sMax) {
+            val sf = s.toDouble()
+            val q = floor(sf / nf).toLong()
+            val r = s - n.toLong() * q
+            val qMin = (n.toLong() - r) * q * q + r * (q + 1L) * (q + 1L)
+            val base = (sf * sf) / nf
+            val qLo = ceil(denom * sdLo * sdLo + base - 1e-9).toLong()
+            val qHi = floor(denom * sdHi * sdHi + base + 1e-9).toLong()
+            val parity = ((s % 2L) + 2L) % 2L
+
+            val start = max(qLo, qMin)
+            if (start <= qHi) {
+                val firstValid = if ((((start % 2L) + 2L) % 2L) == parity) start else start + 1L
+                if (firstValid <= qHi) {
+                    val exactSd = sqrt(max(0.0, firstValid.toDouble() - base) / denom)
+                    return GrimmerResult(true, true, String.format(Locale.US, "GRIMMER PASS (S=%d, Q=%d, SD=%.4f)", s, firstValid, exactSd), exactSd)
+                }
+            }
+
+            val targetQ = round(denom * sd * sd + base).toLong()
+            for (offset in -3L..3L) {
+                val candQ = max(qMin, targetQ + offset)
+                if ((((candQ % 2L) + 2L) % 2L) != parity) continue
+                val candSd = sqrt(max(0.0, candQ.toDouble() - base) / denom)
+                val dist = abs(candSd - sd)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestNearest = candSd
+                }
+            }
+        }
+        val msg = bestNearest?.let {
+            String.format(Locale.US, "GRIMMER FAIL: SD %." + ds + "f impossible (n=%d); nearest valid SD = %." + ds + "f", sd, n, it)
+        } ?: "GRIMMER FAIL"
+        return GrimmerResult(false, true, msg, bestNearest)
+    }
+
+    // MARK: - statcheck Statistical Reporting Consistency Auditor (Nuijten et al. 2016)
+    private fun lgamma(z: Double): Double {
+        val g = 7.0
+        val p = doubleArrayOf(
+            0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+            771.32342877765313, -176.61502916214059, 12.507343278686905,
+            -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7
+        )
+        if (z < 0.5) return ln(PI / sin(PI * z)) - lgamma(1.0 - z)
+        val zm = z - 1.0
+        var x = p[0]
+        for (i in 1 until p.size) x += p[i] / (zm + i)
+        val t = zm + g + 0.5
+        return 0.5 * ln(2.0 * PI) + (zm + 0.5) * ln(t) - t + ln(x)
+    }
+
+    private fun regularizedBeta(x: Double, a: Double, b: Double): Double {
+        if (x <= 0.0) return 0.0
+        if (x >= 1.0) return 1.0
+        val bt = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * ln(x) + b * ln(1.0 - x))
+        fun cf(xv: Double, av: Double, bv: Double): Double {
+            val eps = 3e-12; val fpMin = 1e-30
+            val qab = av + bv; val qap = av + 1.0; val qam = av - 1.0
+            var c = 1.0; var d = 1.0 - qab * xv / qap
+            if (abs(d) < fpMin) d = fpMin
+            d = 1.0 / d; var h = d
+            for (m in 1..200) {
+                val m2 = 2.0 * m; val md = m.toDouble()
+                var aa = md * (bv - md) * xv / ((qam + m2) * (av + m2))
+                d = 1.0 + aa * d; if (abs(d) < fpMin) d = fpMin
+                c = 1.0 + aa / c; if (abs(c) < fpMin) c = fpMin
+                d = 1.0 / d; h *= d * c
+                aa = -(av + md) * (qab + md) * xv / ((av + m2) * (qap + m2))
+                d = 1.0 + aa * d; if (abs(d) < fpMin) d = fpMin
+                c = 1.0 + aa / c; if (abs(c) < fpMin) c = fpMin
+                d = 1.0 / d
+                val del = d * c
+                h *= del
+                if (abs(del - 1.0) < eps) break
+            }
+            return h
+        }
+        return if (x < (a + 1.0) / (a + b + 2.0)) bt * cf(x, a, b) / a else 1.0 - bt * cf(1.0 - x, b, a) / b
+    }
+
+    private fun chiSquareUpperTailP(chi2: Double, df: Double): Double {
+        if (!chi2.isFinite() || !df.isFinite() || df <= 0.0 || chi2 < 0.0) return 1.0
+        if (chi2 == 0.0) return 1.0
+        val a = df / 2.0; val x = chi2 / 2.0; val gln = lgamma(a)
+        if (x < a + 1.0) {
+            var ap = a; var sum = 1.0 / a; var del = sum
+            for (i in 0 until 200) {
+                ap += 1.0; del *= x / ap; sum += del
+                if (abs(del) < abs(sum) * 3e-12) break
+            }
+            return (1.0 - sum * exp(-x + a * ln(x) - gln)).coerceIn(0.0, 1.0)
+        }
+        val fpMin = 1e-30
+        var b = x + 1.0 - a; var c = 1.0 / fpMin; var d = 1.0 / b; var h = d
+        for (i in 1..200) {
+            val an = -i * (i - a)
+            b += 2.0
+            d = an * d + b; if (abs(d) < fpMin) d = fpMin
+            c = b + an / c; if (abs(c) < fpMin) c = fpMin
+            d = 1.0 / d
+            val del = d * c
+            h *= del
+            if (abs(del - 1.0) < 3e-12) break
+        }
+        return (exp(-x + a * ln(x) - gln) * h).coerceIn(0.0, 1.0)
+    }
+
+    private fun erfcApprox(x: Double): Double {
+        val z = abs(x)
+        val t = 1.0 / (1.0 + 0.5 * z)
+        val ans = t * exp(
+            -z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 +
+                t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 +
+                t * (-0.82215223 + t * 0.17087277))))))))
+        )
+        return if (x >= 0.0) ans else 2.0 - ans
+    }
+
+    fun runStatCheck(text: String): List<StatCheckFinding> {
+        val re = Regex("""(?<![A-Za-z0-9])(chi2|Chi2|X2|[tTF]|[r]|[zZ])\s*(?:\(\s*([0-9]+(?:\.[0-9]+)?)(?:\s*,\s*(?:[Nn]\s*=\s*[0-9]+|([0-9]+(?:\.[0-9]+)?)))?\s*\))?\s*=\s*([+-]?[0-9]+(?:\.[0-9]+)?)\s*[,;]\s*[pP]\s*(<=|>=|=|<|>)\s*(0?\.[0-9]+|[01](?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)""")
+        val out = mutableListOf<StatCheckFinding>()
+        text.lines().forEachIndexed { idx, rawLine ->
+            val norm = rawLine.replace("χ²", "chi2").replace("χ2", "chi2").replace("\\chi^2", "chi2").replace("−", "-").replace("$", " ")
+            for (m in re.findAll(norm)) {
+                val sym = m.groupValues[1]
+                val df1 = m.groupValues[2].toDoubleOrNull()
+                val df2 = m.groupValues[3].toDoubleOrNull()
+                val stat = m.groupValues[4].toDoubleOrNull() ?: continue
+                val comp = m.groupValues[5]
+                val pTok = m.groupValues[6]
+                val repP = pTok.toDoubleOrNull() ?: continue
+                if (repP < 0.0 || repP > 1.0) continue
+
+                val (kind, computedP) = when (sym) {
+                    "t", "T" -> {
+                        val df = df1 ?: continue
+                        if (df <= 0.0) continue
+                        "t" to regularizedBeta(df / (df + stat * stat), df / 2.0, 0.5).coerceIn(0.0, 1.0)
+                    }
+                    "F" -> {
+                        val d1 = df1 ?: continue; val d2 = df2 ?: continue
+                        if (d1 <= 0.0 || d2 <= 0.0 || stat < 0.0) continue
+                        "F" to (if (stat == 0.0) 1.0 else regularizedBeta(d2 / (d2 + d1 * stat), d2 / 2.0, d1 / 2.0)).coerceIn(0.0, 1.0)
+                    }
+                    "r" -> {
+                        val df = df1 ?: continue
+                        if (df <= 0.0 || abs(stat) > 1.0) continue
+                        val denom = 1.0 - stat * stat
+                        val p = if (abs(denom) < 1e-15) 0.0 else {
+                            val tv = abs(stat) * sqrt(df / denom)
+                            regularizedBeta(df / (df + tv * tv), df / 2.0, 0.5)
+                        }
+                        "r" to p.coerceIn(0.0, 1.0)
+                    }
+                    "z", "Z" -> "z" to erfcApprox(abs(stat) / sqrt(2.0)).coerceIn(0.0, 1.0)
+                    else -> {
+                        val df = df1 ?: continue
+                        if (df <= 0.0 || stat < 0.0) continue
+                        "chi2" to chiSquareUpperTailP(stat, df)
+                    }
+                }
+
+                val dec = if (pTok.contains(".")) pTok.substringAfter(".").length.coerceIn(1, 6) else 2
+                val tol = 0.5 * 10.0.pow(-dec) + 1e-6
+                val consistent = when (comp) {
+                    "=" -> abs(computedP - repP) <= tol
+                    "<", "<=" -> computedP <= repP + tol
+                    else -> computedP >= repP - tol
+                }
+                val status = if (consistent) "consistent" else {
+                    val repSig = if (comp == "=") repP < 0.05 else if (comp == "<" || comp == "<=") repP <= 0.05 else false
+                    if (repSig != (computedP < 0.05)) "decisionError" else "inconsistency"
+                }
+                out.add(StatCheckFinding(idx + 1, m.value, kind, repP, computedP, status))
+            }
+        }
+        return out
+    }
+
+    // MARK: - Double-Blind Peer-Review Anonymization Auditor
+    fun auditDoubleBlind(text: String, customDenyTerms: List<String> = emptyList()): List<BlindLeakFinding> {
+        val leaks = mutableListOf<BlindLeakFinding>()
+        val selfPhrases = listOf(
+            "in our previous work", "our previous paper", "our earlier work",
+            "we previously showed", "we previously introduced", "our laboratory",
+            "our lab ", "our institution", "funded by", "supported by grant", "grant no.", "grant #"
+        )
+        val ackMarkers = listOf("\\section*{acknowledg", "\\section{acknowledg", "\\begin{acks}", "\\thanks{", "## acknowledg")
+        val nonAnonHosts = listOf("github.com/", "gitlab.com/", "bitbucket.org/", "huggingface.co/")
+        val emailRe = Regex("""\b[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b""")
+        val orcidRe = Regex("""\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b""")
+        val denyLower = customDenyTerms.map { it.trim().lowercase(Locale.US) }.filter { it.length >= 2 }
+
+        text.lines().forEachIndexed { idx, raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("%")) return@forEachIndexed
+            val lower = raw.lowercase(Locale.US)
+            val line = idx + 1
+            selfPhrases.firstOrNull { lower.contains(it) }?.let { leaks.add(BlindLeakFinding(line, "Self-Identifying Phrase", it)) }
+            ackMarkers.firstOrNull { lower.contains(it) }?.let { leaks.add(BlindLeakFinding(line, "Acknowledgments / Funding", it)) }
+            if (!lower.contains("anonymous.4open.science")) {
+                nonAnonHosts.firstOrNull { lower.contains(it) }?.let { leaks.add(BlindLeakFinding(line, "Non-Anonymous Repository URL", it)) }
+            }
+            emailRe.find(raw)?.let { leaks.add(BlindLeakFinding(line, "Author Email Address", it.value)) }
+            orcidRe.find(raw)?.let { leaks.add(BlindLeakFinding(line, "Author ORCID", it.value)) }
+            denyLower.filter { lower.contains(it) }.forEach { leaks.add(BlindLeakFinding(line, "Denied Author / Institution", it)) }
+        }
+        return leaks
     }
 }

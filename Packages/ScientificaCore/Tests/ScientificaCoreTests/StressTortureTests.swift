@@ -162,4 +162,39 @@ final class StressTortureTests: XCTestCase {
         try FileManager.default.removeItem(at: packURL.appendingPathComponent("manifest.json"))
         XCTAssertThrowsError(try collab.importGitResearchPack(from: packURL))
     }
+
+    func testStatcheckGrimmerAndDoubleBlindParity() {
+        // 1. GRIMMER textbook integer sum-of-squares parity fail & valid SD pass
+        let fail = ResearchIntegrityEngine.grimmerTest(mean: 5.00, sd: 1.00, sampleSize: 10)
+        XCTAssertTrue(fail.grimPassed)
+        XCTAssertFalse(fail.passed)
+        XCTAssertNotNil(fail.nearestValidSD)
+
+        let pass = ResearchIntegrityEngine.grimmerTest(mean: 5.00, sd: 0.94, sampleSize: 10)
+        XCTAssertTrue(pass.grimPassed)
+        XCTAssertTrue(pass.passed)
+
+        // 2. statcheck exact recomputed p-values across t, F, r, chi2, z + decision error
+        let prose = """
+        Treatment improved outcome, t(28) = 2.41, p = 0.023.
+        ANOVA confirmed difference, F(2, 45) = 4.10, p = 0.023.
+        Spurious typo claimed significance, t(20) = 1.10, p = 0.012.
+        Correlation r(30) = 0.65, p < 0.001 and χ²(1, N = 100) = 6.63, p = 0.010 and z = 1.96, p = 0.050.
+        """
+        let findings = ResearchIntegrityEngine.runStatCheck(on: prose)
+        XCTAssertEqual(findings.count, 6)
+        XCTAssertEqual(findings[0].status, .consistent)
+        XCTAssertEqual(findings[1].status, .consistent)
+        XCTAssertEqual(findings[2].status, .decisionError)
+        XCTAssertEqual(findings[3].status, .consistent)
+        XCTAssertEqual(findings[4].status, .consistent)
+        XCTAssertEqual(findings[5].status, .consistent)
+
+        // 3. Double-blind anonymization audit
+        let leaky = "In our previous work we published https://github.com/my-lab/repo (alice@stanford.edu, 0000-0002-1825-0097).\n\\section*{Acknowledgments}\nStanford."
+        let leaks = ResearchIntegrityEngine.auditDoubleBlind(text: leaky, customDenyTerms: ["Stanford"])
+        XCTAssertGreaterThanOrEqual(leaks.count, 5)
+        let clean = ResearchIntegrityEngine.auditDoubleBlind(text: "Code at https://anonymous.4open.science/r/test-123.", customDenyTerms: ["Stanford"])
+        XCTAssertTrue(clean.isEmpty)
+    }
 }

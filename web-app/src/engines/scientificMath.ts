@@ -13,6 +13,7 @@ import {
   RESTRICTION_ENZYMES,
   UNITS,
 } from "./scientificData";
+import { grimmerTest } from "./manuscriptEngine";
 import type { LabEntry, Publication, RebuttalProject, ScreeningRecord } from "./types";
 
 // MARK: - Special Math Functions (Lanczos lgamma, erf, Acklam inverse normal, regularized incomplete beta)
@@ -726,6 +727,24 @@ export function searchOmniCatalog(rawQuery: string, publications: Publication[] 
         subtitle: f.percents.map(p => `${p.symbol}: ${p.percent.toFixed(1)}%`).join(" · "),
         category: "Instant Chemistry",
         copyValue: f.molarMass.toFixed(4),
+      });
+    }
+  }
+  if (q.toLowerCase().startsWith("grimmer ")) {
+    const parts = q.slice(8).trim().split(/\s+/);
+    const mTok = parts[0] ?? "";
+    const sdTok = parts[1] ?? "";
+    const m = Number(mTok), sd = Number(sdTok), n = Number(parts[2]);
+    const dm = mTok.includes(".") ? mTok.split(".")[1]!.length : 2;
+    const ds = sdTok.includes(".") ? sdTok.split(".")[1]!.length : 2;
+    if (Number.isFinite(m) && Number.isFinite(sd) && Number.isInteger(n) && n >= 2) {
+      const gr = grimmerTest(m, sd, n, dm, ds, true);
+      out.push({
+        id: "inline:grimmer",
+        title: gr.passed ? `GRIMMER Pass (${mTok} ± ${sdTok}, n=${n})` : `GRIMMER FAIL (${mTok} ± ${sdTok}, n=${n})`,
+        subtitle: gr.reason,
+        category: "Peer-Review Forensics",
+        copyValue: gr.reason,
       });
     }
   }

@@ -4,6 +4,7 @@
 use crate::chemistry::{dilution_v1, formula_molar_mass, lookup_buffer, lookup_element, rpm_to_rcf};
 use crate::genomics::{dna_summary, lookup_enzyme, qpcr_ddct_fold_change, translate_codon};
 use crate::integrity::grim_test;
+use crate::manuscript::grimmer_test;
 use crate::physics::{convert_units, lookup_constant};
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,7 @@ pub const OMNI_STARTER_COMMANDS: &[OmniCommandItem] = &[
     OmniCommandItem { id: "unit-photon", title: "Spectroscopy nm ↔ eV", subtitle: "Exact CODATA 2022 hc/λ photon energy conversion", category: "Physics", sample_query: "532 nm to eV" },
     OmniCommandItem { id: "unit-temp", title: "Temperature °C ↔ K ↔ °F", subtitle: "Instant thermodynamic scale conversion", category: "Physics", sample_query: "37 C to K" },
     OmniCommandItem { id: "grim", title: "GRIM Mean Granularity Audit", subtitle: "Detect mathematically impossible integer-scale means", category: "Integrity", sample_query: "grim 3.45 18" },
+    OmniCommandItem { id: "grimmer", title: "GRIMMER SD Granularity Audit", subtitle: "Detect mathematically impossible integer-scale SDs (Anaya 2016)", category: "Integrity", sample_query: "grimmer 5.00 1.00 10" },
     OmniCommandItem { id: "dna", title: "DNA GC%, Salt Tm & RevComp", subtitle: "Primer & amplicon metrics + Frame 1 translation", category: "Genomics", sample_query: "dna ATGCGATCGTAATAG" },
     OmniCommandItem { id: "codon", title: "Genetic Code Codon Lookup", subtitle: "Translate any RNA/DNA triplet (64 codons)", category: "Genomics", sample_query: "codon AUG" },
     OmniCommandItem { id: "enzyme", title: "Restriction Enzyme Site", subtitle: "Recognition site, cut offset & overhang (EcoRI, BsaI…)", category: "Genomics", sample_query: "EcoRI" },
@@ -121,6 +123,31 @@ pub fn evaluate_omni_query(raw: &str) -> Option<OmniAnswer> {
                 ),
                 detail: format!("Nearest mathematically valid mean: {:.p$}", nearest),
                 copy_value: if ok { "PASS".into() } else { format!("FAIL (nearest {:.p$})", nearest) },
+            });
+        }
+    }
+
+    // 3b. GRIMMER SD test: "grimmer <mean> <sd> <n>"
+    if parts.len() >= 4 && parts[0].eq_ignore_ascii_case("grimmer") {
+        if let (Ok(m), Ok(sd), Ok(n)) = (
+            parts[1].parse::<f64>(),
+            parts[2].parse::<f64>(),
+            parts[3].parse::<usize>(),
+        ) {
+            let dm = parts[1].split_once('.').map(|(_, f)| f.len() as u32).unwrap_or(2);
+            let ds = parts[2].split_once('.').map(|(_, f)| f.len() as u32).unwrap_or(2);
+            let res = grimmer_test(m, sd, n, dm, ds, true);
+            return Some(OmniAnswer {
+                category: "Research Integrity · GRIMMER".into(),
+                headline: format!(
+                    "GRIMMER {} — mean {}, SD {} (n = {})",
+                    if res.passed { "PASS" } else { "FAIL (Impossible)" },
+                    parts[1],
+                    parts[2],
+                    n
+                ),
+                detail: res.reason,
+                copy_value: if res.passed { "PASS".into() } else { "FAIL".into() },
             });
         }
     }
