@@ -1,0 +1,13 @@
+{
+  "name": "scientifica-site",
+  "compatibility_date": "2026-12-29",
+  "assets": {
+    "directory": "."
+  },
+  "routes": [
+    {
+      "pattern": "scientifica.aulenor.com",
+      "custom_domain": true
+    }
+  ]
+}
