@@ -407,7 +407,7 @@ export default function App() {
         />
         <SideItem
           icon={<Wrench className="h-3.5 w-3.5" />}
-          label="510+ Toolkit"
+          label="Calculators & Tables"
           active={dest === "toolkit"}
           onClick={() => selectDestination("toolkit")}
         />

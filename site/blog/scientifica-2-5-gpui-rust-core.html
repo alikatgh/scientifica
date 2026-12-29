@@ -10,122 +10,44 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
-  <style>
-    .essay-back {
-      display: inline-block;
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--color-stone, #5c636e);
-      margin-bottom: 18px;
-      text-decoration: none;
-    }
-    .essay-back:hover { color: var(--color-accent, #284b7a); text-decoration: none; }
-    .essay-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px 20px;
-      align-items: center;
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12.5px;
-      font-variant-numeric: tabular-nums;
-      color: var(--color-stone, #5c636e);
-      margin: 18px 0 36px;
-      padding-bottom: 20px;
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .essay-prose { max-width: 65ch; }
-    .essay-prose p { max-width: 65ch; }
-    .essay-spec {
-      margin: 26px 0 32px;
-      border-top: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .essay-spec-row {
-      display: grid;
-      grid-template-columns: 176px minmax(0, 1fr);
-      gap: 10px 22px;
-      padding: 15px 0;
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-      align-items: baseline;
-    }
-    .essay-spec-row dt {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--color-snow, #12161d);
-    }
-    .essay-spec-row dd {
-      margin: 0;
-      font-size: 15px;
-      line-height: 1.64;
-      color: var(--color-fog, #383f49);
-    }
-    .essay-callout {
-      margin: 30px 0;
-      padding: 20px 22px;
-      background: var(--color-soot, #eeece5);
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 8px;
-    }
-    .essay-callout h3 {
-      font-size: 15.5px;
-      margin: 0 0 8px;
-      color: var(--color-snow, #12161d);
-    }
-    .essay-callout p {
-      margin: 0;
-      font-size: 14.5px;
-      line-height: 1.64;
-      color: var(--color-fog, #383f49);
-    }
-    .continue-reading {
-      margin-top: 56px;
-      padding-top: 32px;
-      border-top: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .continue-reading h2 { font-size: 18px; margin: 0 0 18px; letter-spacing: -0.015em; }
-    .continue-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-    .continue-card {
-      display: flex; flex-direction: column; gap: 6px; padding: 16px 18px;
-      background: var(--color-onyx, #ffffff); border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 8px; text-decoration: none; transition: border-color 150ms ease;
-    }
-    .continue-card:hover { border-color: var(--color-accent, #284b7a); text-decoration: none; }
-    .continue-ver { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; color: var(--color-accent, #284b7a); font-weight: 600; }
-    .continue-card strong { font-size: 14.5px; line-height: 1.35; color: var(--color-snow, #12161d); }
-    .continue-card span.continue-sub { font-size: 13px; color: var(--color-stone, #5c636e); }
-    @media (max-width: 680px) { .essay-spec-row, .continue-grid { grid-template-columns: 1fr; } }
-  </style>
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
-
-  <header class="site-header">
-    <div class="wrap nav-bar">
-      <a class="brand" href="/">
-        <img class="brand-mark" src="/favicon.svg" alt="Scientifica calibration reticle mark" width="28" height="28">
-        <span>Scientifica</span>
-      </a>
-      <nav class="nav-links" id="navLinks" aria-label="Primary">
-        <a href="/">Overview</a>
-        <a href="/roadmap.html">Roadmap</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.5.2</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
+        <a href="/#downloads">Downloads</a>
+        <a href="/#methods">Methods</a>
         <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
         <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
       </nav>
-      <div class="nav-actions">
-        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
-        <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks">Menu</button>
-      </div>
     </div>
   </header>
 
-  <main id="main" class="wrap-narrow article-wrap">
-    <article class="article-body essay-prose">
-      <a class="essay-back" href="/changelog.html">Back to Changelog</a>
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
       <h1>Scientifica 2.5: Clean-Room Shared Rust Core &amp; Zed GPUI + PDFium Desktop</h1>
-      <div class="essay-meta">
+      <div class="entry-meta">
         <time datetime="2026-12-29">December 29, 2026</time>
-        <span class="status-chip status-live">v2.5.0</span>
+        <strong>v2.5.0</strong>
         <span>5 min read</span>
         <span>Aulenor LLC</span>
       </div>
@@ -138,26 +60,26 @@
       </p>
 
       <h2>The Hybrid Native Architecture</h2>
-      <dl class="essay-spec">
-        <div class="essay-spec-row">
+      <dl class="def-list">
+        <div class="def-row">
           <dt>scientifica-core</dt>
           <dd>Clean-room <strong>Apache-2.0</strong> Rust crate housing SQLite WAL + FTS5 persistence, 118 IUPAC elements &amp; hydrate molarity, CODATA 2022 constants, Welch's <em>t</em>-test (exact regularized incomplete beta <em>p</em>-values), Benjamini-Hochberg FDR, DerSimonian-Laird meta-analysis, 64-codon genomics &amp; Needleman-Wunsch alignment, RFC-6234 SHA-256 ELN sealing, GRIM audits, PRISMA 2020 Cohen's &kappa;, 8 citation styles, and a C-ABI + UniFFI bridge for Swift and Kotlin.</dd>
         </div>
-        <div class="essay-spec-row">
+        <div class="def-row">
           <dt>Zed GPUI 0.3 Desktop</dt>
           <dd><code>crates/scientifica-desktop</code> builds directly on Zed's standalone <code>gpui 0.3.0</code> + <code>gpui_platform 0.3.0</code> (<strong>Apache-2.0</strong>) for native Wayland/X11 + Vulkan on Linux and Win32 + DirectX on Windows—styled in Aulenor's quiet <em>Archival Reading Room</em> Light &amp; Dark theme with sub-millisecond <code>Ctrl+K</code> / <code>&#8984;K</code> inline evaluation.</dd>
         </div>
-        <div class="essay-spec-row">
+        <div class="def-row">
           <dt>PDFium GPU Tiles</dt>
           <dd>Instead of GPL Poppler or AGPL MuPDF, <code>scientifica-core</code> integrates <code>pdfium-render</code> (<strong>Apache-2.0 / BSD-3</strong>) with RGBA&rarr;BGRA GPU tile caching, zoom controls, Pin Page Peek, full-text search, and persistent SQLite highlights—plus a graceful pure-Rust structural fallback when <code>libpdfium</code> is not yet installed.</dd>
         </div>
-        <div class="essay-spec-row">
+        <div class="def-row">
           <dt>Unified CLI 2.5</dt>
           <dd><code>scientifica-cli</code> now delegates directly to <code>scientifica-core</code>, adding <code>scientifica eval</code> (instant <code>&#8984;K</code> evaluation from any Slurm terminal) and <code>scientifica stats fdr</code> alongside Welch <em>t</em>, GRIM, BibTeX audit, and ASCII Forest Plots.</dd>
         </div>
       </dl>
 
-      <div class="essay-callout">
+      <div class="note-line">
         <h3>Why Apache-2.0 Clean-Room Hygiene Matters</h3>
         <p>
           Every crate in the new Rust workspace is 100% clean-room Aulenor code built strictly on permissive dependencies (<code>gpui</code> Apache-2.0, <code>pdfium-render</code> Apache-2.0/MIT, <code>rusqlite</code> MIT). That lets scientists inspect and compile the full source on GitHub while keeping Aulenor legally clear to ship signed commercial binaries across the Apple App Store, Microsoft Store, and institutional Linux distributions.
@@ -167,48 +89,28 @@
       <p>
         Build the new workspace locally with <code>cargo test --workspace</code> or launch the desktop workbench with <code>cargo run -p scientifica-desktop</code>. Linux (Wayland/X11), Windows, and macOS builds are continuously verified on every commit via <code>.github/workflows/desktop-rust.yml</code>.
       </p>
-
-      <section class="continue-reading" aria-label="Continue reading">
-        <h2>Continue reading</h2>
-        <div class="continue-grid">
-          <a class="continue-card" href="/roadmap.html">
-            <span class="continue-ver">Architecture</span>
-            <strong>Ecosystem Architecture &amp; Roadmap</strong>
-            <span class="continue-sub">See how macOS SwiftUI, GPUI Linux/Windows, Android, and Browser PWA interoperate</span>
-          </a>
-          <a class="continue-card" href="/blog/scientifica-browser-app-launch.html">
-            <span class="continue-ver">v2.1.0 Browser PWA</span>
-            <strong>Scientifica in Your Browser: Local-First &amp; Zero Install</strong>
-            <span class="continue-sub">1:1 PDF.js Studio, IndexedDB vault, and 510+ offline tools at app.scientifica.aulenor.com</span>
-          </a>
-        </div>
-      </section>
     </article>
   </main>
-
-  <footer class="site-footer">
-    <div class="wrap footer-grid">
-      <div>&copy; 2026 Aulenor LLC — Scientifica Open-Source Scientific Ecosystem</div>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="/">Home</a>
-        <a href="https://app.scientifica.aulenor.com">Browser App</a>
-        <a href="/roadmap.html">Roadmap</a>
-        <a href="/changelog.html">Changelog</a>
-        <a href="/privacy.html">Privacy</a>
-      </nav>
-    </div>
+  <footer class="doc-footer">
+    <div>Scientifica v2.5.2 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+      <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/privacy.html">Privacy</a>
+    </nav>
   </footer>
-
   <script>
-    const menuBtn = document.getElementById("menuToggle");
-    const navLinks = document.getElementById("navLinks");
-    if (menuBtn && navLinks) {
-      menuBtn.addEventListener("click", () => {
-        const open = navLinks.classList.toggle("open");
-        menuBtn.setAttribute("aria-expanded", String(open));
-        menuBtn.textContent = open ? "Close" : "Menu";
+    (function () {
+      var t = document.getElementById("themeToggle");
+      if (t) t.addEventListener("click", function () {
+        var d = document.documentElement.getAttribute("data-theme") === "dark";
+        if (d) { document.documentElement.removeAttribute("data-theme"); try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {} }
+        else { document.documentElement.setAttribute("data-theme", "dark"); try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {} }
       });
-    }
+    })();
   </script>
 </body>
 </html>

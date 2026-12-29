@@ -3,515 +3,193 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Architecture &amp; Ecosystem Roadmap — Scientifica</title>
-  <meta name="description" content="Systems architecture, deterministic .scientifica-pack interoperability, optional Cloudflare Durable Objects sync, and phased multi-platform delivery schedule for Scientifica.">
-  <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
+  <title>Architecture &amp; Roadmap — Scientifica</title>
+  <meta name="description" content="Systems architecture, .scientifica-pack interoperability contract, platform status ledger, and milestone schedule for Scientifica.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
-  <style>
-    .rm-hero {
-      padding: 64px 0 40px;
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .rm-hero h1 {
-      font-size: clamp(32px, 4.2vw, 44px);
-      line-height: 1.1;
-      letter-spacing: -0.028em;
-      max-width: 22ch;
-      margin: 0 0 16px;
-    }
-    .rm-lead {
-      font-size: 17px;
-      line-height: 1.65;
-      color: var(--color-fog, #383f49);
-      max-width: 64ch;
-      margin: 0;
-    }
-    .rm-section {
-      padding: 56px 0;
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .rm-section:last-of-type {
-      border-bottom: none;
-      padding-bottom: 88px;
-    }
-    .rm-section-head {
-      display: grid;
-      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-      gap: 24px 40px;
-      align-items: end;
-      margin-bottom: 28px;
-    }
-    .rm-section-head h2 {
-      font-size: clamp(22px, 2.8vw, 28px);
-      line-height: 1.18;
-      letter-spacing: -0.02em;
-      margin: 0;
-    }
-    .rm-section-head p {
-      margin: 0;
-      font-size: 15.5px;
-      line-height: 1.62;
-      color: var(--color-stone, #5c636e);
-      max-width: 58ch;
-    }
-    .arch-figure {
-      margin: 0;
-      background: var(--color-onyx, #ffffff);
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 10px;
-      overflow: hidden;
-    }
-    .arch-figure-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 10px 20px;
-      padding: 12px 20px;
-      background: var(--color-soot, #eeece5);
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12px;
-      color: var(--color-stone, #5c636e);
-    }
-    .arch-figure-bar strong {
-      color: var(--color-snow, #12161d);
-      font-weight: 600;
-    }
-    .arch-svg-wrap {
-      padding: 24px 20px 20px;
-      overflow-x: auto;
-      background: var(--color-onyx, #ffffff);
-    }
-    .arch-svg-wrap svg {
-      width: 100%;
-      min-width: 720px;
-      height: auto;
-      display: block;
-    }
-    .arch-caption {
-      padding: 14px 20px;
-      border-top: 1px solid var(--color-smoke, #d4d0c5);
-      background: var(--color-void, #f6f5f0);
-      font-size: 13.5px;
-      line-height: 1.55;
-      color: var(--color-stone, #5c636e);
-    }
-    .rm-mono {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12.5px;
-      color: var(--color-snow, #12161d);
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-    .rm-sub {
-      display: block;
-      margin-top: 4px;
-      font-size: 13px;
-      font-weight: 400;
-      color: var(--color-stone, #5c636e);
-    }
-    .rm-cta-band {
-      margin-top: 32px;
-      padding: 24px 28px;
-      background: var(--color-onyx, #ffffff);
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 8px;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px 28px;
-    }
-    .rm-cta-band p {
-      margin: 0;
-      font-size: 15px;
-      color: var(--color-fog, #383f49);
-      max-width: 58ch;
-    }
-    .rm-cta-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-      align-items: center;
-    }
-    @media (max-width: 820px) {
-      .rm-section-head {
-        grid-template-columns: 1fr;
-        gap: 12px;
-      }
-    }
-  </style>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
 
-  <header class="site-header">
-    <div class="wrap nav-bar">
-      <a class="brand" href="/">
-        <img class="brand-mark" src="/favicon.svg" alt="Scientifica calibration reticle mark" width="28" height="28">
-        <span>Scientifica</span>
-      </a>
-      <nav class="nav-links" id="navLinks" aria-label="Primary">
-        <a href="/">Overview</a>
-        <a href="/#studios">Studios</a>
-        <a href="/#engines">510+ Tools</a>
-        <a href="/roadmap.html" aria-current="page">Roadmap</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.5.2</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
+        <a href="/#downloads">Downloads</a>
+        <a href="/#methods">Methods</a>
         <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html" aria-current="page">Roadmap</a>
         <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
       </nav>
-      <div class="nav-actions">
-        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
-        <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks">Menu</button>
-      </div>
     </div>
   </header>
 
-  <main id="main" class="wrap">
-    <header class="rm-hero">
-      <h1>Systems Architecture &amp; Ecosystem Roadmap</h1>
-      <p class="rm-lead">
-        Research spans MacBooks, Linux Slurm clusters, Windows workstations, iPads at conferences, Android phones at the wet-lab bench, and instant browser sessions. Every Scientifica client is clean-room open source under Aulenor LLC and interoperates over deterministic plain-text folders and an optional, self-hostable edge sync protocol—with zero vendor lock-in.
+  <main id="main" class="doc">
+    <section class="doc-section">
+      <h1>Architecture &amp; Engineering Roadmap</h1>
+      <p class="doc-abstract">
+        Repository topology, local-first interoperability contract, current status of every runtime target in <code>github.com/alikatgh/scientifica</code>, and milestone sequence.
       </p>
-    </header>
 
-    <section class="rm-section" aria-labelledby="arch-heading">
-      <div class="rm-section-head">
-        <h2 id="arch-heading">Data &amp; Sync Architecture</h2>
-        <p>Every client runs locally against its own SQLite or IndexedDB store. Collaboration stays strictly opt-in through two open transports: air-gapped Git packs or per-room SQLite Durable Objects.</p>
-      </div>
-
-      <figure class="arch-figure">
-        <div class="arch-figure-bar">
-          <strong>Figure 1 — Scientifica Interoperability Topology</strong>
-          <span>Zero mandatory cloud / Zero credential export / Self-hostable edge</span>
-        </div>
-        <div class="arch-svg-wrap">
-          <svg viewBox="0 0 960 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="archSvgTitle archSvgDesc">
-            <title id="archSvgTitle">Scientifica Data and Sync Architecture Diagram</title>
-            <desc id="archSvgDesc">Schematic showing four client runtimes (macOS Brain, Browser PWA, iOS and Android, Linux/Windows Rust CLI) exchanging deterministic .scientifica-pack folders over local disk or Git, and optionally syncing metadata and blind PRISMA votes through Cloudflare SQLite Durable Objects at collab.scientifica.aulenor.com.</desc>
-
-            <defs>
-              <marker id="arrowAccent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#284b7a"/>
-              </marker>
-              <marker id="arrowMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#5c636e"/>
-              </marker>
-              <marker id="arrowOk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2d6a4f"/>
-              </marker>
-            </defs>
-
-            <!-- Layer 1 label -->
-            <text x="20" y="24" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">01 / LOCAL-FIRST CLIENT RUNTIMES</text>
-
-            <!-- Node 1: macOS Brain -->
-            <rect x="20" y="38" width="214" height="104" rx="8" fill="#ffffff" stroke="#12161d" stroke-width="1.5"/>
-            <rect x="20" y="38" width="214" height="28" rx="8" fill="#12151b"/>
-            <rect x="20" y="58" width="214" height="8" fill="#12151b"/>
-            <text x="34" y="56" fill="#f2f5f8" font-family="Aulenor, system-ui, sans-serif" font-size="12.5" font-weight="700">macOS Brain</text>
-            <text x="192" y="56" fill="#52b788" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">LIVE</text>
-            <text x="34" y="86" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">SwiftUI / PDFKit</text>
-            <text x="34" y="104" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">SQLite3 WAL + FTS5</text>
-            <text x="34" y="122" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="10.5">Keychain BYOK / Live .bib</text>
-
-            <!-- Node 2: Browser PWA -->
-            <rect x="255" y="38" width="214" height="104" rx="8" fill="#ffffff" stroke="#284b7a" stroke-width="1.6"/>
-            <rect x="255" y="38" width="214" height="28" rx="8" fill="#284b7a"/>
-            <rect x="255" y="58" width="214" height="8" fill="#284b7a"/>
-            <text x="269" y="56" fill="#ffffff" font-family="Aulenor, system-ui, sans-serif" font-size="12.5" font-weight="700">Browser PWA</text>
-            <text x="427" y="56" fill="#f2f5f8" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">LIVE</text>
-            <text x="269" y="86" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">app.scientifica.aulenor.com</text>
-            <text x="269" y="104" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">IndexedDB + Local PDF</text>
-            <text x="269" y="122" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="10.5">Web Crypto SHA-256 / ⌘K</text>
-
-            <!-- Node 3: iOS & Android -->
-            <rect x="490" y="38" width="214" height="104" rx="8" fill="#ffffff" stroke="#d4d0c5" stroke-width="1.5"/>
-            <rect x="490" y="38" width="214" height="28" rx="8" fill="#eeece5"/>
-            <rect x="490" y="58" width="214" height="8" fill="#eeece5"/>
-            <text x="504" y="56" fill="#12161d" font-family="Aulenor, system-ui, sans-serif" font-size="12.5" font-weight="700">iOS &amp; Android</text>
-            <text x="646" y="56" fill="#284b7a" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">IN REPO</text>
-            <text x="504" y="86" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">SwiftUI / Kotlin M3</text>
-            <text x="504" y="104" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">Bench Capture &amp; PRISMA</text>
-            <text x="504" y="122" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="10.5">Offline Calculators + Rooms</text>
-
-            <!-- Node 4: Linux/Windows GPUI + Rust CLI -->
-            <rect x="725" y="38" width="215" height="104" rx="8" fill="#ffffff" stroke="#12161d" stroke-width="1.5"/>
-            <rect x="725" y="38" width="215" height="28" rx="8" fill="#12151b"/>
-            <rect x="725" y="58" width="215" height="8" fill="#12151b"/>
-            <text x="739" y="56" fill="#f2f5f8" font-family="Aulenor, system-ui, sans-serif" font-size="12.5" font-weight="700">Linux / Win GPUI + CLI</text>
-            <text x="898" y="56" fill="#52b788" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">LIVE</text>
-            <text x="739" y="86" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">Zed GPUI 0.3 + PDFium</text>
-            <text x="739" y="104" fill="#383f49" font-family="JetBrains Mono, monospace" font-size="11">scientifica-core (Apache-2.0)</text>
-            <text x="739" y="122" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="10.5">Vulkan / DX12 / Slurm CLI</text>
-
-            <!-- Vertical connectors from clients down to interchange bus -->
-            <line x1="127" y1="142" x2="127" y2="196" stroke="#5c636e" stroke-width="1.5" marker-start="url(#arrowMuted)" marker-end="url(#arrowMuted)"/>
-            <line x1="362" y1="142" x2="362" y2="196" stroke="#284b7a" stroke-width="1.5" marker-start="url(#arrowAccent)" marker-end="url(#arrowAccent)"/>
-            <line x1="597" y1="142" x2="597" y2="196" stroke="#5c636e" stroke-width="1.5" stroke-dasharray="4 3" marker-start="url(#arrowMuted)" marker-end="url(#arrowMuted)"/>
-            <line x1="832" y1="142" x2="832" y2="196" stroke="#2d6a4f" stroke-width="1.5" marker-start="url(#arrowOk)" marker-end="url(#arrowOk)"/>
-
-            <!-- Layer 2: Deterministic Interchange Bus -->
-            <text x="20" y="186" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">02 / DETERMINISTIC OPEN INTERCHANGE (ZERO CREDENTIALS)</text>
-            <rect x="20" y="198" width="920" height="84" rx="8" fill="#eeece5" stroke="#12161d" stroke-width="1.5"/>
-            <text x="40" y="226" fill="#12161d" font-family="Aulenor, system-ui, sans-serif" font-size="15" font-weight="700">.scientifica-pack — Git-Native Deterministic Research Folder</text>
-            <text x="752" y="226" fill="#2d6a4f" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">SCHEMA v1 / DIFFABLE</text>
-
-            <!-- Pack sub-pills -->
-            <rect x="40" y="240" width="166" height="28" rx="5" fill="#ffffff" stroke="#d4d0c5"/>
-            <text x="52" y="258" fill="#12161d" font-family="JetBrains Mono, monospace" font-size="11">papers/&lt;citekey&gt;.json</text>
-
-            <rect x="218" y="240" width="132" height="28" rx="5" fill="#ffffff" stroke="#d4d0c5"/>
-            <text x="230" y="258" fill="#12161d" font-family="JetBrains Mono, monospace" font-size="11">references.bib</text>
-
-            <rect x="362" y="240" width="164" height="28" rx="5" fill="#ffffff" stroke="#d4d0c5"/>
-            <text x="374" y="258" fill="#12161d" font-family="JetBrains Mono, monospace" font-size="11">evidence-matrix.csv</text>
-
-            <rect x="538" y="240" width="174" height="28" rx="5" fill="#ffffff" stroke="#d4d0c5"/>
-            <text x="550" y="258" fill="#12161d" font-family="JetBrains Mono, monospace" font-size="11">eln/*.md + sha256.json</text>
-
-            <rect x="724" y="240" width="196" height="28" rx="5" fill="#ffffff" stroke="#2d6a4f"/>
-            <text x="736" y="258" fill="#2d6a4f" font-family="JetBrains Mono, monospace" font-size="11">0 Keychain secrets ever</text>
-
-            <!-- Layer 3 split connectors -->
-            <line x1="250" y1="282" x2="250" y2="338" stroke="#2d6a4f" stroke-width="1.5" marker-start="url(#arrowOk)" marker-end="url(#arrowOk)"/>
-            <line x1="710" y1="282" x2="710" y2="338" stroke="#284b7a" stroke-width="1.5" stroke-dasharray="5 3" marker-start="url(#arrowAccent)" marker-end="url(#arrowAccent)"/>
-
-            <text x="20" y="328" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">03 / CHOOSE YOUR SYNC BOUNDARY (AIR-GAPPED OR OPT-IN EDGE)</text>
-
-            <!-- Bottom Left: Air-Gapped Git / Local Storage -->
-            <rect x="20" y="340" width="445" height="112" rx="8" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.5"/>
-            <text x="40" y="368" fill="#12161d" font-family="Aulenor, system-ui, sans-serif" font-size="14.5" font-weight="700">Air-Gapped Git, Local Disk &amp; HPC Slurm</text>
-            <text x="352" y="368" fill="#2d6a4f" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">DEFAULT / $0</text>
-            <text x="40" y="392" fill="#383f49" font-family="Aulenor, system-ui, sans-serif" font-size="13">Zero cloud accounts, zero outbound calls. Commit folders to</text>
-            <text x="40" y="411" fill="#383f49" font-family="Aulenor, system-ui, sans-serif" font-size="13">GitHub, GitLab, institutional Gitea, or encrypted lab drives.</text>
-            <text x="40" y="435" fill="#5c636e" font-family="JetBrains Mono, monospace" font-size="11">Audit integrity anytime: scientifica-cli verify-pack ./cohort</text>
-
-            <!-- Bottom Right: Optional Cloudflare SQLite Durable Objects -->
-            <rect x="495" y="340" width="445" height="112" rx="8" fill="#12151b" stroke="#333b49" stroke-width="1.5"/>
-            <text x="515" y="368" fill="#f2f5f8" font-family="Aulenor, system-ui, sans-serif" font-size="14.5" font-weight="700">Cloudflare SQLite Durable Objects (Opt-In)</text>
-            <text x="844" y="368" fill="#7ea8e0" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">SELF-HOSTABLE</text>
-            <text x="515" y="392" fill="#d4dae3" font-family="JetBrains Mono, monospace" font-size="11.5">collab.scientifica.aulenor.com (collab-worker/)</text>
-            <text x="515" y="413" fill="#959fad" font-family="Aulenor, system-ui, sans-serif" font-size="13">Per-room SQLite isolation for server-enforced blind PRISMA</text>
-            <text x="515" y="432" fill="#959fad" font-family="Aulenor, system-ui, sans-serif" font-size="13">voting and room notes. Raw local PDFs never auto-upload.</text>
-          </svg>
-        </div>
-        <figcaption class="arch-caption">
-          Optional identity and TOTP two-factor authentication route through <code>auth.aulenor.com</code> only if a user chooses to sign in. Institutions with strict compliance requirements can deploy <code>collab-worker/</code> and the Cloudflare Zero Trust Gateway DLP middleware on their own Cloudflare account or operate entirely offline over Git.
-        </figcaption>
-      </figure>
+<pre><code>┌─────────────────────────────────────────────────────────────────────────┐
+│  Shared Clean-Room Core (Apache-2.0, zero GPL/AGPL dependencies)       │
+│  crates/scientifica-core  (Rust: SQLite WAL+FTS5, PDFium, math, C-ABI) │
+│  Packages/ScientificaCore (Swift: SQLite WAL+FTS5, PDFKit, engines)    │
+└───────────┬──────────────────────────┬──────────────────────┬──────────┘
+            │                          │                      │
+   ┌────────▼────────┐        ┌────────▼────────┐    ┌────────▼────────┐
+   │ Desktop &amp; CLI   │        │ Apple &amp; Android │    │ Browser PWA     │
+   │ GPUI 0.3 (Linux │        │ macOS SwiftUI   │    │ IndexedDB +     │
+   │ /Win) + CLI     │        │ iOS + Android   │    │ pdfjs-dist      │
+   └────────┬────────┘        └────────┬────────┘    └────────┬────────┘
+            └──────────────────────────┼──────────────────────┘
+                                       │
+         ┌─────────────────────────────┴─────────────────────────────┐
+         │  Interchange: .scientifica-pack/ (Git / air-gap, 0 keys)  │
+         │  Optional Edge Sync: collab-worker (per-room SQLite DO)   │
+         │  Optional Institutional DLP: gateway-worker (ZT Forward)  │
+         └───────────────────────────────────────────────────────────┘</code></pre>
     </section>
 
-    <section class="rm-section" aria-labelledby="platforms-heading">
-      <div class="rm-section-head">
-        <h2 id="platforms-heading">Platform Status Ledger</h2>
-        <p>Current engineering state of every runtime target in the public repository, with honest distinctions between production-ready clients and companion targets under active packaging.</p>
-      </div>
-
-      <div class="spec-sheet">
+    <section class="doc-section">
+      <h2><span class="sec-num">1.</span>Platform Status Ledger</h2>
+      <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Platform</th>
+              <th>Target</th>
               <th>Runtime &amp; Storage</th>
-              <th>Primary Research Role</th>
+              <th>Primary Role</th>
               <th>Status</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>
-                <strong>Browser Workbench</strong>
-                <span class="rm-sub"><a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a></span>
-              </td>
-              <td>React PWA, local IndexedDB vault, local PDF viewer, Web Crypto SHA-256</td>
-              <td>Zero-install full workbench on any OS with 510+ <code>⌘K</code> tools, PRISMA 2020, ELN, Forest Plots, Rebuttals, and Live Lab Rooms.</td>
-              <td><span class="status-chip status-live">Live now</span></td>
+              <td>Shared Rust Core &amp; CLI</td>
+              <td><code>crates/scientifica-core</code> + <code>scientifica-cli</code> (SQLite WAL/FTS5, C-ABI)</td>
+              <td>Core quantitative engines, BibTeX/RIS/CSL-JSON, pack verification, air-gapped HPC CLI</td>
+              <td class="status-pass">Shipped (v2.5.2)</td>
             </tr>
             <tr>
-              <td>
-                <strong>macOS Brain</strong>
-                <span class="rm-sub">Apple Silicon &amp; Intel (macOS 14+)</span>
-              </td>
-              <td>Clean-room SwiftUI, AppKit, PDFKit, SQLite3 WAL + FTS5, Keychain</td>
-              <td>Deep literature reading, Pin Page Peek, live auto-syncing <code>.bib</code> files, explicit-Ask BYOK AI, and full offline studios.</td>
-              <td><span class="status-chip status-live">Shipped</span></td>
+              <td>Linux &amp; Windows Desktop</td>
+              <td><code>crates/scientifica-desktop</code> (Zed GPUI 0.3 + PDFium)</td>
+              <td>Native Vulkan/DX12 3-pane library, PDFium tile viewer, Pin Page Peek, offline studios</td>
+              <td class="status-pass">Shipped (v2.5.2)</td>
             </tr>
             <tr>
-              <td>
-                <strong>Linux &amp; Windows Native Desktop</strong>
-                <span class="rm-sub"><code>crates/scientifica-desktop/</code> · Zed GPUI 0.3 + PDFium</span>
-              </td>
-              <td>Clean-room Rust (Apache-2.0), Zed GPUI 0.3 (Vulkan/Wayland/X11 &amp; DX12/Win32), PDFium GPU tiles, SQLite WAL+FTS5</td>
-              <td>Full 3-pane Archival Reading Room workbench, <code>Ctrl+K</code> 510+ offline tools, PDFium studio with Pin Page Peek, PRISMA 2020, SHA-256 ELN, Forest Plots, and Rebuttals.</td>
-              <td><span class="status-chip status-live">Shipped (v2.5)</span></td>
+              <td>macOS Native</td>
+              <td>SwiftUI + AppKit + PDFKit + <code>ScientificaCore</code> + Keychain</td>
+              <td>Native macOS reader, Live <code>.bib</code> sync, explicit-Ask BYOK AI, PRISMA/ELN/Biostats</td>
+              <td class="status-pass">Shipped (v2.5.2)</td>
             </tr>
             <tr>
-              <td>
-                <strong>Shared Core &amp; HPC CLI</strong>
-                <span class="rm-sub"><code>crates/scientifica-core/</code> + <code>scientifica-cli/</code></span>
-              </td>
-              <td>Clean-room Rust (Apache-2.0) + C-ABI / UniFFI header &amp; UDL for Swift/Kotlin</td>
-              <td>Single scientific brain powering GPUI Desktop, Slurm/terminal CLI (<code>eval</code>, Welch <em>t</em>, BH-FDR, GRIM, BibTeX, SHA-256, ASCII Forest Plots), and native mobile bindings.</td>
-              <td><span class="status-chip status-live">Shipped (v2.5)</span></td>
+              <td>Browser Workbench (PWA)</td>
+              <td><code>web-app/</code> (TypeScript, React, IndexedDB, <code>pdfjs-dist</code>)</td>
+              <td>Zero-install local-first browser client at <a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a></td>
+              <td class="status-pass">Live (v2.5.2)</td>
             </tr>
             <tr>
-              <td>
-                <strong>Cloudflare Lab Rooms</strong>
-                <span class="rm-sub"><code>collab-worker/</code></span>
-              </td>
-              <td>Per-room SQLite Durable Objects over HTTPS JSON</td>
-              <td>Server-enforced blind PRISMA voting, Cohen's κ agreement, room notes, and optional Zero Trust Gateway DLP.</td>
-              <td><span class="status-chip status-live">Live edge</span></td>
+              <td>Lab Rooms &amp; Gateway DLP</td>
+              <td><code>collab-worker/</code> (SQLite DO) + <code>gateway-worker/</code></td>
+              <td>Blind dual-reviewer PRISMA rooms &amp; institutional JSON PHI/secret redaction</td>
+              <td class="status-pass">Live (v2.5.2)</td>
             </tr>
             <tr>
-              <td>
-                <strong>iOS &amp; iPadOS Companion</strong>
-                <span class="rm-sub"><code>ScientificaMobile</code></span>
-              </td>
-              <td>Native SwiftUI sharing <code>ScientificaCore</code> + PDFKit</td>
-              <td>Conference paper triage, DOI/arXiv capture, one-handed PRISMA screening, bench ELN notes, and Lab Room sync.</td>
-              <td><span class="status-chip status-next">In repo</span></td>
+              <td>iOS &amp; iPadOS Companion</td>
+              <td><code>Sources/ScientificaMobile/</code> sharing <code>ScientificaCore</code></td>
+              <td>Mobile PDF reading, DOI capture, PRISMA screening, bench ELN notes</td>
+              <td class="col-mono">In repo (packaging v2.6)</td>
             </tr>
             <tr>
-              <td>
-                <strong>Android Companion</strong>
-                <span class="rm-sub"><code>android/</code></span>
-              </td>
-              <td>Native Kotlin + Jetpack Compose Material 3</td>
-              <td>Wet-lab bench capture, offline molarity/formula/GRIM/DNA/Welch tools, PRISMA screening, and Lab Room sync.</td>
-              <td><span class="status-chip status-next">In repo</span></td>
+              <td>Android Companion</td>
+              <td><code>android/</code> (Kotlin, Jetpack Compose, <code>PdfRenderer</code>, <code>ScientificaVault</code>)</td>
+              <td>Wet-lab bench notes, native PDF reading, offline calculators, Lab Room sync</td>
+              <td class="col-mono">In repo (packaging v2.6)</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <section class="rm-section" aria-labelledby="interop-heading">
-      <div class="rm-section-head">
-        <h2 id="interop-heading">Open Interoperability Contract</h2>
-        <p>Every artifact Scientifica creates can be inspected, versioned, and migrated without proprietary export taxes or cloud lock-in.</p>
-      </div>
-
-      <div class="spec-sheet">
+    <section class="doc-section">
+      <h2><span class="sec-num">2.</span>Milestone Schedule</h2>
+      <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Layer</th>
-              <th>Open Format &amp; Protocol</th>
-              <th>Supported Clients</th>
+              <th>Milestone</th>
+              <th>Scope</th>
+              <th>State</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>Local Database</strong></td>
-              <td>SQLite3 WAL + FTS5 with SHA-256 vault on native; IndexedDB on browser</td>
-              <td>macOS, Browser PWA, iOS, iPadOS, Linux/Windows</td>
+              <td class="col-mono">v1.0 &ndash; v1.1</td>
+              <td>Clean-room macOS workbench, DOI/OA resolution, Evidence Matrix, PRISMA 2020, SHA-256 ELN, Biostatistics, Rebuttals, Cloudflare Lab Rooms, Gateway DLP.</td>
+              <td class="status-pass">Shipped</td>
             </tr>
             <tr>
-              <td><strong>Git &amp; Air-Gapped Sync</strong></td>
-              <td><code>.scientifica-pack</code> directory: one JSON per paper, <code>references.bib</code>, <code>evidence-matrix.csv</code>, Markdown ELN and rebuttals, zero secrets</td>
-              <td>macOS, Browser, Linux CLI, Windows CLI, GitHub, GitLab</td>
+              <td class="col-mono">v2.0 &ndash; v2.2</td>
+              <td>Command palette &amp; discipline reference tables, Browser PWA (<code>app.scientifica.aulenor.com</code>), iOS/iPadOS &amp; Android targets, Rust CLI.</td>
+              <td class="status-pass">Shipped</td>
             </tr>
             <tr>
-              <td><strong>Live Lab Rooms</strong></td>
-              <td>HTTPS JSON over isolated per-room SQLite Durable Objects (self-hostable in one Wrangler deploy)</td>
-              <td>macOS, Browser, iOS, Android, Institutional Workers</td>
+              <td class="col-mono">v2.5.0 &ndash; v2.5.2</td>
+              <td>Clean-room Apache-2.0 Rust core (<code>scientifica-core</code>), Zed GPUI 0.3 + PDFium Linux/Windows desktop, C-ABI header, cross-platform hardening, and 93-test adversarial stress suites across all 6 runtimes.</td>
+              <td class="status-pass">Shipped</td>
             </tr>
             <tr>
-              <td><strong>Scholarly Metadata</strong></td>
-              <td>BibTeX, RIS, CSL-JSON, live auto-sync <code>.bib</code>, eight citation styles, <code>CITATION.cff</code> v1.2.0, CRediT taxonomy</td>
-              <td>All platforms</td>
+              <td class="col-mono">v2.6</td>
+              <td>Signed App Store Connect (macOS/iOS) &amp; Google Play (Android Closed Testing) releases; Linux <code>.deb</code>/<code>.rpm</code>/AppImage and Windows Winget binaries.</td>
+              <td class="col-mono">Next</td>
+            </tr>
+            <tr>
+              <td class="col-mono">v3.0</td>
+              <td>Jupyter/Quarto/RStudio live citation bridge, unified UniFFI XCFramework/JNI bindings from <code>scientifica-core</code> into Swift &amp; Kotlin, institutional self-hosting guides.</td>
+              <td class="col-mono">Planned</td>
             </tr>
           </tbody>
         </table>
-      </div>
-    </section>
-
-    <section class="rm-section" aria-labelledby="schedule-heading">
-      <div class="rm-section-head">
-        <h2 id="schedule-heading">Phased Delivery Schedule</h2>
-        <p>Tracked strictly by shipped engineering milestones rather than speculative dates.</p>
-      </div>
-
-      <div class="spec-sheet">
-        <table>
-          <thead>
-            <tr>
-              <th>Phase</th>
-              <th>Engineering Scope</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td class="rm-mono">v1.0 – v1.1</td>
-              <td>Clean-room macOS Brain, legal OA reference PDF retrieval, retraction checks, Evidence Matrix, PRISMA 2020, SHA-256 ELN, Biostatistics &amp; Forest Plots, Rebuttals, Live Cloudflare Lab Rooms, Zero Trust Gateway DLP.</td>
-              <td><span class="status-chip status-live">Shipped</span></td>
-            </tr>
-            <tr>
-              <td class="rm-mono">v2.0 – v2.2</td>
-              <td>Quiet <code>⌘K</code> Omni-Palette with 510+ offline tools, full local-first Browser Workbench (<code>app.scientifica.aulenor.com</code>), native iOS/iPadOS &amp; Android repos, zero-dependency Linux/Windows Rust CLI, Swiss Laboratory Instrument redesign.</td>
-              <td><span class="status-chip status-live">Shipped</span></td>
-            </tr>
-            <tr>
-              <td class="rm-mono">v2.5</td>
-              <td>Clean-room shared Rust brain (<code>scientifica-core</code>, Apache-2.0) + native GPU-accelerated Linux &amp; Windows desktop workbench on <strong>Zed GPUI 0.3 + PDFium</strong>, upgraded CLI, C-ABI/UniFFI bindings, and cross-platform CI.</td>
-              <td><span class="status-chip status-live">Shipped</span></td>
-            </tr>
-            <tr>
-              <td class="rm-mono">v2.6</td>
-              <td>App Store Connect and Google Play distribution for macOS, iOS/iPadOS, and Android; signed Linux <code>.deb</code>, <code>.rpm</code>, and AppImage packages plus Windows Winget desktop &amp; CLI releases.</td>
-              <td><span class="status-chip status-next">Next up</span></td>
-            </tr>
-            <tr>
-              <td class="rm-mono">v3.0</td>
-              <td>Full Jupyter/Quarto/RStudio live bridge, UniFFI XCFramework/JNI unified bindings across iOS/Android, and institutional campus licensing.</td>
-              <td><span class="status-chip status-next">Planned</span></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="rm-cta-band">
-        <p>Want to test the current architecture without installing anything? Open the local-first Browser Workbench or inspect the AGPL source on GitHub.</p>
-        <div class="rm-cta-actions">
-          <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Open Browser Workbench</a>
-          <a class="btn btn-outline" href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">Inspect Source on GitHub</a>
-        </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap footer-grid">
-      <div>© 2026 Aulenor LLC — Scientifica Open-Source Scientific Ecosystem</div>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="/">Home</a>
-        <a href="https://app.scientifica.aulenor.com">Browser App</a>
-        <a href="/changelog.html">Changelog</a>
-        <a href="/blog/scientifica-2-5-gpui-rust-core.html">Blog</a>
-        <a href="/privacy.html">Privacy</a>
-        <a href="mailto:scientifica@aulenor.com">scientifica@aulenor.com</a>
-      </nav>
-    </div>
+  <footer class="doc-footer">
+    <div>Scientifica v2.5.2 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+      <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/privacy.html">Privacy</a>
+    </nav>
   </footer>
-
   <script>
-    const menuBtn = document.getElementById("menuToggle");
-    const navLinks = document.getElementById("navLinks");
-    if (menuBtn && navLinks) {
-      menuBtn.addEventListener("click", () => {
-        const open = navLinks.classList.toggle("open");
-        menuBtn.setAttribute("aria-expanded", String(open));
-        menuBtn.textContent = open ? "Close" : "Menu";
+    (function () {
+      var t = document.getElementById("themeToggle");
+      if (t) t.addEventListener("click", function () {
+        var d = document.documentElement.getAttribute("data-theme") === "dark";
+        if (d) { document.documentElement.removeAttribute("data-theme"); try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {} }
+        else { document.documentElement.setAttribute("data-theme", "dark"); try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {} }
       });
-    }
+    })();
   </script>
 </body>
 </html>

@@ -3,170 +3,55 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>404 — Route Not Found — Scientifica</title>
-  <meta name="description" content="The requested document route does not exist on scientifica.aulenor.com.">
-  <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
+  <title>404 — Not Found — Scientifica</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
-  <style>
-    .nf-wrap {
-      padding: 88px 0 112px;
-    }
-    .nf-code {
-      display: inline-block;
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 13px;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      color: var(--color-accent, #284b7a);
-      background: var(--color-accent-subtle, rgba(40, 75, 122, 0.09));
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 6px;
-      padding: 4px 10px;
-      margin-bottom: 18px;
-    }
-    .nf-wrap h1 {
-      font-size: clamp(32px, 4.4vw, 44px);
-      line-height: 1.1;
-      letter-spacing: -0.028em;
-      max-width: 20ch;
-      margin: 0 0 14px;
-    }
-    .nf-lead {
-      font-size: 16.5px;
-      line-height: 1.65;
-      color: var(--color-fog, #383f49);
-      max-width: 54ch;
-      margin: 0 0 28px;
-    }
-    .nf-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px 20px;
-      align-items: center;
-      margin-bottom: 48px;
-    }
-    .nf-routes {
-      border-top: 1px solid var(--color-smoke, #d4d0c5);
-      padding-top: 24px;
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px 28px;
-      max-width: 620px;
-    }
-    .nf-route {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-      padding: 12px 14px;
-      background: var(--color-onyx, #ffffff);
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 6px;
-      text-decoration: none;
-      transition: border-color 150ms ease;
-    }
-    .nf-route:hover {
-      border-color: var(--color-accent, #284b7a);
-      text-decoration: none;
-    }
-    .nf-route strong {
-      font-size: 14.5px;
-      color: var(--color-snow, #12161d);
-    }
-    .nf-route span {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12px;
-      color: var(--color-stone, #5c636e);
-    }
-    @media (max-width: 600px) {
-      .nf-routes {
-        grid-template-columns: 1fr;
-      }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .nf-route { transition: none; }
-    }
-  </style>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to main content</a>
-
-  <header class="site-header">
-    <div class="wrap nav-bar">
-      <a class="brand" href="/">
-        <img class="brand-mark" src="/favicon.svg" alt="Scientifica calibration reticle mark" width="28" height="28">
-        <span>Scientifica</span>
-      </a>
-      <nav class="nav-links" id="navLinks" aria-label="Primary">
-        <a href="/">Overview</a>
-        <a href="/roadmap.html">Roadmap</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.5.2</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
         <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
         <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
       </nav>
-      <div class="nav-actions">
-        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
-        <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks">Menu</button>
-      </div>
     </div>
   </header>
 
-  <main id="main" class="wrap-narrow nf-wrap">
-    <span class="nf-code">HTTP 404</span>
-    <h1>This document route does not exist.</h1>
-    <p class="nf-lead">
-      The path you requested is not published on <code>scientifica.aulenor.com</code>. Launch the local-first Browser Workbench directly or open one of the primary documentation routes below.
-    </p>
-    <div class="nf-actions">
-      <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Open Browser Workbench</a>
-      <a class="btn btn-outline" href="/">Return to Overview</a>
-    </div>
-
-    <nav class="nf-routes" aria-label="Available documentation routes">
-      <a class="nf-route" href="/roadmap.html">
-        <strong>Architecture &amp; Roadmap</strong>
-        <span>/roadmap.html</span>
-      </a>
-      <a class="nf-route" href="/changelog.html">
-        <strong>Release Changelog</strong>
-        <span>/changelog.html</span>
-      </a>
-      <a class="nf-route" href="/privacy.html">
-        <strong>Privacy Specification</strong>
-        <span>/privacy.html</span>
-      </a>
-      <a class="nf-route" href="/blog/scientifica-browser-app-launch.html">
-        <strong>Engineering Essays</strong>
-        <span>/blog/scientifica-browser-app-launch.html</span>
-      </a>
-    </nav>
+  <main id="main" class="doc">
+    <section class="doc-section">
+      <h2><span class="sec-num">HTTP 404</span>Route Not Found</h2>
+      <p>The requested document path does not exist on <code>scientifica.aulenor.com</code>.</p>
+      <ul>
+        <li><a href="/">Technical Index &amp; Manual</a> (<code>/</code>)</li>
+        <li><a href="/changelog.html">Release Changelog</a> (<code>/changelog.html</code>)</li>
+        <li><a href="/roadmap.html">Architecture &amp; Roadmap</a> (<code>/roadmap.html</code>)</li>
+        <li><a href="/privacy.html">Privacy Specification</a> (<code>/privacy.html</code>)</li>
+        <li><a href="https://app.scientifica.aulenor.com">Browser Workbench (PWA)</a></li>
+        <li><a href="https://github.com/alikatgh/scientifica">Source Repository on GitHub</a></li>
+      </ul>
+    </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap footer-grid">
-      <div>© 2026 Aulenor LLC — Scientifica Open-Source Scientific Ecosystem</div>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="/">Home</a>
-        <a href="https://app.scientifica.aulenor.com">Browser App</a>
-        <a href="/roadmap.html">Roadmap</a>
-        <a href="/changelog.html">Changelog</a>
-        <a href="/privacy.html">Privacy</a>
-      </nav>
-    </div>
+  <footer class="doc-footer">
+    <div>Scientifica v2.5.2 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
   </footer>
-
-  <script>
-    const menuBtn = document.getElementById("menuToggle");
-    const navLinks = document.getElementById("navLinks");
-    if (menuBtn && navLinks) {
-      menuBtn.addEventListener("click", () => {
-        const open = navLinks.classList.toggle("open");
-        menuBtn.setAttribute("aria-expanded", String(open));
-        menuBtn.textContent = open ? "Close" : "Menu";
-      });
-    }
-  </script>
 </body>
 </html>

@@ -27,7 +27,6 @@ import {
   Quote,
   RotateCw,
   Search,
-  Sparkles,
   Square,
   Sun,
   Trash2,
@@ -167,452 +166,6 @@ function themeStageBg(theme: ReadingTheme): string {
     default:
       return "var(--surface-alt)";
   }
-}
-
-// ---------------------------------------------------------------------------
-// Valid Multi-Page Binary PDF Generator (PDF 1.4, exact xref byte offsets)
-// ---------------------------------------------------------------------------
-
-function toSafeAscii(raw: string): string {
-  return raw
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/\u2026/g, "...")
-    .replace(/\u00D7/g, "x")
-    .replace(/\u00C5/g, "A")
-    .replace(/\u00B2/g, "^2")
-    .replace(/\u00B3/g, "^3")
-    .replace(/\u2264/g, "<=")
-    .replace(/\u2265/g, ">=")
-    .replace(/\u00B1/g, "+/-")
-    .replace(/\u03BB/g, "lambda")
-    .replace(/\u03B1/g, "alpha")
-    .replace(/\u03B2/g, "beta")
-    .replace(/\u03C3/g, "sigma")
-    .replace(/\u221A/g, "sqrt")
-    .replace(/[^\x20-\x7E]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function escapePdfLiteral(text: string): string {
-  return toSafeAscii(text)
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)");
-}
-
-function wrapText(text: string, maxChars: number): string[] {
-  const clean = toSafeAscii(text);
-  if (!clean) return [];
-  const words = clean.split(" ");
-  const lines: string[] = [];
-  let current = "";
-  for (const word of words) {
-    if (!current) {
-      current = word;
-    } else if (current.length + 1 + word.length <= maxChars) {
-      current += ` ${word}`;
-    } else {
-      lines.push(current);
-      current = word;
-    }
-  }
-  if (current) lines.push(current);
-  return lines;
-}
-
-interface PdfPageBuilder {
-  cmds: string[];
-  y: number;
-}
-
-function createPageBuilder(): PdfPageBuilder {
-  return { cmds: [], y: 742 };
-}
-
-function pdfText(
-  pb: PdfPageBuilder,
-  text: string,
-  opts: { x?: number; font?: "F1" | "F2" | "F3"; size?: number; leading?: number; color?: [number, number, number] } = {}
-) {
-  const x = opts.x ?? 56;
-  const font = opts.font ?? "F1";
-  const size = opts.size ?? 10.5;
-  const leading = opts.leading ?? size + 4.5;
-  const [r, g, b] = opts.color ?? [0.09, 0.11, 0.15];
-  pb.cmds.push(
-    `BT /${font} ${size} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${x} ${pb.y.toFixed(1)} Tm (${escapePdfLiteral(text)}) Tj ET`
-  );
-  pb.y -= leading;
-}
-
-function pdfParagraph(
-  pb: PdfPageBuilder,
-  text: string,
-  opts: { x?: number; font?: "F1" | "F2" | "F3"; size?: number; maxChars?: number; leading?: number; color?: [number, number, number] } = {}
-) {
-  const lines = wrapText(text, opts.maxChars ?? 86);
-  for (const line of lines) {
-    pdfText(pb, line, opts);
-  }
-}
-
-function pdfRule(pb: PdfPageBuilder, x1 = 56, x2 = 556, width = 0.6, rgb: [number, number, number] = [0.84, 0.87, 0.91]) {
-  pb.cmds.push(
-    `${width} w ${rgb[0].toFixed(3)} ${rgb[1].toFixed(3)} ${rgb[2].toFixed(3)} RG ${x1} ${pb.y.toFixed(1)} m ${x2} ${pb.y.toFixed(1)} l S`
-  );
-  pb.y -= 14;
-}
-
-function pdfBox(
-  pb: PdfPageBuilder,
-  x: number,
-  topY: number,
-  w: number,
-  h: number,
-  fill: [number, number, number],
-  stroke: [number, number, number]
-) {
-  const bottomY = topY - h;
-  pb.cmds.push(
-    `${fill[0].toFixed(3)} ${fill[1].toFixed(3)} ${fill[2].toFixed(3)} rg ${stroke[0].toFixed(3)} ${stroke[1].toFixed(3)} ${stroke[2].toFixed(3)} RG 0.7 w ${x} ${bottomY.toFixed(1)} ${w} ${h.toFixed(1)} re B`
-  );
-}
-
-function pdfFooter(pb: PdfPageBuilder, citation: string, pageNum: number, totalPages: number) {
-  pb.cmds.push(`0.5 w 0.86 0.88 0.92 RG 56 54 m 556 54 l S`);
-  pb.cmds.push(
-    `BT /F1 8.5 Tf 0.42 0.46 0.54 rg 1 0 0 1 56 38 Tm (${escapePdfLiteral(citation)}) Tj ET`
-  );
-  pb.cmds.push(
-    `BT /F3 8.5 Tf 0.42 0.46 0.54 rg 1 0 0 1 492 38 Tm (Page ${pageNum} of ${totalPages}) Tj ET`
-  );
-}
-
-function assemblePdf14(pageStreams: string[]): Uint8Array<ArrayBuffer> {
-  const objects: string[] = [];
-  const totalPages = pageStreams.length;
-  // Object IDs:
-  // 1: Catalog, 2: Pages, 3: Helvetica, 4: Helvetica-Bold, 5: Courier
-  // Then for each page i (0..totalPages-1): pageObjId = 6 + i*2, contentObjId = 7 + i*2
-  const pageObjIds: number[] = [];
-  for (let i = 0; i < totalPages; i++) {
-    pageObjIds.push(6 + i * 2);
-  }
-
-  objects.push(`<< /Type /Catalog /Pages 2 0 R >>`);
-  objects.push(`<< /Type /Pages /Kids [${pageObjIds.map(id => `${id} 0 R`).join(" ")}] /Count ${totalPages} >>`);
-  objects.push(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`);
-  objects.push(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>`);
-  objects.push(`<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>`);
-
-  for (let i = 0; i < totalPages; i++) {
-    const contentId = 7 + i * 2;
-    const stream = pageStreams[i];
-    objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentId} 0 R >>`
-    );
-    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-  }
-
-  let pdf = "%PDF-1.4\n";
-  const offsets: number[] = [0]; // entry 0 is free object 0000000000 65535 f
-
-  for (let i = 0; i < objects.length; i++) {
-    offsets.push(pdf.length);
-    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
-  }
-
-  const xrefOffset = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n`;
-  pdf += `0000000000 65535 f \n`;
-  for (let i = 1; i <= objects.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-
-  const bytes = new Uint8Array(pdf.length);
-  for (let i = 0; i < pdf.length; i++) {
-    bytes[i] = pdf.charCodeAt(i) & 0x7f;
-  }
-  return bytes;
-}
-
-function buildSampleResearchPDF(pub: Publication): File {
-  const title = pub.title || "Calibrated Scientific Representation Learning for High-Precision Analysis";
-  const authors = pub.authors || "Research Consortium, A., Investigator, B., Analyst, C.";
-  const venueYear = `${pub.venue || "Journal of Computational Science"} (${pub.year ?? 2026})`;
-  const citeTag = pub.citekey || "sample2026study";
-  const identifier = pub.doi ? `DOI: ${pub.doi}` : pub.arxivID ? `arXiv: ${pub.arxivID}` : `Citekey: ${citeTag}`;
-  const abstractBody =
-    pub.abstractText ||
-    "Modern scientific workflows require transparent, reproducible modeling pipelines that preserve uncertainty calibration across out-of-distribution experimental regimes. We introduce a unified formulation combining geometric invariance, structured ablation verification, and deterministic statistical bounds across heterogeneous benchmarks.";
-  const researchQ =
-    pub.evidence?.researchQuestion ||
-    "How can structured inductive biases improve out-of-distribution accuracy while maintaining well-calibrated predictive uncertainty?";
-  const methodDesc =
-    pub.evidence?.method ||
-    "Coupled multi-head invariant attention with variance-stabilized residual scaling and cross-validated calibration penalties.";
-  const datasetDesc =
-    pub.evidence?.datasetOrCohort ||
-    "Multi-center held-out evaluation suite (n = 87 primary targets across 4 independent folds).";
-  const keyResult =
-    pub.evidence?.keyResult ||
-    "34.2% reduction in median prediction error (p < 0.001, 95% CI [0.91, 0.97]) with 2.4x lower inference latency.";
-  const limitations =
-    pub.evidence?.limitations ||
-    "Evaluated on static equilibrium observations; dynamic multi-state transitions and rare distribution shifts remain open for follow-up studies.";
-
-  const footerLabel = `${venueYear}  |  ${identifier}`;
-
-  // ---- Page 1: Title, Abstract, Research Question & Introduction ----
-  const p1 = createPageBuilder();
-  pdfText(p1, "SCIENTIFICA RESEARCH MANUSCRIPT  |  LOCAL STUDY COPY", {
-    font: "F3",
-    size: 8.5,
-    leading: 16,
-    color: [0.043, 0.298, 0.902],
-  });
-  pdfParagraph(p1, title, { font: "F2", size: 17, maxChars: 52, leading: 22, color: [0.067, 0.075, 0.094] });
-  p1.y -= 4;
-  pdfParagraph(p1, authors, { font: "F1", size: 10.5, maxChars: 84, leading: 15, color: [0.28, 0.32, 0.4] });
-  pdfText(p1, `${venueYear}   -   ${identifier}`, {
-    font: "F3",
-    size: 9,
-    leading: 16,
-    color: [0.36, 0.4, 0.48],
-  });
-  pdfRule(p1);
-
-  pdfBox(p1, 56, p1.y + 4, 500, 126, [0.965, 0.972, 0.988], [0.83, 0.87, 0.94]);
-  p1.y -= 14;
-  pdfText(p1, "ABSTRACT", { x: 68, font: "F2", size: 9.5, leading: 14, color: [0.043, 0.298, 0.902] });
-  pdfParagraph(p1, abstractBody, { x: 68, font: "F1", size: 9.8, maxChars: 82, leading: 13.8 });
-  p1.y = Math.min(p1.y - 16, 468);
-
-  pdfText(p1, "1. Introduction and Research Question", { font: "F2", size: 12.5, leading: 18 });
-  pdfParagraph(
-    p1,
-    `Primary Research Question: ${researchQ} Prior empirical pipelines frequently trade statistical calibration for raw point accuracy, creating silent failure modes when experimental covariates shift between training and deployment cohorts.`,
-    { size: 10.2, maxChars: 88, leading: 14.5 }
-  );
-  p1.y -= 8;
-  pdfParagraph(
-    p1,
-    "In this study, we formalize a reproducible end-to-end protocol that couples structural priors with deterministic verification checks. Every reported estimate includes bootstrap confidence intervals, exact sample granularity audits, and pre-registered ablation baselines so peer reviewers can audit claims directly from primary artifacts.",
-    { size: 10.2, maxChars: 88, leading: 14.5 }
-  );
-  p1.y -= 10;
-  pdfText(p1, "Key Contributions", { font: "F2", size: 11, leading: 16 });
-  pdfParagraph(
-    p1,
-    "- Unified Objective: Formulates a joint accuracy-calibration objective (Section 2, Eq. 1-3) with closed-form gradient bounds.",
-    { x: 64, size: 10, maxChars: 84, leading: 14.5 }
-  );
-  pdfParagraph(
-    p1,
-    `- Empirical Rigor: Evaluates across ${datasetDesc} using locked random seeds and blinded held-out partitions.`,
-    { x: 64, size: 10, maxChars: 84, leading: 14.5 }
-  );
-  pdfParagraph(
-    p1,
-    `- Headline Result: Achieves ${keyResult}`,
-    { x: 64, size: 10, maxChars: 84, leading: 14.5 }
-  );
-  pdfFooter(p1, footerLabel, 1, 3);
-
-  // ---- Page 2: Methods, Mathematical Equations & Hyperparameters (Ideal for Pin Page Peek!) ----
-  const p2 = createPageBuilder();
-  pdfText(p2, "SECTION 2  |  METHODS, EQUATIONS & PROTOCOL (PIN THIS PAGE FOR REFERENCE)", {
-    font: "F3",
-    size: 8.5,
-    leading: 16,
-    color: [0.043, 0.298, 0.902],
-  });
-  pdfText(p2, "2. Methodology and Mathematical Formulation", { font: "F2", size: 14, leading: 20 });
-  pdfRule(p2);
-
-  pdfParagraph(
-    p2,
-    `Core Method: ${methodDesc} Input representations are normalized across channels before entering L stacked geometric attention blocks with residual gating.`,
-    { size: 10.2, maxChars: 88, leading: 14.5 }
-  );
-  p2.y -= 10;
-
-  // Equation Box
-  const eqTop = p2.y + 4;
-  pdfBox(p2, 56, eqTop, 500, 118, [0.972, 0.976, 0.985], [0.78, 0.82, 0.9]);
-  p2.y -= 14;
-  pdfText(p2, "EQUATION BLOCK (Eq. 1 - Eq. 3)", {
-    x: 68,
-    font: "F2",
-    size: 9,
-    leading: 16,
-    color: [0.043, 0.298, 0.902],
-  });
-  pdfText(p2, "(Eq. 1)  Attn(Q, K, V) = softmax( (Q * K^T) / sqrt(d_k) + B_geo ) * V", {
-    x: 68,
-    font: "F3",
-    size: 9.8,
-    leading: 18,
-  });
-  pdfText(p2, "(Eq. 2)  L_total(theta) = L_nll(y, y_hat) + lambda * ECE_cal(p_hat) + beta * ||theta||_2^2", {
-    x: 68,
-    font: "F3",
-    size: 9.3,
-    leading: 18,
-  });
-  pdfText(p2, "(Eq. 3)  CI_95 = mu_hat +/- t_(0.975, n-1) * (s_hat / sqrt(n)),   alpha = 0.05", {
-    x: 68,
-    font: "F3",
-    size: 9.5,
-    leading: 18,
-  });
-  pdfText(p2, "where d_k = 64, B_geo encodes pairwise spatial bias, lambda = 0.15, and beta = 1e-4.", {
-    x: 68,
-    font: "F1",
-    size: 9,
-    leading: 14,
-    color: [0.35, 0.39, 0.47],
-  });
-  p2.y = eqTop - 134;
-
-  pdfText(p2, "2.1 Dataset Cohort & Experimental Hyperparameters", { font: "F2", size: 11.5, leading: 17 });
-  pdfParagraph(
-    p2,
-    `Cohort Specification: ${datasetDesc} All preprocessing statistics (mean, standard deviation, and Winsorization thresholds) were fit exclusively on training splits to eliminate data leakage.`,
-    { size: 10.2, maxChars: 88, leading: 14.5 }
-  );
-  p2.y -= 10;
-
-  // Table header & rows
-  pdfBox(p2, 56, p2.y + 4, 500, 146, [0.99, 0.992, 0.996], [0.84, 0.87, 0.91]);
-  p2.y -= 14;
-  pdfText(p2, "Table 1. Reference Protocol Parameters (Pin Page 2 while inspecting Results on Page 3)", {
-    x: 68,
-    font: "F2",
-    size: 9.2,
-    leading: 16,
-  });
-  pdfText(p2, "Parameter                     Value                 Notes / Verification", {
-    x: 68,
-    font: "F3",
-    size: 8.8,
-    leading: 15,
-    color: [0.043, 0.298, 0.902],
-  });
-  pdfText(p2, "----------------------------------------------------------------------------", {
-    x: 68,
-    font: "F3",
-    size: 8.5,
-    leading: 12,
-    color: [0.55, 0.6, 0.68],
-  });
-  const tableRows = [
-    "Attention heads / dim         h = 8, d_k = 64       Scaled dot-product + B_geo",
-    "Calibration weight (lambda)   0.15                  Selected via 5-fold CV",
-    "Optimizer / LR schedule       AdamW, 3e-4 cosine    Warmup 1,000 steps",
-    "Bootstrap resamples (B)       10,000                Stratified by cohort",
-    "Significance threshold        alpha = 0.05          Holm-Bonferroni adjusted",
-  ];
-  for (const row of tableRows) {
-    pdfText(p2, row, { x: 68, font: "F3", size: 8.8, leading: 15.5 });
-  }
-  p2.y -= 24;
-
-  pdfText(p2, "2.2 Statistical Integrity Checks", { font: "F2", size: 11.5, leading: 17 });
-  pdfParagraph(
-    p2,
-    "Prior to reporting summary statistics, integer-scale subgroup means were verified with GRIM granularity tests and variance homogeneity was confirmed via Levene's test (p = 0.41). Sensitivity analyses across random seeds 11, 29, 42, 73, and 101 confirmed standard error below 0.012 across all metrics.",
-    { size: 10.2, maxChars: 88, leading: 14.5 }
-  );
-  pdfFooter(p2, footerLabel, 2, 3);
-
-  // ---- Page 3: Results, Ablations & Limitations ----
-  const p3 = createPageBuilder();
-  pdfText(p3, "SECTION 3  |  RESULTS, ABLATIONS & LIMITATIONS", {
-    font: "F3",
-    size: 8.5,
-    leading: 16,
-    color: [0.043, 0.298, 0.902],
-  });
-  pdfText(p3, "3. Experimental Results and Ablation Study", { font: "F2", size: 14, leading: 20 });
-  pdfRule(p3);
-
-  pdfParagraph(
-    p3,
-    `Primary Outcome: ${keyResult} Calibration error (ECE) decreased from 0.084 in the uncalibrated baseline to 0.019 under Eq. 2 (lambda = 0.15), demonstrating that accuracy gains do not degrade probabilistic reliability.`,
-    { size: 10.2, maxChars: 88, leading: 14.5 }
-  );
-  p3.y -= 10;
-
-  pdfBox(p3, 56, p3.y + 4, 500, 146, [0.99, 0.992, 0.996], [0.84, 0.87, 0.91]);
-  p3.y -= 14;
-  pdfText(p3, "Table 2. Quantitative Benchmark & Ablation Summary (Mean +/- SD across 5 seeds)", {
-    x: 68,
-    font: "F2",
-    size: 9.2,
-    leading: 16,
-  });
-  pdfText(p3, "Model Variant                 Primary Score     ECE (lower)    Latency (ms)", {
-    x: 68,
-    font: "F3",
-    size: 8.8,
-    leading: 15,
-    color: [0.043, 0.298, 0.902],
-  });
-  pdfText(p3, "----------------------------------------------------------------------------", {
-    x: 68,
-    font: "F3",
-    size: 8.5,
-    leading: 12,
-    color: [0.55, 0.6, 0.68],
-  });
-  const resRows = [
-    "Baseline (No B_geo, lam=0)    0.784 +/- 0.014   0.084          41.2 ms",
-    "Geometric Bias Only (B_geo)   0.892 +/- 0.011   0.051          24.8 ms",
-    "Calibration Only (lam=0.15)   0.841 +/- 0.012   0.023          38.5 ms",
-    "Full Proposed (Eq. 1 + 2)     0.946 +/- 0.008   0.019          17.1 ms",
-  ];
-  for (const row of resRows) {
-    pdfText(p3, row, { x: 68, font: "F3", size: 8.8, leading: 16 });
-  }
-  p3.y -= 26;
-
-  pdfText(p3, "4. Discussion and Limitations", { font: "F2", size: 12, leading: 18 });
-  pdfParagraph(
-    p3,
-    `Limitations: ${limitations} Future follow-up investigations should extend the invariant bias operator B_geo to temporal trajectories and verify generalization on low-resource domain cohorts.`,
-    { size: 10.2, maxChars: 88, leading: 14.5 }
-  );
-  p3.y -= 10;
-
-  pdfText(p3, "5. Reproducibility Statement & References", { font: "F2", size: 11.5, leading: 17 });
-  pdfParagraph(
-    p3,
-    "All code, random seeds, dataset manifests, and statistical verification scripts are archived for independent reproduction. Try searching this PDF for 'lambda', 'ECE', 'GRIM', or 'Eq. 2', pinning Page 2 while reading Table 2 here, or testing Read Aloud.",
-    { size: 10, maxChars: 88, leading: 14.5, color: [0.24, 0.28, 0.36] }
-  );
-  p3.y -= 8;
-  pdfText(p3, `[1] ${toSafeAscii(authors).slice(0, 72)} (${pub.year ?? 2026}). ${toSafeAscii(title).slice(0, 62)}.`, {
-    font: "F1",
-    size: 9,
-    leading: 13.5,
-    color: [0.35, 0.39, 0.47],
-  });
-  pdfText(p3, "[2] Brown, N. J. L. & Heathers, J. A. J. (2017). The GRIM Test. SPPS, 8(4), 363-369.", {
-    font: "F1",
-    size: 9,
-    leading: 13.5,
-    color: [0.35, 0.39, 0.47],
-  });
-  pdfFooter(p3, footerLabel, 3, 3);
-
-  const bytes = assemblePdf14([p1.cmds.join("\n"), p2.cmds.join("\n"), p3.cmds.join("\n")]);
-  const safeName = toSafeAscii(citeTag).replace(/[^a-zA-Z0-9_-]/g, "_") || "research_paper";
-  return new File([bytes], `${safeName}_sample.pdf`, { type: "application/pdf" });
 }
 
 // ---------------------------------------------------------------------------
@@ -782,9 +335,8 @@ export function PDFStudioReader({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechRate, setSpeechRate] = useState<number>(1.1);
 
-  // Drag-and-drop & Sample generation
+  // Drag-and-drop PDF attachment
   const [isDragging, setIsDragging] = useState(false);
-  const [generatingSample, setGeneratingSample] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1204,7 +756,7 @@ export function PDFStudioReader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage]);
 
-  // File attach & Sample PDF handlers
+  // File attach handler
   const handleFileSelected = async (file: File | null | undefined) => {
     if (!file) return;
     if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
@@ -1217,19 +769,6 @@ export function PDFStudioReader({
       onToast(`Failed to attach PDF: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
-  const handleGenerateSamplePDF = async () => {
-    setGeneratingSample(true);
-    try {
-      const sampleFile = buildSampleResearchPDF(publication);
-      await onAttachPDF(sampleFile);
-      onToast(`Generated 3-page research PDF for "${publication.citekey || publication.title.slice(0, 28)}".`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not generate sample PDF.");
-    } finally {
-      setGeneratingSample(false);
     }
   };
 
@@ -1312,12 +851,14 @@ export function PDFStudioReader({
   const comparePub = otherPublications.find(p => p.id === comparePubId) ?? null;
 
   // -------------------------------------------------------------------------
-  // Empty State (pdfBlob === null): Crisp Drop Zone + 1-Click Sample PDF
+  // Empty State (pdfBlob === null): Local PDF Drop Zone + Real Source Links
   // -------------------------------------------------------------------------
   if (!pdfBlob) {
+    const cleanDoi = publication.doi?.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/^doi:\s*/i, "");
+    const cleanArxiv = publication.arxivID?.trim().replace(/^https?:\/\/arxiv\.org\/(abs|pdf)\//i, "").replace(/\.pdf$/i, "");
     return (
       <div
-        className="flex h-full min-h-[520px] flex-col items-center justify-center bg-[var(--bg)] p-6"
+        className="flex h-full min-h-[460px] flex-col items-center justify-center bg-[var(--bg)] p-6"
         onDragOver={e => {
           e.preventDefault();
           setIsDragging(true);
@@ -1343,69 +884,55 @@ export function PDFStudioReader({
         />
 
         <div
-          className={`w-full max-w-xl rounded-xl border-2 border-dashed p-8 text-center transition-colors ${
+          className={`w-full max-w-lg rounded-md border border-dashed p-6 text-left transition-colors ${
             isDragging
               ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
               : "border-[var(--border)] bg-[var(--surface)]"
           }`}
         >
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--accent)]">
-            <FileText className="h-6 w-6" />
+          <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--muted)]">
+            <FileText className="h-3.5 w-3.5" />
+            <span>No local PDF attached · {publication.citekey || publication.id}</span>
           </div>
-
-          <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-[var(--accent)]">
-            PDF Studio Reader
-          </p>
-          <h3 className="mt-1.5 text-lg font-semibold tracking-tight text-[var(--ink)]">
-            Attach a PDF for {publication.citekey || "this paper"}
-          </h3>
-          <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--muted)]">
-            Drop any local <span className="font-mono text-[var(--ink)]">.pdf</span> manuscript here. Files are stored
-            locally in IndexedDB and rendered offline via bundled PDF.js — nothing leaves your browser.
+          <h3 className="mt-2 text-sm font-semibold text-[var(--ink)]">{publication.title}</h3>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
+            Drop a local <span className="font-mono text-[var(--ink)]">.pdf</span> file here or select one from disk.
+            PDFs are stored locally in browser IndexedDB and rendered offline via PDF.js; no document bytes are uploaded.
           </p>
 
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+          <div className="mt-4 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
             >
               <Upload className="h-3.5 w-3.5" />
-              Choose Local PDF
+              Attach Local PDF…
             </button>
 
-            <button
-              type="button"
-              disabled={generatingSample}
-              onClick={handleGenerateSamplePDF}
-              className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-4 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-60"
-            >
-              {generatingSample ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              )}
-              Generate Sample 3-Page Research PDF
-            </button>
-          </div>
+            {cleanArxiv && (
+              <a
+                href={`https://arxiv.org/pdf/${encodeURIComponent(cleanArxiv)}.pdf`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                arXiv PDF ({cleanArxiv})
+                <ArrowUpRight className="h-3 w-3" />
+              </a>
+            )}
 
-          <div className="mt-6 grid grid-cols-2 gap-2 border-t border-[var(--border)] pt-5 text-left text-[11px] text-[var(--muted)] sm:grid-cols-4">
-            <div className="rounded-md bg-[var(--surface-alt)] px-2.5 py-2">
-              <div className="font-semibold text-[var(--ink)]">Pin Page Peek</div>
-              <div className="mt-0.5">Dock equations beside results</div>
-            </div>
-            <div className="rounded-md bg-[var(--surface-alt)] px-2.5 py-2">
-              <div className="font-semibold text-[var(--ink)]">2-Page & Compare</div>
-              <div className="mt-0.5">Spread or split another PDF</div>
-            </div>
-            <div className="rounded-md bg-[var(--surface-alt)] px-2.5 py-2">
-              <div className="font-semibold text-[var(--ink)]">In-PDF Search</div>
-              <div className="mt-0.5">Full-text + AI [p. N] index</div>
-            </div>
-            <div className="rounded-md bg-[var(--surface-alt)] px-2.5 py-2">
-              <div className="font-semibold text-[var(--ink)]">5-Color & Speech</div>
-              <div className="mt-0.5">Notes + offline Read Aloud</div>
-            </div>
+            {cleanDoi && (
+              <a
+                href={`https://doi.org/${encodeURI(cleanDoi)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                DOI ({cleanDoi})
+                <ArrowUpRight className="h-3 w-3" />
+              </a>
+            )}
           </div>
         </div>
       </div>
@@ -1868,7 +1395,7 @@ export function PDFStudioReader({
       {isSpeaking && (
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--accent-subtle)] px-3 py-1.5 text-xs">
           <div className="flex items-center gap-2 text-[var(--accent)]">
-            <Volume2 className="h-3.5 w-3.5 animate-pulse" />
+            <Volume2 className="h-3.5 w-3.5" />
             <span className="font-medium">
               Reading <span className="font-mono tabular-nums">p. {currentPage}</span> aloud at{" "}
               <span className="font-mono tabular-nums">{speechRate.toFixed(1)}×</span> (offline Web Speech)

@@ -10,146 +10,44 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
-  <style>
-    .essay-back {
-      display: inline-block;
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--color-stone, #5c636e);
-      margin-bottom: 18px;
-      text-decoration: none;
-    }
-    .essay-back:hover { color: var(--color-accent, #284b7a); text-decoration: none; }
-    .essay-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px 20px;
-      align-items: center;
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12.5px;
-      font-variant-numeric: tabular-nums;
-      color: var(--color-stone, #5c636e);
-      margin: 18px 0 36px;
-      padding-bottom: 20px;
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .essay-prose { max-width: 65ch; }
-    .essay-prose p { max-width: 65ch; }
-    .essay-spec {
-      margin: 26px 0 32px;
-      border-top: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .essay-spec-row {
-      display: grid;
-      grid-template-columns: 164px minmax(0, 1fr);
-      gap: 10px 22px;
-      padding: 15px 0;
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-      align-items: baseline;
-    }
-    .essay-spec-row dt {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--color-snow, #12161d);
-    }
-    .essay-spec-row dd {
-      margin: 0;
-      font-size: 15px;
-      line-height: 1.64;
-      color: var(--color-fog, #383f49);
-    }
-    .essay-callout {
-      margin: 30px 0;
-      padding: 20px 22px;
-      background: var(--color-soot, #eeece5);
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 8px;
-    }
-    .essay-callout h3 {
-      font-size: 15.5px;
-      margin: 0 0 8px;
-      color: var(--color-snow, #12161d);
-    }
-    .essay-callout p {
-      margin: 0;
-      font-size: 14.5px;
-      line-height: 1.64;
-      color: var(--color-fog, #383f49);
-    }
-    .continue-reading {
-      margin-top: 56px;
-      padding-top: 32px;
-      border-top: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .continue-reading h2 {
-      font-size: 18px;
-      margin: 0 0 18px;
-      letter-spacing: -0.015em;
-    }
-    .continue-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-    }
-    .continue-card {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding: 16px 18px;
-      background: var(--color-onyx, #ffffff);
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 8px;
-      text-decoration: none;
-      transition: border-color 150ms ease;
-    }
-    .continue-card:hover { border-color: var(--color-accent, #284b7a); text-decoration: none; }
-    .continue-ver {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 11.5px;
-      color: var(--color-accent, #284b7a);
-      font-weight: 600;
-    }
-    .continue-card strong { font-size: 14.5px; line-height: 1.35; color: var(--color-snow, #12161d); }
-    .continue-card span.continue-sub { font-size: 13px; color: var(--color-stone, #5c636e); }
-    @media (max-width: 680px) {
-      .essay-spec-row, .continue-grid { grid-template-columns: 1fr; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .continue-card { transition: none; }
-    }
-  </style>
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
-
-  <header class="site-header">
-    <div class="wrap nav-bar">
-      <a class="brand" href="/">
-        <img class="brand-mark" src="/favicon.svg" alt="Scientifica calibration reticle mark" width="28" height="28">
-        <span>Scientifica</span>
-      </a>
-      <nav class="nav-links" id="navLinks" aria-label="Primary">
-        <a href="/">Overview</a>
-        <a href="/roadmap.html">Roadmap</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.5.2</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
+        <a href="/#downloads">Downloads</a>
+        <a href="/#methods">Methods</a>
         <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
         <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
       </nav>
-      <div class="nav-actions">
-        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
-        <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks">Menu</button>
-      </div>
     </div>
   </header>
 
-  <main id="main" class="wrap-narrow article-wrap">
-    <article class="article-body essay-prose">
-      <a class="essay-back" href="/changelog.html">Back to Changelog</a>
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
       <h1>Scientifica in Your Browser: Local-First, Offline-Capable &amp; Zero Install</h1>
-      <div class="essay-meta">
+      <div class="entry-meta">
         <time datetime="2026-12-29">December 29, 2026</time>
-        <span class="status-chip status-live">v2.1.0</span>
+        <strong>v2.1.0</strong>
         <span>4 min read</span>
         <span>Aulenor LLC</span>
       </div>
@@ -162,20 +60,20 @@
       </p>
 
       <h2>What Executes Locally Inside Your Browser Tab</h2>
-      <dl class="essay-spec">
-        <div class="essay-spec-row">
+      <dl class="def-list">
+        <div class="def-row">
           <dt>⌘K / Ctrl+K Engine</dt>
           <dd>Over 510 verified offline tools run locally in under a millisecond—dimensional conversions (<code>532 nm to eV</code>, <code>37 C to K</code>), hydrate stoichiometry (<code>CuSO4·5H2O</code>), GRIM granularity checks, Needleman-Wunsch alignment, CODATA 2022 constants, 118 IUPAC elements, ANOVA, Fisher's Exact, Transformer VRAM estimators, and EQUATOR checklists.</dd>
         </div>
-        <div class="essay-spec-row">
+        <div class="def-row">
           <dt>IndexedDB &amp; PDFs</dt>
           <dd>Resolve live Crossref and OpenAlex DOIs, curate your Evidence Synthesis Matrix, attach local PDFs stored privately inside browser IndexedDB without uploading private manuscripts, and export canonical <code>.bib</code> files.</dd>
         </div>
-        <div class="essay-spec-row">
+        <div class="def-row">
           <dt>Research Studios</dt>
           <dd>Run PRISMA 2020 screening with exact Cohen's κ and one-click SVG export, seal Electronic Lab Notebook entries with Web Crypto SHA-256 hashes, compute DerSimonian-Laird Forest Plots as crisp inline SVG, and compose LaTeX Peer Review Rebuttals.</dd>
         </div>
-        <div class="essay-spec-row">
+        <div class="def-row">
           <dt>Native Interop</dt>
           <dd>Join live Cloudflare Lab Rooms (<code>collab.scientifica.aulenor.com</code>) or export zero-credential <code>.scientifica-pack</code> bundles to continue work in the macOS Brain, iOS/Android companions, or Linux/Windows Rust CLI.</dd>
         </div>
@@ -186,7 +84,7 @@
         A browser workbench solves zero-install portability, but browsers impose hard platform limits that honest engineering documentation should state up front rather than hide behind marketing copy.
       </p>
 
-      <div class="essay-callout">
+      <div class="note-line">
         <h3>Where Native Clients Still Win</h3>
         <p>
           Safari and iOS can evict browser IndexedDB storage after prolonged inactivity unless backed up via <code>.scientifica-pack</code> export. Browsers cannot passively watch and write live <code>.bib</code> files directly on your local filesystem for LaTeX editors, and browser CORS policies prevent unproxied calls to local Ollama inference servers. Scientifica treats the Browser PWA and native apps as equal peers sharing one open format so you use whichever runtime fits the machine in front of you.
@@ -196,58 +94,28 @@
       <p>
         If you want optional cross-device identity, sign-in routes through <a href="https://auth.aulenor.com"><code>auth.aulenor.com</code></a> with opt-in RFC-6238 TOTP two-factor authentication and backup recovery codes. If you prefer staying completely anonymous and offline, never click sign-in—every local studio works at full fidelity without an account.
       </p>
-
-      <section class="continue-reading" aria-label="Continue reading">
-        <h2>Continue reading</h2>
-        <div class="continue-grid">
-          <a class="continue-card" href="https://app.scientifica.aulenor.com">
-            <span class="continue-ver">Live Workbench</span>
-            <strong>Open app.scientifica.aulenor.com</strong>
-            <span class="continue-sub">Try the local-first Browser PWA with 510+ offline tools</span>
-          </a>
-          <a class="continue-card" href="/blog/scientifica-2-0-frontier-science-ecosystem.html">
-            <span class="continue-ver">v2.0.0 Manifesto</span>
-            <strong>Quiet on the Surface, 510+ Scientific Tools Underneath</strong>
-            <span class="continue-sub">How the ⌘K palette and six discipline engines stay out of your way</span>
-          </a>
-          <a class="continue-card" href="/blog/scientifica-1-1-complete-research-environment.html">
-            <span class="continue-ver">v1.1.0 Essay</span>
-            <strong>Speaking the Real Language of Working Scientists</strong>
-            <span class="continue-sub">PRISMA 2020, SHA-256 ELN, Biostatistics, and Live Lab Rooms</span>
-          </a>
-          <a class="continue-card" href="/blog/introducing-scientifica-1-0.html">
-            <span class="continue-ver">v1.0.0 Foundation</span>
-            <strong>Introducing Scientifica 1.0 for Native macOS</strong>
-            <span class="continue-sub">Clean-room Swift, PDFKit, SQLite WAL + FTS5, and Keychain BYOK AI</span>
-          </a>
-        </div>
-      </section>
     </article>
   </main>
-
-  <footer class="site-footer">
-    <div class="wrap footer-grid">
-      <div>© 2026 Aulenor LLC — Scientifica Open-Source Scientific Ecosystem</div>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="/">Home</a>
-        <a href="https://app.scientifica.aulenor.com">Browser App</a>
-        <a href="/roadmap.html">Roadmap</a>
-        <a href="/changelog.html">Changelog</a>
-        <a href="/privacy.html">Privacy</a>
-      </nav>
-    </div>
+  <footer class="doc-footer">
+    <div>Scientifica v2.5.2 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+      <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/privacy.html">Privacy</a>
+    </nav>
   </footer>
-
   <script>
-    const menuBtn = document.getElementById("menuToggle");
-    const navLinks = document.getElementById("navLinks");
-    if (menuBtn && navLinks) {
-      menuBtn.addEventListener("click", () => {
-        const open = navLinks.classList.toggle("open");
-        menuBtn.setAttribute("aria-expanded", String(open));
-        menuBtn.textContent = open ? "Close" : "Menu";
+    (function () {
+      var t = document.getElementById("themeToggle");
+      if (t) t.addEventListener("click", function () {
+        var d = document.documentElement.getAttribute("data-theme") === "dark";
+        if (d) { document.documentElement.removeAttribute("data-theme"); try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {} }
+        else { document.documentElement.setAttribute("data-theme", "dark"); try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {} }
       });
-    }
+    })();
   </script>
 </body>
 </html>

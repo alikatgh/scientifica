@@ -5,207 +5,150 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy Specification — Scientifica</title>
   <meta name="description" content="Zero telemetry, local-first SQLite and IndexedDB storage, macOS Keychain BYOK AI, and opt-in Lab Room privacy specification for Scientifica.">
-  <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
-  <style>
-    .priv-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px 22px;
-      align-items: center;
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12.5px;
-      color: var(--color-stone, #5c636e);
-      margin: 16px 0 32px;
-      padding-bottom: 20px;
-      border-bottom: 1px solid var(--color-smoke, #d4d0c5);
-    }
-    .priv-matrix-wrap {
-      margin: 28px 0 44px;
-    }
-    .priv-callout {
-      margin: 28px 0 36px;
-      padding: 20px 22px;
-      background: var(--color-soot, #eeece5);
-      border: 1px solid var(--color-smoke, #d4d0c5);
-      border-radius: 8px;
-    }
-    .priv-callout h3 {
-      font-size: 15.5px;
-      margin: 0 0 8px;
-      color: var(--color-snow, #12161d);
-    }
-    .priv-callout p {
-      margin: 0;
-      font-size: 14.5px;
-      line-height: 1.62;
-      color: var(--color-fog, #383f49);
-      max-width: 64ch;
-    }
-    .priv-prose p {
-      max-width: 65ch;
-    }
-  </style>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
 
-  <header class="site-header">
-    <div class="wrap nav-bar">
-      <a class="brand" href="/">
-        <img class="brand-mark" src="/favicon.svg" alt="Scientifica calibration reticle mark" width="28" height="28">
-        <span>Scientifica</span>
-      </a>
-      <nav class="nav-links" id="navLinks" aria-label="Primary">
-        <a href="/">Overview</a>
-        <a href="/#studios">Studios</a>
-        <a href="/roadmap.html">Roadmap</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.5.2</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
+        <a href="/#downloads">Downloads</a>
+        <a href="/#methods">Methods</a>
         <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
         <a href="/privacy.html" aria-current="page">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
       </nav>
-      <div class="nav-actions">
-        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
-        <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks">Menu</button>
-      </div>
     </div>
   </header>
 
-  <main id="main" class="wrap-narrow article-wrap article-body priv-prose">
-    <h1>Privacy Specification</h1>
-    <div class="priv-meta">
-      <span>Effective <time datetime="2026-12-29">December 29, 2026</time></span>
-      <span>Published by Aulenor LLC</span>
-      <span class="status-chip status-live">Zero telemetry</span>
-    </div>
-
-    <p>
-      Scientifica is built as a local-first research instrument. Your unpublished manuscripts, systematic review cohorts, laboratory protocols, and referee rebuttals belong on hardware you control—not in an analytics pipeline. Because the complete source code is public on GitHub, every claim below can be verified directly in code.
-    </p>
-
-    <h2>Data Boundary Summary</h2>
-    <div class="spec-sheet priv-matrix-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Surface</th>
-            <th>Storage Location</th>
-            <th>Outbound Network</th>
-            <th>Deletion Control</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><strong>Usage &amp; Crash Telemetry</strong></td>
-            <td>None collected</td>
-            <td>None</td>
-            <td>Not applicable</td>
-          </tr>
-          <tr>
-            <td><strong>macOS Library &amp; PDFs</strong></td>
-            <td>App Sandbox SQLite WAL + FTS5 container</td>
-            <td>None unless user triggers lookup or sync</td>
-            <td>Delete local container anytime</td>
-          </tr>
-          <tr>
-            <td><strong>Browser Workbench</strong></td>
-            <td>Local browser IndexedDB vault (including local PDFs)</td>
-            <td>None unless user resolves DOI or joins a Lab Room</td>
-            <td>Clear site data or export and wipe locally</td>
-          </tr>
-          <tr>
-            <td><strong>AI API Credentials</strong></td>
-            <td>macOS Keychain only (never SQLite or exports)</td>
-            <td>Direct to chosen provider only when user presses Ask</td>
-            <td>Remove key in Settings or Keychain Access</td>
-          </tr>
-          <tr>
-            <td><strong>Git Packs</strong></td>
-            <td>Local <code>.scientifica-pack</code> folder on disk</td>
-            <td>Zero network calls; Keychain secrets stripped</td>
-            <td>Standard filesystem or Git removal</td>
-          </tr>
-          <tr>
-            <td><strong>Live Lab Rooms</strong></td>
-            <td>Opt-in per-room SQLite Durable Object (<code>collab.scientifica.aulenor.com</code> or self-hosted)</td>
-            <td>Explicit room sync only; raw local PDFs never auto-upload</td>
-            <td>Leave or delete room; self-host for full custody</td>
-          </tr>
-          <tr>
-            <td><strong>Optional Account SSO</strong></td>
-            <td><code>auth.aulenor.com</code> HttpOnly session + opt-in TOTP 2FA</td>
-            <td>Only if user explicitly signs in</td>
-            <td>Revoke sessions at <code>auth.aulenor.com/security</code></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <h2>1. Zero Telemetry Across Every Edition</h2>
-    <p>
-      Scientifica collects zero behavioral analytics, zero feature telemetry, zero advertising identifiers, zero third-party tracking scripts, and zero automatic crash dumps across macOS, Browser PWA, iOS, Android, and the Linux/Windows Rust CLI. The static documentation site at <code>scientifica.aulenor.com</code> likewise loads no analytics pixels or behavioral trackers.
-    </p>
-
-    <h2>2. Local-First Storage (SQLite WAL &amp; Browser IndexedDB)</h2>
-    <p>
-      On macOS, your papers, attached PDFs, annotations, Evidence Synthesis Matrix, PRISMA decisions, Electronic Lab Notebook entries, and peer review rebuttals stay inside your local App Sandbox SQLite WAL + FTS5 database. On the Browser Workbench (<code>app.scientifica.aulenor.com</code>), your library and attached local PDFs stay privately inside your browser's IndexedDB storage—no account is required and local PDFs are not uploaded to Aulenor servers.
-    </p>
-
-    <h2>3. Keychain Credentials &amp; Explicit-Ask AI</h2>
-    <p>
-      Optional AI provider keys are stored exclusively in macOS Keychain and are never written to SQLite, UserDefaults, logs, or exported <code>.scientifica-pack</code> folders. Highlighting text, opening a PDF, or staging citations never initiates an AI request. Network payloads dispatch to your configured provider only when you explicitly press Ask, after showing the exact context staged for that query.
-    </p>
-
-    <h2>4. Opt-In Live Lab Rooms &amp; Zero-Cloud Git Packs</h2>
-    <p>
-      Collaboration is disabled by default. Exporting a <code>.scientifica-pack</code> performs zero network calls and explicitly strips credentials so teams can sync over private Git repositories or air-gapped storage. If you choose to create or join a Live Lab Room, only the room identifier, your chosen display name or ORCID, explicitly synced bibliographic metadata, room notes, and PRISMA votes are stored inside that room's isolated SQLite Durable Object.
-    </p>
-
-    <div class="priv-callout">
-      <h3>Institutional Custody &amp; Self-Hosting</h3>
-      <p>
-        Universities and regulated labs that require exclusive infrastructure custody can deploy <code>collab-worker/</code> and the optional Cloudflare Zero Trust Gateway DLP middleware to their own Cloudflare account, or disable cloud sync completely in favor of Git-native <code>.scientifica-pack</code> workflows.
+  <main id="main" class="doc">
+    <section class="doc-section">
+      <h1>Privacy &amp; Data Boundary Specification</h1>
+      <p class="doc-abstract">
+        Effective 2026-12-29 &middot; Aulenor LLC &middot; Zero telemetry across all targets. Because the complete source code is public at <a href="https://github.com/alikatgh/scientifica">github.com/alikatgh/scientifica</a>, every storage and network boundary below is directly auditable in code.
       </p>
-    </div>
 
-    <h2>5. Read-Only External Imports &amp; Reference Metadata</h2>
-    <p>
-      When you import BibTeX, RIS, CSL-JSON, local PDFs, or an existing external SQLite library through the system open panel, Scientifica reads those files strictly read-only without modifying the originals. When you explicitly resolve a DOI, arXiv ID, PMID, PMCID, or check for retractions, Scientifica queries public scholarly APIs (Crossref, OpenAlex, Europe PMC, arXiv, Unpaywall) with only the requested identifier.
-    </p>
+      <h2><span class="sec-num">1.</span>Data Boundary Matrix</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Surface</th>
+              <th>Storage Location</th>
+              <th>Outbound Network</th>
+              <th>Deletion Control</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Usage &amp; Crash Telemetry</td>
+              <td>None collected</td>
+              <td>None</td>
+              <td>Not applicable</td>
+            </tr>
+            <tr>
+              <td>macOS / Linux / Windows Library</td>
+              <td>Local SQLite WAL + FTS5 file on disk</td>
+              <td>None unless user triggers DOI lookup or Lab Room sync</td>
+              <td>Delete local database file anytime</td>
+            </tr>
+            <tr>
+              <td>Browser Workbench</td>
+              <td>Local browser IndexedDB (including attached PDFs)</td>
+              <td>None unless user resolves DOI or joins a Lab Room</td>
+              <td>Clear site data or export pack and wipe</td>
+            </tr>
+            <tr>
+              <td>AI API Credentials (BYOK)</td>
+              <td>macOS Keychain or ephemeral browser tab memory</td>
+              <td>Direct to user-selected provider only on explicit submit</td>
+              <td>Remove key in settings or Keychain Access</td>
+            </tr>
+            <tr>
+              <td><code>.scientifica-pack/</code></td>
+              <td>Local plain-text directory on disk</td>
+              <td>Zero network calls; <code>contains_credentials: false</code></td>
+              <td>Standard filesystem or Git removal</td>
+            </tr>
+            <tr>
+              <td>Live Lab Rooms (Opt-in)</td>
+              <td>Per-room SQLite Durable Object (<code>collab.scientifica.aulenor.com</code> or self-hosted)</td>
+              <td>Explicit room sync only; raw local PDFs never auto-upload</td>
+              <td>Leave room or self-host <code>collab-worker/</code></td>
+            </tr>
+            <tr>
+              <td>Optional SSO</td>
+              <td><code>auth.aulenor.com</code> HttpOnly session + opt-in TOTP 2FA</td>
+              <td>Only if user explicitly signs in</td>
+              <td>Revoke sessions at <code>auth.aulenor.com/security</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
-    <h2>6. Auditability &amp; Security Contact</h2>
-    <p>
-      The full implementation of storage, network calls, Keychain isolation, and Durable Object rooms is publicly inspectable at <a href="https://github.com/alikatgh/scientifica" target="_blank" rel="noreferrer">github.com/alikatgh/scientifica</a>. For privacy inquiries, institutional security reviews, or data removal requests for hosted Lab Rooms, contact <a href="mailto:scientifica@aulenor.com">scientifica@aulenor.com</a>.
-    </p>
+    <section class="doc-section">
+      <h2><span class="sec-num">2.</span>Zero Telemetry</h2>
+      <p>
+        Scientifica collects zero behavioral analytics, zero feature telemetry, zero advertising identifiers, zero third-party tracking scripts, and zero automatic crash dumps across macOS, Linux, Windows, iOS, Android, CLI, Browser PWA, and <code>scientifica.aulenor.com</code>.
+      </p>
+
+      <h2><span class="sec-num">3.</span>Keychain Credentials &amp; Explicit-Ask AI</h2>
+      <p>
+        AI integration is optional and disabled by default. On macOS, API keys live exclusively in Keychain and are never written to SQLite, UserDefaults, logs, or exported <code>.scientifica-pack</code> folders. Highlighting text, opening a PDF, or staging citations never transmits data; requests dispatch only on explicit submission after showing staged context.
+      </p>
+
+      <h2><span class="sec-num">4.</span>Institutional Custody &amp; Self-Hosting</h2>
+      <p>
+        Laboratories requiring exclusive infrastructure custody can deploy <code>collab-worker/</code> and the optional Cloudflare Zero Trust Gateway DLP middleware (<code>gateway-worker/</code>, enforcing deep-JSON fail-closed blocking and PHI/API-key redaction) to their own Cloudflare account, or operate strictly offline via Git-tracked <code>.scientifica-pack</code> directories.
+      </p>
+
+      <h2><span class="sec-num">5.</span>Read-Only External Imports &amp; Contact</h2>
+      <p>
+        Importing BibTeX, RIS, CSL-JSON, PDFs, or an existing external SQLite database reads source files strictly read-only without modifying originals. Scholarly lookups query public APIs (Crossref, OpenAlex, Europe PMC, arXiv) with only the requested identifier. For security reviews or hosted Lab Room removal requests, contact <a href="mailto:scientifica@aulenor.com">scientifica@aulenor.com</a>.
+      </p>
+    </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap footer-grid">
-      <div>© 2026 Aulenor LLC — Scientifica Open-Source Scientific Ecosystem</div>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="/">Home</a>
-        <a href="https://app.scientifica.aulenor.com">Browser App</a>
-        <a href="/roadmap.html">Roadmap</a>
-        <a href="/changelog.html">Changelog</a>
-        <a href="/blog/scientifica-browser-app-launch.html">Blog</a>
-        <a href="mailto:scientifica@aulenor.com">scientifica@aulenor.com</a>
-      </nav>
-    </div>
+  <footer class="doc-footer">
+    <div>Scientifica v2.5.2 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+      <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+    </nav>
   </footer>
-
   <script>
-    const menuBtn = document.getElementById("menuToggle");
-    const navLinks = document.getElementById("navLinks");
-    if (menuBtn && navLinks) {
-      menuBtn.addEventListener("click", () => {
-        const open = navLinks.classList.toggle("open");
-        menuBtn.setAttribute("aria-expanded", String(open));
-        menuBtn.textContent = open ? "Close" : "Menu";
+    (function () {
+      var t = document.getElementById("themeToggle");
+      if (t) t.addEventListener("click", function () {
+        var d = document.documentElement.getAttribute("data-theme") === "dark";
+        if (d) { document.documentElement.removeAttribute("data-theme"); try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {} }
+        else { document.documentElement.setAttribute("data-theme", "dark"); try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {} }
       });
-    }
+    })();
   </script>
 </body>
 </html>
