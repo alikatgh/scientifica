@@ -7,6 +7,7 @@ pub mod citations;
 pub mod ffi;
 pub mod genomics;
 pub mod integrity;
+pub mod manuscript;
 pub mod omni;
 pub mod pdf_engine;
 pub mod physics;

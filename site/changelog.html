@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.5.2</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.6.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Index</a>
         <a href="/#downloads">Downloads</a>
@@ -46,6 +46,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v2-6-0">v2.6.0</a> &middot;
         <a href="#v2-5-2">v2.5.2</a> &middot;
         <a href="#v2-5-1">v2.5.1</a> &middot;
         <a href="#v2-5-0">v2.5.0</a> &middot;
@@ -56,6 +57,24 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v2-6-0">
+          <div class="entry-meta">
+            <strong>v2.6.0</strong>
+            <time datetime="2026-12-29">2026-12-29</time>
+            <span>Pre-Submission Manuscript Flight-Check, statcheck, CRediT &amp; Verbatim PDF Acronym Glossary</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>scientifica-core / CLI</dt>
+              <dd>Added exact <code>f_upper_tail_p</code>, <code>pearson_r_two_tailed_p</code>, and <code>chi_square_upper_tail_p</code> (regularized incomplete beta &amp; Lentz incomplete gamma); implemented linear-time <code>statcheck</code> auditor (Nuijten et al. 2016) catching inconsistencies and gross &alpha; = 0.05 decision errors; implemented Pre-Submission Manuscript Flight-Check (10 target journal budgets, <code>\label</code>/<code>\ref</code> integrity, Fig/Table numbering gaps, draft leaks, mandatory statements, retracted citation checks); exported <code>scientifica_statcheck_json</code> in C-ABI; added CI-ready <code>scientifica statcheck &lt;FILE&gt;</code> and <code>scientifica manuscript check &lt;FILE&gt; [--journal K]</code> returning exit code <code>2</code> on blockers (21/21 tests, 0 warnings).</dd>
+            </div>
+            <div class="def-row">
+              <dt>web-app</dt>
+              <dd>Integrated full Pre-Submission Flight-Check &amp; <code>statcheck</code> panel with 10 journal targets (<em>Nature</em>, <em>Science</em>, <em>Cell</em>, <em>NEJM</em>, <em>Lancet</em>, <em>JAMA</em>, <em>PNAS</em>, <em>NeurIPS</em>, <em>ICML</em>, <em>eLife</em>); added interactive ANSI/NISO Z39.104-2022 CRediT 14-Role Author Contributions Matrix with ORCID, Lead/Equal/Supporting cycling, and 1-click Prose + LaTeX export; added Verbatim PDF Acronym &amp; Term Glossary tab (Schwartz-Hearst alignment) with occurrence counts and direct <code>p. N</code> jump inside <code>PDFStudioReader</code> (21/21 tests). See <a href="/blog/scientifica-2-6-manuscript-flightcheck-statcheck.html">v2.6 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v2-5-2">
           <div class="entry-meta">
             <strong>v2.5.2</strong>

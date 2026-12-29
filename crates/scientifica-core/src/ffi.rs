@@ -6,6 +6,7 @@ use crate::chemistry::formula_molar_mass;
 use crate::citations::audit_bibtex;
 use crate::genomics::dna_summary;
 use crate::integrity::grim_test;
+use crate::manuscript::statcheck_text;
 use crate::omni::evaluate_omni_query;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -159,6 +160,24 @@ pub unsafe extern "C" fn scientifica_audit_bibtex_json(bibtex_utf8: *const c_cha
     }
     let raw = CStr::from_ptr(bibtex_utf8).to_string_lossy();
     to_c_string(serde_json::to_string(&audit_bibtex(&raw)).unwrap_or_else(|_| "[]".into()))
+}
+
+/// Run Nuijten-style statcheck statistical reporting consistency audit on manuscript text.
+///
+/// # Safety
+/// `text_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_statcheck_json(text_utf8: *const c_char) -> *mut c_char {
+    if text_utf8.is_null() {
+        return to_c_string("[]".into());
+    }
+    let raw = CStr::from_ptr(text_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let findings = statcheck_text(&raw);
+        serde_json::to_string(&findings).unwrap_or_else(|_| "[]".into())
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use scientifica_core::integrity::{
     export_research_pack, grim_test, import_research_pack, inspect_research_pack, sha256_hex,
     ResearchPackData,
 };
+use scientifica_core::manuscript::{audit_manuscript, statcheck_text, StatCheckStatus};
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::physics::convert_units;
 use scientifica_core::storage::ScientificaStore;
@@ -67,6 +68,8 @@ fn print_usage() {
            scientifica units <VAL> <FROM> <TO>             Case-sensitive SI & spectroscopy unit conversion\n\
            scientifica dna <SEQUENCE>                      GC%, Wallace/Salt Tm, reverse complement & Frame 1 protein\n\
            scientifica grim <MEAN> <N> [DECIMALS]          Peer-review GRIM mean granularity test (exits 2 on FAIL)\n\
+           scientifica statcheck <FILE>                    Audit reported t/F/r/chi2/z p-values in manuscript (exits 2 on decision error)\n\
+           scientifica manuscript check <FILE> [--journal K] Pre-submission flight-check (words, refs, TODOs, compliance, statcheck)\n\
            scientifica stats desc <CSV>                    Descriptive stats (mean, SD, median, IQR, Student-t 95% CI)\n\
            scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
            scientifica stats fdr <P_CSV>                   Benjamini-Hochberg FDR adjusted q-values\n\
@@ -368,6 +371,112 @@ fn main() {
             },
             _ => { print_usage(); process::exit(1); }
         },
+        "statcheck" if args.len() >= 2 => {
+            let content = fs::read_to_string(&args[1]).unwrap_or_else(|e| {
+                eprintln!("Read error: {}", e);
+                process::exit(1);
+            });
+            let findings = statcheck_text(&content);
+            if findings.is_empty() {
+                println!("statcheck: 0 reported test statistics parsed in {}", args[1]);
+                return;
+            }
+            let mut decision_errors = 0usize;
+            for f in &findings {
+                let tag = match f.status {
+                    StatCheckStatus::Consistent => "OK",
+                    StatCheckStatus::Inconsistency => "INCONSISTENT",
+                    StatCheckStatus::DecisionError => {
+                        decision_errors += 1;
+                        "DECISION_ERROR"
+                    }
+                };
+                println!(
+                    "L{:<4} [{}] {} -> recomputed p = {:.5} (reported {} {})",
+                    f.line, tag, f.raw_excerpt, f.computed_p, f.comparator, f.reported_p
+                );
+            }
+            println!(
+                "Summary: {} tests checked, {} gross decision error(s) (alpha = 0.05).",
+                findings.len(),
+                decision_errors
+            );
+            if decision_errors > 0 {
+                process::exit(2);
+            }
+        }
+        "manuscript" if args.get(1).map(String::as_str) == Some("check") && args.len() >= 3 => {
+            let content = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
+                eprintln!("Read error: {}", e);
+                process::exit(1);
+            });
+            let journal = args
+                .windows(2)
+                .find(|w| w[0] == "--journal")
+                .map(|w| w[1].as_str());
+            let pubs = ScientificaStore::open_file(&default_db_path())
+                .ok()
+                .and_then(|s| {
+                    let _ = s.seed_if_empty();
+                    s.list_publications().ok()
+                })
+                .unwrap_or_default();
+            let rep = audit_manuscript(&content, &pubs, journal);
+            println!(
+                "Manuscript Flight-Check: {} body words | {} abstract words | {} unique citations",
+                rep.body_words, rep.abstract_words, rep.unique_citations
+            );
+            for w in &rep.journal_warnings {
+                println!("  [BUDGET] {}", w);
+            }
+            for c in &rep.retracted_citations {
+                println!("  [RETRACTED] {}", c);
+            }
+            for m in &rep.missing_citations {
+                println!("  [MISSING_CITE] {}", m);
+            }
+            for r in &rep.undefined_refs {
+                println!("  [UNDEFINED_REF] \\ref{{{}}}", r);
+            }
+            for g in &rep.figure_sequence_gaps {
+                println!("  [FIG_GAP] {}", g);
+            }
+            for g in &rep.table_sequence_gaps {
+                println!("  [TAB_GAP] {}", g);
+            }
+            for d in &rep.draft_markers {
+                println!("  [DRAFT L{}] {} — {}", d.line, d.marker, d.excerpt);
+            }
+            let stat_dec_err = rep
+                .stat_findings
+                .iter()
+                .filter(|f| f.status == StatCheckStatus::DecisionError)
+                .count();
+            for sf in &rep.stat_findings {
+                if sf.status != StatCheckStatus::Consistent {
+                    println!(
+                        "  [STATCHECK L{}] {:?}: {} (recomputed p = {:.5})",
+                        sf.line, sf.status, sf.raw_excerpt, sf.computed_p
+                    );
+                }
+            }
+            let missing_compliance: Vec<&str> = rep
+                .compliance_checks
+                .iter()
+                .filter(|c| !c.present)
+                .map(|c| c.label.as_str())
+                .collect();
+            if !missing_compliance.is_empty() {
+                println!("  [COMPLIANCE MISSING] {}", missing_compliance.join(", "));
+            }
+            if !rep.retracted_citations.is_empty()
+                || !rep.undefined_refs.is_empty()
+                || !rep.draft_markers.is_empty()
+                || stat_dec_err > 0
+            {
+                process::exit(2);
+            }
+        }
         "sha256" if args.len() >= 2 => {
             let bytes = fs::read(&args[1]).unwrap_or_else(|e| { eprintln!("Read error: {}", e); process::exit(1); });
             println!("{}  {}", sha256_hex(&bytes), args[1]);

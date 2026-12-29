@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.6.0 — 2026-12-29
+
+Scientist-first manuscript submission & reading workflows across Rust core, C-ABI, CLI, and Browser PWA — zero marketing slop, zero synthetic outputs.
+
+### Highlights
+- **`statcheck` Statistical Reporting Consistency Auditor (`scientifica-core`, `scientifica-cli`, `web-app`):** Recomputes exact *p*-values for inline APA/journal statistical tests (`t(df)`, `F(df1, df2)`, `r(df)`, `χ²(df)`, `z`) via regularized incomplete beta and Lentz incomplete gamma CDFs (matching R), classifying `Consistent`, `Inconsistency`, and gross `DecisionError` ($\alpha = 0.05$, Nuijten et al. 2016). Exported over C-ABI (`scientifica_statcheck_json`) and runnable in CI (`scientifica statcheck paper.tex`, exit `2` on decision errors).
+- **Pre-Submission Manuscript Flight-Check (`scientifica-core`, `scientifica-cli`, `web-app`):** Catches desk-reject blockers before submission: body/abstract/reference counts against 10 journal budgets (*Nature*, *Science*, *Cell*, *NEJM*, *Lancet*, *JAMA*, *PNAS*, *NeurIPS*, *ICML*, *eLife*), retracted/missing citations, undefined `\ref{...}` and unused `\label{...}`, `Figure N` / `Table N` numbering gaps, draft leaks (`TODO`, `FIXME`, `TBD`, `XXX`, `??`, `\cite{?}`), mandatory compliance statements (Data/Code Availability, CRediT, Competing Interests, Ethics/IRB), and embedded `statcheck` (`scientifica manuscript check paper.tex --journal nature`).
+- **CRediT 14-Role Author Contributions Matrix (`scientifica-core`, `web-app`):** Interactive ANSI/NISO Z39.104-2022 contribution grid (`Lead` / `Equal` / `Supporting`) per co-author with optional ORCID, exporting camera-ready journal Prose and `\section*{Author Contributions (CRediT)}` LaTeX.
+- **Verbatim PDF Acronym & Term Glossary (`PDFStudioReader.tsx`):** Schwartz-Hearst (2003) right-to-left initial alignment extracts verbatim `Full Expansion (ACRONYM)` definitions from attached PDFs with occurrence counts and 1-click `[p. N]` jump to the definition page.
+- **Verification Ledger:** `99/99` automated tests passing across all 6 runtimes (`21` Rust, `27` SwiftPM, `21` Web, `11` Gateway DLP, `11` Android, `8` Lab Rooms).
+
 ## 2.5.2 — 2026-12-29
 
 Extreme cross-platform stress-test & adversarial hardening pass across all 6 subsystems (`collab-worker`, `gateway-worker`, Web PWA, Rust Core/FFI/CLI, Apple SwiftPM `ScientificaCore`, and Android).

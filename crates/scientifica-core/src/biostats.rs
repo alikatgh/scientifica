@@ -240,7 +240,90 @@ fn erfc_approx(x: f64) -> f64 {
 }
 
 pub fn normal_two_tailed_p(z: f64) -> f64 {
+    if !z.is_finite() {
+        return 1.0;
+    }
     erfc_approx(z.abs() / std::f64::consts::SQRT_2).clamp(0.0, 1.0)
+}
+
+/// Exact upper-tail p-value for the Snedecor-Fisher F(df1, df2) distribution.
+pub fn f_upper_tail_p(f: f64, df1: f64, df2: f64) -> f64 {
+    if !f.is_finite() || !df1.is_finite() || !df2.is_finite() || df1 <= 0.0 || df2 <= 0.0 || f < 0.0 {
+        return 1.0;
+    }
+    if f == 0.0 {
+        return 1.0;
+    }
+    let x = df2 / (df2 + df1 * f);
+    regularized_incomplete_beta(x, df2 / 2.0, df1 / 2.0).clamp(0.0, 1.0)
+}
+
+/// Exact two-tailed p-value for Pearson correlation r with df = n - 2.
+pub fn pearson_r_two_tailed_p(r: f64, df: f64) -> f64 {
+    if !r.is_finite() || !df.is_finite() || df <= 0.0 || r.abs() > 1.0 {
+        return 1.0;
+    }
+    if (1.0 - r * r).abs() < 1e-15 {
+        return 0.0;
+    }
+    let t = r.abs() * (df / (1.0 - r * r)).sqrt();
+    student_t_two_tailed_p(t, df)
+}
+
+/// Regularized upper incomplete gamma Q(a, x) for exact chi-square upper-tail p-values.
+pub fn chi_square_upper_tail_p(chi2: f64, df: f64) -> f64 {
+    if !chi2.is_finite() || !df.is_finite() || df <= 0.0 || chi2 < 0.0 {
+        return 1.0;
+    }
+    if chi2 == 0.0 {
+        return 1.0;
+    }
+    let a = df / 2.0;
+    let x = chi2 / 2.0;
+    let gln = ln_gamma(a);
+    if x < a + 1.0 {
+        // Series representation for P(a, x), return 1 - P
+        let mut ap = a;
+        let mut sum = 1.0 / a;
+        let mut del = sum;
+        for _ in 0..200 {
+            ap += 1.0;
+            del *= x / ap;
+            sum += del;
+            if del.abs() < sum.abs() * 3e-12 {
+                break;
+            }
+        }
+        let p = sum * (-x + a * x.ln() - gln).exp();
+        (1.0 - p).clamp(0.0, 1.0)
+    } else {
+        // Modified Lentz continued fraction for Q(a, x)
+        let fpmin = 1e-30;
+        let mut b = x + 1.0 - a;
+        let mut c = 1.0 / fpmin;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..=200 {
+            let fi = i as f64;
+            let an = -fi * (fi - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < fpmin {
+                d = fpmin;
+            }
+            c = b + an / c;
+            if c.abs() < fpmin {
+                c = fpmin;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 3e-12 {
+                break;
+            }
+        }
+        ((-x + a * x.ln() - gln).exp() * h).clamp(0.0, 1.0)
+    }
 }
 
 pub fn welch_t_test(a: &[f64], b: &[f64]) -> Option<WelchResult> {

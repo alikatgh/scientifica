@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 2.6: Pre-Submission Manuscript Flight-Check, statcheck &amp; CRediT</title>
+  <meta name="description" content="Technical release notes for Scientifica 2.6: deterministic statcheck statistical reporting audits, 10-journal pre-submission flight checks, ANSI/NISO CRediT author matrices, and Schwartz-Hearst PDF acronym glossaries.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.6.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
+        <a href="/#downloads">Downloads</a>
+        <a href="/#methods">Methods</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 2.6: Pre-Submission Manuscript Flight-Check, <code>statcheck</code> &amp; CRediT</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-29">December 29, 2026</time>
+        <strong>v2.6.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Most papers lose weeks at submission or in peer review to preventable mechanical failures: a mistyped <em>p</em>-value that flips significance across &alpha; = 0.05, an undefined LaTeX <code>\ref{...}</code>, a skipped figure number after last-minute edits, a leftover <code>TODO</code>, a cited paper that was retracted after drafting began, or a missing CRediT / Data Availability section that triggers an editorial hold.
+      </p>
+      <p>
+        Scientifica 2.6 adds four deterministic, offline workflows across <code>scientifica-core</code> (Rust), <code>scientifica-cli</code>, C-ABI FFI, and the browser workbench (<code>app.scientifica.aulenor.com</code>) targeted directly at reading, co-authoring, and submitting manuscripts.
+      </p>
+
+      <h2>1. <code>statcheck</code> Statistical Reporting Consistency Auditor</h2>
+      <p>
+        Following Nuijten et al. (2016, <em>Behavior Research Methods</em>), <code>scientifica-core</code> and the web workbench parse inline APA/journal statistics—<code>t(df)</code>, <code>F(df1, df2)</code>, <code>r(df)</code>, <code>&chi;&sup2;(df)</code> / <code>\chi^2(df)</code>, and <code>z</code> alongside reported <em>p</em>-values—and recompute exact two-tailed or upper-tail <em>p</em>-values via regularized incomplete beta and Lentz continued-fraction incomplete gamma CDFs. Each extracted statistic is classified as <code>Consistent</code>, <code>Inconsistency</code>, or gross <code>DecisionError</code> (where reported and recomputed <em>p</em> disagree at &alpha; = 0.05).
+      </p>
+<pre><code>$ scientifica statcheck manuscript.tex
+L42   [OK] t(28) = 2.41, p = 0.023 -&gt; recomputed p = 0.02277 (reported = 0.023)
+L87   [DECISION_ERROR] t(20) = 1.10, p = 0.012 -&gt; recomputed p = 0.28440 (reported = 0.012)
+Summary: 2 tests checked, 1 gross decision error(s) (alpha = 0.05).
+# Exits 2 on gross decision error for automated CI / Git pre-push hooks</code></pre>
+
+      <h2>2. Pre-Submission Manuscript Flight-Check</h2>
+      <p>
+        <code>scientifica manuscript check paper.tex --journal nature</code> (and the browser Flight-Check studio) runs a single pass over LaTeX or Markdown manuscripts to surface desk-reject blockers before upload:
+      </p>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Journal Budgets</dt>
+          <dd>Body word count, abstract word count, and unique citation count checked against 10 target journal budgets (<em>Nature</em>, <em>Science</em>, <em>Cell</em>, <em>NEJM</em>, <em>Lancet</em>, <em>JAMA</em>, <em>PNAS</em>, <em>NeurIPS</em>, <em>ICML</em>, <em>eLife</em>).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Cross-Reference Integrity</dt>
+          <dd>Detects undefined <code>\ref</code> / <code>\eqref</code> / <code>\cref</code> targets, unused <code>\label</code> declarations, and skipped <code>Figure N</code> / <code>Table N</code> numbering sequences.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Draft Leaks &amp; Citations</dt>
+          <dd>Flags <code>TODO</code>, <code>FIXME</code>, <code>TBD</code>, <code>XXX</code>, <code>??</code>, <code>[citation needed]</code>, <code>\cite{?}</code>, missing citekeys, and retracted or preprint-superseded references from your local library.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Compliance Statements</dt>
+          <dd>Verifies presence of Data Availability, Code Availability, Author Contributions (CRediT), Competing Interests, and Ethics/IRB sections, alongside embedded <code>statcheck</code>.</dd>
+        </div>
+      </dl>
+
+      <h2>3. CRediT 14-Role Author Contributions Matrix</h2>
+      <p>
+        Implements the full ANSI/NISO Z39.104-2022 14-role taxonomy with per-author ORCID fields and <code>Lead</code> / <code>Equal</code> / <code>Supporting</code> degree toggles, exporting camera-ready journal prose and escaped <code>\section*{Author Contributions (CRediT)}</code> LaTeX.
+      </p>
+
+      <h2>4. Verbatim PDF Acronym &amp; Term Glossary</h2>
+      <p>
+        Inside <code>PDFStudioReader</code>, the new <strong>Terms</strong> drawer extracts verbatim <code>Full Expansion (ACRONYM)</code> definitions directly from the attached PDF's text layer using Schwartz-Hearst (2003) right-to-left initial alignment, showing occurrence counts and jumping straight to the page where each term was first defined.
+      </p>
+
+      <h2>Verification</h2>
+      <p>
+        Scientifica <code>v2.6.0</code> ships with <strong>99 / 99</strong> automated tests passing across all 6 runtimes (<code>21</code> Rust core/CLI, <code>27</code> SwiftPM, <code>21</code> Browser PWA including 100k-character ReDoS timing checks, <code>11</code> Gateway DLP, <code>11</code> Android, <code>8</code> Lab Rooms).
+      </p>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v2.6.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/privacy.html">Privacy</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

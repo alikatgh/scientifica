@@ -33,6 +33,7 @@ import {
   Trash2,
   Unlink,
   Upload,
+  Users,
 } from "lucide-react";
 import type {
   AIChatMessage,
@@ -61,6 +62,16 @@ import {
   parseRIS,
   scanManuscriptCitations,
 } from "../engines/parityEngines";
+import {
+  CREDIT_ROLES,
+  SUBMISSION_JOURNALS,
+  formatCreditLaTeX,
+  formatCreditProse,
+  runManuscriptFlightCheck,
+  type CreditAuthorEntry,
+  type CreditDegree,
+  type CreditRole,
+} from "../engines/manuscriptEngine";
 import {
   askBYOKScientificAI,
   fetchCitationLineage,
@@ -1392,10 +1403,18 @@ type WindowWithFilePicker = Window & {
   }) => Promise<FileSystemFileHandleLike>;
 };
 
-const SAMPLE_MANUSCRIPT = `\\section{Introduction}
-Attention-based neural architectures \\cite{vaswani2017attention} transformed sequence modeling and catalyzed atomic-accuracy protein structure prediction \\citep{jumper2021alphafold}.
+const SAMPLE_MANUSCRIPT = `\\begin{abstract}
+We evaluate transformer scaling and empirical reproducibility checks across paired experimental cohorts.
+\\end{abstract}
 
-In empirical replication audits, arithmetic consistency checks [@brown2017grim] help detect impossible summary statistics alongside domain benchmarks [@missing2026study].`;
+\\section{Introduction}\\label{sec:intro}
+Attention-based neural architectures \\cite{vaswani2017attention} transformed sequence modeling and catalyzed atomic-accuracy protein structure prediction \\citep{jumper2021alphafold}. As shown in Figure 1 and Section~\\ref{sec:intro}, arithmetic audits [@brown2017grim] catch reporting errors alongside missing keys [@missing2026study].
+
+\\section{Results}
+Primary treatment improved response times significantly, t(28) = 2.41, p = 0.023, while a secondary subgroup check contained a typo, t(20) = 1.10, p = 0.012. See Figure 3 and \\ref{fig:unlinked} (TODO: verify Table 1).
+
+\\section*{Data Availability}
+All raw measurements and analysis scripts are archived at https://github.com/example/study-data.`;
 
 function detectImportFormat(raw: string, filename?: string): "bibtex" | "ris" | "csljson" {
   const lowerName = (filename ?? "").toLowerCase();
@@ -1440,18 +1459,68 @@ export function ScholarlyToolsStudio({
   onMergeDuplicates,
   onToast,
 }: ScholarlyToolsStudioProps) {
-  const [activeTab, setActiveTab] = useState<"scanner" | "citations" | "duplicates">("scanner");
+  const [activeTab, setActiveTab] = useState<"scanner" | "citations" | "duplicates" | "credit">("scanner");
 
-  // --- Tab 1: Manuscript Citation & Retraction Scanner ---
+  // --- Tab 1: Manuscript Citation, statcheck & Pre-Submission Flight-Check ---
   const [manuscriptText, setManuscriptText] = useState(SAMPLE_MANUSCRIPT);
   const [manuscriptFilename, setManuscriptFilename] = useState<string | null>(null);
   const [draggingManuscript, setDraggingManuscript] = useState(false);
   const [problemsOnly, setProblemsOnly] = useState(false);
+  const [targetJournal, setTargetJournal] = useState<string>("nature");
 
   const findings = useMemo(
     () => scanManuscriptCitations(manuscriptText, publications),
     [manuscriptText, publications]
   );
+
+  const flightReport = useMemo(
+    () => runManuscriptFlightCheck(manuscriptText, publications, targetJournal || undefined),
+    [manuscriptText, publications, targetJournal]
+  );
+
+  // --- Tab 4: CRediT 14-Role Author Contributions (ANSI/NISO Z39.104-2022) ---
+  const [creditAuthors, setCreditAuthors] = useState<CreditAuthorEntry[]>([
+    {
+      id: "author-1",
+      name: "A. Researcher",
+      orcid: "0000-0002-1825-0097",
+      roles: {
+        Conceptualization: "Lead",
+        Methodology: "Lead",
+        "Formal analysis": "Equal",
+        "Writing – original draft": "Lead",
+      },
+    },
+    {
+      id: "author-2",
+      name: "B. Coauthor",
+      orcid: "",
+      roles: {
+        Investigation: "Lead",
+        "Formal analysis": "Equal",
+        Software: "Lead",
+        "Writing – review & editing": "Equal",
+      },
+    },
+  ]);
+
+  const cycleCreditRole = (authorId: string, role: CreditRole) => {
+    const order: Array<CreditDegree | undefined> = [undefined, "Lead", "Equal", "Supporting"];
+    setCreditAuthors(prev =>
+      prev.map(a => {
+        if (a.id !== authorId) return a;
+        const current = a.roles[role];
+        const next = order[(order.indexOf(current) + 1) % order.length];
+        const nextRoles = { ...a.roles };
+        if (next) nextRoles[role] = next;
+        else delete nextRoles[role];
+        return { ...a, roles: nextRoles };
+      })
+    );
+  };
+
+  const creditProse = useMemo(() => formatCreditProse(creditAuthors), [creditAuthors]);
+  const creditLaTeX = useMemo(() => formatCreditLaTeX(creditAuthors), [creditAuthors]);
 
   const scannerCounts = useMemo(() => {
     let matched = 0;
@@ -1645,7 +1714,19 @@ export function ScholarlyToolsStudio({
             }`}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Manuscript Scanner</span>
+            <span>Flight-Check &amp; statcheck</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("credit")}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 font-medium transition-colors ${
+              activeTab === "credit"
+                ? "bg-[var(--surface)] text-[var(--ink)] shadow-xs"
+                : "text-[var(--muted)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>CRediT Authors</span>
           </button>
           <button
             type="button"
@@ -1778,13 +1859,34 @@ export function ScholarlyToolsStudio({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
                     <span className="truncate font-mono">
                       {manuscriptFilename ? manuscriptFilename : "Direct text buffer"}
                     </span>
-                    <span className="font-mono tabular-nums">
-                      {findings.length} unique {findings.length === 1 ? "key" : "keys"}
-                    </span>
+                    <div className="flex items-center gap-2 font-mono tabular-nums">
+                      <span>{flightReport.bodyWords.toLocaleString()} words</span>
+                      {flightReport.abstractWords > 0 && <span>· abs {flightReport.abstractWords}</span>}
+                      <span>· {findings.length} keys</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
+                    <label htmlFor="target-journal-select" className="text-[11px] font-medium text-[var(--muted)]">
+                      Target Journal Budget
+                    </label>
+                    <select
+                      id="target-journal-select"
+                      value={targetJournal}
+                      onChange={e => setTargetJournal(e.target.value)}
+                      className="h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-[11.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    >
+                      <option value="">None (counts only)</option>
+                      {SUBMISSION_JOURNALS.map(j => (
+                        <option key={j.key} value={j.key}>
+                          {j.name} (≤{j.maxBodyWords.toLocaleString()}w, ≤{j.maxReferences} refs)
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>
@@ -1899,6 +2001,161 @@ export function ScholarlyToolsStudio({
                       </table>
                     </div>
                   )}
+                </div>
+              </div>
+            </div>
+
+            {/* Pre-Submission Flight-Check: statcheck + Cross-Refs + Journal Compliance */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+              {/* statcheck Statistical Consistency Auditor */}
+              <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)] lg:col-span-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[var(--ink)]">
+                      Statistical Reporting Audit (statcheck)
+                    </h3>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      Recomputes exact <em>p</em>-values for inline <code>t(df)</code>, <code>F(df1,df2)</code>, <code>r(df)</code>, <code>&chi;&sup2;(df)</code>, and <code>z</code> tests (Nuijten et al. 2016)
+                    </p>
+                  </div>
+                  <span className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--ink)]">
+                    {flightReport.statFindings.length} {flightReport.statFindings.length === 1 ? "test" : "tests"}
+                  </span>
+                </div>
+
+                {flightReport.statFindings.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-[var(--muted)]">
+                    No inline APA/journal statistical results detected (e.g. <code className="font-mono">t(28) = 2.41, p = 0.023</code> or <code className="font-mono">F(2, 45) = 4.12, p = 0.023</code>).
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="bg-[var(--surface-alt)] text-[11px] text-[var(--muted)]">
+                        <tr>
+                          <th className="w-12 px-3 py-2 font-semibold">Line</th>
+                          <th className="px-3 py-2 font-semibold">Reported Test</th>
+                          <th className="w-24 px-3 py-2 text-right font-semibold">Exact p</th>
+                          <th className="w-32 px-3 py-2 font-semibold">Verdict</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border)]">
+                        {flightReport.statFindings.map((sf, idx) => (
+                          <tr key={`${sf.line}-${idx}`} className="hover:bg-[var(--surface-alt)]/50">
+                            <td className="px-3 py-2 font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                              L{sf.line}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11.5px] text-[var(--ink)]">
+                              {sf.rawExcerpt}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-[11.5px] tabular-nums text-[var(--ink)]">
+                              {sf.computedP < 0.0001 ? sf.computedP.toExponential(2) : sf.computedP.toFixed(4)}
+                            </td>
+                            <td className="px-3 py-2">
+                              {sf.status === "consistent" ? (
+                                <span className="inline-flex items-center rounded bg-[var(--ok-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--ok)]">
+                                  Consistent
+                                </span>
+                              ) : sf.status === "decisionError" ? (
+                                <span className="inline-flex items-center rounded bg-[var(--danger-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--danger)]">
+                                  DECISION ERROR
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded bg-[var(--warn-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--warn)]">
+                                  Inconsistency
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Structural Integrity, Draft Leaks & Journal Compliance */}
+              <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 lg:col-span-2">
+                <h3 className="text-xs font-semibold text-[var(--ink)]">
+                  Desk-Reject &amp; Compliance Checks
+                </h3>
+
+                {flightReport.journalWarnings.length > 0 && (
+                  <div className="space-y-1 rounded-md border border-[var(--warn)]/30 bg-[var(--warn-subtle)] p-2.5 text-[11.5px] text-[var(--warn)]">
+                    {flightReport.journalWarnings.map((w, i) => (
+                      <p key={i} className="font-medium">
+                        • {w}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
+                    <span className="text-[var(--muted)]">Undefined \ref{"{...}"}</span>
+                    <span
+                      className={`font-mono text-[11.5px] ${
+                        flightReport.undefinedRefs.length > 0 ? "font-semibold text-[var(--danger)]" : "text-[var(--ok)]"
+                      }`}
+                    >
+                      {flightReport.undefinedRefs.length > 0
+                        ? flightReport.undefinedRefs.join(", ")
+                        : "0 (clean)"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
+                    <span className="text-[var(--muted)]">Figure / Table gaps</span>
+                    <span
+                      className={`font-mono text-[11.5px] ${
+                        flightReport.figureGaps.length + flightReport.tableGaps.length > 0
+                          ? "font-semibold text-[var(--warn)]"
+                          : "text-[var(--ok)]"
+                      }`}
+                    >
+                      {flightReport.figureGaps.length + flightReport.tableGaps.length > 0
+                        ? [...flightReport.figureGaps, ...flightReport.tableGaps].length + " gap(s)"
+                        : "Continuous"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
+                    <span className="text-[var(--muted)]">Draft leaks (TODO / ??)</span>
+                    <span
+                      className={`font-mono text-[11.5px] ${
+                        flightReport.draftMarkers.length > 0 ? "font-semibold text-[var(--danger)]" : "text-[var(--ok)]"
+                      }`}
+                    >
+                      {flightReport.draftMarkers.length > 0
+                        ? flightReport.draftMarkers.map(d => `L${d.line}:${d.marker}`).join(", ")
+                        : "0 (clean)"}
+                    </span>
+                  </div>
+                </div>
+
+                {(flightReport.figureGaps.length > 0 || flightReport.tableGaps.length > 0) && (
+                  <ul className="space-y-0.5 text-[11px] text-[var(--warn)]">
+                    {[...flightReport.figureGaps, ...flightReport.tableGaps].map((g, i) => (
+                      <li key={i}>• {g}</li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="pt-1">
+                  <div className="mb-1.5 text-[11px] font-semibold text-[var(--muted)]">
+                    Mandatory Journal Statements
+                  </div>
+                  <div className="space-y-1">
+                    {flightReport.complianceChecks.map(c => (
+                      <div key={c.label} className="flex items-center justify-between text-[11.5px]">
+                        <span className="text-[var(--ink)]">{c.label}</span>
+                        <span
+                          className={`font-mono text-[10.5px] font-semibold ${
+                            c.present ? "text-[var(--ok)]" : "text-[var(--muted)]"
+                          }`}
+                        >
+                          {c.present ? "FOUND" : "MISSING"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -2494,6 +2751,168 @@ export function ScholarlyToolsStudio({
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 4: ANSI/NISO Z39.104-2022 CRediT AUTHOR CONTRIBUTIONS MATRIX */}
+        {/* ================================================================ */}
+        {activeTab === "credit" && (
+          <div className="mx-auto max-w-6xl space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+              <div>
+                <h3 className="text-xs font-semibold text-[var(--ink)]">
+                  CRediT 14-Role Author Contributions (ANSI/NISO Z39.104-2022)
+                </h3>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Click any cell to cycle contribution degree: — &rarr; Lead &rarr; Equal &rarr; Supporting. Required by Nature, Science, Cell, Elsevier, and PLOS.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreditAuthors(prev => [
+                      ...prev,
+                      { id: crypto.randomUUID(), name: `Coauthor ${prev.length + 1}`, orcid: "", roles: {} },
+                    ])
+                  }
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Co-Author</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!creditProse}
+                  onClick={async () => {
+                    await copyPlainText(creditProse);
+                    onToast("Copied CRediT prose statement.");
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)] disabled:opacity-50"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy Prose</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!creditProse}
+                  onClick={async () => {
+                    await copyPlainText(creditLaTeX);
+                    onToast("Copied CRediT LaTeX section.");
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  <span>Copy LaTeX</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-[var(--surface-alt)] text-[11px] text-[var(--muted)]">
+                  <tr>
+                    <th className="min-w-[200px] border-b border-[var(--border)] px-3 py-2 font-semibold">
+                      CRediT Role
+                    </th>
+                    {creditAuthors.map(author => (
+                      <th
+                        key={author.id}
+                        className="min-w-[160px] border-b border-l border-[var(--border)] px-2.5 py-2 font-normal"
+                      >
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={author.name}
+                            onChange={e =>
+                              setCreditAuthors(prev =>
+                                prev.map(a => (a.id === author.id ? { ...a, name: e.target.value } : a))
+                              )
+                            }
+                            aria-label="Author name"
+                            className="w-full rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                          />
+                          {creditAuthors.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setCreditAuthors(prev => prev.filter(a => a.id !== author.id))}
+                              title="Remove co-author"
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={author.orcid}
+                          onChange={e =>
+                            setCreditAuthors(prev =>
+                              prev.map(a => (a.id === author.id ? { ...a, orcid: e.target.value } : a))
+                            )
+                          }
+                          placeholder="ORCID (optional)"
+                          aria-label="Author ORCID"
+                          className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+                        />
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {CREDIT_ROLES.map(role => (
+                    <tr key={role} className="hover:bg-[var(--surface-alt)]/40">
+                      <td className="px-3 py-1.5 font-medium text-[var(--ink)]">{role}</td>
+                      {creditAuthors.map(author => {
+                        const deg = author.roles[role];
+                        return (
+                          <td
+                            key={`${author.id}-${role}`}
+                            className="border-l border-[var(--border)] px-2 py-1 text-center"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => cycleCreditRole(author.id, role)}
+                              className={`w-full rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
+                                deg === "Lead"
+                                  ? "bg-[var(--accent)] text-white"
+                                  : deg === "Equal"
+                                    ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                                    : deg === "Supporting"
+                                      ? "bg-[var(--surface-alt)] text-[var(--ink)]"
+                                      : "text-[var(--muted)] hover:bg-[var(--surface-alt)]"
+                              }`}
+                            >
+                              {deg ?? "—"}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  Journal Prose Preview
+                </div>
+                <p className="font-serif text-[13px] leading-relaxed text-[var(--ink)]">
+                  {creditProse || "Assign at least one CRediT role above."}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  LaTeX Output
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[var(--ink)]">
+                  {creditLaTeX}
+                </pre>
+              </div>
+            </div>
           </div>
         )}
       </div>

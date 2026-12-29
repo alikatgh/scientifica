@@ -37,6 +37,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { Publication } from "../engines/types";
+import { extractAcronymGlossary } from "../engines/manuscriptEngine";
 import { loadPDFBlob } from "../services/storage";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -324,8 +325,9 @@ export function PDFStudioReader({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeHitIdx, setActiveHitIdx] = useState(0);
 
-  // 5-Color Highlights & Notes Drawer
+  // 5-Color Highlights, Notes & Verbatim Term Glossary Drawer
   const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerTab, setDrawerTab] = useState<"highlights" | "glossary">("highlights");
   const [activeColor, setActiveColor] = useState<HighlightColor>("amber");
   const [filterColor, setFilterColor] = useState<HighlightColor | "all">("all");
   const [draftQuote, setDraftQuote] = useState("");
@@ -779,6 +781,11 @@ export function PDFStudioReader({
         .filter(h => h.publicationID === publication.id)
         .sort((a, b) => a.pageNumber - b.pageNumber || b.createdAt.localeCompare(a.createdAt)),
     [highlights, publication.id]
+  );
+
+  const extractedTerms = useMemo(
+    () => extractAcronymGlossary(extractedPages.map(p => p.text)),
+    [extractedPages]
   );
 
   const filteredHighlights = useMemo(
@@ -1669,26 +1676,89 @@ export function PDFStudioReader({
         {drawerOpen && (
           <aside className="flex w-[300px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--surface)] xl:w-[324px]">
             {/* Drawer Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2.5">
-              <div className="flex items-center gap-1.5">
-                <Highlighter className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <h4 className="text-xs font-semibold text-[var(--ink)]">Highlights & Notes</h4>
-                <span className="rounded bg-[var(--surface-alt)] px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--muted)]">
-                  {pubHighlights.length}
-                </span>
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
+              <div className="flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab("highlights")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                    drawerTab === "highlights"
+                      ? "bg-[var(--surface)] text-[var(--ink)]"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <Highlighter className="h-3 w-3" />
+                  <span>Notes</span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">{pubHighlights.length}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab("glossary")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                    drawerTab === "glossary"
+                      ? "bg-[var(--surface)] text-[var(--ink)]"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <span>Terms</span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">{extractedTerms.length}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onExportHighlightsMarkdown}
-                disabled={pubHighlights.length === 0}
-                title="Export all highlights as Markdown"
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-1 text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
-              >
-                <Download className="h-3 w-3" />
-                <span>Markdown</span>
-              </button>
+              {drawerTab === "highlights" && (
+                <button
+                  type="button"
+                  onClick={onExportHighlightsMarkdown}
+                  disabled={pubHighlights.length === 0}
+                  title="Export all highlights as Markdown"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-1 text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>.md</span>
+                </button>
+              )}
             </div>
 
+            {drawerTab === "glossary" ? (
+              <div className="flex-1 overflow-y-auto p-3">
+                <p className="mb-2.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                  Verbatim <span className="font-mono text-[var(--ink)]">Term (ACRONYM)</span> definitions extracted from
+                  this PDF. Click any entry to jump to its first-appearance page.
+                </p>
+                {extractingText ? (
+                  <div className="flex items-center gap-2 py-6 text-xs text-[var(--muted)]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Scanning PDF text…</span>
+                  </div>
+                ) : extractedTerms.length === 0 ? (
+                  <div className="rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
+                    No parenthetical acronym definitions detected in this PDF's text layer.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)] rounded border border-[var(--border)] bg-[var(--bg)]">
+                    {extractedTerms.map(term => (
+                      <button
+                        key={term.acronym}
+                        type="button"
+                        onClick={() => goToPage(term.firstPage)}
+                        className="flex w-full items-start justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-alt)]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono text-[11.5px] font-semibold text-[var(--ink)]">
+                            {term.acronym}
+                          </div>
+                          <div className="text-[11px] leading-snug text-[var(--muted)]">{term.expansion}</div>
+                        </div>
+                        <div className="shrink-0 text-right font-mono text-[10.5px] tabular-nums">
+                          <div className="font-semibold text-[var(--accent)]">p. {term.firstPage}</div>
+                          <div className="text-[var(--muted)]">{term.occurrences}&times;</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
             {/* New Page-Anchored Highlight Composer */}
             <form onSubmit={handleSubmitHighlight} className="space-y-2.5 border-b border-[var(--border)] bg-[var(--bg)] p-3">
               <div className="flex items-center justify-between gap-2">
@@ -1856,6 +1926,8 @@ export function PDFStudioReader({
                 })
               )}
             </div>
+              </>
+            )}
           </aside>
         )}
       </div>
