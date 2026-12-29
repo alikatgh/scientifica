@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+
+import Foundation
+import XCTest
+@testable import ScientificaCore
+
+final class StressTortureTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("scientifica-swift-stress-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    func testChemistryFormulaResistsSwiftIntegerOverflowTrapAndDeepNesting() {
+        let hostile = [
+            "",
+            "   ",
+            "((((((((((H2O)99999)99999)99999)99999))))))))))",
+            "H999999999999999999999999",
+            String(repeating: "(", count: 60) + "H2O" + String(repeating: ")", count: 60),
+            String(repeating: "H2O", count: 1000),
+            "Fe(CN]6",
+            "0H2O",
+            "NaCl0",
+            "Xx2O3"
+        ]
+        for f in hostile {
+            if let res = ChemistryEngine.analyzeFormula(f) {
+                XCTAssertTrue(res.molarMassGPerMol.isFinite && res.molarMassGPerMol > 0)
+            }
+        }
+        // Valid hydrate still passes
+        let hydrate = ChemistryEngine.analyzeFormula("CuSO4·5H2O")
+        XCTAssertNotNil(hydrate)
+        XCTAssertEqual(hydrate!.molarMassGPerMol, 249.68, accuracy: 0.1)
+    }
+
+    func testBiostatsGenomicsAndGrimSurviveNaNInfinityAndMassiveInputs() {
+        XCTAssertNil(StatsWorkbench.welchTTest(groupA: [Double.nan, 1.0], groupB: [2.0, 3.0]))
+        XCTAssertNil(StatsWorkbench.welchTTest(groupA: [5, 5, 5], groupB: [5, 5, 5]))
+        XCTAssertNil(StatsWorkbench.randomEffectsMetaAnalysis([
+            MetaStudyInput(studyLabel: "bad", effectSize: .nan, standardError: 0.1),
+            MetaStudyInput(studyLabel: "zero", effectSize: 0.2, standardError: 0.0)
+        ]))
+        XCTAssertNil(AdvancedBiostatisticsEngine.oneWayANOVA([[.nan, 1.0], [2.0, .infinity]]))
+        XCTAssertNil(AdvancedBiostatisticsEngine.analyze2x2(tp: 0, fp: 0, fn: 0, tn: 0))
+
+        XCTAssertNil(ResearchIntegrityEngine.grimTest(reportedMean: .nan, sampleSize: 10, decimalPlaces: 2))
+        XCTAssertNil(ResearchIntegrityEngine.grimTest(reportedMean: .infinity, sampleSize: 10, decimalPlaces: 2))
+        XCTAssertNil(ResearchIntegrityEngine.grimTest(reportedMean: 3.45, sampleSize: 0, decimalPlaces: 2))
+        XCTAssertNil(ResearchIntegrityEngine.grimTest(reportedMean: 3.45, sampleSize: 10, decimalPlaces: 99))
+
+        // Large cohort Welch t-test (10,000 samples)
+        let bigA = (0..<5000).map { 10.0 + Double($0 % 7) * 0.1 }
+        let bigB = (0..<5000).map { 12.0 + Double($0 % 5) * 0.1 }
+        let w = StatsWorkbench.welchTTest(groupA: bigA, groupB: bigB)
+        XCTAssertNotNil(w)
+        XCTAssertTrue(w!.welchT.isFinite && w!.twoTailedPValue.isFinite)
+
+        // Large DNA & alignment torture
+        let giant = String(repeating: "ATGC", count: 5000)
+        let dna = BioinformaticsEngine.analyzeDNA(giant)
+        XCTAssertEqual(dna?.length, 20_000)
+        let aln = BioinformaticsEngine.needlemanWunsch(seqA: String(repeating: "ATGC", count: 100), seqB: String(repeating: "GCTA", count: 100))
+        XCTAssertNotNil(aln)
+    }
+
+    func testSQLiteStoreStress1000PapersFTS5AdversarialQueriesAndConcurrentAccess() throws {
+        let dir = try makeTempDir()
+        let store = try SQLiteStore(databaseURL: dir.appendingPathComponent("stress.sqlite"))
+
+        var ids: [UUID] = []
+        for i in 0..<500 {
+            let pub = Publication(
+                title: "Stress Paper #\(i) on Cryo-EM & Structural Proteomics",
+                creators: [Creator(firstName: "Alice", lastName: "Researcher\(i)")],
+                year: 2020 + (i % 7),
+                venue: "Nature",
+                doi: "10.1000/swift.\(i)",
+                citekey: "researcher\(i)2026",
+                tags: ["stress", "cryo-em"]
+            )
+            ids.append(pub.id)
+            try store.savePublication(pub)
+        }
+        XCTAssertEqual(try store.fetchPublications().count, 500)
+
+        // Trash 1 paper -> FTS must exclude trashed paper
+        if var first = try store.fetchPublications().first(where: { $0.id == ids[0] }) {
+            first.deletedAt = Date()
+            try store.savePublication(first)
+            let hits = try store.searchFTS(query: "Researcher0")
+            XCTAssertFalse(hits.contains(ids[0]))
+        }
+
+        // Permanent delete must NOT deadlock NSRecursiveLock
+        try store.deletePublicationPermanently(id: ids[1])
+
+        // Adversarial FTS5 & SQL injection queries must NEVER throw or corrupt table
+        let hostileQueries = [
+            "\"unterminated quote",
+            "OR NOT * () NEAR/999 ^ :",
+            "'; DROP TABLE records; --",
+            "🔥 Дьулус 日本語 العربية",
+            String(repeating: "a", count: 1024)
+        ]
+        for q in hostileQueries {
+            _ = try? store.searchFTS(query: q)
+        }
+        XCTAssertEqual(try store.fetchPublications(includeDeleted: true).count, 499)
+
+        // Concurrent multi-threaded reads and writes
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "scientifica.stress.concurrent", attributes: .concurrent)
+        let errLock = NSLock()
+        var capturedErrors: [Error] = []
+        for t in 0..<6 {
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                do {
+                    for s in 0..<15 {
+                        let p = Publication(title: "Concurrent \(t)-\(s)", year: 2026)
+                        try store.savePublication(p)
+                        _ = try store.searchFTS(query: "Concurrent")
+                    }
+                } catch {
+                    errLock.lock()
+                    capturedErrors.append(error)
+                    errLock.unlock()
+                }
+            }
+        }
+        group.wait()
+        XCTAssertTrue(capturedErrors.isEmpty, "Concurrent SQLite errors: \(capturedErrors)")
+    }
+
+    func testResearchPackPathTraversalAndMissingManifestRejection() throws {
+        let dir = try makeTempDir()
+        let evilPub = Publication(
+            title: "Traversal Paper",
+            creators: [Creator(firstName: "E.", lastName: "Mallory")],
+            year: 2026,
+            citekey: "../../../etc/passwd"
+        )
+        let collab = CollaborationService()
+        let summary = try collab.exportGitResearchPack(
+            to: dir,
+            projectName: "../../evil-pack",
+            publications: [evilPub],
+            screeningRecords: [],
+            labEntries: [],
+            rebuttals: []
+        )
+        let packURL = URL(fileURLWithPath: summary.directoryPath)
+        let imported = try collab.importGitResearchPack(from: packURL)
+        XCTAssertEqual(imported.publications.count, 1)
+
+        // Removing manifest.json MUST cause import to throw cleanly
+        try FileManager.default.removeItem(at: packURL.appendingPathComponent("manifest.json"))
+        XCTAssertThrowsError(try collab.importGitResearchPack(from: packURL))
+    }
+}

@@ -397,6 +397,9 @@ pub fn clinical_2x2(tp: f64, fp: f64, fn_: f64, tn: f64) -> Option<Clinical2x2Re
     if ![tp, fp, fn_, tn].iter().all(|v| v.is_finite() && *v >= 0.0) {
         return None;
     }
+    if (tp + fp + fn_ + tn) <= 0.0 {
+        return None;
+    }
     let sens = if (tp + fn_) > 0.0 { tp / (tp + fn_) } else { 0.0 };
     let spec = if (tn + fp) > 0.0 { tn / (tn + fp) } else { 0.0 };
     let ppv = if (tp + fp) > 0.0 { tp / (tp + fp) } else { 0.0 };

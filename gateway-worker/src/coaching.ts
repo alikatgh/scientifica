@@ -45,7 +45,10 @@ export function buildCoachingResponse(options: CoachingPageOptions): Response {
   const safeReason = escapeHtml(options.reason);
   const safeHost = escapeHtml(options.destinationHost);
   const safePolicyId = escapeHtml(options.policyId);
-  const safePolicyUrl = escapeHtml(options.policyUrl);
+  const rawPolicyUrl = options.policyUrl.trim();
+  const safePolicyUrl = /^https?:\/\//i.test(rawPolicyUrl)
+    ? escapeHtml(rawPolicyUrl)
+    : "https://scientifica.aulenor.com/privacy.html";
   const safeUser = options.userEmail ? escapeHtml(options.userEmail) : "Anonymous session";
 
   const html = `<!DOCTYPE html>

@@ -42,9 +42,13 @@ pub unsafe extern "C" fn scientifica_eval_omni_json(query_utf8: *const c_char) -
     if query_utf8.is_null() {
         return to_c_string("null".into());
     }
-    let q = CStr::from_ptr(query_utf8).to_string_lossy();
-    let ans = evaluate_omni_query(&q);
-    to_c_string(serde_json::to_string(&ans).unwrap_or_else(|_| "null".into()))
+    let raw = CStr::from_ptr(query_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let ans = evaluate_omni_query(&raw);
+        serde_json::to_string(&ans).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
 }
 
 /// Compute Welch's two-sample t-test (with exact incomplete-beta p-value, Cohen's d, Hedges' g)
@@ -94,9 +98,13 @@ pub unsafe extern "C" fn scientifica_molar_mass_json(formula_utf8: *const c_char
     if formula_utf8.is_null() {
         return to_c_string("null".into());
     }
-    let f = CStr::from_ptr(formula_utf8).to_string_lossy();
-    let res = formula_molar_mass(&f);
-    to_c_string(serde_json::to_string(&res).unwrap_or_else(|_| "null".into()))
+    let raw = CStr::from_ptr(formula_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let res = formula_molar_mass(&raw);
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
 }
 
 /// Compute DNA summary JSON (length, GC%, Wallace/Salt Tm, reverse complement, Frame 1 protein).
@@ -108,9 +116,13 @@ pub unsafe extern "C" fn scientifica_dna_json(seq_utf8: *const c_char) -> *mut c
     if seq_utf8.is_null() {
         return to_c_string("null".into());
     }
-    let s = CStr::from_ptr(seq_utf8).to_string_lossy();
-    let res = dna_summary(&s);
-    to_c_string(serde_json::to_string(&res).unwrap_or_else(|_| "null".into()))
+    let raw = CStr::from_ptr(seq_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let res = dna_summary(&raw);
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
 }
 
 /// Run GRIM mean granularity test and return JSON `{"pass":bool,"nearest":f64}`.

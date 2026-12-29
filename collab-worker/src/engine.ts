@@ -216,17 +216,21 @@ async function readBoundedJSON(request: Request): Promise<Record<string, unknown
   if (!reader) return {};
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > MAX_BODY_BYTES) {
-        await reader.cancel();
-        throw new HttpError(413, "Request payload exceeds 512 KiB limit.");
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_BODY_BYTES) {
+          await reader.cancel();
+          throw new HttpError(413, "Request payload exceeds 512 KiB limit.");
+        }
+        chunks.push(value);
       }
-      chunks.push(value);
     }
+  } finally {
+    reader.releaseLock();
   }
   const merged = new Uint8Array(total);
   let offset = 0;
@@ -314,7 +318,10 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       }
       const memberName = requireNonEmptyString(body.memberName, "memberName", 120);
       const memberORCID = optionalString(body.memberORCID, 64);
-      const role = optionalString(body.role, 40) || "Co-Author";
+      const rawRole = optionalString(body.role, 40) || "Co-Author";
+      // Never allow self-escalation to PI / Admin via public invite join
+      const allowedJoinRoles = new Set(["Co-Author", "Reviewer", "Statistician", "Observer"]);
+      const role = allowedJoinRoles.has(rawRole) ? rawRole : "Co-Author";
 
       const joined = await backend.joinRoom({
         inviteCode,
@@ -362,7 +369,8 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       for (const pub of body.publications) {
         if (!pub || typeof pub !== "object" || Array.isArray(pub)) continue;
         const pubObj = pub as Record<string, unknown>;
-        const pubId = typeof pubObj.id === "string" && pubObj.id.trim().length > 0 ? pubObj.id.trim() : crypto.randomUUID();
+        const rawId = typeof pubObj.id === "string" ? pubObj.id.trim() : "";
+        const pubId = rawId.length > 0 && rawId.length <= 128 ? rawId : crypto.randomUUID();
         pubs.push({ id: pubId, payload: pubObj });
       }
       const res = await backend.syncPublications({
@@ -383,7 +391,7 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       const body = await readBoundedJSON(request);
       const inviteCode = requireNonEmptyString(body.inviteCode, "inviteCode", 64);
       const comment = body.comment as Record<string, unknown> | undefined;
-      if (!comment || typeof comment !== "object") {
+      if (!comment || typeof comment !== "object" || Array.isArray(comment)) {
         throw new HttpError(400, "Field 'comment' is required.");
       }
       const dto: PaperDiscussionCommentDTO = {
@@ -392,7 +400,10 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
         publicationKey: requireNonEmptyString(comment.publicationKey, "comment.publicationKey", 200),
         publicationTitle: requireNonEmptyString(comment.publicationTitle, "comment.publicationTitle", 300),
         pageNumber:
-          typeof comment.pageNumber === "number" && Number.isInteger(comment.pageNumber) && comment.pageNumber >= 1
+          typeof comment.pageNumber === "number" &&
+          Number.isInteger(comment.pageNumber) &&
+          comment.pageNumber >= 1 &&
+          comment.pageNumber <= 100_000
             ? comment.pageNumber
             : null,
         quotedPassage: optionalString(comment.quotedPassage, 2000),

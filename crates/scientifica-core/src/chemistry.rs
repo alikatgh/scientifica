@@ -205,7 +205,7 @@ pub fn formula_molar_mass(formula: &str) -> Option<FormulaResult> {
         .replace('·', ".")
         .replace('*', ".")
         .replace(' ', "");
-    if normalized.is_empty() {
+    if normalized.is_empty() || normalized.len() > 2000 {
         return None;
     }
     let mut total: BTreeMap<String, usize> = BTreeMap::new();
@@ -241,6 +241,9 @@ pub fn formula_molar_mass(formula: &str) -> Option<FormulaResult> {
     for (sym, cnt) in &total {
         mass += atomic_weight(sym)? * (*cnt as f64);
     }
+    if !mass.is_finite() || mass <= 0.0 {
+        return None;
+    }
     let mut mass_percent = BTreeMap::new();
     for (sym, cnt) in &total {
         let contrib = atomic_weight(sym)? * (*cnt as f64);
@@ -275,6 +278,9 @@ fn parse_segment(chars: &[char]) -> Option<BTreeMap<String, usize>> {
     while i < chars.len() {
         let ch = chars[i];
         if ch == '(' || ch == '[' {
+            if stack.len() > 32 {
+                return None;
+            }
             stack.push((Some(ch), BTreeMap::new()));
             i += 1;
         } else if ch == ')' || ch == ']' {
@@ -320,18 +326,20 @@ fn parse_segment(chars: &[char]) -> Option<BTreeMap<String, usize>> {
 
 /// Henderson-Hasselbalch: pH = pKa + log10([A-]/[HA])
 pub fn henderson_hasselbalch(pka: f64, base_conc: f64, acid_conc: f64) -> Option<f64> {
-    if base_conc <= 0.0 || acid_conc <= 0.0 {
+    if !pka.is_finite() || !base_conc.is_finite() || !acid_conc.is_finite() || base_conc <= 0.0 || acid_conc <= 0.0 {
         return None;
     }
-    Some(pka + (base_conc / acid_conc).log10())
+    let ph = pka + (base_conc / acid_conc).log10();
+    ph.is_finite().then_some(ph)
 }
 
 /// Beer-Lambert Law: A = epsilon * path_cm * conc_molar -> returns concentration (M)
 pub fn beer_lambert_conc(absorbance: f64, epsilon_m_cm: f64, path_cm: f64) -> Option<f64> {
-    if epsilon_m_cm <= 0.0 || path_cm <= 0.0 {
+    if !absorbance.is_finite() || !epsilon_m_cm.is_finite() || !path_cm.is_finite() || epsilon_m_cm <= 0.0 || path_cm <= 0.0 {
         return None;
     }
-    Some(absorbance / (epsilon_m_cm * path_cm))
+    let c = absorbance / (epsilon_m_cm * path_cm);
+    c.is_finite().then_some(c)
 }
 
 /// Centrifuge RCF (x g) from rotor radius (cm) and RPM
@@ -341,18 +349,20 @@ pub fn rpm_to_rcf(radius_cm: f64, rpm: f64) -> f64 {
 
 /// Centrifuge RPM from rotor radius (cm) and RCF (x g)
 pub fn rcf_to_rpm(radius_cm: f64, rcf: f64) -> Option<f64> {
-    if radius_cm <= 0.0 || rcf < 0.0 {
+    if !radius_cm.is_finite() || !rcf.is_finite() || radius_cm <= 0.0 || rcf < 0.0 {
         return None;
     }
-    Some((rcf / (1.118e-5 * radius_cm)).sqrt())
+    let rpm = (rcf / (1.118e-5 * radius_cm)).sqrt();
+    rpm.is_finite().then_some(rpm)
 }
 
 /// Dilution solver C1 * V1 = C2 * V2 -> returns V1 (volume of stock needed)
 pub fn dilution_v1(c1: f64, c2: f64, v2: f64) -> Option<f64> {
-    if c1 <= 0.0 || c2 < 0.0 || v2 < 0.0 {
+    if !c1.is_finite() || !c2.is_finite() || !v2.is_finite() || c1 <= 0.0 || c2 < 0.0 || v2 < 0.0 {
         return None;
     }
-    Some((c2 * v2) / c1)
+    let v1 = (c2 * v2) / c1;
+    v1.is_finite().then_some(v1)
 }
 
 /// Gibbs free energy: dG = dH - T * dS (kJ/mol, K, kJ/(mol*K))
@@ -362,10 +372,11 @@ pub fn gibbs_free_energy(dh_kj: f64, temp_k: f64, ds_kj_k: f64) -> f64 {
 
 /// Radioactive / first-order exponential decay: N(t) = N0 * (0.5)^(t / t_half)
 pub fn exponential_decay(n0: f64, elapsed: f64, half_life: f64) -> Option<f64> {
-    if half_life <= 0.0 {
+    if !n0.is_finite() || !elapsed.is_finite() || !half_life.is_finite() || half_life <= 0.0 {
         return None;
     }
-    Some(n0 * 0.5_f64.powf(elapsed / half_life))
+    let n = n0 * 0.5_f64.powf(elapsed / half_life);
+    n.is_finite().then_some(n)
 }
 
 #[cfg(test)]

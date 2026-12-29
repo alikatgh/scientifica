@@ -135,15 +135,18 @@ impl PdfEngine {
             return Err(PdfEngineError::NotFound(path.display().to_string()));
         }
         let clamped_width = target_width_px.clamp(240, 2400);
+        let _ = (page_index, clamped_width);
 
         #[cfg(feature = "pdfium")]
         if let Some(pdfium) = &self.pdfium {
+            let idx_i32 = i32::try_from(page_index)
+                .map_err(|_| PdfEngineError::RenderFailed("Page index out of bounds".into()))?;
             let doc = pdfium
                 .load_pdf_from_file(path, None)
                 .map_err(|e| PdfEngineError::RenderFailed(format!("{:?}", e)))?;
             let page = doc
                 .pages()
-                .get(page_index as i32)
+                .get(idx_i32)
                 .map_err(|e| PdfEngineError::RenderFailed(format!("{:?}", e)))?;
 
             let render_config = pdfium_render::prelude::PdfRenderConfig::new()
@@ -210,6 +213,7 @@ impl PdfEngine {
     }
 }
 
+#[cfg(feature = "pdfium")]
 fn extract_unicode_snippet(lower_text: &str, needle: &str) -> String {
     let pos = lower_text.find(needle).unwrap_or(0);
     let mut start = pos.saturating_sub(48);
@@ -294,10 +298,29 @@ fn count_pdf_pages_file_bounded(path: &Path) -> usize {
 }
 
 fn count_pdf_pages_structural(bytes: &[u8]) -> usize {
-    let text = String::from_utf8_lossy(bytes);
-    let spaced = text.matches("/Type /Page").count().saturating_sub(text.matches("/Type /Pages").count());
-    let compact = text.matches("/Type/Page").count().saturating_sub(text.matches("/Type/Pages").count());
-    spaced + compact
+    // Single-pass zero-allocation byte scanner (fast even on 8 MiB files in debug builds)
+    let mut pages = 0usize;
+    let n = bytes.len();
+    let mut i = 0usize;
+    while i + 10 <= n {
+        if bytes[i] == b'/' && bytes[i..].starts_with(b"/Type") {
+            let mut j = i + 5;
+            while j < n && matches!(bytes[j], b' ' | b'\t' | b'\r' | b'\n') {
+                j += 1;
+            }
+            if j + 5 <= n && &bytes[j..j + 5] == b"/Page" {
+                let next = bytes.get(j + 5).copied();
+                // Exclude "/Pages" (catalog node) and any other identifier suffix like "/PageMode"
+                if !matches!(next, Some(b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9')) {
+                    pages += 1;
+                }
+                i = j + 5;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    pages
 }
 
 #[cfg(test)]

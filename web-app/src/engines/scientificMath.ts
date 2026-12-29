@@ -121,22 +121,26 @@ export interface FormulaAnalysis {
 
 export function analyzeFormula(raw: string): FormulaAnalysis | null {
   const cleaned = raw.trim();
-  if (!cleaned) return null;
+  if (!cleaned || cleaned.length > 2000) return null;
   const segments = cleaned.replace(/·|\*/g, ".").split(".");
-  const total: Record<string, number> = {};
+  const total: Record<string, number> = Object.create(null);
   for (const seg of segments) {
     const s = seg.trim();
     if (!s) continue;
     let idx = 0, mult = 0;
     while (idx < s.length && /\d/.test(s[idx]!)) {
       mult = mult * 10 + Number(s[idx]);
+      if (mult > 1_000_000) return null;
       idx++;
     }
-    const factor = mult > 0 ? mult : 1;
+    const factor = idx > 0 ? (mult > 0 ? mult : -1) : 1;
+    if (factor <= 0) return null;
     const parsed = parseSegment(s.slice(idx));
     if (!parsed) return null;
     for (const [k, v] of Object.entries(parsed)) {
-      total[k] = (total[k] ?? 0) + v * factor;
+      const next = (total[k] ?? 0) + v * factor;
+      if (!Number.isSafeInteger(next) || next > 1e12) return null;
+      total[k] = next;
     }
   }
   const keys = Object.keys(total);
@@ -147,28 +151,36 @@ export function analyzeFormula(raw: string): FormulaAnalysis | null {
     if (!el) return null;
     mass += el.mass * total[k]!;
   }
+  if (!Number.isFinite(mass) || mass <= 0) return null;
   const percents = keys.sort().map(k => ({
     symbol: k,
     count: total[k]!,
     percent: (ELEMENT_BY_SYMBOL.get(k)!.mass * total[k]! / mass) * 100,
   }));
-  return { formula: cleaned, molarMass: mass, counts: total, percents };
+  return { formula: cleaned, molarMass: mass, counts: { ...total }, percents };
 }
 
 function parseSegment(s: string): Record<string, number> | null {
   let i = 0;
-  const stack: Array<{ opener: string | null; counts: Record<string, number> }> = [{ opener: null, counts: {} }];
+  const stack: Array<{ opener: string | null; counts: Record<string, number> }> = [
+    { opener: null, counts: Object.create(null) },
+  ];
   const readInt = (): number | null => {
     const start = i;
     let v = 0;
-    while (i < s.length && /\d/.test(s[i]!)) { v = v * 10 + Number(s[i]); i++; }
+    while (i < s.length && /\d/.test(s[i]!)) {
+      v = v * 10 + Number(s[i]);
+      if (v > 1_000_000) return null;
+      i++;
+    }
     if (i === start) return 1;
     return v > 0 ? v : null;
   };
   while (i < s.length) {
     const ch = s[i]!;
     if (ch === "(" || ch === "[") {
-      stack.push({ opener: ch, counts: {} }); i++;
+      if (stack.length > 32) return null;
+      stack.push({ opener: ch, counts: Object.create(null) }); i++;
     } else if (ch === ")" || ch === "]") {
       if (stack.length <= 1) return null;
       const expected = ch === ")" ? "(" : "[";
@@ -178,7 +190,11 @@ function parseSegment(s: string): Record<string, number> | null {
       const grp = stack.pop()!;
       if (grp.opener !== expected) return null;
       const top = stack[stack.length - 1]!.counts;
-      for (const [k, v] of Object.entries(grp.counts)) top[k] = (top[k] ?? 0) + v * m;
+      for (const [k, v] of Object.entries(grp.counts)) {
+        const next = (top[k] ?? 0) + v * m;
+        if (!Number.isSafeInteger(next) || next > 1e12) return null;
+        top[k] = next;
+      }
     } else if (/[A-Z]/.test(ch)) {
       let sym = ch; i++;
       while (i < s.length && /[a-z]/.test(s[i]!)) { sym += s[i]; i++; }
@@ -186,7 +202,9 @@ function parseSegment(s: string): Record<string, number> | null {
       const cnt = readInt();
       if (cnt === null) return null;
       const top = stack[stack.length - 1]!.counts;
-      top[sym] = (top[sym] ?? 0) + cnt;
+      const next = (top[sym] ?? 0) + cnt;
+      if (!Number.isSafeInteger(next) || next > 1e12) return null;
+      top[sym] = next;
     } else {
       return null;
     }
@@ -265,7 +283,11 @@ export function analyzeDNA(raw: string, naMolar = 0.05) {
   const reverseComplement = [...dna].reverse().map(ch => map[ch] ?? "N").join("");
   let frame1 = "";
   for (let i = 0; i + 2 < n; i += 3) frame1 += CODON_TABLE[dna.slice(i, i + 3)] ?? "X";
-  const saltTmC = 81.5 + 16.6 * Math.log10(Math.max(1e-6, naMolar)) + 0.41 * gcPercent - 675 / n;
+  const safeNa = Number.isFinite(naMolar) && naMolar > 0 ? naMolar : 0.05;
+  const saltTmC =
+    n < 14
+      ? 2 * (a + t) + 4 * (g + c)
+      : 81.5 + 16.6 * Math.log10(Math.max(1e-6, safeNa)) + 0.41 * gcPercent - 675 / n;
   const mw = Math.max(0, a * 313.21 + t * 304.2 + g * 329.21 + c * 289.18 - 61.96);
   return { length: n, gcPercent, reverseComplement, frame1, saltTmC, mw };
 }
@@ -341,7 +363,9 @@ export function needlemanWunsch(seqA: string, seqB: string, match = 2, mismatch 
 
 // MARK: - Biostatistics, Meta-Analysis, ANOVA, Fisher's Exact, GRIM & Cohen's Kappa
 
-export function welchTTest(a: number[], b: number[]) {
+export function welchTTest(rawA: number[], rawB: number[]) {
+  const a = rawA.filter(Number.isFinite);
+  const b = rawB.filter(Number.isFinite);
   if (a.length < 2 || b.length < 2) return null;
   const na = a.length, nb = b.length;
   const ma = a.reduce((s, v) => s + v, 0) / na;
@@ -349,7 +373,7 @@ export function welchTTest(a: number[], b: number[]) {
   const va = a.reduce((s, v) => s + (v - ma) ** 2, 0) / (na - 1);
   const vb = b.reduce((s, v) => s + (v - mb) ** 2, 0) / (nb - 1);
   const se = Math.sqrt(va / na + vb / nb);
-  if (se <= 0) return null;
+  if (!Number.isFinite(se) || se <= 0) return null;
   const t = (ma - mb) / se;
   const num = (va / na + vb / nb) ** 2;
   const den = (va / na) ** 2 / (na - 1) + (vb / nb) ** 2 / (nb - 1);
@@ -358,6 +382,7 @@ export function welchTTest(a: number[], b: number[]) {
   const pooledSD = Math.sqrt(Math.max(1e-18, ((na - 1) * va + (nb - 1) * vb) / (na + nb - 2)));
   const cohensD = (ma - mb) / pooledSD;
   const hedgesG = cohensD * (1 - 3 / (4 * (na + nb - 2) - 1));
+  if (!Number.isFinite(t) || !Number.isFinite(p)) return null;
   return { ma, mb, sda: Math.sqrt(va), sdb: Math.sqrt(vb), t, df, p, cohensD, hedgesG };
 }
 
@@ -369,10 +394,11 @@ export interface MetaStudyInput {
 }
 
 export function derSimonianLaird(studies: MetaStudyInput[]) {
-  const valid = studies.filter(s => s.se > 0 && Number.isFinite(s.effect));
+  const valid = studies.filter(s => Number.isFinite(s.se) && s.se > 0 && Number.isFinite(s.effect));
   if (valid.length < 2) return null;
   const w = valid.map(s => 1 / (s.se * s.se));
   const sumW = w.reduce((s, v) => s + v, 0);
+  if (!Number.isFinite(sumW) || sumW <= 0) return null;
   const sumW2 = w.reduce((s, v) => s + v * v, 0);
   const fe = valid.reduce((s, st, i) => s + w[i]! * st.effect, 0) / sumW;
   const q = valid.reduce((s, st, i) => s + w[i]! * (st.effect - fe) ** 2, 0);
@@ -402,9 +428,10 @@ export function derSimonianLaird(studies: MetaStudyInput[]) {
 }
 
 export function adjustPValues(items: Array<{ label: string; p: number }>) {
-  const m = items.length;
+  const finiteItems = items.filter(it => Number.isFinite(it.p));
+  const m = finiteItems.length;
   if (m === 0) return [];
-  const indexed = items.map((it, idx) => ({ idx, label: it.label, p: Math.min(1, Math.max(0, it.p)) }));
+  const indexed = finiteItems.map((it, idx) => ({ idx, label: it.label, p: Math.min(1, Math.max(0, it.p)) }));
   const sorted = [...indexed].sort((a, b) => a.p - b.p);
   const holm = Array(m).fill(1);
   let rMax = 0;
@@ -425,7 +452,7 @@ export function adjustPValues(items: Array<{ label: string; p: number }>) {
 }
 
 export function oneWayANOVA(groups: number[][]) {
-  const valid = groups.filter(g => g.length >= 2);
+  const valid = groups.map(g => g.filter(Number.isFinite)).filter(g => g.length >= 2);
   if (valid.length < 2) return null;
   const all = valid.flat();
   const nTotal = all.length, k = valid.length;
@@ -439,15 +466,17 @@ export function oneWayANOVA(groups: number[][]) {
   }
   const dfB = k - 1, dfW = nTotal - k;
   const msB = ssb / dfB, msW = ssw / dfW;
-  if (msW <= 0) return null;
+  if (!Number.isFinite(msW) || msW <= 0 || !Number.isFinite(msB)) return null;
   const f = msB / msW;
   const p = regularizedBeta(dfW / (dfW + dfB * f), dfW / 2, dfB / 2);
+  if (!Number.isFinite(f) || !Number.isFinite(p)) return null;
   return { dfB, dfW, f, p, eta2: ssb / (ssb + ssw), omega2: Math.max(0, (ssb - dfB * msW) / (ssb + ssw + msW)) };
 }
 
 export function analyze2x2(tp: number, fp: number, fn: number, tn: number) {
+  if (![tp, fp, fn, tn].every(Number.isFinite)) return null;
   const n = tp + fp + fn + tn;
-  if (n <= 0 || tp < 0 || fp < 0 || fn < 0 || tn < 0) return null;
+  if (!Number.isFinite(n) || n <= 0 || tp < 0 || fp < 0 || fn < 0 || tn < 0) return null;
   const sens = tp + fn > 0 ? tp / (tp + fn) : 0;
   const spec = fp + tn > 0 ? tn / (fp + tn) : 0;
   const ppv = tp + fp > 0 ? tp / (tp + fp) : 0;
@@ -532,11 +561,13 @@ export function cohensKappa(records: ScreeningRecord[], reviewerA: string, revie
 export function analyzeInfoTheory(rawP: number[], rawQ: number[]) {
   const n = Math.min(rawP.length, rawQ.length);
   if (n < 2) return null;
-  const sp = rawP.slice(0, n).reduce((s, v) => s + Math.max(0, v), 0);
-  const sq = rawQ.slice(0, n).reduce((s, v) => s + Math.max(0, v), 0);
-  if (sp <= 0 || sq <= 0) return null;
-  const p = rawP.slice(0, n).map(v => Math.max(0, v) / sp);
-  const q = rawQ.slice(0, n).map(v => Math.max(0, v) / sq);
+  const cleanP = rawP.slice(0, n).map(v => (Number.isFinite(v) && v > 0 ? v : 0));
+  const cleanQ = rawQ.slice(0, n).map(v => (Number.isFinite(v) && v > 0 ? v : 0));
+  const sp = cleanP.reduce((s, v) => s + v, 0);
+  const sq = cleanQ.reduce((s, v) => s + v, 0);
+  if (!Number.isFinite(sp) || !Number.isFinite(sq) || sp <= 0 || sq <= 0) return null;
+  const p = cleanP.map(v => v / sp);
+  const q = cleanQ.map(v => v / sq);
   let hP = 0, kl = 0, js = 0;
   for (let i = 0; i < n; i++) {
     const pi = p[i]!, qi = q[i]!, mi = 0.5 * (pi + qi);
@@ -551,11 +582,14 @@ export function analyzeInfoTheory(rawP: number[], rawQ: number[]) {
 }
 
 export function estimateTransformerVRAM(paramsB: number, bytesPerWeight = 2, ctx = 8192) {
-  const weightsGB = (paramsB * 1e9 * bytesPerWeight) / 1073741824;
-  const kvGB = (2 * 40 * 8 * 128 * ctx * 2) / 1073741824;
+  const safeParams = Number.isFinite(paramsB) && paramsB > 0 ? paramsB : 0;
+  const safeBytes = Number.isFinite(bytesPerWeight) && bytesPerWeight > 0 ? bytesPerWeight : 2;
+  const safeCtx = Number.isFinite(ctx) && ctx > 0 ? ctx : 0;
+  const weightsGB = (safeParams * 1e9 * safeBytes) / 1073741824;
+  const kvGB = (2 * 40 * 8 * 128 * safeCtx * 2) / 1073741824;
   const infGB = weightsGB + kvGB + Math.max(0.5, weightsGB * 0.12);
-  const loraGB = weightsGB + kvGB + Math.max(2, paramsB * 0.28);
-  const fullAdamGB = (paramsB * 1e9 * 18) / 1073741824 + kvGB * 2;
+  const loraGB = weightsGB + kvGB + Math.max(2, safeParams * 0.28);
+  const fullAdamGB = (safeParams * 1e9 * 18) / 1073741824 + kvGB * 2;
   return { weightsGB, kvGB, infGB, loraGB, fullAdamGB };
 }
 
@@ -586,18 +620,19 @@ export function exportBibTeX(pubs: Publication[]): string {
 }
 
 export function exportRebuttalLaTeX(project: RebuttalProject): string {
-  const esc = (s: string) =>
-    s
-      .replace(/\\/g, "\\textbackslash{}")
-      .replace(/\{/g, "\\{")
-      .replace(/\}/g, "\\}")
-      .replace(/&/g, "\\&")
-      .replace(/%/g, "\\%")
-      .replace(/\$/g, "\\$")
-      .replace(/_/g, "\\_")
-      .replace(/#/g, "\\#")
-      .replace(/\^/g, "\\textasciicircum{}")
-      .replace(/~/g, "\\textasciitilde{}");
+  const map: Record<string, string> = {
+    "\\": "\\textbackslash{}",
+    "{": "\\{",
+    "}": "\\}",
+    "&": "\\&",
+    "%": "\\%",
+    "$": "\\$",
+    "_": "\\_",
+    "#": "\\#",
+    "^": "\\textasciicircum{}",
+    "~": "\\textasciitilde{}",
+  };
+  const esc = (s: string) => s.replace(/[\\{}&%$_#^~]/g, ch => map[ch] ?? ch);
   const lines = [
     "% Generated by Scientifica Web Peer Review Studio",
     "\\section*{Point-by-Point Response to Reviewers}",

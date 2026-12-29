@@ -242,9 +242,10 @@ public enum ChemistryEngine {
     }
 
     private static func parseSegment(_ s: String) -> [String: Int]? {
+        guard s.count <= 2000 else { return nil }
         let chars = Array(s)
         var i = 0
-        var stack: [[String: Int]] = [[:]]
+        var stack: [(opener: Character?, counts: [String: Int])] = [(nil, [:])]
 
         func readInt() -> Int? {
             let start = i
@@ -263,15 +264,22 @@ public enum ChemistryEngine {
         while i < chars.count {
             let ch = chars[i]
             if ch == "(" || ch == "[" {
-                stack.append([:])
+                guard stack.count <= 32 else { return nil }
+                stack.append((ch, [:]))
                 i += 1
             } else if ch == ")" || ch == "]" {
                 guard stack.count > 1 else { return nil }
+                let expected: Character = ch == ")" ? "(" : "["
                 i += 1
                 guard let mult = readInt() else { return nil }
-                let group = stack.removeLast()
+                let (opener, group) = stack.removeLast()
+                guard opener == expected else { return nil }
                 for (sym, cnt) in group {
-                    stack[stack.count - 1][sym, default: 0] += cnt * mult
+                    let (scaled, ovMul) = cnt.multipliedReportingOverflow(by: mult)
+                    guard !ovMul else { return nil }
+                    let (sum, ovAdd) = (stack[stack.count - 1].counts[sym] ?? 0).addingReportingOverflow(scaled)
+                    guard !ovAdd, sum <= 1_000_000_000 else { return nil }
+                    stack[stack.count - 1].counts[sym] = sum
                 }
             } else if ch.isUppercase {
                 var sym = String(ch)
@@ -282,15 +290,15 @@ public enum ChemistryEngine {
                 }
                 guard bySymbol[sym] != nil else { return nil }
                 guard let count = readInt() else { return nil }
-                let (sum, ov) = (stack[stack.count - 1][sym] ?? 0).addingReportingOverflow(count)
-                guard !ov else { return nil }
-                stack[stack.count - 1][sym] = sum
+                let (sum, ov) = (stack[stack.count - 1].counts[sym] ?? 0).addingReportingOverflow(count)
+                guard !ov, sum <= 1_000_000_000 else { return nil }
+                stack[stack.count - 1].counts[sym] = sum
             } else {
                 return nil
             }
         }
         guard stack.count == 1 else { return nil }
-        return stack[0]
+        return stack[0].counts
     }
 
     // MARK: - Wet-Lab Buffers & Calculators

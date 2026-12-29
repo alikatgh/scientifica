@@ -4,6 +4,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   filterBlindPrismaVotes,
+  generateInviteCode,
   handleCollabRequest,
   normalizeISO8601,
   timingSafeEqualStrings,
@@ -196,17 +197,41 @@ export class LabRoomDO extends DurableObject<Env> {
   }): Promise<RoomSummary | null> {
     const meta = await this.verifyInvite(input.inviteCode);
     if (meta === "not_found" || meta === "forbidden") return null;
-    this.ctx.storage.sql.exec(
-      `INSERT INTO room_members (member_name, member_orcid, role, joined_at)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(member_name) DO UPDATE SET
-         member_orcid = CASE WHEN room_members.role = 'PI / Admin' THEN room_members.member_orcid ELSE excluded.member_orcid END,
-         role = CASE WHEN room_members.role = 'PI / Admin' THEN room_members.role ELSE excluded.role END`,
-      input.memberName,
-      input.memberORCID,
-      input.role,
-      input.now
-    );
+    // Never allow self-escalation to PI / Admin via join, and match member names case-insensitively
+    const safeRole = input.role === "PI / Admin" ? "Co-Author" : input.role;
+    this.ctx.storage.transactionSync(() => {
+      const existing = this.ctx.storage.sql
+        .exec<{ member_name: string; role: string }>(
+          "SELECT member_name, role FROM room_members WHERE lower(member_name) = lower(?)",
+          input.memberName
+        )
+        .toArray();
+      if (existing.length > 0) {
+        const row = existing[0]!;
+        if (row.role === "PI / Admin") {
+          return;
+        }
+        this.ctx.storage.sql.exec(
+          "UPDATE room_members SET member_orcid = ?, role = ? WHERE member_name = ?",
+          input.memberORCID,
+          safeRole,
+          row.member_name
+        );
+      } else {
+        const countRows = this.ctx.storage.sql
+          .exec<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM room_members")
+          .toArray();
+        if ((countRows[0]?.cnt ?? 0) < 200) {
+          this.ctx.storage.sql.exec(
+            "INSERT INTO room_members (member_name, member_orcid, role, joined_at) VALUES (?, ?, ?, ?)",
+            input.memberName,
+            input.memberORCID,
+            safeRole,
+            input.now
+          );
+        }
+      }
+    });
     return {
       roomId: meta.id,
       name: meta.name,
@@ -343,23 +368,31 @@ export class LabRoomDO extends DurableObject<Env> {
     if (existing.length > 0 && existing[0]!.author_name.toLowerCase() !== c.authorName.toLowerCase()) {
       return { status: "forbidden" };
     }
-    this.ctx.storage.sql.exec(
-      `INSERT INTO room_comments (id, room_id, publication_key, publication_title, page_number, quoted_passage, author_name, author_orcid, body, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         body = excluded.body,
-         quoted_passage = excluded.quoted_passage`,
-      c.id,
-      c.roomID,
-      c.publicationKey,
-      c.publicationTitle,
-      c.pageNumber,
-      c.quotedPassage,
-      c.authorName,
-      c.authorORCID,
-      c.body,
-      c.createdAt
-    );
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO room_comments (id, room_id, publication_key, publication_title, page_number, quoted_passage, author_name, author_orcid, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           body = excluded.body,
+           quoted_passage = excluded.quoted_passage`,
+        c.id,
+        c.roomID,
+        c.publicationKey,
+        c.publicationTitle,
+        c.pageNumber,
+        c.quotedPassage,
+        c.authorName,
+        c.authorORCID,
+        c.body,
+        c.createdAt
+      );
+      // Enforce bounded room comment storage ceiling (keep most recent 1,000 comments)
+      this.ctx.storage.sql.exec(
+        `DELETE FROM room_comments WHERE id NOT IN (
+           SELECT id FROM room_comments ORDER BY created_at DESC LIMIT 1000
+         )`
+      );
+    });
     return { status: "ok", id: c.id };
   }
 
@@ -371,7 +404,7 @@ export class LabRoomDO extends DurableObject<Env> {
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
 
     const v = input.vote;
-    // Deduplicate reviewer votes case-insensitively before inserting canonical record
+    // Deduplicate reviewer votes case-insensitively and enforce bounded vote ceiling
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
         "DELETE FROM room_prisma_votes WHERE publication_key = ? AND lower(reviewer_name) = lower(?)",
@@ -389,6 +422,11 @@ export class LabRoomDO extends DurableObject<Env> {
         v.rationale,
         v.votedAt
       );
+      this.ctx.storage.sql.exec(
+        `DELETE FROM room_prisma_votes WHERE id NOT IN (
+           SELECT id FROM room_prisma_votes ORDER BY voted_at DESC LIMIT 5000
+         )`
+      );
     });
     return { status: "ok", votedAt: v.votedAt };
   }
@@ -397,11 +435,21 @@ export class LabRoomDO extends DurableObject<Env> {
 function makeDOBackend(env: Env): CollabBackend {
   return {
     async createRoom(input) {
+      let chosenInvite = input.inviteCode.toUpperCase();
+      let registered = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const inviteStub = env.LAB_ROOMS.getByName(`invite:${chosenInvite}`);
+        if (await inviteStub.registerInvite(input.roomId)) {
+          registered = true;
+          break;
+        }
+        chosenInvite = generateInviteCode();
+      }
+      if (!registered) {
+        throw new Error("Unable to allocate unique invite code.");
+      }
       const roomStub = env.LAB_ROOMS.getByName(`room:${input.roomId}`);
-      const inviteStub = env.LAB_ROOMS.getByName(`invite:${input.inviteCode.toUpperCase()}`);
-      const summary = await roomStub.initRoom(input);
-      await inviteStub.registerInvite(input.roomId);
-      return summary;
+      return roomStub.initRoom({ ...input, inviteCode: chosenInvite });
     },
     async joinRoom(input) {
       const inviteStub = env.LAB_ROOMS.getByName(`invite:${input.inviteCode.toUpperCase()}`);

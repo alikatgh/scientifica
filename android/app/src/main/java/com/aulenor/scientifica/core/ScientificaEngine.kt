@@ -73,7 +73,7 @@ object ScientificaEngine {
 
     fun parseFormula(raw: String): FormulaResult? {
         val cleaned = raw.trim().replace(" ", "")
-        if (cleaned.isEmpty()) return null
+        if (cleaned.isEmpty() || cleaned.length > 2000) return null
         val segments = cleaned.replace('·', '.').replace('*', '.').split('.')
         val total = mutableMapOf<String, Int>()
         for (seg in segments) {
@@ -125,6 +125,7 @@ object ScientificaEngine {
             val ch = s[i]
             when {
                 ch == '(' || ch == '[' -> {
+                    if (stack.size > 32) return null
                     stack.addLast(ch to mutableMapOf())
                     i++
                 }
@@ -136,7 +137,12 @@ object ScientificaEngine {
                     val (opener, group) = stack.removeLast()
                     if (opener != expected) return null
                     val top = stack.last().second
-                    for ((k, v) in group) top[k] = (top[k] ?: 0) + v * m
+                    for ((k, v) in group) {
+                        val prod = v.toLong() * m.toLong()
+                        val sum = (top[k] ?: 0).toLong() + prod
+                        if (prod > Int.MAX_VALUE || sum > Int.MAX_VALUE) return null
+                        top[k] = sum.toInt()
+                    }
                 }
                 ch.isUpperCase() -> {
                     val sb = StringBuilder().append(ch)
@@ -149,7 +155,9 @@ object ScientificaEngine {
                     if (!atomicWeights.containsKey(sym)) return null
                     val cnt = readInt() ?: return null
                     val top = stack.last().second
-                    top[sym] = (top[sym] ?: 0) + cnt
+                    val sum = (top[sym] ?: 0).toLong() + cnt.toLong()
+                    if (sum > Int.MAX_VALUE) return null
+                    top[sym] = sum.toInt()
                 }
                 else -> return null
             }
@@ -193,26 +201,30 @@ object ScientificaEngine {
         return GrimResult(possible, rounded, msg)
     }
 
-    fun welchTTest(a: List<Double>, b: List<Double>): WelchResult? {
+    fun welchTTest(rawA: List<Double>, rawB: List<Double>): WelchResult? {
+        val a = rawA.filter { it.isFinite() }
+        val b = rawB.filter { it.isFinite() }
         if (a.size < 2 || b.size < 2) return null
         val ma = a.average()
         val mb = b.average()
         val va = a.sumOf { (it - ma).pow(2) } / (a.size - 1)
         val vb = b.sumOf { (it - mb).pow(2) } / (b.size - 1)
         val se = sqrt(va / a.size + vb / b.size)
-        if (se <= 0.0) return null
+        if (!se.isFinite() || se <= 0.0) return null
         val t = (ma - mb) / se
         val num = (va / a.size + vb / b.size).pow(2)
         val den = (va / a.size).pow(2) / (a.size - 1) + (vb / b.size).pow(2) / (b.size - 1)
         val df = if (den > 0) num / den else (a.size + b.size - 2).toDouble()
         val pooled = sqrt(((a.size - 1) * va + (b.size - 1) * vb) / (a.size + b.size - 2))
         val d = if (pooled > 0) (ma - mb) / pooled else 0.0
+        if (!t.isFinite() || !df.isFinite() || !d.isFinite()) return null
         return WelchResult(t, df, d, ma, mb)
     }
 
     fun cohensKappa(aIncBInc: Int, aIncBExc: Int, aExcBInc: Int, aExcBExc: Int): Double? {
-        val n = aIncBInc + aIncBExc + aExcBInc + aExcBExc
-        if (n <= 0) return null
+        if (aIncBInc < 0 || aIncBExc < 0 || aExcBInc < 0 || aExcBExc < 0) return null
+        val n = aIncBInc.toLong() + aIncBExc.toLong() + aExcBInc.toLong() + aExcBExc.toLong()
+        if (n <= 0L) return null
         val nd = n.toDouble()
         val po = (aIncBInc + aExcBExc) / nd
         val pa = (aIncBInc + aIncBExc) / nd

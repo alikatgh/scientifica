@@ -471,6 +471,10 @@ export function parseBibTeX(raw: string): Publication[] {
       const start = i;
       let depth = 1;
       while (i < n && depth > 0) {
+        // Recover cleanly from an unclosed brace if a new top-level @entry{ starts on a new line
+        if (depth === 1 && raw[i] === "\n" && /^@[A-Za-z]+\s*[{(]/.test(raw.slice(i + 1, i + 32))) {
+          return raw.slice(start, i);
+        }
         if (raw[i] === "{") depth++;
         else if (raw[i] === "}") depth--;
         if (depth > 0) i++;
@@ -528,11 +532,15 @@ export function parseBibTeX(raw: string): Publication[] {
     const rawKey = raw.slice(keyStart, i).trim();
     if (i < n && raw[i] === ",") i++;
 
-    const fields: Record<string, string> = {};
+    const fields: Record<string, string> = Object.create(null);
     while (i < n) {
       skipWS();
       if (i >= n || raw[i] === closeChar) {
-        i++;
+        if (i < n) i++;
+        break;
+      }
+      // Recover if previous entry missed its closing brace and a new @entry{ starts
+      if (raw[i] === "@" && /^@[A-Za-z]+\s*[{(]/.test(raw.slice(i, i + 32))) {
         break;
       }
       const nameStart = i;
@@ -786,26 +794,32 @@ export function parseCSLJSON(raw: string): Publication[] {
 
   const results: Publication[] = [];
   for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const title = typeof item.title === "string" ? item.title.trim() : "";
     if (!title) continue;
 
-    const authorList = (item.author ?? [])
+    const rawAuthors = Array.isArray(item.author) ? item.author : [];
+    const authorList = rawAuthors
+      .filter((a): a is CSLAuthorItem => Boolean(a && typeof a === "object"))
       .map(a => {
-        if (a.literal?.trim()) return a.literal.trim();
-        const parts = [a.family?.trim(), a.given?.trim()].filter(Boolean);
-        return parts.join(", ");
+        if (typeof a.literal === "string" && a.literal.trim()) return a.literal.trim();
+        const fam = typeof a.family === "string" ? a.family.trim() : "";
+        const giv = typeof a.given === "string" ? a.given.trim() : "";
+        return [fam, giv].filter(Boolean).join(", ");
       })
       .filter(Boolean);
     const authors = authorList.length > 0 ? authorList.join("; ") : "Unknown Author";
-    const yearVal = item.issued?.["date-parts"]?.[0]?.[0];
+    const dateParts = Array.isArray(item.issued?.["date-parts"]) ? item.issued?.["date-parts"] : undefined;
+    const yearVal = Array.isArray(dateParts?.[0]) ? dateParts[0][0] : undefined;
     const year = typeof yearVal === "number" && Number.isFinite(yearVal) ? yearVal : null;
     const venue = typeof item["container-title"] === "string" ? item["container-title"].trim() : "";
-    const doi = normalizeDOI(item.DOI);
-    const arxivID = item.URL && /arxiv\.org/i.test(item.URL) ? normalizeArxivID(item.URL) : undefined;
+    const doi = typeof item.DOI === "string" ? normalizeDOI(item.DOI) : undefined;
+    const arxivID = typeof item.URL === "string" && /arxiv\.org/i.test(item.URL) ? normalizeArxivID(item.URL) : undefined;
     const tags = typeof item.keyword === "string"
       ? item.keyword.split(/[,;]/).map(s => s.trim()).filter(Boolean)
       : [];
-    const citekey = item.id?.trim() || generateCitekey(authors, year, title);
+    const rawId = typeof item.id === "string" ? item.id.trim() : typeof item.id === "number" ? String(item.id) : "";
+    const citekey = rawId || generateCitekey(authors, year, title);
 
     results.push({
       id: crypto.randomUUID(),
@@ -856,19 +870,21 @@ export function exportCSLJSON(pubs: Publication[]): string {
 
 // MARK: - 5. Evidence Matrix Exporters (LaTeX, CSV, Markdown) & Journal Club Brief
 
+const LATEX_ESCAPE_MAP: Record<string, string> = {
+  "\\": "\\textbackslash{}",
+  "&": "\\&",
+  "%": "\\%",
+  "$": "\\$",
+  "#": "\\#",
+  "_": "\\_",
+  "{": "\\{",
+  "}": "\\}",
+  "~": "\\textasciitilde{}",
+  "^": "\\textasciicircum{}",
+};
+
 function escapeLaTeX(s: string): string {
-  return s
-    .replace(/\\/g, "\\textbackslash{}")
-    .replace(/&/g, "\\&")
-    .replace(/%/g, "\\%")
-    .replace(/\$/g, "\\$")
-    .replace(/#/g, "\\#")
-    .replace(/_/g, "\\_")
-    .replace(/\{/g, "\\{")
-    .replace(/\}/g, "\\}")
-    .replace(/~/g, "\\textasciitilde{}")
-    .replace(/\^/g, "\\textasciicircum{}")
-    .replace(/\r?\n/g, " ");
+  return s.replace(/[\\&%$#_{}~^]/g, ch => LATEX_ESCAPE_MAP[ch] ?? ch).replace(/\r?\n/g, " ");
 }
 
 function escapeCSVCell(s: string): string {
@@ -1042,10 +1058,11 @@ export function scanManuscriptCitations(text: string, pubs: Publication[]): Manu
     }
   }
 
-  // Match Pandoc / Quarto bracketed citations: [@key], [@a; @b, p. 42]
-  const pandocBracketRegex = /\[([^\]]*@[A-Za-z0-9_:-][^\]]*)\]/g;
+  // Match Pandoc / Quarto bracketed citations linearly (O(n), ReDoS-safe): [@key], [@a; @b, p. 42]
+  const pandocBracketRegex = /\[([^\]\r\n]{1,2000})\]/g;
   while ((m = pandocBracketRegex.exec(text)) !== null) {
     const bracketBody = m[1] ?? "";
+    if (!bracketBody.includes("@")) continue;
     const keyRegex = /@([A-Za-z0-9_.:-]+)/g;
     let km: RegExpExecArray | null;
     while ((km = keyRegex.exec(bracketBody)) !== null) {

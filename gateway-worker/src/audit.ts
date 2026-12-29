@@ -42,7 +42,8 @@ export async function recordGatewayAudit(
   }
 
   const dayPrefix = event.timestamp.slice(0, 10);
-  const key = `gateway-audit/${dayPrefix}/${event.policyId}/${event.eventId}.json`;
+  const safePolicyId = event.policyId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128) || "unknown";
+  const key = `gateway-audit/${dayPrefix}/${safePolicyId}/${event.eventId}.json`;
   try {
     await auditBucket.put(key, JSON.stringify(event), {
       httpMetadata: { contentType: "application/json; charset=utf-8" },

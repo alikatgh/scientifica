@@ -4,22 +4,65 @@ export interface RedactionResult {
   readonly redactedBody: string;
   readonly redactionCount: number;
   readonly redactedKeys: readonly string[];
+  readonly depthExceeded?: boolean;
 }
+
+const MAX_JSON_DEPTH = 32;
 
 const DEFAULT_SENSITIVE_PATTERNS: readonly { readonly label: string; readonly regex: RegExp }[] = [
   // Social Security Numbers (US)
   { label: "ssn", regex: /\b\d{3}-\d{2}-\d{4}\b/g },
   // Medical Record Numbers (explicit MRN labels)
   { label: "mrn", regex: /\b(?:MRN|Medical\s+Record(?:\s+Number)?)\s*[:#-]?\s*[A-Z0-9-]{5,16}\b/gi },
-  // Raw cloud / LLM API keys accidentally pasted into prompts
-  { label: "api_key", regex: /\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})\b/g },
+  // Raw cloud / LLM / VCS API keys accidentally pasted into prompts
+  {
+    label: "api_key",
+    regex: /\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})\b/g,
+  },
+  // PEM Private Key headers
+  { label: "private_key", regex: /-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----/g },
 ];
+
+function applyPatternRedactions(
+  input: string,
+  redactedKeys: Set<string>,
+): { text: string; count: number } {
+  let current = input;
+  let count = 0;
+  for (const { label, regex } of DEFAULT_SENSITIVE_PATTERNS) {
+    regex.lastIndex = 0;
+    let localHits = 0;
+    const replaced = current.replace(regex, () => {
+      localHits += 1;
+      return `[REDACTED:${label.toUpperCase()}]`;
+    });
+    if (localHits > 0) {
+      count += localHits;
+      redactedKeys.add(`pattern:${label}`);
+      current = replaced;
+    }
+  }
+  return { text: current, count };
+}
+
+export function redactRawPatterns(raw: string): RedactionResult {
+  const redactedKeys = new Set<string>();
+  const { text, count } = applyPatternRedactions(raw, redactedKeys);
+
+  return {
+    redactedBody: count > 0 ? text : raw,
+    redactionCount: count,
+    redactedKeys: Array.from(redactedKeys).sort(),
+  };
+}
 
 /**
  * Bounded, deterministic JSON DLP redactor for outbound research AI requests.
  * Redacts configured sensitive JSON keys (case-insensitive) and high-confidence secret/PHI
  * string patterns before the request is forwarded upstream via `next(request)`.
- * Never throws on malformed JSON — returns `null` so the caller can decide how to proceed.
+ * Fails closed (`depthExceeded: true`) if adversarial nesting exceeds MAX_JSON_DEPTH
+ * so deep JSON nesting can never bypass DLP inspection.
+ * Never throws on malformed JSON — returns `null` so the caller can apply raw pattern redaction or reject.
  */
 export function redactJsonPayload(
   rawJson: string,
@@ -33,26 +76,20 @@ export function redactJsonPayload(
   }
 
   let redactionCount = 0;
+  let depthExceeded = false;
   const redactedKeys = new Set<string>();
 
   const visit = (value: unknown, depth: number): unknown => {
-    // Bound recursion depth to prevent stack exhaustion on adversarial JSON.
-    if (depth > 32) {
-      return value;
+    // Fail closed if adversarial JSON nesting exceeds MAX_JSON_DEPTH
+    if (depth > MAX_JSON_DEPTH) {
+      depthExceeded = true;
+      return "[REDACTED:DEPTH_LIMIT]";
     }
 
     if (typeof value === "string") {
-      let current = value;
-      for (const { label, regex } of DEFAULT_SENSITIVE_PATTERNS) {
-        regex.lastIndex = 0;
-        const matches = current.match(regex);
-        if (matches && matches.length > 0) {
-          redactionCount += matches.length;
-          redactedKeys.add(`pattern:${label}`);
-          current = current.replace(regex, `[REDACTED:${label.toUpperCase()}]`);
-        }
-      }
-      return current;
+      const { text, count } = applyPatternRedactions(value, redactedKeys);
+      redactionCount += count;
+      return text;
     }
 
     if (Array.isArray(value)) {
@@ -61,7 +98,8 @@ export function redactJsonPayload(
 
     if (value !== null && typeof value === "object") {
       const record = value as Record<string, unknown>;
-      const out: Record<string, unknown> = {};
+      // Use null-prototype object to safely handle "__proto__" / "constructor" keys without pollution
+      const out: Record<string, unknown> = Object.create(null);
       for (const [key, val] of Object.entries(record)) {
         if (sensitiveFieldNames.has(key.toLowerCase())) {
           redactionCount += 1;
@@ -78,6 +116,14 @@ export function redactJsonPayload(
   };
 
   const transformed = visit(parsed, 0);
+  if (depthExceeded) {
+    return {
+      redactedBody: "",
+      redactionCount,
+      redactedKeys: Array.from(redactedKeys).sort(),
+      depthExceeded: true,
+    };
+  }
   if (redactionCount === 0) {
     return {
       redactedBody: rawJson,

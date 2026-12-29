@@ -795,10 +795,46 @@ export default function App() {
                   return;
                 }
                 if (Array.isArray(pack.publications)) {
-                  const validPubs = pack.publications.filter(
-                    (p): p is Publication =>
-                      Boolean(p && typeof p === "object" && typeof p.id === "string" && typeof p.title === "string")
-                  );
+                  const validPubs: Publication[] = [];
+                  for (const raw of pack.publications) {
+                    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+                    const r = raw as Partial<Publication>;
+                    if (typeof r.id !== "string" || !r.id.trim() || typeof r.title !== "string" || !r.title.trim()) continue;
+                    const ev = r.evidence && typeof r.evidence === "object" ? r.evidence : undefined;
+                    validPubs.push({
+                      id: r.id,
+                      title: r.title,
+                      authors: typeof r.authors === "string" ? r.authors : "Unknown Author",
+                      year: typeof r.year === "number" && Number.isFinite(r.year) ? r.year : null,
+                      venue: typeof r.venue === "string" ? r.venue : "",
+                      doi: typeof r.doi === "string" ? r.doi : undefined,
+                      arxivID: typeof r.arxivID === "string" ? r.arxivID : undefined,
+                      citekey: typeof r.citekey === "string" && r.citekey.trim() ? r.citekey : r.id.slice(0, 12),
+                      abstractText: typeof r.abstractText === "string" ? r.abstractText : "",
+                      tags: Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === "string") : [],
+                      isFavorite: Boolean(r.isFavorite),
+                      inReadingQueue: Boolean(r.inReadingQueue),
+                      integrityStatus:
+                        r.integrityStatus === "verified" ||
+                        r.integrityStatus === "preprintHasPublished" ||
+                        r.integrityStatus === "concern" ||
+                        r.integrityStatus === "retracted"
+                          ? r.integrityStatus
+                          : "unchecked",
+                      integrityNote: typeof r.integrityNote === "string" ? r.integrityNote : undefined,
+                      evidence: {
+                        researchQuestion: typeof ev?.researchQuestion === "string" ? ev.researchQuestion : "",
+                        method: typeof ev?.method === "string" ? ev.method : "",
+                        datasetOrCohort: typeof ev?.datasetOrCohort === "string" ? ev.datasetOrCohort : "",
+                        keyResult: typeof ev?.keyResult === "string" ? ev.keyResult : "",
+                        limitations: typeof ev?.limitations === "string" ? ev.limitations : "",
+                      },
+                      hasLocalPDF: Boolean(r.hasLocalPDF),
+                      localPDFName: typeof r.localPDFName === "string" ? r.localPDFName : undefined,
+                      notes: typeof r.notes === "string" ? r.notes : "",
+                      createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date().toISOString(),
+                    });
+                  }
                   if (validPubs.length > 0) {
                     setPublications(prev => {
                       const byId = new Map(prev.map(p => [p.id, p]));
@@ -810,8 +846,16 @@ export default function App() {
                 if (Array.isArray(pack.screeningRecords)) {
                   setScreeningRecords(prev => {
                     const byPub = new Map(prev.map(r => [r.publicationID, r]));
-                    for (const sr of pack.screeningRecords!) {
-                      if (sr && typeof sr.publicationID === "string") byPub.set(sr.publicationID, sr);
+                    for (const raw of pack.screeningRecords!) {
+                      if (!raw || typeof raw !== "object" || typeof raw.publicationID !== "string") continue;
+                      byPub.set(raw.publicationID, {
+                        publicationID: raw.publicationID,
+                        stage: raw.stage ?? "Title & Abstract",
+                        finalDecision: raw.finalDecision ?? "Undecided",
+                        finalExclusionReason: raw.finalExclusionReason,
+                        votes: Array.isArray(raw.votes) ? raw.votes : [],
+                        updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+                      });
                     }
                     return Array.from(byPub.values());
                   });
@@ -819,8 +863,24 @@ export default function App() {
                 if (Array.isArray(pack.labEntries)) {
                   setLabEntries(prev => {
                     const byId = new Map(prev.map(e => [e.id, e]));
-                    for (const le of pack.labEntries!) {
-                      if (le && typeof le.id === "string") byId.set(le.id, le);
+                    for (const raw of pack.labEntries!) {
+                      if (!raw || typeof raw !== "object" || typeof raw.id !== "string") continue;
+                      byId.set(raw.id, {
+                        id: raw.id,
+                        projectCode: typeof raw.projectCode === "string" ? raw.projectCode : "EXP",
+                        title: typeof raw.title === "string" ? raw.title : "Untitled Entry",
+                        authorName: typeof raw.authorName === "string" ? raw.authorName : researcherName,
+                        hypothesis: typeof raw.hypothesis === "string" ? raw.hypothesis : "",
+                        hypothesisStatus: raw.hypothesisStatus ?? "Proposed",
+                        protocolSteps: typeof raw.protocolSteps === "string" ? raw.protocolSteps : "",
+                        observations: typeof raw.observations === "string" ? raw.observations : "",
+                        parameters: Array.isArray(raw.parameters) ? raw.parameters : [],
+                        supportingPubIDs: Array.isArray(raw.supportingPubIDs) ? raw.supportingPubIDs : [],
+                        contradictingPubIDs: Array.isArray(raw.contradictingPubIDs) ? raw.contradictingPubIDs : [],
+                        witnessedAt: typeof raw.witnessedAt === "string" ? raw.witnessedAt : undefined,
+                        witnessSHA256: typeof raw.witnessSHA256 === "string" ? raw.witnessSHA256 : undefined,
+                        updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+                      });
                     }
                     return Array.from(byId.values());
                   });
@@ -828,8 +888,17 @@ export default function App() {
                 if (Array.isArray(pack.rebuttalProjects)) {
                   setRebuttalProjects(prev => {
                     const byId = new Map(prev.map(p => [p.id, p]));
-                    for (const rp of pack.rebuttalProjects!) {
-                      if (rp && typeof rp.id === "string") byId.set(rp.id, rp);
+                    for (const raw of pack.rebuttalProjects!) {
+                      if (!raw || typeof raw !== "object" || typeof raw.id !== "string") continue;
+                      byId.set(raw.id, {
+                        id: raw.id,
+                        manuscriptTitle: typeof raw.manuscriptTitle === "string" ? raw.manuscriptTitle : "Untitled Manuscript",
+                        targetJournal: typeof raw.targetJournal === "string" ? raw.targetJournal : "",
+                        roundLabel: typeof raw.roundLabel === "string" ? raw.roundLabel : "R1",
+                        coverLetterOpening: typeof raw.coverLetterOpening === "string" ? raw.coverLetterOpening : "",
+                        comments: Array.isArray(raw.comments) ? raw.comments : [],
+                        updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+                      });
                     }
                     return Array.from(byId.values());
                   });

@@ -91,13 +91,15 @@ public enum StatsWorkbench {
 
     // MARK: - Descriptive Statistics
 
-    public static func describe(_ values: [Double]) -> DescriptiveStats? {
+    public static func describe(_ rawValues: [Double]) -> DescriptiveStats? {
+        let values = rawValues.filter(\.isFinite)
         guard !values.isEmpty else { return nil }
         let n = values.count
         let mean = values.reduce(0, +) / Double(n)
         let variance: Double = n > 1
             ? values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(n - 1)
             : 0.0
+        guard mean.isFinite, variance.isFinite else { return nil }
         let sd = sqrt(max(0, variance))
         let sem = sd / sqrt(Double(n))
         let sorted = values.sorted()
@@ -119,8 +121,10 @@ public enum StatsWorkbench {
     // MARK: - Welch's Two-Sample t-Test, Cohen's d, Hedges' g
 
     public static func welchTTest(groupA: [Double], groupB: [Double]) -> TwoSampleTestResult? {
-        guard groupA.count >= 2, groupB.count >= 2,
-              let a = describe(groupA), let b = describe(groupB) else {
+        let cleanA = groupA.filter(\.isFinite)
+        let cleanB = groupB.filter(\.isFinite)
+        guard cleanA.count >= 2, cleanB.count >= 2,
+              let a = describe(cleanA), let b = describe(cleanB) else {
             return nil
         }
         let va = a.sd * a.sd
@@ -128,13 +132,14 @@ public enum StatsWorkbench {
         let na = Double(a.n)
         let nb = Double(b.n)
         let seDiff = sqrt(va / na + vb / nb)
-        guard seDiff > 0 else { return nil }
+        guard seDiff.isFinite, seDiff > 0 else { return nil }
 
         let t = (a.mean - b.mean) / seDiff
         let num = pow(va / na + vb / nb, 2)
         let den = pow(va / na, 2) / (na - 1.0) + pow(vb / nb, 2) / (nb - 1.0)
         let df = den > 0 ? num / den : (na + nb - 2.0)
         let p = twoTailedStudentTPValue(t: abs(t), df: df)
+        guard t.isFinite, df.isFinite, p.isFinite else { return nil }
 
         let pooledVar = ((na - 1.0) * va + (nb - 1.0) * vb) / (na + nb - 2.0)
         let pooledSD = sqrt(max(1e-18, pooledVar))
@@ -157,10 +162,11 @@ public enum StatsWorkbench {
     // MARK: - Multiple-Testing Correction (Bonferroni, Holm, Benjamini-Hochberg FDR)
 
     public static func adjustPValues(_ inputs: [(label: String, p: Double)]) -> [AdjustedPValueRow] {
-        let m = inputs.count
+        let validInputs = inputs.filter { $0.p.isFinite }
+        let m = validInputs.count
         guard m > 0 else { return [] }
         let mD = Double(m)
-        let indexed = inputs.enumerated().map { (idx: $0.offset, label: $0.element.label, p: min(1.0, max(0.0, $0.element.p))) }
+        let indexed = validInputs.enumerated().map { (idx: $0.offset, label: $0.element.label, p: min(1.0, max(0.0, $0.element.p))) }
         let sorted = indexed.sorted { $0.p < $1.p }
 
         // Holm-Bonferroni step-down
@@ -203,10 +209,13 @@ public enum StatsWorkbench {
         alpha: Double = 0.05,
         power: Double = 0.80
     ) -> PowerCalculationResult? {
-        guard effectSizeD > 0, alpha > 0, alpha < 0.5, power > 0.1, power < 0.9999 else { return nil }
+        guard effectSizeD.isFinite, alpha.isFinite, power.isFinite,
+              effectSizeD > 1e-4, alpha > 0, alpha < 0.5, power > 0.1, power < 0.9999 else { return nil }
         let zAlpha = inverseStandardNormal(1.0 - alpha / 2.0)
         let zBeta = inverseStandardNormal(power)
-        let nPerGroup = Int(ceil(2.0 * pow((zAlpha + zBeta) / effectSizeD, 2)))
+        let rawN = ceil(2.0 * pow((zAlpha + zBeta) / effectSizeD, 2))
+        guard rawN.isFinite, rawN <= Double(Int.max / 4) else { return nil }
+        let nPerGroup = Int(rawN)
         return PowerCalculationResult(
             requiredPerGroup: max(2, nPerGroup),
             totalSampleSize: max(4, nPerGroup * 2),

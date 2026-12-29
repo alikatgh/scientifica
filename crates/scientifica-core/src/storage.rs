@@ -274,10 +274,10 @@ impl ScientificaStore {
         if q.is_empty() {
             return self.list_publications();
         }
-        // Build safe FTS5 prefix query tokens first; fall back to escaped LIKE if punctuation-only
+        // Split on non-alphanumeric characters to match SQLite FTS5 unicode61 tokenization
+        // (so hyphenated scientific terms like "Cryo-EM", "RNA-seq", "COVID-19" match accurately)
         let fts_tokens: Vec<String> = q
-            .split_whitespace()
-            .map(|t| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+            .split(|c: char| !c.is_alphanumeric())
             .filter(|t| !t.is_empty())
             .map(|t| format!("\"{}\"*", t))
             .collect();

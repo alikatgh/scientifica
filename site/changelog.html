@@ -181,6 +181,7 @@
         Engineering releases across the native macOS Brain, zero-install Browser Workbench, iOS and Android companions, zero-dependency Linux/Windows Rust CLI, and Cloudflare Lab Rooms.
       </p>
       <nav class="cl-jump" aria-label="Jump to release version">
+        <a href="#v2-5-2">v2.5.2</a>
         <a href="#v2-5-1">v2.5.1</a>
         <a href="#v2-5-0">v2.5.0</a>
         <a href="#v2-2-0">v2.2.0</a>
@@ -192,11 +193,39 @@
     </header>
 
     <div class="cl-timeline">
+      <article class="changelog-entry" id="v2-5-2">
+        <div class="changelog-date">
+          <span class="cl-version">v2.5.2</span>
+          <time class="cl-date" datetime="2026-12-29">2026-12-29</time>
+          <span class="status-chip status-live">Latest release</span>
+        </div>
+        <div class="changelog-content">
+          <h2>Extreme Stress-Test &amp; Adversarial Security Hardening</h2>
+          <p class="cl-summary">
+            Adversarial fuzzing, multi-threaded concurrency, ReDoS, overflow, and security torture campaign across every Scientifica engine and Cloudflare edge worker — closing every discovered flaw with permanent regression suites (93 automated tests across 6 runtimes).
+          </p>
+          <dl class="cl-changes">
+            <div class="cl-change-row">
+              <dt>Edge Security &amp; DLP</dt>
+              <dd>Closed deep-JSON nesting (&gt;32 levels) DLP bypass with fail-closed HTTP 400 blocking, added malformed-JSON &amp; <code>+json</code> PHI/secret redaction, single-pass regex scanning, <code>javascript:</code> coaching URL blocking, R2 key sanitization, and blocked <code>PI / Admin</code> role self-escalation plus bounded storage ceilings in <code>collab-worker</code>.</dd>
+            </div>
+            <div class="cl-change-row">
+              <dt>Web &amp; Citation Engines</dt>
+              <dd>Fixed LaTeX <code>\textbackslash{}</code> double-escaping, added BibTeX unclosed-brace recovery so one broken entry cannot swallow 1,000+ subsequent papers, eliminated quadratic Pandoc regex ReDoS, hardened <code>parseCSLJSON</code> and <code>.scientifica-pack</code> schema normalization, and guarded all biostatistics/chemistry engines against <code>NaN</code>, <code>Infinity</code>, and formula overflow.</dd>
+            </div>
+            <div class="cl-change-row">
+              <dt>Rust, Swift &amp; Android</dt>
+              <dd>Fixed Rust SQLite FTS5 tokenization for hyphenated scientific terms (<code>Cryo-EM</code>, <code>RNA-seq</code>, <code>COVID-19</code>), replaced multi-pass PDF scanning with a zero-allocation byte scanner, fixed Swift integer-overflow traps and <code>NaN</code> <code>p = 0.0</code> leakage in <code>StatsWorkbench</code>, and shipped a thread-safe pure-Kotlin RFC-8259 <code>ScientificaVault</code> verified under 8-thread concurrent write stress.</dd>
+            </div>
+          </dl>
+        </div>
+      </article>
+
       <article class="changelog-entry" id="v2-5-1">
         <div class="changelog-date">
           <span class="cl-version">v2.5.1</span>
           <time class="cl-date" datetime="2026-12-29">2026-12-29</time>
-          <span class="status-chip status-live">Latest release</span>
+          <span class="status-chip">Hardening</span>
         </div>
         <div class="changelog-content">
           <h2>Cross-Platform Core Hardening &amp; Polish Pass</h2>

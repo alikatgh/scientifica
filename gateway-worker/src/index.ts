@@ -9,7 +9,7 @@ import type {
 } from "@cloudflare/zt-types";
 import { recordGatewayAudit, type GatewayAuditAction, type GatewayAuditEvent } from "./audit";
 import { buildCoachingResponse } from "./coaching";
-import { readBoundedText, redactJsonPayload } from "./dlp";
+import { readBoundedText, redactJsonPayload, redactRawPatterns } from "./dlp";
 
 export interface GatewayWorkerEnv extends Cloudflare.Env {
   AUDIT_BUCKET?: R2Bucket;
@@ -213,9 +213,13 @@ export class GatewayMiddleware extends WorkerEntrypoint<GatewayWorkerEnv> {
     // 3. Optional pre-upstream JSON DLP redaction on mutating JSON requests (e.g., AI API prompts).
     //    Non-JSON requests stream directly through `next(request)` without buffering.
     const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+    const isJsonContentType =
+      contentType.includes("application/json") ||
+      contentType.includes("+json") ||
+      contentType.includes("text/json");
     const shouldInspectJson =
       (request.method === "POST" || request.method === "PUT" || request.method === "PATCH") &&
-      contentType.includes("application/json") &&
+      isJsonContentType &&
       request.body !== null;
 
     let forwardRequest = request;
@@ -259,6 +263,23 @@ export class GatewayMiddleware extends WorkerEntrypoint<GatewayWorkerEnv> {
       }
 
       const redacted = redactJsonPayload(rawBody, config.sensitiveJsonFields);
+      if (redacted?.depthExceeded) {
+        const resp = buildCoachingResponse({
+          method: request.method,
+          status: 400,
+          orgName: config.orgName,
+          title: "JSON Payload Exceeds Institutional DLP Nesting Depth",
+          reason:
+            "Deeply nested JSON payloads (>32 levels) cannot be safely inspected by this Gateway DLP policy and were blocked to prevent data exfiltration.",
+          destinationHost: context.host,
+          policyId: context.policyId,
+          policyUrl: config.coachingPolicyUrl,
+          userEmail: identity?.email,
+        });
+        emitAudit("blocked_body_limit", resp.status);
+        return resp;
+      }
+
       const outboundHeaders = new Headers(request.headers);
       outboundHeaders.delete("content-length");
 
@@ -269,6 +290,16 @@ export class GatewayMiddleware extends WorkerEntrypoint<GatewayWorkerEnv> {
           method: request.method,
           headers: outboundHeaders,
           body: redacted.redactedBody,
+        });
+      } else if (redacted === null) {
+        // Malformed JSON: still apply raw regex PHI/secret redaction so broken JSON never leaks secrets
+        const rawRedacted = redactRawPatterns(rawBody);
+        redactionCount = rawRedacted.redactionCount;
+        redactedFields = rawRedacted.redactedKeys;
+        forwardRequest = new Request(request.url, {
+          method: request.method,
+          headers: outboundHeaders,
+          body: rawRedacted.redactedBody,
         });
       } else {
         forwardRequest = new Request(request.url, {

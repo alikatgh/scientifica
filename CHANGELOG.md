@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5.2 — 2026-12-29
+
+Extreme cross-platform stress-test & adversarial hardening pass across all 6 subsystems (`collab-worker`, `gateway-worker`, Web PWA, Rust Core/FFI/CLI, Apple SwiftPM `ScientificaCore`, and Android).
+
+### Highlights
+- **Cloudflare Gateway DLP Middleware (`gateway-worker`):** Closed deep-JSON nesting (`>32` levels) DLP bypass by failing closed (`HTTP 400`), added raw regex PHI/API-key/PEM redaction on malformed JSON and `+json`/`text/json` media types, switched to null-prototype objects against `__proto__` pollution, eliminated double-scan regex overhead, blocked `javascript:` URL injection in coaching pages, and sanitized `..` out of R2 audit keys (`11/11` tests passed).
+- **Cloudflare Lab Rooms (`collab-worker`):** Blocked `"PI / Admin"` self-escalation on `/api/rooms/join`, enforced case-insensitive member protection, added bounded storage ceilings (`200` members, `1,000` comments, `5,000` PRISMA votes), collision-retrying invite registration, and `150`-op concurrency verification (`8/8` tests passed).
+- **Browser PWA (`app.scientifica.aulenor.com`):** Fixed LaTeX `\textbackslash{}` double-escaping corruption in Evidence & Rebuttal exporters, fixed BibTeX unclosed-brace recovery so one malformed entry never swallows subsequent references, hardened `parseCSLJSON` against null/numeric/non-array fields, eliminated quadratic ReDoS in Pandoc manuscript scanning, added deep-nesting/overflow/NaN guards across all math engines, and schema-normalized `.scientifica-pack` imports (`17/17` tests passed).
+- **Rust Shared Core, C-ABI FFI & CLI (`scientifica-core`, `scientifica-cli`):** Fixed SQLite FTS5 tokenization for hyphenated scientific terms (`Cryo-EM`, `RNA-seq`, `COVID-19`), replaced 4-pass PDF structural counter with a zero-allocation single-pass byte scanner (`>100×` faster on 10 MiB files), rejected empty `0,0,0,0` clinical 2×2 tables, added `catch_unwind` FFI guards & safe `i32::try_from` PDFium page indexing, and verified 8-thread SQLite WAL contention (`19/19` tests passed, `0` warnings).
+- **Apple Native (`ScientificaCore`):** Eliminated Swift integer-overflow crash traps in nested chemical formulas and extreme power-calculation inputs, and fixed `StatsWorkbench` `NaN` filtering that previously yielded bogus `p = 0.0` on missing values (`27/27` tests passed).
+- **Android Native (`android/`):** Replaced Android-only `org.json` vault serialization with a thread-safe (`@Synchronized`) pure-Kotlin RFC-8259 JSON codec verified under 8-thread concurrent write torture, and fixed nested formula `Int` overflow + `NaN`/negative guards in `ScientificaEngine` (`11/11` tests passed).
+
 ## 2.5.1 — 2026-12-29
 
 Cross-platform core hardening & QA-readiness pass across Web PWA, Cloudflare Lab Rooms, Rust Core / GPUI Desktop / CLI, macOS/iOS (`ScientificaCore`), and Android.
