@@ -1,37 +1,90 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
 import { useEffect, useState } from "react";
-import { FileText, Star, Bookmark, Copy, Upload, Download, Trash2, CheckCircle2, AlertTriangle, ExternalLink } from "lucide-react";
-import type { Publication } from "../engines/types";
+import {
+  FileText,
+  Star,
+  Bookmark,
+  Copy,
+  Upload,
+  Download,
+  Trash2,
+  CheckCircle2,
+  AlertTriangle,
+  ExternalLink,
+  Search,
+  X,
+  Code2,
+  SlidersHorizontal,
+  FolderPlus,
+} from "lucide-react";
+import type { CitationStyle, PDFHighlight, Publication, UserCollection } from "../engines/types";
 import { exportBibTeX } from "../engines/scientificMath";
+import {
+  CITATION_STYLES,
+  exportEvidenceCSV,
+  exportEvidenceLaTeX,
+  exportEvidenceMarkdown,
+  exportHighlightsMarkdown,
+  exportJournalClubBrief,
+  formatCitation,
+  formatCitationHTML,
+} from "../engines/parityEngines";
 import { downloadTextFile, loadPDFBlob, savePDFBlob } from "../services/storage";
+import { PDFStudioReader } from "./PDFStudioReader";
+import { BYOKScientificAIPanel, CitationLineagePanel } from "./ScholarlyParityPanels";
 
 interface Props {
   publications: Publication[];
-  filter: "all" | "favorites" | "queue";
+  collections: UserCollection[];
+  highlights: PDFHighlight[];
+  filter: "all" | "favorites" | "queue" | string;
   selectedID: string | null;
   onSelect: (id: string | null) => void;
+  onAddPub: (pub: Publication) => void;
   onUpdatePub: (pub: Publication) => void;
   onDeletePub: (id: string) => void;
+  onToggleCollectionMember: (collectionID: string, pubID: string) => void;
+  onAddHighlight: (h: PDFHighlight) => void;
+  onDeleteHighlight: (id: string) => void;
   onToast: (msg: string) => void;
 }
 
+type InspectorTab = "info" | "lineage" | "ai" | "cite";
+
 export function LibraryWorkspace({
   publications,
+  collections,
+  highlights,
   filter,
   selectedID,
   onSelect,
+  onAddPub,
   onUpdatePub,
   onDeletePub,
+  onToggleCollectionMember,
+  onAddHighlight,
+  onDeleteHighlight,
   onToast,
 }: Props) {
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<"list" | "matrix" | "pdf">("list");
-  const [pdfObjectURL, setPdfObjectURL] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("info");
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
+  const [pageTexts, setPageTexts] = useState<Array<{ page: number; text: string }>>([]);
+  const [jumpToPage, setJumpToPage] = useState<number | null>(null);
+  const [citeStyle, setCiteStyle] = useState<CitationStyle>("APA 7th");
+  const [showBibTeX, setShowBibTeX] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+
+  const activeCollection = filter.startsWith("col:")
+    ? collections.find(c => c.id === filter.slice(4)) ?? null
+    : null;
 
   const filtered = publications.filter(p => {
     if (filter === "favorites" && !p.isFavorite) return false;
     if (filter === "queue" && !p.inReadingQueue) return false;
+    if (activeCollection && !activeCollection.publicationIDs.includes(p.id)) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -44,26 +97,31 @@ export function LibraryWorkspace({
   });
 
   const selected = publications.find(p => p.id === selectedID) ?? filtered[0] ?? null;
+  const selectedHighlights = selected ? highlights.filter(h => h.publicationID === selected.id) : [];
 
   useEffect(() => {
-    let activeURL: string | null = null;
-    setPdfObjectURL(null);
+    let cancelled = false;
+    setPdfBlob(null);
+    setPageTexts([]);
+    setJumpToPage(null);
     if (selected?.hasLocalPDF) {
       loadPDFBlob(selected.id).then(blob => {
-        if (blob) {
-          activeURL = URL.createObjectURL(blob);
-          setPdfObjectURL(activeURL);
-        }
+        if (!cancelled) setPdfBlob(blob);
       });
     }
     return () => {
-      if (activeURL) URL.revokeObjectURL(activeURL);
+      cancelled = true;
     };
   }, [selected?.id, selected?.hasLocalPDF]);
 
   const attachLocalPDF = async (pub: Publication, file: File) => {
+    if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      onToast("Please choose a PDF file (.pdf).");
+      return;
+    }
     await savePDFBlob(pub.id, file);
     onUpdatePub({ ...pub, hasLocalPDF: true, localPDFName: file.name });
+    setPdfBlob(file);
     setMode("pdf");
     onToast(`Stored '${file.name}' locally in IndexedDB (offline ready).`);
   };
@@ -73,169 +131,607 @@ export function LibraryWorkspace({
     onToast(`Copied ${label}`);
   };
 
-  return (
-    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
-      {/* Main Center Pane */}
-      <div className="flex min-w-0 flex-1 flex-col border-r border-[var(--border)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Filter library (title, author, venue, tag)…"
-              className="w-64 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs outline-none focus:border-[var(--accent)]"
+  const copyRichCitation = async (pub: Publication, style: CitationStyle) => {
+    const plain = formatCitation(pub, style);
+    const html = formatCitationHTML(pub, style);
+    try {
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": new Blob([plain], { type: "text/plain" }),
+            "text/html": new Blob([html], { type: "text/html" }),
+          }),
+        ]);
+        onToast(`Copied formatted ${style} citation (HTML + Plain)`);
+        return;
+      }
+    } catch {
+      // fallback to plain text
+    }
+    copyText(plain, `${style} citation`);
+  };
+
+  const handleJumpToPage = (page: number) => {
+    setMode("pdf");
+    setJumpToPage(null);
+    setTimeout(() => setJumpToPage(page), 0);
+  };
+
+  const emptyMessage = search.trim()
+    ? `No publications match "${search.trim()}".`
+    : activeCollection
+      ? `Collection "${activeCollection.name}" has no papers yet. Assign any paper from the Inspector.`
+      : filter === "favorites"
+        ? "No favorite publications yet. Star any paper in the inspector to pin it here."
+        : filter === "queue"
+          ? "Your reading queue is empty. Bookmark papers to queue them for later reading."
+          : "No publications in your local library yet. Click Add DOI to resolve a paper.";
+
+  const inspectorBody = selected ? (
+    <div className="flex h-full flex-col">
+      {/* Inspector Tab Switcher */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3">
+        <div className="flex items-center gap-1 rounded-md bg-[var(--surface-alt)] p-0.5 text-[11px]">
+          {(
+            [
+              ["info", "Info"],
+              ["lineage", "Lineage"],
+              ["ai", "AI Chat"],
+              ["cite", "Cite"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setInspectorTab(id)}
+              className={`h-7 rounded px-2 font-medium transition-colors ${
+                inspectorTab === id
+                  ? "bg-[var(--surface)] text-[var(--ink)] shadow-xs"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          onClick={() => setMobileInspectorOpen(false)}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] lg:hidden"
+          aria-label="Close inspector"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {inspectorTab === "info" && (
+          <div className="space-y-5 p-4">
+            {/* Header Row */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate rounded-md bg-[var(--accent-subtle)] px-2 py-1 font-mono text-[11px] font-medium text-[var(--accent)]">
+                \cite{"{"}
+                {selected.citekey}
+                {"}"}
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  onClick={() => onUpdatePub({ ...selected, isFavorite: !selected.isFavorite })}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                  title={selected.isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+                  aria-label="Toggle Favorite"
+                >
+                  <Star className={`h-3.5 w-3.5 ${selected.isFavorite ? "fill-amber-400 text-amber-500" : ""}`} />
+                </button>
+                <button
+                  onClick={() => onUpdatePub({ ...selected, inReadingQueue: !selected.inReadingQueue })}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                  title={selected.inReadingQueue ? "Remove from Reading Queue" : "Add to Reading Queue"}
+                  aria-label="Toggle Reading Queue"
+                >
+                  <Bookmark className={`h-3.5 w-3.5 ${selected.inReadingQueue ? "fill-[var(--accent)] text-[var(--accent)]" : ""}`} />
+                </button>
+                <button
+                  onClick={() => onDeletePub(selected.id)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
+                  title="Delete Paper"
+                  aria-label="Delete Paper"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Title & Bibliographic Metadata */}
+            <div>
+              <h2 className="text-[15px] font-semibold leading-snug text-[var(--ink)]">{selected.title}</h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{selected.authors}</p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11.5px]">
+                <span className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)]">
+                  {selected.venue || "Unspecified venue"}
+                </span>
+                <span className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono tabular-nums text-[var(--muted)]">
+                  {selected.year ?? "n.d."}
+                </span>
+                <StatusPill status={selected.integrityStatus} />
+              </div>
+            </div>
+
+            {/* Quick Actions */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                onClick={() => setMode("pdf")}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>{selected.hasLocalPDF ? "Open PDF" : "PDF Studio"}</span>
+              </button>
+              <button
+                onClick={() => copyText(`\\cite{${selected.citekey}}`, "\\cite command")}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span className="font-mono text-[11px]">\cite</span>
+              </button>
+              <button
+                onClick={() => setShowBibTeX(v => !v)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                  showBibTeX
+                    ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                    : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                }`}
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                <span>BibTeX</span>
+              </button>
+              <button
+                onClick={() => {
+                  downloadTextFile(`${selected.citekey}-journal-club.md`, exportJournalClubBrief(selected), "text/markdown");
+                  onToast("Exported Journal Club Brief (.md).");
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span>Brief</span>
+              </button>
+              {selected.doi && (
+                <a
+                  href={`https://doi.org/${selected.doi}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-alt)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>DOI</span>
+                </a>
+              )}
+              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]">
+                <Upload className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span>{selected.hasLocalPDF ? "Replace PDF" : "Attach PDF"}</span>
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  className="hidden"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) attachLocalPDF(selected, f);
+                  }}
+                />
+              </label>
+            </div>
+
+            {showBibTeX && (
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-[var(--muted)]">BibTeX Entry</span>
+                  <button
+                    onClick={() => copyText(exportBibTeX([selected]), "BibTeX")}
+                    className="text-[11px] font-medium text-[var(--accent)] hover:underline"
+                  >
+                    Copy
+                  </button>
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--ink)]">
+                  {exportBibTeX([selected])}
+                </pre>
+              </div>
+            )}
+
+            {/* Collections Membership */}
+            {collections.length > 0 && (
+              <div className="border-t border-[var(--border)] pt-4">
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                  <FolderPlus className="h-3.5 w-3.5 text-[var(--muted)]" />
+                  <span>Collections</span>
+                </h3>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {collections.map(c => {
+                    const member = c.publicationIDs.includes(selected.id);
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => onToggleCollectionMember(c.id, selected.id)}
+                        className={`h-7 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                          member
+                            ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                            : "border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        {member ? "✓ " : "+ "}
+                        {c.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Abstract */}
+            {selected.abstractText && (
+              <div className="border-t border-[var(--border)] pt-4">
+                <h3 className="text-xs font-semibold text-[var(--ink)]">Abstract</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{selected.abstractText}</p>
+              </div>
+            )}
+
+            {/* Evidence Matrix Fields */}
+            <div className="space-y-2.5 border-t border-[var(--border)] pt-4">
+              <h3 className="text-xs font-semibold text-[var(--ink)]">Evidence Matrix</h3>
+              {(
+                [
+                  ["researchQuestion", "Research question"],
+                  ["method", "Method"],
+                  ["datasetOrCohort", "Dataset or cohort"],
+                  ["keyResult", "Key result"],
+                  ["limitations", "Limitations"],
+                ] as const
+              ).map(([field, label]) => (
+                <div key={field}>
+                  <label className="text-[11px] font-medium text-[var(--muted)]">{label}</label>
+                  <input
+                    value={selected.evidence[field]}
+                    onChange={e =>
+                      onUpdatePub({
+                        ...selected,
+                        evidence: { ...selected.evidence, [field]: e.target.value },
+                      })
+                    }
+                    className="mt-1 h-8 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Research Notes */}
+            <div className="border-t border-[var(--border)] pt-4">
+              <h3 className="text-xs font-semibold text-[var(--ink)]">Research Notes</h3>
+              <textarea
+                value={selected.notes}
+                onChange={e => onUpdatePub({ ...selected, notes: e.target.value })}
+                rows={4}
+                placeholder="Markdown observations, critiques, replication checks…"
+                className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+        )}
+
+        {inspectorTab === "lineage" && (
+          <div className="p-3">
+            <CitationLineagePanel
+              publication={selected}
+              onAddPublication={onAddPub}
+              onUpdatePublication={onUpdatePub}
+              onToast={onToast}
             />
-            <div className="flex rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-xs">
+          </div>
+        )}
+
+        {inspectorTab === "ai" && (
+          <div className="h-full p-3">
+            <BYOKScientificAIPanel
+              publication={selected}
+              pageTexts={pageTexts}
+              onJumpToPage={handleJumpToPage}
+              onToast={onToast}
+            />
+          </div>
+        )}
+
+        {inspectorTab === "cite" && (
+          <div className="space-y-4 p-4">
+            <div>
+              <h3 className="text-xs font-semibold text-[var(--ink)]">Quick Cite (8 Scholarly Styles)</h3>
+              <p className="mt-1 text-[11.5px] text-[var(--muted)]">
+                Tip: press <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1 font-mono text-[10px]">⌘⌥C</kbd> anywhere to copy the selected paper.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {CITATION_STYLES.map(st => (
+                  <button
+                    key={st}
+                    onClick={() => setCiteStyle(st)}
+                    className={`h-7 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                      citeStyle === st
+                        ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                        : "border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 text-xs leading-relaxed text-[var(--ink)]">
+              {citeStyle === "BibTeX" ? (
+                <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[11px]">
+                  {formatCitation(selected, citeStyle)}
+                </pre>
+              ) : (
+                <div dangerouslySetInnerHTML={{ __html: formatCitationHTML(selected, citeStyle) }} />
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => copyRichCitation(selected, citeStyle)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>Copy Formatted</span>
+              </button>
+              <button
+                onClick={() => copyText(formatCitation(selected, citeStyle), `${citeStyle} plain text`)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                <span>Copy Plain</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-1 overflow-hidden">
+      {/* Main Center Pane */}
+      <div className="flex min-w-0 flex-1 flex-col lg:border-r lg:border-[var(--border)]">
+        {/* Precision Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+              <input
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Filter title, author, venue, tag…"
+                className="h-8 w-52 rounded-md border border-[var(--border)] bg-[var(--bg)] pl-8 pr-7 text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] sm:w-60"
+              />
+              {search && (
+                <button
+                  onClick={() => setSearch("")}
+                  className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--ink)]"
+                  aria-label="Clear filter"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-xs">
               {(["list", "matrix", "pdf"] as const).map(m => (
                 <button
                   key={m}
                   onClick={() => setMode(m)}
-                  className={`rounded px-2.5 py-1 font-medium capitalize transition ${
-                    mode === m ? "bg-[var(--surface)] text-[var(--ink)] shadow-xs" : "text-[var(--muted)]"
+                  className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                    mode === m
+                      ? "bg-[var(--surface)] text-[var(--ink)] shadow-xs"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  {m === "matrix" ? "Evidence Matrix" : m === "pdf" ? "PDF Reader" : "List"}
+                  {m === "matrix" ? "Evidence Matrix" : m === "pdf" ? "PDF Studio" : "List"}
                 </button>
               ))}
             </div>
           </div>
 
-          <button
-            onClick={() => {
-              downloadTextFile("scientifica-references.bib", exportBibTeX(filtered));
-              onToast(`Exported ${filtered.length} BibTeX entries.`);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--surface-alt)]"
-          >
-            <Download className="h-3.5 w-3.5" /> Export .bib
-          </button>
+          <div className="flex items-center gap-2">
+            <span className="hidden font-mono text-[11px] tabular-nums text-[var(--muted)] sm:inline">
+              {filtered.length} {filtered.length === 1 ? "paper" : "papers"}
+            </span>
+            <button
+              onClick={() => {
+                downloadTextFile("scientifica-references.bib", exportBibTeX(filtered));
+                onToast(`Exported ${filtered.length} BibTeX entries.`);
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+            >
+              <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+              <span>Export .bib</span>
+            </button>
+            {selected && (
+              <button
+                onClick={() => setMobileInspectorOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)] lg:hidden"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span>Inspector</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          {mode === "list" && (
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="sticky top-0 bg-[var(--surface-alt)] text-[11px] text-[var(--muted)]">
-                <tr>
-                  <th className="border-b border-[var(--border)] px-3 py-2 font-semibold">Title</th>
-                  <th className="border-b border-[var(--border)] px-3 py-2 font-semibold">Authors</th>
-                  <th className="border-b border-[var(--border)] px-3 py-2 font-semibold w-16">Year</th>
-                  <th className="border-b border-[var(--border)] px-3 py-2 font-semibold w-36">Venue</th>
-                  <th className="border-b border-[var(--border)] px-3 py-2 font-semibold w-20">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map(p => {
-                  const active = selected?.id === p.id;
-                  return (
-                    <tr
-                      key={p.id}
-                      onClick={() => onSelect(p.id)}
-                      className={`cursor-pointer border-b border-[var(--border)]/60 transition ${
-                        active ? "bg-[var(--accent)]/10" : "hover:bg-[var(--surface-alt)]/60"
-                      }`}
-                    >
-                      <td className="px-3 py-2.5 font-medium text-[var(--ink)]">
-                        <div className="flex items-center gap-1.5">
-                          {p.hasLocalPDF && <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
-                          <span className="line-clamp-1">{p.title}</span>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-[var(--muted)] max-w-[180px] truncate">{p.authors}</td>
-                      <td className="px-3 py-2.5 font-mono text-[var(--muted)]">{p.year ?? "—"}</td>
-                      <td className="px-3 py-2.5 text-[var(--muted)] truncate max-w-[140px]">{p.venue || "—"}</td>
-                      <td className="px-3 py-2.5">
-                        {p.integrityStatus === "retracted" ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-600 dark:text-red-400">
-                            <AlertTriangle className="h-3 w-3" /> Retracted
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="h-3 w-3" /> OK
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
+        {/* Workspace Content */}
+        <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg)]">
+          {mode === "list" &&
+            (filtered.length === 0 ? (
+              <div className="flex h-full min-h-[260px] flex-col items-center justify-center p-8 text-center">
+                <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]">
+                  <FileText className="h-5 w-5" />
+                </div>
+                <p className="mt-3 text-sm font-semibold text-[var(--ink)]">No matching papers</p>
+                <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--muted)]">{emptyMessage}</p>
+                {search.trim() && (
+                  <button
+                    onClick={() => setSearch("")}
+                    className="mt-4 h-8 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                  >
+                    Clear search
+                  </button>
+                )}
+              </div>
+            ) : (
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-[var(--surface)] text-[11px] text-[var(--muted)] shadow-[inset_0_-1px_0_var(--border)]">
+                  <tr>
+                    <th className="px-4 py-2.5 font-semibold">Title</th>
+                    <th className="hidden px-3 py-2.5 font-semibold sm:table-cell">Authors</th>
+                    <th className="w-16 px-3 py-2.5 font-semibold">Year</th>
+                    <th className="hidden w-36 px-3 py-2.5 font-semibold md:table-cell">Venue</th>
+                    <th className="w-24 px-3 py-2.5 font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]/70 bg-[var(--surface)]">
+                  {filtered.map(p => {
+                    const active = selected?.id === p.id;
+                    return (
+                      <tr
+                        key={p.id}
+                        onClick={() => onSelect(p.id)}
+                        onDoubleClick={() => {
+                          onSelect(p.id);
+                          setMode("pdf");
+                        }}
+                        className={`cursor-pointer transition-colors ${
+                          active
+                            ? "bg-[var(--accent-subtle)] shadow-[inset_2px_0_0_var(--accent)]"
+                            : "hover:bg-[var(--surface-alt)]/65"
+                        }`}
+                      >
+                        <td className="px-4 py-2.5 font-medium text-[var(--ink)]">
+                          <div className="flex items-center gap-2">
+                            {p.hasLocalPDF && (
+                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-label="Local PDF attached" />
+                            )}
+                            <span className="line-clamp-1">{p.title}</span>
+                          </div>
+                        </td>
+                        <td className="hidden max-w-[180px] truncate px-3 py-2.5 text-[var(--muted)] sm:table-cell">
+                          {p.authors}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-[var(--muted)]">{p.year ?? "—"}</td>
+                        <td className="hidden max-w-[150px] truncate px-3 py-2.5 text-[var(--muted)] md:table-cell">
+                          {p.venue || "—"}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <StatusPill status={p.integrityStatus} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ))}
 
           {mode === "matrix" && (
             <div className="p-4">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[var(--muted)]">
-                  Compare Research Question, Method, Dataset/Cohort, Key Result, and Limitations across your papers.
+                  Structured synthesis table matching macOS Evidence Matrix with LaTeX, CSV, and Markdown exports.
                 </p>
-                <button
-                  onClick={() => {
-                    const md = [
-                      "| Citekey | Research Question | Method | Dataset | Key Result | Limitations |",
-                      "| --- | --- | --- | --- | --- | --- |",
-                      ...filtered.map(
-                        p =>
-                          `| ${p.citekey} | ${p.evidence.researchQuestion} | ${p.evidence.method} | ${p.evidence.datasetOrCohort} | ${p.evidence.keyResult} | ${p.evidence.limitations} |`
-                      ),
-                    ].join("\n");
-                    copyText(md, "Evidence Matrix Markdown");
-                  }}
-                  className="rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--surface-alt)]"
-                >
-                  Copy Matrix Markdown
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => copyText(exportEvidenceLaTeX(filtered), "Evidence Matrix LaTeX")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>LaTeX</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      downloadTextFile("evidence-matrix.csv", exportEvidenceCSV(filtered), "text/csv;charset=utf-8");
+                      onToast("Downloaded evidence-matrix.csv");
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    onClick={() => copyText(exportEvidenceMarkdown(filtered), "Evidence Matrix Markdown")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>Markdown</span>
+                  </button>
+                </div>
               </div>
-              <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-[var(--surface-alt)] text-[11px] text-[var(--muted)]">
-                    <tr>
-                      <th className="p-2.5 font-semibold">Paper</th>
-                      <th className="p-2.5 font-semibold">Question</th>
-                      <th className="p-2.5 font-semibold">Method</th>
-                      <th className="p-2.5 font-semibold">Dataset</th>
-                      <th className="p-2.5 font-semibold">Key Result</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filtered.map(p => (
-                      <tr key={p.id} onClick={() => onSelect(p.id)} className="cursor-pointer border-t border-[var(--border)] hover:bg-[var(--surface-alt)]/50">
-                        <td className="p-2.5 font-mono text-[11px] font-semibold text-[var(--accent)]">{p.citekey}</td>
-                        <td className="p-2.5 text-[var(--ink)]">{p.evidence.researchQuestion || "—"}</td>
-                        <td className="p-2.5 text-[var(--muted)]">{p.evidence.method || "—"}</td>
-                        <td className="p-2.5 text-[var(--muted)]">{p.evidence.datasetOrCohort || "—"}</td>
-                        <td className="p-2.5 text-[var(--ink)]">{p.evidence.keyResult || "—"}</td>
+              {filtered.length === 0 ? (
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--muted)]">
+                  {emptyMessage}
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="bg-[var(--surface-alt)] text-[11px] text-[var(--muted)]">
+                      <tr>
+                        <th className="px-3 py-2.5 font-semibold">Citekey</th>
+                        <th className="px-3 py-2.5 font-semibold">Research Question</th>
+                        <th className="px-3 py-2.5 font-semibold">Method</th>
+                        <th className="px-3 py-2.5 font-semibold">Dataset</th>
+                        <th className="px-3 py-2.5 font-semibold">Key Result</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)]">
+                      {filtered.map(p => {
+                        const active = selected?.id === p.id;
+                        return (
+                          <tr
+                            key={p.id}
+                            onClick={() => onSelect(p.id)}
+                            className={`cursor-pointer transition-colors ${
+                              active
+                                ? "bg-[var(--accent-subtle)] shadow-[inset_2px_0_0_var(--accent)]"
+                                : "hover:bg-[var(--surface-alt)]/55"
+                            }`}
+                          >
+                            <td className="px-3 py-2.5 font-mono text-[11px] font-semibold text-[var(--accent)]">{p.citekey}</td>
+                            <td className="px-3 py-2.5 text-[var(--ink)]">{p.evidence.researchQuestion || "—"}</td>
+                            <td className="px-3 py-2.5 text-[var(--muted)]">{p.evidence.method || "—"}</td>
+                            <td className="px-3 py-2.5 text-[var(--muted)]">{p.evidence.datasetOrCohort || "—"}</td>
+                            <td className="px-3 py-2.5 text-[var(--ink)]">{p.evidence.keyResult || "—"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
           {mode === "pdf" && (
-            <div className="flex h-full flex-col">
-              {selected && pdfObjectURL ? (
-                <iframe src={pdfObjectURL} title={selected.title} className="h-full w-full border-0" />
+            <div className="h-full min-h-0">
+              {selected ? (
+                <PDFStudioReader
+                  publication={selected}
+                  allPublications={publications}
+                  pdfBlob={pdfBlob}
+                  highlights={selectedHighlights}
+                  jumpToPage={jumpToPage}
+                  onAttachPDF={file => attachLocalPDF(selected, file)}
+                  onAddHighlight={onAddHighlight}
+                  onDeleteHighlight={onDeleteHighlight}
+                  onPagesExtracted={setPageTexts}
+                  onExportHighlightsMarkdown={() => {
+                    const md = exportHighlightsMarkdown(selected, selectedHighlights);
+                    downloadTextFile(`${selected.citekey}-highlights.md`, md, "text/markdown");
+                    onToast(`Exported ${selectedHighlights.length} highlights to Markdown.`);
+                  }}
+                  onToast={onToast}
+                />
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-                  <FileText className="h-10 w-10 text-[var(--muted)]" />
-                  <p className="text-sm font-medium">No local PDF attached to "{selected?.title ?? "this record"}" yet.</p>
-                  <p className="max-w-md text-xs text-[var(--muted)]">
-                    Attach a local PDF file to read it right here inside the browser—stored 100% locally in your browser's IndexedDB vault (never uploaded to any server).
-                  </p>
-                  {selected && (
-                    <label className="cursor-pointer rounded-md bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90">
-                      Attach Local PDF…
-                      <input
-                        type="file"
-                        accept="application/pdf"
-                        className="hidden"
-                        onChange={e => {
-                          const f = e.target.files?.[0];
-                          if (f) attachLocalPDF(selected, f);
-                        }}
-                      />
-                    </label>
-                  )}
+                <div className="flex h-full items-center justify-center p-8 text-xs text-[var(--muted)]">
+                  Select or add a publication to open PDF Studio.
                 </div>
               )}
             </div>
@@ -243,129 +739,51 @@ export function LibraryWorkspace({
         </div>
       </div>
 
-      {/* Right Research Inspector */}
+      {/* Desktop Right Research Inspector */}
       {selected && (
-        <aside className="hidden w-80 shrink-0 overflow-y-auto bg-[var(--surface)] p-4 lg:block">
-          <div className="mb-3 flex items-start justify-between gap-2">
-            <span className="rounded bg-[var(--accent)]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
-              \cite{"{"}
-              {selected.citekey}
-              {"}"}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => onUpdatePub({ ...selected, isFavorite: !selected.isFavorite })}
-                className="rounded p-1 hover:bg-[var(--surface-alt)]"
-                title="Toggle Favorite"
-              >
-                <Star className={`h-3.5 w-3.5 ${selected.isFavorite ? "fill-amber-400 text-amber-500" : "text-[var(--muted)]"}`} />
-              </button>
-              <button
-                onClick={() => onUpdatePub({ ...selected, inReadingQueue: !selected.inReadingQueue })}
-                className="rounded p-1 hover:bg-[var(--surface-alt)]"
-                title="Toggle Reading Queue"
-              >
-                <Bookmark className={`h-3.5 w-3.5 ${selected.inReadingQueue ? "fill-[var(--accent)] text-[var(--accent)]" : "text-[var(--muted)]"}`} />
-              </button>
-              <button
-                onClick={() => onDeletePub(selected.id)}
-                className="rounded p-1 text-[var(--muted)] hover:bg-red-500/10 hover:text-red-500"
-                title="Delete Paper"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <h2 className="font-serif-editorial text-base font-semibold leading-snug">{selected.title}</h2>
-          <p className="mt-1 text-xs text-[var(--muted)]">{selected.authors}</p>
-          <p className="mt-0.5 text-xs text-[var(--muted)]">
-            {selected.venue || "Unspecified venue"} · {selected.year ?? "n.d."}
-          </p>
-
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            <button
-              onClick={() => copyText(`\\cite{${selected.citekey}}`, "\\cite command")}
-              className="inline-flex items-center gap-1 rounded border border-[var(--border)] px-2 py-1 text-[11px] hover:bg-[var(--surface-alt)]"
-            >
-              <Copy className="h-3 w-3" /> \cite
-            </button>
-            <button
-              onClick={() => copyText(exportBibTeX([selected]), "BibTeX")}
-              className="inline-flex items-center gap-1 rounded border border-[var(--border)] px-2 py-1 text-[11px] hover:bg-[var(--surface-alt)]"
-            >
-              <Copy className="h-3 w-3" /> BibTeX
-            </button>
-            {selected.doi && (
-              <a
-                href={`https://doi.org/${selected.doi}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--accent)] hover:bg-[var(--surface-alt)]"
-              >
-                <ExternalLink className="h-3 w-3" /> DOI
-              </a>
-            )}
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--border)] px-2 py-1 text-[11px] hover:bg-[var(--surface-alt)]">
-              <Upload className="h-3 w-3" /> {selected.hasLocalPDF ? "Replace PDF" : "Attach PDF"}
-              <input
-                type="file"
-                accept="application/pdf"
-                className="hidden"
-                onChange={e => {
-                  const f = e.target.files?.[0];
-                  if (f) attachLocalPDF(selected, f);
-                }}
-              />
-            </label>
-          </div>
-
-          {selected.abstractText && (
-            <div className="mt-4">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Abstract</h3>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{selected.abstractText}</p>
-            </div>
-          )}
-
-          <div className="mt-4 space-y-2 border-t border-[var(--border)] pt-3">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Evidence Matrix</h3>
-            {(
-              [
-                ["researchQuestion", "Research Question"],
-                ["method", "Method"],
-                ["datasetOrCohort", "Dataset / Cohort"],
-                ["keyResult", "Key Result"],
-                ["limitations", "Limitations"],
-              ] as const
-            ).map(([field, label]) => (
-              <div key={field}>
-                <label className="text-[10px] font-medium text-[var(--muted)]">{label}</label>
-                <input
-                  value={selected.evidence[field]}
-                  onChange={e =>
-                    onUpdatePub({
-                      ...selected,
-                      evidence: { ...selected.evidence, [field]: e.target.value },
-                    })
-                  }
-                  className="mt-0.5 w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-4 border-t border-[var(--border)] pt-3">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Research Notes</h3>
-            <textarea
-              value={selected.notes}
-              onChange={e => onUpdatePub({ ...selected, notes: e.target.value })}
-              rows={4}
-              placeholder="Markdown observations, critiques, replication notes…"
-              className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--bg)] p-2 text-xs outline-none focus:border-[var(--accent)]"
-            />
-          </div>
+        <aside className="hidden w-[360px] shrink-0 overflow-hidden bg-[var(--surface)] lg:block">
+          {inspectorBody}
         </aside>
       )}
+
+      {/* Responsive Inspector Sheet on < lg */}
+      {selected && mobileInspectorOpen && (
+        <div className="fixed inset-0 z-40 flex justify-end lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/40"
+            onClick={() => setMobileInspectorOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 h-full w-full max-w-sm overflow-hidden border-l border-[var(--border)] bg-[var(--surface)] shadow-xl">
+            {inspectorBody}
+          </aside>
+        </div>
+      )}
     </div>
+  );
+}
+
+function StatusPill({ status }: { status: Publication["integrityStatus"] }) {
+  if (status === "retracted") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--danger-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger)]">
+        <AlertTriangle className="h-3 w-3" />
+        <span>Retracted</span>
+      </span>
+    );
+  }
+  if (status === "preprintHasPublished" || status === "concern") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--warn-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--warn)]">
+        <AlertTriangle className="h-3 w-3" />
+        <span>{status === "preprintHasPublished" ? "Published" : "Concern"}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ok-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ok)]">
+      <CheckCircle2 className="h-3 w-3" />
+      <span>OK</span>
+    </span>
   );
 }

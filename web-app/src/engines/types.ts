@@ -153,3 +153,74 @@ export interface AuthSession {
     totpEnabled?: boolean;
   };
 }
+
+export type HighlightColor = "amber" | "emerald" | "blue" | "red" | "slate";
+
+export interface PDFHighlight {
+  id: string;
+  publicationID: string;
+  pageNumber: number;
+  color: HighlightColor;
+  quote: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface UserCollection {
+  id: string;
+  name: string;
+  publicationIDs: string[];
+  createdAt: string;
+}
+
+export type CitationStyle =
+  | "APA 7th"
+  | "IEEE"
+  | "Nature"
+  | "Chicago"
+  | "MLA 9th"
+  | "Vancouver"
+  | "Harvard"
+  | "BibTeX";
+
+export interface CitationGraphNode {
+  id: string;
+  title: string;
+  authors: string;
+  year: number | null;
+  venue: string;
+  doi?: string;
+  relation: "reference" | "citedBy";
+  citedByCount?: number;
+  openAccessPDF?: string;
+}
+
+export interface DuplicateGroup {
+  key: string;
+  reason: string;
+  publications: Publication[];
+}
+
+export interface ManuscriptCitationFinding {
+  citekey: string;
+  count: number;
+  status: "matched" | "missing" | "retracted" | "preprintUpgrade";
+  publication?: Publication;
+}
+
+export interface AIChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+  provider?: string;
+}
+
+export type AIProviderID = "openai" | "anthropic" | "gemini" | "deepseek" | "openrouter" | "custom";
+
+export interface AIProviderConfig {
+  provider: AIProviderID;
+  apiKey: string;
+  model: string;
+  baseURL?: string;
+}

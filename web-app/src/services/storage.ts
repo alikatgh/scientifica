@@ -1,7 +1,15 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 // Local-first IndexedDB storage for Scientifica Browser Workbench (papers, PDF Blobs, PRISMA, ELN, Rebuttals, Rooms).
 
-import type { LabEntry, LabRoom, Publication, RebuttalProject, ScreeningRecord } from "../engines/types";
+import type {
+  LabEntry,
+  LabRoom,
+  PDFHighlight,
+  Publication,
+  RebuttalProject,
+  ScreeningRecord,
+  UserCollection,
+} from "../engines/types";
 
 const DB_NAME = "scientifica-browser-db";
 const DB_VERSION = 1;
@@ -16,6 +24,8 @@ export interface WorkspaceSnapshot {
   labRooms: LabRoom[];
   researcherName: string;
   researcherORCID: string;
+  collections?: UserCollection[];
+  highlights?: PDFHighlight[];
 }
 
 export const STARTER_PUBLICATIONS: Publication[] = [
@@ -113,7 +123,13 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
       req.onsuccess = () => resolve(req.result as WorkspaceSnapshot | undefined);
       req.onerror = () => reject(req.error);
     });
-    if (saved && Array.isArray(saved.publications)) return saved;
+    if (saved && Array.isArray(saved.publications)) {
+      return {
+        ...saved,
+        collections: Array.isArray(saved.collections) ? saved.collections : [],
+        highlights: Array.isArray(saved.highlights) ? saved.highlights : [],
+      };
+    }
   } catch {
     // Fallback cleanly if IndexedDB unavailable
   }
@@ -125,6 +141,8 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
     labRooms: [],
     researcherName: "Researcher",
     researcherORCID: "",
+    collections: [],
+    highlights: [],
   };
 }
 
@@ -177,4 +195,32 @@ export function downloadTextFile(filename: string, content: string, mime = "text
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+interface WritableFileHandleLike {
+  createWritable?: () => Promise<{
+    write: (data: string | Blob | BufferSource) => Promise<void>;
+    close: () => Promise<void>;
+  }>;
+}
+
+/**
+ * Live Auto-Sync `.bib` writer using the Browser File System Access API.
+ * Returns true if the content was successfully written and closed, false otherwise.
+ */
+export async function syncBibTeXToHandle(
+  handle: FileSystemFileHandle | null,
+  bibContent: string
+): Promise<boolean> {
+  if (!handle) return false;
+  const writableHandle = handle as unknown as WritableFileHandleLike;
+  if (typeof writableHandle.createWritable !== "function") return false;
+  try {
+    const writable = await writableHandle.createWritable();
+    await writable.write(bibContent);
+    await writable.close();
+    return true;
+  } catch {
+    return false;
+  }
 }

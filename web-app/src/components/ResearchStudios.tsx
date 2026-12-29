@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
 import { useEffect, useState } from "react";
-import { ShieldCheck, ShieldAlert, Plus, Download, Copy, Trash2 } from "lucide-react";
+import { ShieldCheck, ShieldAlert, Plus, Download, Copy, Trash2, Check, X } from "lucide-react";
 import { EXCLUSION_REASONS } from "../engines/scientificData";
 import {
   adjustPValues,
@@ -49,6 +49,7 @@ export function PrismaStudio({
     };
 
   const selectedPub = publications.find(p => p.id === selectedID) ?? publications[0];
+  const selectedRec = selectedPub ? getRec(selectedPub.id) : null;
   const includedCount = records.filter(r => r.finalDecision === "Include").length;
   const excludedCount = records.filter(r => r.finalDecision === "Exclude").length;
   const kappa = cohensKappa(records, revA, revB);
@@ -79,13 +80,21 @@ export function PrismaStudio({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
-        <div>
-          <h2 className="text-sm font-semibold">PRISMA 2020 Systematic Review</h2>
-          <p className="text-xs text-[var(--muted)]">
-            Identified: {publications.length} · Included: {includedCount} · Excluded: {excludedCount}
-          </p>
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-sm font-semibold text-[var(--ink)]">PRISMA 2020 Systematic Review</h2>
+          <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+            <span className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--muted)]">
+              Identified <strong className="text-[var(--ink)]">{publications.length}</strong>
+            </span>
+            <span className="rounded-md bg-[var(--ok-subtle)] px-2 py-0.5 text-[var(--ok)]">
+              Included <strong>{includedCount}</strong>
+            </span>
+            <span className="rounded-md bg-[var(--danger-subtle)] px-2 py-0.5 text-[var(--danger)]">
+              Excluded <strong>{excludedCount}</strong>
+            </span>
+          </div>
         </div>
         <button
           onClick={() => {
@@ -96,72 +105,165 @@ export function PrismaStudio({
             );
             onToast("Downloaded PRISMA 2020 SVG diagram.");
           }}
-          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
         >
-          <Download className="h-3.5 w-3.5" /> Export PRISMA SVG
+          <Download className="h-3.5 w-3.5" />
+          <span>Export PRISMA SVG</span>
         </button>
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-3">
-        <div className="overflow-y-auto border-r border-[var(--border)] p-3 space-y-1.5">
-          {publications.map(p => {
-            const rec = getRec(p.id);
-            return (
-              <button
-                key={p.id}
-                onClick={() => setSelectedID(p.id)}
-                className={`w-full rounded-lg border p-2.5 text-left transition ${
-                  selectedPub?.id === p.id ? "border-[var(--accent)] bg-[var(--accent)]/10" : "border-[var(--border)] bg-[var(--surface)]"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="line-clamp-1 text-xs font-semibold">{p.title}</span>
-                  <span className="shrink-0 rounded bg-[var(--surface-alt)] px-1.5 py-0.5 text-[10px] font-medium">{rec.finalDecision}</span>
-                </div>
-                <div className="mt-1 text-[11px] text-[var(--muted)]">{p.authors} · {rec.votes.length} vote(s)</div>
-              </button>
-            );
-          })}
+        <div className="overflow-y-auto border-b border-[var(--border)] bg-[var(--surface)] p-2.5 md:border-b-0 md:border-r">
+          <div className="space-y-1">
+            {publications.map(p => {
+              const rec = getRec(p.id);
+              const active = selectedPub?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => setSelectedID(p.id)}
+                  className={`w-full rounded-md border p-2.5 text-left transition-colors ${
+                    active
+                      ? "border-[var(--accent)]/40 bg-[var(--accent-subtle)] shadow-[inset_2px_0_0_var(--accent)]"
+                      : "border-transparent hover:bg-[var(--surface-alt)]"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="line-clamp-1 text-xs font-medium text-[var(--ink)]">{p.title}</span>
+                    <DecisionPill decision={rec.finalDecision} />
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
+                    <span className="truncate">{p.authors}</span>
+                    <span className="shrink-0 font-mono tabular-nums">
+                      {rec.votes.length} {rec.votes.length === 1 ? "vote" : "votes"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="overflow-y-auto p-5 md:col-span-2 space-y-4">
-          {selectedPub && (
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
-              <h3 className="font-serif-editorial text-base font-semibold">{selectedPub.title}</h3>
-              <p className="text-xs text-[var(--muted)]">{selectedPub.abstractText || "No abstract available."}</p>
-              <div className="flex flex-wrap items-center gap-2 pt-2">
-                <select value={reason} onChange={e => setReason(e.target.value)} className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs">
-                  {EXCLUSION_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
+        <div className="min-h-0 overflow-y-auto p-5 md:col-span-2">
+          <div className="mx-auto max-w-3xl space-y-4">
+            {selectedPub && (
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] text-[var(--accent)]">{selectedPub.citekey}</span>
+                    {selectedRec && <DecisionPill decision={selectedRec.finalDecision} />}
+                  </div>
+                  <h3 className="mt-1 text-[15px] font-semibold leading-snug text-[var(--ink)]">{selectedPub.title}</h3>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    {selectedPub.authors} ({selectedPub.year ?? "n.d."})
+                  </p>
+                </div>
+
+                <p className="max-w-prose text-xs leading-relaxed text-[var(--muted)]">
+                  {selectedPub.abstractText || "No abstract available for this record."}
+                </p>
+
+                <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--border)] pt-4 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[11px] font-medium text-[var(--muted)]">Exclusion criterion</label>
+                    <select
+                      value={reason}
+                      onChange={e => setReason(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    >
+                      {EXCLUSION_REASONS.map(r => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[var(--muted)]">PICO note / rationale</label>
+                    <input
+                      value={rationale}
+                      onChange={e => setRationale(e.target.value)}
+                      placeholder="Optional screening justification…"
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => vote(selectedPub.id, "Include")}
+                    className="h-9 rounded-md bg-[var(--ok)] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                  >
+                    Include
+                  </button>
+                  <button
+                    onClick={() => vote(selectedPub.id, "Maybe")}
+                    className="h-9 rounded-md border border-[var(--border)] bg-[var(--bg)] px-4 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                  >
+                    Maybe
+                  </button>
+                  <button
+                    onClick={() => vote(selectedPub.id, "Exclude")}
+                    className="h-9 rounded-md bg-[var(--danger)] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                  >
+                    Exclude
+                  </button>
+                </div>
+
+                {selectedRec && selectedRec.votes.length > 0 && (
+                  <div className="border-t border-[var(--border)] pt-3">
+                    <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">Recorded votes</div>
+                    <div className="space-y-1">
+                      {selectedRec.votes.map(v => (
+                        <div key={v.id} className="flex items-center justify-between rounded-md bg-[var(--bg)] px-2.5 py-1.5 text-xs">
+                          <span className="font-medium text-[var(--ink)]">{v.reviewerName}</span>
+                          <div className="flex items-center gap-2">
+                            {v.exclusionReason && <span className="text-[11px] text-[var(--muted)]">{v.exclusionReason}</span>}
+                            <DecisionPill decision={v.decision} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Dual-Reviewer Cohen's Kappa Readout */}
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-[13px] font-semibold text-[var(--ink)]">Inter-Rater Reliability (Cohen's κ)</h4>
+                {kappa && (
+                  <span className="rounded-md bg-[var(--accent-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                    {kappa.interpretation}
+                  </span>
+                )}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
                 <input
-                  value={rationale}
-                  onChange={e => setRationale(e.target.value)}
-                  placeholder="Rationale / PICO note (optional)…"
-                  className="flex-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs"
+                  value={revA}
+                  onChange={e => setRevA(e.target.value)}
+                  aria-label="Reviewer A"
+                  className="h-8 w-40 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                <span className="text-[var(--muted)]">vs.</span>
+                <input
+                  value={revB}
+                  onChange={e => setRevB(e.target.value)}
+                  aria-label="Reviewer B"
+                  className="h-8 w-40 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div className="flex gap-2">
-                <button onClick={() => vote(selectedPub.id, "Include")} className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">Include</button>
-                <button onClick={() => vote(selectedPub.id, "Maybe")} className="rounded border border-[var(--border)] px-3 py-1.5 text-xs font-medium">Maybe</button>
-                <button onClick={() => vote(selectedPub.id, "Exclude")} className="rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white">Exclude</button>
-              </div>
+              {kappa ? (
+                <div className="mt-4 grid grid-cols-3 gap-2.5">
+                  <StatCard label="Cohen's κ" value={kappa.kappa.toFixed(3)} accent />
+                  <StatCard label="Observed Po" value={`${(kappa.po * 100).toFixed(1)}%`} />
+                  <StatCard label="Paired studies (n)" value={String(kappa.paired)} />
+                </div>
+              ) : (
+                <p className="mt-3 text-xs text-[var(--muted)]">
+                  Record Include or Exclude decisions under two reviewer names to compute exact Cohen's κ.
+                </p>
+              )}
             </div>
-          )}
-
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Inter-Rater Reliability (Cohen's κ)</h4>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-              <input value={revA} onChange={e => setRevA(e.target.value)} className="w-36 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
-              <span>vs.</span>
-              <input value={revB} onChange={e => setRevB(e.target.value)} className="w-36 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
-            </div>
-            {kappa ? (
-              <p className="mt-2 font-mono text-xs text-[var(--accent)]">
-                κ = {kappa.kappa.toFixed(3)} · Observed Po = {(kappa.po * 100).toFixed(1)}% · Paired n = {kappa.paired} ({kappa.interpretation})
-              </p>
-            ) : (
-              <p className="mt-2 text-xs text-[var(--muted)]">Record Include/Exclude votes under two reviewer names to compute exact Cohen's κ.</p>
-            )}
           </div>
         </div>
       </div>
@@ -223,88 +325,225 @@ export function LabNotebookStudio({
     onToast(`Sealed SHA-256 witness: ${hash.slice(0, 16)}…`);
   };
 
+  const isSelectedVerified = selected ? Boolean(selected.witnessSHA256 && verifiedMap[selected.id]) : false;
+  const isSelectedModified = selected ? Boolean(selected.witnessSHA256 && !verifiedMap[selected.id]) : false;
+
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
         <div>
-          <h2 className="text-sm font-semibold">Electronic Lab Notebook (ELN)</h2>
-          <p className="text-xs text-[var(--muted)]">Hypotheses, protocols, parameters &amp; tamper-evident Web Crypto SHA-256 witness seals</p>
+          <h2 className="text-sm font-semibold text-[var(--ink)]">Electronic Lab Notebook</h2>
+          <p className="text-xs text-[var(--muted)]">
+            Tamper-evident protocol ledger with local Web Crypto SHA-256 witness seals
+          </p>
         </div>
-        <button onClick={createNew} className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white">
-          <Plus className="h-3.5 w-3.5" /> New Entry
+        <button
+          onClick={createNew}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>New Entry</span>
         </button>
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-3">
-        <div className="overflow-y-auto border-r border-[var(--border)] p-3 space-y-1.5">
-          {entries.length === 0 && <p className="p-3 text-xs text-[var(--muted)]">Click "New Entry" to log an experiment.</p>}
-          {entries.map(e => (
-            <button
-              key={e.id}
-              onClick={() => setSelectedID(e.id)}
-              className={`w-full rounded-lg border p-2.5 text-left ${
-                selected?.id === e.id ? "border-[var(--accent)] bg-[var(--accent)]/10" : "border-[var(--border)] bg-[var(--surface)]"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] font-semibold text-[var(--accent)]">{e.projectCode}</span>
-                {e.witnessSHA256 ? (
-                  verifiedMap[e.id] ? <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> : <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
-                ) : (
-                  <span className="text-[10px] text-[var(--muted)]">Draft</span>
-                )}
-              </div>
-              <div className="mt-1 truncate text-xs font-medium">{e.title}</div>
-            </button>
-          ))}
+        <div className="overflow-y-auto border-b border-[var(--border)] bg-[var(--surface)] p-2.5 md:border-b-0 md:border-r">
+          {entries.length === 0 ? (
+            <div className="p-4 text-xs text-[var(--muted)]">No experiments logged yet.</div>
+          ) : (
+            <div className="space-y-1">
+              {entries.map(e => {
+                const active = selected?.id === e.id;
+                const verified = Boolean(e.witnessSHA256 && verifiedMap[e.id]);
+                return (
+                  <button
+                    key={e.id}
+                    onClick={() => setSelectedID(e.id)}
+                    className={`w-full rounded-md border p-2.5 text-left transition-colors ${
+                      active
+                        ? "border-[var(--accent)]/40 bg-[var(--accent-subtle)] shadow-[inset_2px_0_0_var(--accent)]"
+                        : "border-transparent hover:bg-[var(--surface-alt)]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[var(--accent)]">{e.projectCode}</span>
+                      {e.witnessSHA256 ? (
+                        verified ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-[var(--ok-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ok)]">
+                            <ShieldCheck className="h-3 w-3" /> VERIFIED
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded bg-[var(--warn-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--warn)]">
+                            <ShieldAlert className="h-3 w-3" /> MODIFIED
+                          </span>
+                        )
+                      ) : (
+                        <span className="rounded bg-[var(--surface-alt)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
+                          DRAFT
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 truncate text-xs font-medium text-[var(--ink)]">{e.title}</div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <div className="overflow-y-auto p-5 md:col-span-2">
+        <div className="min-h-0 overflow-y-auto p-5 md:col-span-2">
           {selected ? (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-3">
-                <div className="min-w-0 text-xs">
-                  {selected.witnessSHA256 ? (
-                    <>
-                      <div className={`font-semibold ${verifiedMap[selected.id] ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600"}`}>
-                        {verifiedMap[selected.id] ? "Witnessed & Cryptographically Verified" : "Edited Since Last Seal — Re-seal Required"}
+            <div className="mx-auto max-w-3xl space-y-4">
+              {/* Cryptographic Witness Seal Panel */}
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isSelectedVerified ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--ok-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ok)]">
+                          <ShieldCheck className="h-3.5 w-3.5" /> VERIFIED
+                        </span>
+                      ) : isSelectedModified ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--warn-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--warn)]">
+                          <ShieldAlert className="h-3.5 w-3.5" /> MODIFIED
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-md bg-[var(--surface-alt)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--muted)]">
+                          UNSEALED DRAFT
+                        </span>
+                      )}
+                      {selected.witnessedAt && (
+                        <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                          Sealed {new Date(selected.witnessedAt).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                    {selected.witnessSHA256 ? (
+                      <div className="flex items-center gap-2">
+                        <code className="truncate rounded bg-[var(--bg)] px-2 py-1 font-mono text-[11px] text-[var(--ink)]">
+                          sha256:{selected.witnessSHA256}
+                        </code>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard?.writeText(selected.witnessSHA256 ?? "").catch(() => {});
+                            onToast("Copied SHA-256 witness digest.");
+                          }}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                          title="Copy SHA-256 digest"
+                          aria-label="Copy SHA-256 digest"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                      <div className="truncate font-mono text-[10px] text-[var(--muted)]">SHA-256: {selected.witnessSHA256}</div>
-                    </>
-                  ) : (
-                    <span className="text-[var(--muted)]">Draft entry — seal a SHA-256 content hash when finalized.</span>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <button onClick={() => seal(selected)} className="rounded bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white">
-                    {selected.witnessSHA256 ? "Re-Seal Witness" : "Seal SHA-256 Witness"}
-                  </button>
-                  <button onClick={() => onDeleteEntry(selected.id)} className="rounded border border-[var(--border)] p-1.5 text-[var(--muted)] hover:text-red-500">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                    ) : (
+                      <p className="text-xs text-[var(--muted)]">
+                        Seal this entry with a canonical SHA-256 hash once your protocol and observations are recorded.
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      onClick={() => seal(selected)}
+                      className="h-8 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+                    >
+                      {selected.witnessSHA256 ? "Re-Seal Witness" : "Seal SHA-256"}
+                    </button>
+                    <button
+                      onClick={() => onDeleteEntry(selected.id)}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] text-[var(--muted)] transition-colors hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
+                      aria-label="Delete entry"
+                      title="Delete entry"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <input value={selected.projectCode} onChange={e => onSaveEntry({ ...selected, projectCode: e.target.value })} className="rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-xs" />
-                <input value={selected.title} onChange={e => onSaveEntry({ ...selected, title: e.target.value })} className="col-span-2 rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium" />
-              </div>
+              {/* Structured Entry Form */}
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <div>
+                    <label className="text-[11px] font-medium text-[var(--muted)]">Experiment code</label>
+                    <input
+                      value={selected.projectCode}
+                      onChange={e => onSaveEntry({ ...selected, projectCode: e.target.value })}
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-medium text-[var(--muted)]">Title</label>
+                    <input
+                      value={selected.title}
+                      onChange={e => onSaveEntry({ ...selected, title: e.target.value })}
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[var(--muted)]">Hypothesis status</label>
+                    <select
+                      value={selected.hypothesisStatus}
+                      onChange={e =>
+                        onSaveEntry({
+                          ...selected,
+                          hypothesisStatus: e.target.value as LabEntry["hypothesisStatus"],
+                        })
+                      }
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    >
+                      {(["Proposed", "Under Investigation", "Supported", "Refuted", "Inconclusive"] as const).map(s => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
-              <div>
-                <label className="text-[11px] font-semibold text-[var(--muted)]">Hypothesis</label>
-                <textarea value={selected.hypothesis} onChange={e => onSaveEntry({ ...selected, hypothesis: e.target.value })} rows={2} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 text-xs" />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-[var(--muted)]">Protocol &amp; Methods</label>
-                <textarea value={selected.protocolSteps} onChange={e => onSaveEntry({ ...selected, protocolSteps: e.target.value })} rows={4} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 text-xs" />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-[var(--muted)]">Observations &amp; Results</label>
-                <textarea value={selected.observations} onChange={e => onSaveEntry({ ...selected, observations: e.target.value })} rows={4} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 text-xs" />
+                <div>
+                  <label className="text-xs font-medium text-[var(--ink)]">Hypothesis</label>
+                  <textarea
+                    value={selected.hypothesis}
+                    onChange={e => onSaveEntry({ ...selected, hypothesis: e.target.value })}
+                    rows={2}
+                    placeholder="State the falsifiable hypothesis and primary endpoint…"
+                    className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[var(--ink)]">Protocol &amp; Methods</label>
+                  <textarea
+                    value={selected.protocolSteps}
+                    onChange={e => onSaveEntry({ ...selected, protocolSteps: e.target.value })}
+                    rows={4}
+                    placeholder="Reagents, controls, instrument settings, step-by-step protocol…"
+                    className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[var(--ink)]">Observations &amp; Results</label>
+                  <textarea
+                    value={selected.observations}
+                    onChange={e => onSaveEntry({ ...selected, observations: e.target.value })}
+                    rows={4}
+                    placeholder="Quantitative measurements, anomalies, deviations, raw outputs…"
+                    className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
               </div>
             </div>
           ) : (
-            <p className="text-xs text-[var(--muted)]">Select or create an experiment entry.</p>
+            <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center">
+              <p className="text-sm font-semibold text-[var(--ink)]">No lab notebook entries yet</p>
+              <p className="mt-1 max-w-sm text-xs text-[var(--muted)]">
+                Create an experiment entry to record protocols and generate a tamper-evident SHA-256 witness hash.
+              </p>
+              <button
+                onClick={createNew}
+                className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create First Entry</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -344,155 +583,361 @@ export function BiostatisticsStudio() {
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x))
   );
-  const nPerGroup = Math.max(2, Math.ceil(2 * ((inverseStandardNormal(1 - alpha / 2) + inverseStandardNormal(power)) / Math.max(0.05, dPower)) ** 2));
+  const nPerGroup = Math.max(
+    2,
+    Math.ceil(2 * ((inverseStandardNormal(1 - alpha / 2) + inverseStandardNormal(power)) / Math.max(0.05, dPower)) ** 2)
+  );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
         <div>
-          <h2 className="text-sm font-semibold">Biostatistics &amp; Meta-Analysis Workbench</h2>
-          <p className="text-xs text-[var(--muted)]">100% offline verified numerics for reading checks, peer review &amp; systematic synthesis</p>
+          <h2 className="text-sm font-semibold text-[var(--ink)]">Biostatistics &amp; Meta-Analysis</h2>
+          <p className="text-xs text-[var(--muted)]">Offline statistical checks, random-effects synthesis, and power analysis</p>
         </div>
-        <div className="flex rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-xs">
-          {([["meta", "Meta-Analysis & Forest Plot"], ["welch", "Welch t & Effect Size"], ["fdr", "Multiple Testing (FDR)"], ["power", "Power & Sample Size"]] as const).map(([k, lbl]) => (
-            <button key={k} onClick={() => setTab(k)} className={`rounded px-2.5 py-1 font-medium ${tab === k ? "bg-[var(--surface)] shadow-xs" : "text-[var(--muted)]"}`}>
+        <div className="flex flex-wrap items-center rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-xs">
+          {(
+            [
+              ["meta", "Meta-Analysis"],
+              ["welch", "Welch t-Test"],
+              ["fdr", "Multiple Testing"],
+              ["power", "Power & n"],
+            ] as const
+          ).map(([k, lbl]) => (
+            <button
+              key={k}
+              onClick={() => setTab(k)}
+              className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                tab === k
+                  ? "bg-[var(--surface)] text-[var(--ink)] shadow-xs"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
               {lbl}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
-        {tab === "meta" && meta && (
-          <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <StatCard label="Pooled (DL-RE)" value={`${meta.randomEffect.toFixed(3)} [${meta.ciLow.toFixed(2)}, ${meta.ciHigh.toFixed(2)}]`} accent />
-              <StatCard label={`p-value (z=${meta.z.toFixed(2)})`} value={meta.p < 0.0001 ? "< 0.0001" : meta.p.toFixed(4)} />
-              <StatCard label="Heterogeneity I²" value={`${meta.i2.toFixed(1)}%`} />
-              <StatCard label="τ² / Cochran Q" value={`${meta.tau2.toFixed(4)} / ${meta.q.toFixed(2)}`} />
-            </div>
-
-            {/* Inline SVG Forest Plot */}
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-              <div className="mb-2 text-xs font-semibold text-[var(--muted)]">Forest Plot (DerSimonian-Laird Random Effects, 95% CI)</div>
-              <svg viewBox={`0 0 680 ${(meta.studies.length + 2) * 32}`} className="w-full">
-                {(() => {
-                  const minV = Math.min(0, meta.ciLow, ...meta.studies.map(s => s.effect - 1.96 * s.se)) - 0.15;
-                  const maxV = Math.max(0, meta.ciHigh, ...meta.studies.map(s => s.effect + 1.96 * s.se)) + 0.15;
-                  const x = (v: number) => 170 + ((v - minV) / Math.max(0.01, maxV - minV)) * 340;
-                  const zeroX = x(0);
-                  const pooledY = (meta.studies.length + 1) * 30;
-                  return (
-                    <>
-                      <line x1={zeroX} y1={10} x2={zeroX} y2={pooledY + 14} stroke="currentColor" strokeOpacity="0.35" strokeDasharray="4 3" />
-                      {meta.studies.map((s, i) => {
-                        const y = 26 + i * 30;
-                        const lo = s.effect - 1.96 * s.se, hi = s.effect + 1.96 * s.se;
-                        const sq = Math.max(6, Math.min(13, Math.sqrt(meta.weightsPct[i] ?? 20) * 1.9));
-                        return (
-                          <g key={s.id}>
-                            <text x={4} y={y + 4} fontSize="11.5" fill="currentColor">{s.label}</text>
-                            <line x1={x(lo)} y1={y} x2={x(hi)} y2={y} stroke="currentColor" strokeOpacity="0.7" strokeWidth="1.5" />
-                            <rect x={x(s.effect) - sq / 2} y={y - sq / 2} width={sq} height={sq} fill="#0F766E" />
-                            <text x={674} y={y + 4} textAnchor="end" fontSize="11" fontFamily="monospace" fill="currentColor" opacity="0.75">
-                              {s.effect.toFixed(2)} [{lo.toFixed(2)}, {hi.toFixed(2)}]
-                            </text>
-                          </g>
-                        );
-                      })}
-                      <text x={4} y={pooledY + 4} fontSize="12" fontWeight="700" fill="currentColor">Pooled (RE)</text>
-                      <polygon
-                        points={`${x(meta.ciLow)},${pooledY} ${x(meta.randomEffect)},${pooledY - 7} ${x(meta.ciHigh)},${pooledY} ${x(meta.randomEffect)},${pooledY + 7}`}
-                        fill="#0F766E"
-                      />
-                      <text x={674} y={pooledY + 4} textAnchor="end" fontSize="11.5" fontWeight="700" fontFamily="monospace" fill="currentColor">
-                        {meta.randomEffect.toFixed(2)} [{meta.ciLow.toFixed(2)}, {meta.ciHigh.toFixed(2)}]
-                      </text>
-                    </>
-                  );
-                })()}
-              </svg>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <input value={newLabel} onChange={e => setNewLabel(e.target.value)} placeholder="Study label" className="rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs" />
-              <input value={newES} onChange={e => setNewES(e.target.value)} placeholder="Effect size" className="w-28 rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs" />
-              <input value={newSE} onChange={e => setNewSE(e.target.value)} placeholder="Std Error" className="w-28 rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs" />
-              <button
-                onClick={() => {
-                  const es = Number(newES), se = Number(newSE);
-                  if (Number.isFinite(es) && se > 0) {
-                    setStudies([...studies, { id: crypto.randomUUID(), label: newLabel || `Study ${studies.length + 1}`, effect: es, se }]);
-                    setNewLabel(""); setNewES(""); setNewSE("");
-                  }
-                }}
-                className="rounded bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white"
-              >
-                Add Study
-              </button>
-            </div>
-          </>
-        )}
-
-        {tab === "welch" && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div>
-                <label className="text-xs font-semibold">Group A</label>
-                <textarea value={gA} onChange={e => setGA(e.target.value)} rows={3} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 font-mono text-xs" />
+      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="mx-auto max-w-5xl space-y-4">
+          {tab === "meta" && meta && (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <StatCard
+                  label="Pooled DL-RE (95% CI)"
+                  value={`${meta.randomEffect.toFixed(3)} [${meta.ciLow.toFixed(2)}, ${meta.ciHigh.toFixed(2)}]`}
+                  accent
+                />
+                <StatCard
+                  label={`Two-tailed p (z = ${meta.z.toFixed(2)})`}
+                  value={meta.p < 0.0001 ? "< 0.0001" : meta.p.toFixed(4)}
+                />
+                <StatCard label="Heterogeneity I²" value={`${meta.i2.toFixed(1)}%`} />
+                <StatCard label="τ² / Cochran Q" value={`${meta.tau2.toFixed(4)} / ${meta.q.toFixed(2)}`} />
               </div>
-              <div>
-                <label className="text-xs font-semibold">Group B</label>
-                <textarea value={gB} onChange={e => setGB(e.target.value)} rows={3} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 font-mono text-xs" />
+
+              {/* Publication-Grade Inline SVG Forest Plot */}
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-[13px] font-semibold text-[var(--ink)]">Forest Plot</h3>
+                    <p className="text-[11.5px] text-[var(--muted)]">DerSimonian–Laird random-effects model with 95% confidence intervals</p>
+                  </div>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                    k = {meta.studies.length} studies
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <svg
+                    viewBox={`0 0 740 ${(meta.studies.length + 2) * 32 + 44}`}
+                    className="min-w-[600px] w-full"
+                    role="img"
+                    aria-label="DerSimonian-Laird random effects forest plot"
+                  >
+                    {(() => {
+                      const rawMin = Math.min(0, meta.ciLow, ...meta.studies.map(s => s.effect - 1.96 * s.se));
+                      const rawMax = Math.max(0, meta.ciHigh, ...meta.studies.map(s => s.effect + 1.96 * s.se));
+                      const pad = Math.max(0.15, (rawMax - rawMin) * 0.12);
+                      const minV = rawMin - pad;
+                      const maxV = rawMax + pad;
+                      const plotLeft = 185;
+                      const plotWidth = 345;
+                      const x = (v: number) => plotLeft + ((v - minV) / Math.max(0.01, maxV - minV)) * plotWidth;
+                      const zeroX = x(0);
+                      const headerY = 18;
+                      const firstRowY = 44;
+                      const pooledY = firstRowY + meta.studies.length * 32 + 12;
+                      const axisY = pooledY + 24;
+                      const ticks = [minV, 0, (minV + maxV) / 2, maxV]
+                        .filter((v, idx, arr) => arr.findIndex(o => Math.abs(o - v) < 0.08) === idx)
+                        .sort((a, b) => a - b);
+
+                      return (
+                        <>
+                          {/* Column headers */}
+                          <text x={4} y={headerY} fontSize="11" fontWeight="600" fill="var(--muted)">Study</text>
+                          <text x={plotLeft + plotWidth / 2} y={headerY} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--muted)">
+                            Effect Size (95% CI)
+                          </text>
+                          <text x={665} y={headerY} textAnchor="end" fontSize="11" fontWeight="600" fill="var(--muted)">Estimate [95% CI]</text>
+                          <text x={734} y={headerY} textAnchor="end" fontSize="11" fontWeight="600" fill="var(--muted)">Wt</text>
+                          <line x1={0} y1={headerY + 8} x2={740} y2={headerY + 8} stroke="var(--border)" strokeWidth="1" />
+
+                          {/* Null effect vertical dashed reference */}
+                          <line
+                            x1={zeroX}
+                            y1={headerY + 8}
+                            x2={zeroX}
+                            y2={axisY}
+                            stroke="var(--muted)"
+                            strokeOpacity="0.45"
+                            strokeWidth="1"
+                            strokeDasharray="4 3"
+                          />
+
+                          {/* Individual studies */}
+                          {meta.studies.map((s, i) => {
+                            const y = firstRowY + i * 32;
+                            const lo = s.effect - 1.96 * s.se;
+                            const hi = s.effect + 1.96 * s.se;
+                            const wt = meta.weightsPct[i] ?? 0;
+                            const sq = Math.max(6, Math.min(13, Math.sqrt(wt) * 1.9));
+                            return (
+                              <g key={s.id}>
+                                <text x={4} y={y + 4} fontSize="11.5" fill="var(--ink)">{s.label}</text>
+                                <line x1={x(lo)} y1={y} x2={x(hi)} y2={y} stroke="var(--ink)" strokeOpacity="0.65" strokeWidth="1.5" />
+                                <line x1={x(lo)} y1={y - 3.5} x2={x(lo)} y2={y + 3.5} stroke="var(--ink)" strokeOpacity="0.65" strokeWidth="1.25" />
+                                <line x1={x(hi)} y1={y - 3.5} x2={x(hi)} y2={y + 3.5} stroke="var(--ink)" strokeOpacity="0.65" strokeWidth="1.25" />
+                                <rect x={x(s.effect) - sq / 2} y={y - sq / 2} width={sq} height={sq} rx="1.5" fill="var(--accent)" />
+                                <text x={665} y={y + 4} textAnchor="end" fontSize="11" fontFamily="JetBrains Mono, monospace" fill="var(--ink)">
+                                  {s.effect.toFixed(2)} [{lo.toFixed(2)}, {hi.toFixed(2)}]
+                                </text>
+                                <text x={734} y={y + 4} textAnchor="end" fontSize="11" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">
+                                  {wt.toFixed(0)}%
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          {/* Summary separator & pooled diamond */}
+                          <line x1={0} y1={pooledY - 18} x2={740} y2={pooledY - 18} stroke="var(--border)" strokeWidth="1" />
+                          <text x={4} y={pooledY + 4} fontSize="12" fontWeight="700" fill="var(--ink)">Pooled (DL-RE)</text>
+                          <polygon
+                            points={`${x(meta.ciLow)},${pooledY} ${x(meta.randomEffect)},${pooledY - 7} ${x(meta.ciHigh)},${pooledY} ${x(meta.randomEffect)},${pooledY + 7}`}
+                            fill="var(--accent)"
+                          />
+                          <text x={665} y={pooledY + 4} textAnchor="end" fontSize="11.5" fontWeight="700" fontFamily="JetBrains Mono, monospace" fill="var(--accent)">
+                            {meta.randomEffect.toFixed(2)} [{meta.ciLow.toFixed(2)}, {meta.ciHigh.toFixed(2)}]
+                          </text>
+                          <text x={734} y={pooledY + 4} textAnchor="end" fontSize="11" fontWeight="600" fontFamily="JetBrains Mono, monospace" fill="var(--ink)">
+                            100%
+                          </text>
+
+                          {/* X-Axis */}
+                          <line x1={plotLeft} y1={axisY} x2={plotLeft + plotWidth} y2={axisY} stroke="var(--border)" strokeWidth="1" />
+                          {ticks.map((t, ti) => (
+                            <g key={ti}>
+                              <line x1={x(t)} y1={axisY} x2={x(t)} y2={axisY + 4} stroke="var(--muted)" strokeWidth="1" />
+                              <text x={x(t)} y={axisY + 15} textAnchor="middle" fontSize="10" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">
+                                {t.toFixed(2)}
+                              </text>
+                            </g>
+                          ))}
+                        </>
+                      );
+                    })()}
+                  </svg>
+                </div>
+              </div>
+
+              {/* Study Input Bar */}
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                <div className="mb-2.5 text-xs font-semibold text-[var(--ink)]">Add study to synthesis</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={newLabel}
+                    onChange={e => setNewLabel(e.target.value)}
+                    placeholder="Study label (e.g. Kim et al., 2026)"
+                    className="h-9 min-w-[200px] flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <input
+                    value={newES}
+                    onChange={e => setNewES(e.target.value)}
+                    placeholder="Effect size"
+                    className="h-9 w-28 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <input
+                    value={newSE}
+                    onChange={e => setNewSE(e.target.value)}
+                    placeholder="Std Error"
+                    className="h-9 w-28 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    onClick={() => {
+                      const es = Number(newES);
+                      const se = Number(newSE);
+                      if (Number.isFinite(es) && se > 0) {
+                        setStudies([...studies, { id: crypto.randomUUID(), label: newLabel || `Study ${studies.length + 1}`, effect: es, se }]);
+                        setNewLabel("");
+                        setNewES("");
+                        setNewSE("");
+                      }
+                    }}
+                    className="h-9 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+                  >
+                    Add Study
+                  </button>
+                </div>
+                {studies.length > 2 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[var(--border)] pt-3">
+                    {studies.map(s => (
+                      <span
+                        key={s.id}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--ink)]"
+                      >
+                        <span>{s.label}</span>
+                        <button
+                          onClick={() => setStudies(prev => prev.filter(x => x.id !== s.id))}
+                          className="text-[var(--muted)] hover:text-[var(--danger)]"
+                          aria-label={`Remove ${s.label}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === "welch" && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink)]">Group A observations</label>
+                    <textarea
+                      value={gA}
+                      onChange={e => setGA(e.target.value)}
+                      rows={3}
+                      className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink)]">Group B observations</label>
+                    <textarea
+                      value={gB}
+                      onChange={e => setGB(e.target.value)}
+                      rows={3}
+                      className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+              </div>
+              {welch && (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  <StatCard label="Welch t" value={welch.t.toFixed(4)} />
+                  <StatCard label="Degrees of freedom" value={welch.df.toFixed(2)} />
+                  <StatCard label="Two-tailed p" value={welch.p < 0.0001 ? "< 0.0001" : welch.p.toFixed(4)} accent />
+                  <StatCard label="Cohen's d" value={welch.cohensD.toFixed(3)} />
+                  <StatCard label="Hedges' g" value={welch.hedgesG.toFixed(3)} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "fdr" && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                <label className="text-xs font-semibold text-[var(--ink)]">Hypotheses &amp; raw p-values (label, p per line)</label>
+                <textarea
+                  value={fdrRaw}
+                  onChange={e => setFdrRaw(e.target.value)}
+                  rows={5}
+                  className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-[var(--surface-alt)] text-[11px] text-[var(--muted)]">
+                    <tr>
+                      <th className="px-3.5 py-2.5 font-semibold">Hypothesis</th>
+                      <th className="px-3.5 py-2.5 text-right font-semibold">Raw p</th>
+                      <th className="px-3.5 py-2.5 text-right font-semibold">Bonferroni</th>
+                      <th className="px-3.5 py-2.5 text-right font-semibold">Holm</th>
+                      <th className="px-3.5 py-2.5 text-right font-semibold">BH FDR (q)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)] font-mono tabular-nums">
+                    {fdrRows.map(r => (
+                      <tr key={r.idx} className="hover:bg-[var(--surface-alt)]/45">
+                        <td className="px-3.5 py-2.5 font-sans font-medium text-[var(--ink)]">{r.label}</td>
+                        <td className="px-3.5 py-2.5 text-right text-[var(--muted)]">{r.rawP.toFixed(4)}</td>
+                        <td className="px-3.5 py-2.5 text-right text-[var(--muted)]">{r.bonferroni.toFixed(4)}</td>
+                        <td className="px-3.5 py-2.5 text-right text-[var(--muted)]">{r.holm.toFixed(4)}</td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold ${
+                              r.bhFDR < 0.05 ? "bg-[var(--ok-subtle)] text-[var(--ok)]" : "text-[var(--ink)]"
+                            }`}
+                          >
+                            {r.bhFDR < 0.05 && <Check className="h-3 w-3" />}
+                            {r.bhFDR.toFixed(4)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
-            {welch && (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                <StatCard label="Welch t" value={welch.t.toFixed(4)} />
-                <StatCard label="df" value={welch.df.toFixed(2)} />
-                <StatCard label="Two-tailed p" value={welch.p < 0.0001 ? "< 0.0001" : welch.p.toFixed(4)} accent />
-                <StatCard label="Cohen's d" value={welch.cohensD.toFixed(3)} />
-                <StatCard label="Hedges' g" value={welch.hedgesG.toFixed(3)} />
+          )}
+
+          {tab === "power" && (
+            <div className="max-w-xl space-y-4">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="text-xs font-medium text-[var(--muted)]">Effect size (Cohen's d)</label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      value={dPower}
+                      onChange={e => setDPower(Number(e.target.value))}
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-[var(--muted)]">Two-sided α</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={alpha}
+                      onChange={e => setAlpha(Number(e.target.value))}
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-[var(--muted)]">Target power (1−β)</label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      value={power}
+                      onChange={e => setPower(Number(e.target.value))}
+                      className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
-        )}
-
-        {tab === "fdr" && (
-          <div className="space-y-3">
-            <textarea value={fdrRaw} onChange={e => setFdrRaw(e.target.value)} rows={4} className="w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 font-mono text-xs" />
-            <table className="w-full border-collapse rounded-lg border border-[var(--border)] bg-[var(--surface)] text-left font-mono text-xs">
-              <thead className="bg-[var(--surface-alt)] text-[11px]">
-                <tr><th className="p-2">Hypothesis</th><th className="p-2">Raw p</th><th className="p-2">Bonferroni</th><th className="p-2">Holm</th><th className="p-2">BH FDR (q)</th></tr>
-              </thead>
-              <tbody>
-                {fdrRows.map(r => (
-                  <tr key={r.idx} className="border-t border-[var(--border)]">
-                    <td className="p-2 font-sans">{r.label}</td>
-                    <td className="p-2">{r.rawP.toFixed(4)}</td>
-                    <td className="p-2">{r.bonferroni.toFixed(4)}</td>
-                    <td className="p-2">{r.holm.toFixed(4)}</td>
-                    <td className={`p-2 font-semibold ${r.bhFDR < 0.05 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{r.bhFDR.toFixed(4)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === "power" && (
-          <div className="space-y-4">
-            <div className="grid max-w-lg grid-cols-3 gap-3 text-xs">
-              <label>Cohen's d<input type="number" step="0.05" value={dPower} onChange={e => setDPower(Number(e.target.value))} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1" /></label>
-              <label>Two-sided α<input type="number" step="0.01" value={alpha} onChange={e => setAlpha(Number(e.target.value))} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1" /></label>
-              <label>Power (1−β)<input type="number" step="0.05" value={power} onChange={e => setPower(Number(e.target.value))} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1" /></label>
+              <div className="grid grid-cols-2 gap-3">
+                <StatCard label="Required n per group" value={String(nPerGroup)} accent />
+                <StatCard label="Total 2-arm sample size" value={String(nPerGroup * 2)} />
+              </div>
             </div>
-            <div className="grid max-w-lg grid-cols-2 gap-3">
-              <StatCard label="Required n / Group" value={String(nPerGroup)} accent />
-              <StatCard label="Total 2-Arm Sample Size" value={String(nPerGroup * 2)} />
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
@@ -543,16 +988,59 @@ export function RebuttalStudio({
     setSelectedID(p.id);
   };
 
+  const addComment = () => {
+    if (!selected) return;
+    const nextIdx = selected.comments.length + 1;
+    onSaveProject({
+      ...selected,
+      comments: [
+        ...selected.comments,
+        {
+          id: crypto.randomUUID(),
+          reviewerLabel: "Reviewer 1",
+          commentCode: `R1.${nextIdx}`,
+          severity: "Major",
+          status: "Open",
+          assignee: researcherName,
+          reviewerComment: "",
+          authorResponse: "",
+          manuscriptChange: "",
+          evidenceCitekeys: [],
+        },
+      ],
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
-        <div>
-          <h2 className="text-sm font-semibold">Peer Review &amp; Reviewer Rebuttal Studio</h2>
-          <p className="text-xs text-[var(--muted)]">Point-by-point referee tracking, linked library citekeys &amp; clean LaTeX/Markdown export</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--ink)]">Peer Review &amp; Rebuttals</h2>
+            <p className="text-xs text-[var(--muted)]">Point-by-point referee responses with linked library citekeys and LaTeX export</p>
+          </div>
+          {projects.length > 1 && (
+            <select
+              value={selected?.id ?? ""}
+              onChange={e => setSelectedID(e.target.value)}
+              className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            >
+              {projects.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.manuscriptTitle} ({p.roundLabel})
+                </option>
+              ))}
+            </select>
+          )}
         </div>
-        <div className="flex gap-2">
-          <button onClick={createProject} className="inline-flex items-center gap-1 rounded border border-[var(--border)] px-3 py-1.5 text-xs font-medium">
-            <Plus className="h-3.5 w-3.5" /> New Revision
+        <div className="flex items-center gap-2">
+          <button
+            onClick={createProject}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+          >
+            <Plus className="h-3.5 w-3.5 text-[var(--muted)]" />
+            <span>New Revision</span>
           </button>
           {selected && (
             <button
@@ -560,40 +1048,96 @@ export function RebuttalStudio({
                 navigator.clipboard?.writeText(exportRebuttalLaTeX(selected)).catch(() => {});
                 onToast("Copied LaTeX rebuttal to clipboard.");
               }}
-              className="inline-flex items-center gap-1 rounded bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
             >
-              <Copy className="h-3.5 w-3.5" /> Copy LaTeX Rebuttal
+              <Copy className="h-3.5 w-3.5" />
+              <span>Copy LaTeX Rebuttal</span>
             </button>
           )}
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
+      <div className="min-h-0 flex-1 overflow-y-auto p-5">
         {!selected ? (
-          <p className="text-xs text-[var(--muted)]">Click "New Revision" to create a structured point-by-point response to reviewers.</p>
+          <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center">
+            <p className="text-sm font-semibold text-[var(--ink)]">No revision projects yet</p>
+            <p className="mt-1 max-w-sm text-xs text-[var(--muted)]">
+              Start a structured point-by-point response to track referee comments, link citations, and export clean LaTeX.
+            </p>
+            <button
+              onClick={createProject}
+              className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Create Revision Project</span>
+            </button>
+          </div>
         ) : (
-          <>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <input value={selected.manuscriptTitle} onChange={e => onSaveProject({ ...selected, manuscriptTitle: e.target.value })} className="sm:col-span-2 rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold" />
-              <input value={selected.targetJournal} onChange={e => onSaveProject({ ...selected, targetJournal: e.target.value })} className="rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs" />
+          <div className="mx-auto max-w-4xl space-y-4">
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] font-medium text-[var(--muted)]">Manuscript title</label>
+                  <input
+                    value={selected.manuscriptTitle}
+                    onChange={e => onSaveProject({ ...selected, manuscriptTitle: e.target.value })}
+                    className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[var(--muted)]">Target journal</label>
+                  <input
+                    value={selected.targetJournal}
+                    onChange={e => onSaveProject({ ...selected, targetJournal: e.target.value })}
+                    className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[var(--muted)]">Round</label>
+                  <input
+                    value={selected.roundLabel}
+                    onChange={e => onSaveProject({ ...selected, roundLabel: e.target.value })}
+                    className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[var(--ink)]">
+                Referee comments <span className="ml-1 font-mono tabular-nums text-[var(--muted)]">({selected.comments.length})</span>
+              </span>
+              <button
+                onClick={addComment}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span>Add Comment</span>
+              </button>
             </div>
 
             {selected.comments.map((c, idx) => (
-              <div key={c.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 font-mono font-semibold">{c.commentCode}</span>
-                  <span className="font-medium">{c.reviewerLabel}</span>
-                  <select
-                    value={c.status}
-                    onChange={e => {
-                      const next = [...selected.comments];
-                      next[idx] = { ...c, status: e.target.value as typeof c.status };
-                      onSaveProject({ ...selected, comments: next });
-                    }}
-                    className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-xs"
-                  >
-                    {["Open", "Drafting", "Experiment Running", "Resolved"].map(s => <option key={s}>{s}</option>)}
-                  </select>
+              <div key={c.id} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-md bg-[var(--surface-alt)] px-2 py-0.5 font-mono font-semibold text-[var(--ink)]">
+                      {c.commentCode}
+                    </span>
+                    <span className="font-medium text-[var(--ink)]">{c.reviewerLabel}</span>
+                    <select
+                      value={c.status}
+                      onChange={e => {
+                        const next = [...selected.comments];
+                        next[idx] = { ...c, status: e.target.value as typeof c.status };
+                        onSaveProject({ ...selected, comments: next });
+                      }}
+                      className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    >
+                      {["Open", "Drafting", "Experiment Running", "Resolved"].map(s => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
                   <select
                     value=""
                     onChange={e => {
@@ -602,53 +1146,115 @@ export function RebuttalStudio({
                       next[idx] = { ...c, evidenceCitekeys: [...c.evidenceCitekeys, e.target.value] };
                       onSaveProject({ ...selected, comments: next });
                     }}
-                    className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-xs"
+                    className="h-8 max-w-xs rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   >
-                    <option value="">+ Cite Paper from Library…</option>
-                    {publications.map(p => <option key={p.id} value={p.citekey}>{p.citekey} — {p.title.slice(0, 32)}</option>)}
+                    <option value="">+ Cite paper from library…</option>
+                    {publications.map(p => (
+                      <option key={p.id} value={p.citekey}>
+                        {p.citekey} — {p.title.slice(0, 36)}
+                      </option>
+                    ))}
                   </select>
                 </div>
-                <textarea
-                  value={c.reviewerComment}
-                  onChange={e => {
-                    const next = [...selected.comments];
-                    next[idx] = { ...c, reviewerComment: e.target.value };
-                    onSaveProject({ ...selected, comments: next });
-                  }}
-                  rows={2}
-                  placeholder="Reviewer comment…"
-                  className="w-full rounded border border-[var(--border)] bg-[var(--bg)] p-2 text-xs italic"
-                />
-                <textarea
-                  value={c.authorResponse}
-                  onChange={e => {
-                    const next = [...selected.comments];
-                    next[idx] = { ...c, authorResponse: e.target.value };
-                    onSaveProject({ ...selected, comments: next });
-                  }}
-                  rows={3}
-                  placeholder="Author response…"
-                  className="w-full rounded border border-[var(--border)] bg-[var(--bg)] p-2 text-xs"
-                />
+
+                <div>
+                  <label className="text-[11px] font-medium text-[var(--muted)]">Reviewer comment</label>
+                  <textarea
+                    value={c.reviewerComment}
+                    onChange={e => {
+                      const next = [...selected.comments];
+                      next[idx] = { ...c, reviewerComment: e.target.value };
+                      onSaveProject({ ...selected, comments: next });
+                    }}
+                    rows={2}
+                    placeholder="Paste verbatim reviewer comment…"
+                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-medium text-[var(--muted)]">Author response</label>
+                  <textarea
+                    value={c.authorResponse}
+                    onChange={e => {
+                      const next = [...selected.comments];
+                      next[idx] = { ...c, authorResponse: e.target.value };
+                      onSaveProject({ ...selected, comments: next });
+                    }}
+                    rows={3}
+                    placeholder="Draft point-by-point response and manuscript revisions…"
+                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+
                 {c.evidenceCitekeys.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 font-mono text-[11px] text-[var(--accent)]">
-                    {c.evidenceCitekeys.map(k => <span key={k} className="rounded bg-[var(--accent)]/10 px-2 py-0.5">\cite{"{"}{k}{"}"}</span>)}
+                  <div className="flex flex-wrap gap-1.5 pt-1 font-mono text-[11px]">
+                    {c.evidenceCitekeys.map(k => (
+                      <span
+                        key={k}
+                        className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-subtle)] px-2 py-0.5 text-[var(--accent)]"
+                      >
+                        <span>\cite{"{"}{k}{"}"}</span>
+                        <button
+                          onClick={() => {
+                            const next = [...selected.comments];
+                            next[idx] = { ...c, evidenceCitekeys: c.evidenceCitekeys.filter(x => x !== k) };
+                            onSaveProject({ ...selected, comments: next });
+                          }}
+                          className="opacity-70 hover:opacity-100"
+                          aria-label={`Remove citation ${k}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
                   </div>
                 )}
               </div>
             ))}
-          </>
+          </div>
         )}
       </div>
     </div>
   );
 }
 
+function DecisionPill({ decision }: { decision: ScreeningDecision }) {
+  if (decision === "Include") {
+    return (
+      <span className="shrink-0 rounded-md bg-[var(--ok-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ok)]">
+        Include
+      </span>
+    );
+  }
+  if (decision === "Exclude") {
+    return (
+      <span className="shrink-0 rounded-md bg-[var(--danger-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--danger)]">
+        Exclude
+      </span>
+    );
+  }
+  if (decision === "Maybe") {
+    return (
+      <span className="shrink-0 rounded-md bg-[var(--warn-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--warn)]">
+        Maybe
+      </span>
+    );
+  }
+  return (
+    <span className="shrink-0 rounded-md bg-[var(--surface-alt)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--muted)]">
+      Undecided
+    </span>
+  );
+}
+
 function StatCard({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
   return (
-    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-      <div className="text-[10px] text-[var(--muted)]">{label}</div>
-      <div className={`font-mono text-sm font-semibold ${accent ? "text-[var(--accent)]" : ""}`}>{value}</div>
+    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+      <div className="text-[11px] font-medium text-[var(--muted)]">{label}</div>
+      <div className={`mt-1 font-mono text-sm font-semibold tabular-nums ${accent ? "text-[var(--accent)]" : "text-[var(--ink)]"}`}>
+        {value}
+      </div>
     </div>
   );
 }

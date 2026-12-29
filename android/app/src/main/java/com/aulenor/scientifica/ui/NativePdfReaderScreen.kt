@@ -1,0 +1,1640 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+package com.aulenor.scientifica.ui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.aulenor.scientifica.core.PdfAnnotationColor
+import com.aulenor.scientifica.core.PdfAnnotationLedger
+import com.aulenor.scientifica.core.PdfPageAnnotation
+import com.aulenor.scientifica.core.PdfReadingMode
+import com.aulenor.scientifica.core.PdfViewportMath
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val ReaderTeal = Color(0xFF0F766E)
+
+internal fun PdfAnnotationColor.toComposeColor(): Color = Color(argb)
+internal fun PdfAnnotationColor.toContentColor(): Color = Color(contentArgb)
+
+/**
+ * Zero-latency GPU ColorMatrixColorFilter for scientific reading comfort modes.
+ */
+internal fun PdfReadingMode.toColorFilter(): ColorFilter? = when (this) {
+    PdfReadingMode.CRISP_PAPER -> null
+    PdfReadingMode.SEPIA_ARCHIVE -> ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                0.96f, 0f, 0f, 0f, 0f,
+                0f, 0.91f, 0f, 0f, 0f,
+                0f, 0f, 0.80f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+    PdfReadingMode.INVERTED_NIGHT -> ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                -1f, 0f, 0f, 0f, 255f,
+                0f, -1f, 0f, 0f, 255f,
+                0f, 0f, -1f, 0f, 255f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+}
+
+internal fun PdfReadingMode.backdropColor(): Color = when (this) {
+    PdfReadingMode.CRISP_PAPER -> Color(0xFFECEAE4)
+    PdfReadingMode.SEPIA_ARCHIVE -> Color(0xFFE5DBC6)
+    PdfReadingMode.INVERTED_NIGHT -> Color(0xFF0A0C0F)
+}
+
+/**
+ * Thread-safe owner for a single Android [PdfRenderer] + [ParcelFileDescriptor].
+ * Android's PdfRenderer permits only one open page at a time; all render and close
+ * operations synchronize on [renderLock] off the main thread to prevent races and FD leaks.
+ */
+class NativePdfSession private constructor(
+    private val pfd: ParcelFileDescriptor,
+    private val renderer: PdfRenderer,
+    val documentTitle: String,
+    val pageCount: Int
+) {
+    private val renderLock = Any()
+
+    @Volatile
+    private var isClosed: Boolean = false
+
+    suspend fun renderPage(
+        pageIndex: Int,
+        viewportWidthPx: Int,
+        highDpiMultiplier: Float = PdfViewportMath.DEFAULT_HIGH_DPI_MULTIPLIER,
+        maxDimensionPx: Int = PdfViewportMath.MAX_SAFE_BITMAP_DIMENSION_PX
+    ): ImageBitmap? = withContext(Dispatchers.IO) {
+        synchronized(renderLock) {
+            if (isClosed || pageIndex !in 0 until pageCount) {
+                return@withContext null
+            }
+            renderer.openPage(pageIndex).use { page ->
+                val (widthPx, heightPx) = PdfViewportMath.computeRenderDimensions(
+                    pageWidthPt = page.width,
+                    pageHeightPt = page.height,
+                    viewportWidthPx = viewportWidthPx,
+                    highDpiMultiplier = highDpiMultiplier,
+                    maxDimensionPx = maxDimensionPx
+                )
+                val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                Canvas(bitmap).drawColor(android.graphics.Color.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap.asImageBitmap()
+            }
+        }
+    }
+
+    fun closeAsync() {
+        if (isClosed) return
+        isClosed = true
+        closeScope.launch {
+            synchronized(renderLock) {
+                runCatching { renderer.close() }
+                runCatching { pfd.close() }
+            }
+        }
+    }
+
+    companion object {
+        private val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        suspend fun open(context: Context, uri: Uri): NativePdfSession = withContext(Dispatchers.IO) {
+            val title = resolveDisplayName(context, uri)
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: throw IllegalStateException("Unable to open PDF file descriptor.")
+            try {
+                val renderer = PdfRenderer(pfd)
+                val count = renderer.pageCount
+                if (count <= 0) {
+                    runCatching { renderer.close() }
+                    runCatching { pfd.close() }
+                    throw IllegalStateException("This PDF contains zero readable pages.")
+                }
+                NativePdfSession(
+                    pfd = pfd,
+                    renderer = renderer,
+                    documentTitle = title,
+                    pageCount = count
+                )
+            } catch (t: Throwable) {
+                runCatching { pfd.close() }
+                throw t
+            }
+        }
+
+        private fun resolveDisplayName(context: Context, uri: Uri): String {
+            runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex >= 0 && cursor.moveToFirst()) {
+                        val name = cursor.getString(nameIndex)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+            return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "Scientific Paper.pdf"
+        }
+    }
+}
+
+/**
+ * Hoisted state holder for the Native PDF Reader so switching top-level tabs preserves
+ * the open document, page position, pinned reference figure, reading comfort mode, and notes ledger.
+ */
+@Stable
+class PdfReaderStateHolder {
+    var activeUri by mutableStateOf<Uri?>(null)
+        private set
+    var documentTitle by mutableStateOf("")
+        private set
+    var pageCount by mutableIntStateOf(0)
+        private set
+    var currentPageIndex by mutableIntStateOf(0)
+        private set
+    var pinnedPageIndex by mutableStateOf<Int?>(null)
+        private set
+    var isPinnedExpanded by mutableStateOf(false)
+        private set
+    var readingMode by mutableStateOf(PdfReadingMode.CRISP_PAPER)
+        private set
+    var zoomScale by mutableFloatStateOf(1.0f)
+        private set
+    var panOffset by mutableStateOf(Offset.Zero)
+        private set
+    var currentPageBitmap by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var pinnedPageBitmap by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var isOpeningDocument by mutableStateOf(false)
+        private set
+    var isRenderingPage by mutableStateOf(false)
+        private set
+    var errorMessage by mutableStateOf<String?>(null)
+        private set
+    var ledger by mutableStateOf(PdfAnnotationLedger(documentTitle = "", pageCount = 0))
+        private set
+
+    private var session: NativePdfSession? = null
+    private var openJob: Job? = null
+    private var pageRenderJob: Job? = null
+    private var pinnedRenderJob: Job? = null
+    private var lastViewportWidthPx: Int = 1080
+
+    val hasOpenDocument: Boolean
+        get() = session != null && pageCount > 0
+
+    fun openDocument(context: Context, uri: Uri, scope: CoroutineScope) {
+        openJob?.cancel()
+        pageRenderJob?.cancel()
+        pinnedRenderJob?.cancel()
+
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+
+        val previousSession = session
+        session = null
+        previousSession?.closeAsync()
+
+        isOpeningDocument = true
+        errorMessage = null
+        currentPageBitmap = null
+        pinnedPageBitmap = null
+
+        openJob = scope.launch {
+            try {
+                val opened = NativePdfSession.open(context.applicationContext, uri)
+                session = opened
+                activeUri = uri
+                documentTitle = opened.documentTitle
+                pageCount = opened.pageCount
+                currentPageIndex = 0
+                pinnedPageIndex = null
+                isPinnedExpanded = false
+                zoomScale = 1.0f
+                panOffset = Offset.Zero
+                ledger = PdfAnnotationLedger(
+                    documentTitle = opened.documentTitle,
+                    pageCount = opened.pageCount
+                )
+                isOpeningDocument = false
+                renderCurrentPage(lastViewportWidthPx, scope)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                isOpeningDocument = false
+                pageCount = 0
+                activeUri = null
+                documentTitle = ""
+                errorMessage = e.message ?: "Could not open the selected PDF file."
+            }
+        }
+    }
+
+    fun onViewportWidthChanged(viewportWidthPx: Int, scope: CoroutineScope) {
+        val safeWidth = viewportWidthPx.coerceAtLeast(360)
+        if (currentPageBitmap != null && abs(safeWidth - lastViewportWidthPx) <= 16) {
+            return
+        }
+        renderCurrentPage(safeWidth, scope)
+    }
+
+    fun renderCurrentPage(viewportWidthPx: Int, scope: CoroutineScope) {
+        val activeSession = session ?: return
+        val safeWidth = viewportWidthPx.coerceAtLeast(360)
+        lastViewportWidthPx = safeWidth
+        val targetIndex = PdfViewportMath.clampPageIndex(currentPageIndex, activeSession.pageCount)
+
+        pageRenderJob?.cancel()
+        isRenderingPage = true
+        pageRenderJob = scope.launch {
+            try {
+                val bmp = activeSession.renderPage(
+                    pageIndex = targetIndex,
+                    viewportWidthPx = safeWidth,
+                    highDpiMultiplier = PdfViewportMath.DEFAULT_HIGH_DPI_MULTIPLIER
+                )
+                if (session === activeSession && currentPageIndex == targetIndex) {
+                    currentPageBitmap = bmp
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                if (session === activeSession) {
+                    isRenderingPage = false
+                }
+            }
+        }
+    }
+
+    fun navigateToPage(targetIndex: Int, scope: CoroutineScope) {
+        if (pageCount <= 0) return
+        val clamped = PdfViewportMath.clampPageIndex(targetIndex, pageCount)
+        if (clamped == currentPageIndex && currentPageBitmap != null) return
+        currentPageIndex = clamped
+        panOffset = Offset.Zero
+        renderCurrentPage(lastViewportWidthPx, scope)
+    }
+
+    fun nextPage(scope: CoroutineScope) = navigateToPage(currentPageIndex + 1, scope)
+    fun previousPage(scope: CoroutineScope) = navigateToPage(currentPageIndex - 1, scope)
+
+    fun togglePinCurrentPage(scope: CoroutineScope) {
+        val activeSession = session ?: return
+        if (pinnedPageIndex == currentPageIndex) {
+            unpinPage()
+            return
+        }
+        val pinIdx = currentPageIndex
+        pinnedPageIndex = pinIdx
+        isPinnedExpanded = false
+        pinnedRenderJob?.cancel()
+        pinnedRenderJob = scope.launch {
+            try {
+                val bmp = activeSession.renderPage(
+                    pageIndex = pinIdx,
+                    viewportWidthPx = lastViewportWidthPx.coerceAtLeast(480),
+                    highDpiMultiplier = 1.5f,
+                    maxDimensionPx = 2048
+                )
+                if (session === activeSession && pinnedPageIndex == pinIdx) {
+                    pinnedPageBitmap = bmp
+                }
+            } catch (e: CancellationException) {
+                throw e
+            }
+        }
+    }
+
+    fun togglePinnedExpanded() {
+        if (pinnedPageIndex != null) {
+            isPinnedExpanded = !isPinnedExpanded
+        }
+    }
+
+    fun unpinPage() {
+        pinnedRenderJob?.cancel()
+        pinnedPageIndex = null
+        isPinnedExpanded = false
+        pinnedPageBitmap = null
+    }
+
+    fun updateReadingMode(mode: PdfReadingMode) {
+        readingMode = mode
+    }
+
+    fun setZoomPreset(scale: Float) {
+        val clamped = PdfViewportMath.clampZoom(scale)
+        zoomScale = clamped
+        if (clamped <= 1.001f) {
+            panOffset = Offset.Zero
+        }
+    }
+
+    fun applyTransformGesture(
+        panDelta: Offset,
+        zoomFactor: Float,
+        viewportWidth: Float,
+        viewportHeight: Float
+    ) {
+        val nextScale = PdfViewportMath.clampZoom(zoomScale * zoomFactor)
+        zoomScale = nextScale
+        val (clampedX, clampedY) = PdfViewportMath.clampPanOffset(
+            offsetX = panOffset.x + panDelta.x,
+            offsetY = panOffset.y + panDelta.y,
+            scale = nextScale,
+            viewportWidth = viewportWidth,
+            viewportHeight = viewportHeight
+        )
+        panOffset = Offset(clampedX, clampedY)
+    }
+
+    fun toggleDoubleTapZoom() {
+        if (zoomScale > 1.15f) {
+            setZoomPreset(1.0f)
+        } else {
+            setZoomPreset(1.75f)
+        }
+    }
+
+    fun addNote(color: PdfAnnotationColor, note: String, excerpt: String) {
+        val clean = note.trim()
+        if (clean.isEmpty() || pageCount <= 0) return
+        ledger = ledger.addAnnotation(
+            pageNumber = currentPageIndex + 1,
+            color = color,
+            note = clean,
+            excerpt = excerpt.trim()
+        )
+    }
+
+    fun removeNote(id: String) {
+        ledger = ledger.removeAnnotation(id)
+    }
+
+    fun closeSession() {
+        openJob?.cancel()
+        pageRenderJob?.cancel()
+        pinnedRenderJob?.cancel()
+        val toClose = session
+        session = null
+        currentPageBitmap = null
+        pinnedPageBitmap = null
+        toClose?.closeAsync()
+    }
+}
+
+/**
+ * Native Android Scientific PDF Reader built on [PdfRenderer] + Jetpack Compose Material 3.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NativePdfReaderScreen(
+    modifier: Modifier = Modifier,
+    state: PdfReaderStateHolder = remember { PdfReaderStateHolder() },
+    manageLifecycle: Boolean = true
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var showNotesSheet by remember { mutableStateOf(false) }
+    var showJumpDialog by remember { mutableStateOf(false) }
+    var showReadingModeMenu by remember { mutableStateOf(false) }
+    var notesFilterPageOnly by remember { mutableStateOf(false) }
+
+    DisposableEffect(state, manageLifecycle) {
+        onDispose {
+            if (manageLifecycle) {
+                state.closeSession()
+            }
+        }
+    }
+
+    val openPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            state.openDocument(context, uri, scope)
+        }
+    }
+
+    fun launchPicker() {
+        openPdfLauncher.launch(arrayOf("application/pdf"))
+    }
+
+    fun shareMarkdownNotes() {
+        val markdown = state.ledger.exportMarkdown()
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/markdown"
+            putExtra(Intent.EXTRA_SUBJECT, "Scientifica Notes — ${state.documentTitle}")
+            putExtra(Intent.EXTRA_TEXT, markdown)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Export Scientific Notes (Markdown)")
+        context.startActivity(chooser)
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        if (!state.hasOpenDocument && !state.isOpeningDocument) {
+            PdfEmptyState(
+                errorMessage = state.errorMessage,
+                onOpenPdf = ::launchPicker,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (state.isOpeningDocument) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = ReaderTeal)
+                    Text(
+                        text = "Opening PDF with native PdfRenderer…",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        } else {
+            // 1. Reader Utility Bar
+            ReaderHeaderStrip(
+                title = state.documentTitle,
+                currentPageOneBased = state.currentPageIndex + 1,
+                pageCount = state.pageCount,
+                isCurrentPagePinned = state.pinnedPageIndex == state.currentPageIndex,
+                hasPinnedPage = state.pinnedPageIndex != null,
+                readingMode = state.readingMode,
+                annotationCount = state.ledger.annotations.size,
+                showReadingModeMenu = showReadingModeMenu,
+                onToggleReadingModeMenu = { showReadingModeMenu = it },
+                onSelectReadingMode = {
+                    state.updateReadingMode(it)
+                    showReadingModeMenu = false
+                },
+                onOpenAnotherPdf = ::launchPicker,
+                onTogglePin = { state.togglePinCurrentPage(scope) },
+                onOpenNotes = {
+                    notesFilterPageOnly = false
+                    showNotesSheet = true
+                }
+            )
+
+            HorizontalDivider()
+
+            // 2. Collapsible / Expandable Pin Page Peek Reference Strip
+            AnimatedVisibility(visible = state.pinnedPageIndex != null) {
+                val pinnedIdx = state.pinnedPageIndex
+                if (pinnedIdx != null) {
+                    PinnedReferencePeekStrip(
+                        pinnedPageOneBased = pinnedIdx + 1,
+                        currentPageOneBased = state.currentPageIndex + 1,
+                        pinnedBitmap = state.pinnedPageBitmap,
+                        isExpanded = state.isPinnedExpanded,
+                        readingMode = state.readingMode,
+                        onToggleExpand = { state.togglePinnedExpanded() },
+                        onJumpToPinned = { state.navigateToPage(pinnedIdx, scope) },
+                        onUnpin = { state.unpinPage() }
+                    )
+                }
+            }
+
+            // 3. High-DPI Pinch-to-Zoom & Pan PDF Page Viewport
+            val currentPageNotes = remember(state.ledger, state.currentPageIndex) {
+                state.ledger.annotationsForPage(state.currentPageIndex + 1)
+            }
+            PdfPageViewport(
+                bitmap = state.currentPageBitmap,
+                isRendering = state.isRenderingPage,
+                readingMode = state.readingMode,
+                zoomScale = state.zoomScale,
+                panOffset = state.panOffset,
+                currentPageOneBased = state.currentPageIndex + 1,
+                pageAnnotations = currentPageNotes,
+                onViewportWidthMeasured = { widthPx ->
+                    state.onViewportWidthChanged(widthPx, scope)
+                },
+                onTransformGesture = { pan, zoom, vpW, vpH ->
+                    state.applyTransformGesture(pan, zoom, vpW, vpH)
+                },
+                onDoubleTap = { state.toggleDoubleTapZoom() },
+                onOpenCurrentPageNotes = {
+                    notesFilterPageOnly = true
+                    showNotesSheet = true
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
+
+            HorizontalDivider()
+
+            // 4. Thumb-Zone Page Navigation, Zoom Presets & Quick Note Dock
+            ReaderBottomDock(
+                currentPageIndex = state.currentPageIndex,
+                pageCount = state.pageCount,
+                zoomScale = state.zoomScale,
+                onPreviousPage = { state.previousPage(scope) },
+                onNextPage = { state.nextPage(scope) },
+                onClickPageChip = { showJumpDialog = true },
+                onSelectZoomPreset = { state.setZoomPreset(it) },
+                onQuickAddNote = {
+                    notesFilterPageOnly = true
+                    showNotesSheet = true
+                }
+            )
+        }
+    }
+
+    if (showJumpDialog && state.pageCount > 0) {
+        JumpToPageDialog(
+            currentPageOneBased = state.currentPageIndex + 1,
+            pageCount = state.pageCount,
+            onDismiss = { showJumpDialog = false },
+            onJump = { pageOneBased ->
+                showJumpDialog = false
+                state.navigateToPage(pageOneBased - 1, scope)
+            }
+        )
+    }
+
+    if (showNotesSheet && state.hasOpenDocument) {
+        ScientificNotesLedgerSheet(
+            ledger = state.ledger,
+            currentPageOneBased = state.currentPageIndex + 1,
+            initialFilterCurrentPageOnly = notesFilterPageOnly,
+            onDismiss = { showNotesSheet = false },
+            onAddNote = { color, note, excerpt ->
+                state.addNote(color = color, note = note, excerpt = excerpt)
+            },
+            onDeleteNote = { id -> state.removeNote(id) },
+            onJumpToPage = { pageOneBased ->
+                showNotesSheet = false
+                state.navigateToPage(pageOneBased - 1, scope)
+            },
+            onExportMarkdown = ::shareMarkdownNotes
+        )
+    }
+}
+
+@Composable
+private fun PdfEmptyState(
+    errorMessage: String?,
+    onOpenPdf: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 460.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ReaderTeal.copy(alpha = 0.12f),
+                modifier = Modifier.size(72.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.PictureAsPdf,
+                        contentDescription = null,
+                        tint = ReaderTeal,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "Scientific PDF Reader",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = "Open any local journal paper or preprint from Android storage for crisp 2× native PdfRenderer viewing, figure pinning, and [p. N] Markdown research notes.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = onOpenPdf,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("Open Local PDF", fontWeight = FontWeight.SemiBold)
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ReaderCapabilityRow(
+                    icon = Icons.Outlined.PushPin,
+                    title = "Pin Page Peek",
+                    detail = "Pin Figure 2 or an equation sheet while reading Discussion pages ahead."
+                )
+                ReaderCapabilityRow(
+                    icon = Icons.Default.EditNote,
+                    title = "5-Color Scientific Ledger",
+                    detail = "Anchor Key Findings, Methods, Equations, Limitations & Follow-ups to [p. N] and share Markdown."
+                )
+                ReaderCapabilityRow(
+                    icon = Icons.Default.Contrast,
+                    title = "GPU Reading Comfort",
+                    detail = "Instant Crisp Paper, Sepia Archive, and Inverted Night Mode for OLED screens."
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderCapabilityRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ReaderTeal,
+            modifier = Modifier.padding(top = 2.dp).size(18.dp)
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReaderHeaderStrip(
+    title: String,
+    currentPageOneBased: Int,
+    pageCount: Int,
+    isCurrentPagePinned: Boolean,
+    hasPinnedPage: Boolean,
+    readingMode: PdfReadingMode,
+    annotationCount: Int,
+    showReadingModeMenu: Boolean,
+    onToggleReadingModeMenu: (Boolean) -> Unit,
+    onSelectReadingMode: (PdfReadingMode) -> Unit,
+    onOpenAnotherPdf: () -> Unit,
+    onTogglePin: () -> Unit,
+    onOpenNotes: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 6.dp, end = 4.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "p. $currentPageOneBased / $pageCount · ${readingMode.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(onClick = onOpenAnotherPdf) {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = "Open another PDF"
+                )
+            }
+
+            IconButton(onClick = onTogglePin) {
+                Icon(
+                    imageVector = if (isCurrentPagePinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                    contentDescription = if (isCurrentPagePinned) "Unpin current page" else "Pin current page for peek",
+                    tint = if (isCurrentPagePinned || hasPinnedPage) ReaderTeal else LocalContentColor.current
+                )
+            }
+
+            Box {
+                IconButton(onClick = { onToggleReadingModeMenu(true) }) {
+                    Icon(
+                        imageVector = Icons.Default.Contrast,
+                        contentDescription = "Reading comfort mode (${readingMode.label})",
+                        tint = if (readingMode != PdfReadingMode.CRISP_PAPER) ReaderTeal else LocalContentColor.current
+                    )
+                }
+                DropdownMenu(
+                    expanded = showReadingModeMenu,
+                    onDismissRequest = { onToggleReadingModeMenu(false) }
+                ) {
+                    PdfReadingMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = mode.label,
+                                        fontWeight = if (mode == readingMode) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = mode.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            trailingIcon = {
+                                if (mode == readingMode) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = ReaderTeal
+                                    )
+                                }
+                            },
+                            onClick = { onSelectReadingMode(mode) }
+                        )
+                    }
+                }
+            }
+
+            IconButton(onClick = onOpenNotes) {
+                BadgedBox(
+                    badge = {
+                        if (annotationCount > 0) {
+                            Badge(containerColor = ReaderTeal) {
+                                Text(annotationCount.toString())
+                            }
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EditNote,
+                        contentDescription = "Scientific notes ledger ($annotationCount notes)"
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinnedReferencePeekStrip(
+    pinnedPageOneBased: Int,
+    currentPageOneBased: Int,
+    pinnedBitmap: ImageBitmap?,
+    isExpanded: Boolean,
+    readingMode: PdfReadingMode,
+    onToggleExpand: () -> Unit,
+    onJumpToPinned: () -> Unit,
+    onUnpin: () -> Unit
+) {
+    Surface(
+        color = ReaderTeal.copy(alpha = 0.08f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 52.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.White)
+                        .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (pinnedBitmap != null) {
+                        Image(
+                            bitmap = pinnedBitmap,
+                            contentDescription = "Pinned page $pinnedPageOneBased thumbnail",
+                            contentScale = ContentScale.Fit,
+                            colorFilter = readingMode.toColorFilter(),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                            color = ReaderTeal
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pinned Reference · p. $pinnedPageOneBased",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ReaderTeal
+                    )
+                    Text(
+                        text = if (pinnedPageOneBased == currentPageOneBased) {
+                            "Pinned for side-by-side figure/equation peek"
+                        } else {
+                            "Comparing p. $pinnedPageOneBased while reading p. $currentPageOneBased · Tap to ${if (isExpanded) "collapse" else "peek"}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                TextButton(
+                    onClick = onJumpToPinned,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Jump")
+                }
+
+                IconButton(onClick = onToggleExpand) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse pinned page peek" else "Expand pinned page peek"
+                    )
+                }
+
+                IconButton(onClick = onUnpin) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Unpin reference page"
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = isExpanded && pinnedBitmap != null) {
+                if (pinnedBitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp, max = 280.dp)
+                            .background(readingMode.backdropColor())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = pinnedBitmap,
+                            contentDescription = "Expanded pinned reference page $pinnedPageOneBased",
+                            contentScale = ContentScale.Fit,
+                            colorFilter = readingMode.toColorFilter(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(6.dp))
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun PdfPageViewport(
+    bitmap: ImageBitmap?,
+    isRendering: Boolean,
+    readingMode: PdfReadingMode,
+    zoomScale: Float,
+    panOffset: Offset,
+    currentPageOneBased: Int,
+    pageAnnotations: List<PdfPageAnnotation>,
+    onViewportWidthMeasured: (Int) -> Unit,
+    onTransformGesture: (pan: Offset, zoom: Float, viewportWidth: Float, viewportHeight: Float) -> Unit,
+    onDoubleTap: () -> Unit,
+    onOpenCurrentPageNotes: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .background(readingMode.backdropColor())
+            .clipToBounds()
+    ) {
+        val viewportWidthPx = constraints.maxWidth
+        val viewportHeightPx = constraints.maxHeight
+
+        LaunchedEffect(viewportWidthPx) {
+            if (viewportWidthPx > 0) {
+                onViewportWidthMeasured(viewportWidthPx)
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(currentPageOneBased) {
+                    detectTapGestures(onDoubleTap = { onDoubleTap() })
+                }
+                .pointerInput(currentPageOneBased, viewportWidthPx, viewportHeightPx) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        onTransformGesture(
+                            pan,
+                            zoom,
+                            viewportWidthPx.toFloat(),
+                            viewportHeightPx.toFloat()
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "PDF Page $currentPageOneBased",
+                    contentScale = ContentScale.Fit,
+                    colorFilter = readingMode.toColorFilter(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = panOffset.x
+                            translationY = panOffset.y
+                        }
+                )
+            }
+
+            if (isRendering) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                    tonalElevation = 4.dp,
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = ReaderTeal
+                        )
+                        Text(
+                            text = "Rendering p. $currentPageOneBased…",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+
+            if (pageAnnotations.isNotEmpty()) {
+                Surface(
+                    onClick = onOpenCurrentPageNotes,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        pageAnnotations.map { it.color }.distinct().take(5).forEach { col ->
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(col.toComposeColor())
+                            )
+                        }
+                        Text(
+                            text = "${pageAnnotations.size} note${if (pageAnnotations.size == 1) "" else "s"} [p. $currentPageOneBased]",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderBottomDock(
+    currentPageIndex: Int,
+    pageCount: Int,
+    zoomScale: Float,
+    onPreviousPage: () -> Unit,
+    onNextPage: () -> Unit,
+    onClickPageChip: () -> Unit,
+    onSelectZoomPreset: (Float) -> Unit,
+    onQuickAddNote: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onPreviousPage,
+                        enabled = currentPageIndex > 0
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronLeft,
+                            contentDescription = "Previous page"
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onClickPageChip,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "p. ${currentPageIndex + 1} / $pageCount",
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onNextPage,
+                        enabled = currentPageIndex < pageCount - 1
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Next page"
+                        )
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = onQuickAddNote,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Note [p. ${currentPageIndex + 1}]", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            // Zoom presets row (100%, 150%, 200%) + live pinch readout
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Zoom",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 6.dp, end = 2.dp)
+                )
+
+                PdfViewportMath.ZOOM_PRESETS.forEach { preset ->
+                    val isSelected = abs(zoomScale - preset) < 0.04f
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectZoomPreset(preset) },
+                        label = {
+                            Text(
+                                text = "${(preset * 100).roundToInt()}%",
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    )
+                }
+
+                val isCustomZoom = PdfViewportMath.ZOOM_PRESETS.none { abs(zoomScale - it) < 0.04f }
+                if (isCustomZoom) {
+                    AssistChip(
+                        onClick = { onSelectZoomPreset(1.0f) },
+                        label = {
+                            Text(
+                                text = "${(zoomScale * 100).roundToInt()}% · Reset",
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JumpToPageDialog(
+    currentPageOneBased: Int,
+    pageCount: Int,
+    onDismiss: () -> Unit,
+    onJump: (Int) -> Unit
+) {
+    var input by remember { mutableStateOf(currentPageOneBased.toString()) }
+    val parsed = input.trim().toIntOrNull()
+    val isValid = parsed != null && parsed in 1..pageCount
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Jump to Page") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter a page number between 1 and $pageCount.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { next -> input = next.filter { it.isDigit() } },
+                    label = { Text("Page Number") },
+                    singleLine = true,
+                    isError = input.isNotEmpty() && !isValid,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Go
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onGo = { parsed?.takeIf { it in 1..pageCount }?.let(onJump) }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parsed?.takeIf { it in 1..pageCount }?.let(onJump) },
+                enabled = isValid
+            ) {
+                Text("Go")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScientificNotesLedgerSheet(
+    ledger: PdfAnnotationLedger,
+    currentPageOneBased: Int,
+    initialFilterCurrentPageOnly: Boolean,
+    onDismiss: () -> Unit,
+    onAddNote: (PdfAnnotationColor, String, String) -> Unit,
+    onDeleteNote: (String) -> Unit,
+    onJumpToPage: (Int) -> Unit,
+    onExportMarkdown: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedColor by remember { mutableStateOf(PdfAnnotationColor.YELLOW) }
+    var noteDraft by remember { mutableStateOf("") }
+    var excerptDraft by remember { mutableStateOf("") }
+    var filterColor by remember { mutableStateOf<PdfAnnotationColor?>(null) }
+    var filterCurrentPageOnly by remember { mutableStateOf(initialFilterCurrentPageOnly) }
+
+    val visibleAnnotations = remember(ledger, filterColor, filterCurrentPageOnly, currentPageOneBased) {
+        val base = ledger.filterByColor(filterColor)
+        if (filterCurrentPageOnly) base.filter { it.pageNumber == currentPageOneBased } else base
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Sheet Header + 1-Click Markdown Share Export
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Scientific Notes Ledger",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "${ledger.documentTitle} · ${ledger.annotations.size} total",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onExportMarkdown,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export .md")
+                }
+            }
+
+            // 5-Color Scientific Role Selector
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PdfAnnotationColor.entries.forEach { color ->
+                    FilterChip(
+                        selected = selectedColor == color,
+                        onClick = { selectedColor = color },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(color.toComposeColor())
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "${color.roleLabel} (${color.colorName})",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    )
+                }
+            }
+
+            // Add Note Composer anchored to exact [p. N]
+            OutlinedTextField(
+                value = excerptDraft,
+                onValueChange = { excerptDraft = it },
+                label = { Text("Figure / Equation / Quote anchor (optional)") },
+                placeholder = { Text("e.g., Fig. 2B or Eq. (4)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = noteDraft,
+                onValueChange = { noteDraft = it },
+                label = { Text("Note anchored to [p. $currentPageOneBased] · ${selectedColor.roleLabel}") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = {
+                    if (noteDraft.isNotBlank()) {
+                        onAddNote(selectedColor, noteDraft, excerptDraft)
+                        noteDraft = ""
+                        excerptDraft = ""
+                    }
+                },
+                enabled = noteDraft.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Anchor Note to [p. $currentPageOneBased]")
+            }
+
+            HorizontalDivider()
+
+            // Ledger Filters
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = !filterCurrentPageOnly && filterColor == null,
+                    onClick = {
+                        filterCurrentPageOnly = false
+                        filterColor = null
+                    },
+                    label = { Text("All (${ledger.annotations.size})") }
+                )
+                FilterChip(
+                    selected = filterCurrentPageOnly,
+                    onClick = { filterCurrentPageOnly = !filterCurrentPageOnly },
+                    label = {
+                        val pageCountNotes = ledger.annotationsForPage(currentPageOneBased).size
+                        Text("This Page [p. $currentPageOneBased] ($pageCountNotes)")
+                    }
+                )
+                PdfAnnotationColor.entries.forEach { col ->
+                    val count = ledger.annotations.count { it.color == col }
+                    if (count > 0) {
+                        FilterChip(
+                            selected = filterColor == col,
+                            onClick = { filterColor = if (filterColor == col) null else col },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(col.toComposeColor())
+                                )
+                            },
+                            label = { Text("${col.roleLabel} ($count)") }
+                        )
+                    }
+                }
+            }
+
+            if (visibleAnnotations.isEmpty()) {
+                Text(
+                    text = if (ledger.annotations.isEmpty()) {
+                        "No notes recorded for this paper yet. Select a color role above to anchor your first [p. $currentPageOneBased] note."
+                    } else {
+                        "No notes match the active filter."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(visibleAnnotations, key = { it.id }) { item ->
+                        AnnotationLedgerCard(
+                            annotation = item,
+                            onJumpToPage = { onJumpToPage(item.pageNumber) },
+                            onDelete = { onDeleteNote(item.id) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun AnnotationLedgerCard(
+    annotation: PdfPageAnnotation,
+    onJumpToPage: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val accent = annotation.color.toComposeColor()
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = "Page ${annotation.pageNumber}, ${annotation.color.roleLabel}: ${annotation.note}"
+            },
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(accent)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = onJumpToPage,
+                            shape = RoundedCornerShape(6.dp),
+                            color = accent.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = "[p. ${annotation.pageNumber}]",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = "${annotation.color.roleLabel} · ${annotation.color.colorName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete note on page ${annotation.pageNumber}",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = annotation.note,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+
+                if (annotation.excerpt.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = annotation.excerpt,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontStyle = FontStyle.Italic,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

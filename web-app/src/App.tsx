@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Star,
@@ -20,33 +20,49 @@ import {
   PanelLeft,
   ExternalLink,
   HardDrive,
+  X,
+  Folder,
+  FileSearch,
+  Trash2,
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { LibraryWorkspace } from "./components/LibraryWorkspace";
 import { BiostatisticsStudio, LabNotebookStudio, PrismaStudio, RebuttalStudio } from "./components/ResearchStudios";
 import { CollaborationStudio, ScientificToolkit } from "./components/CollaborationAndToolkit";
+import { ScholarlyToolsStudio } from "./components/ScholarlyParityPanels";
 import { TOTAL_INDEXED_CAPABILITIES } from "./engines/scientificData";
-import type { AuthSession, LabEntry, LabRoom, Publication, RebuttalProject, ScreeningRecord } from "./engines/types";
+import { formatCitation } from "./engines/parityEngines";
+import type {
+  AuthSession,
+  LabEntry,
+  LabRoom,
+  PDFHighlight,
+  Publication,
+  RebuttalProject,
+  ScreeningRecord,
+  UserCollection,
+} from "./engines/types";
 import { fetchAulenorSession, logoutAulenor, resolveDOIorArxiv, securityHubURL, startAulenorOAuth } from "./services/network";
 import { loadWorkspace, saveWorkspace, STARTER_PUBLICATIONS } from "./services/storage";
 
-type NavDest = "all" | "favorites" | "queue" | "prisma" | "eln" | "stats" | "rebuttal" | "collab" | "toolkit";
-
-const DEST_TITLES: Record<NavDest, string> = {
-  all: "Library · All Papers",
-  favorites: "Library · Favorites",
-  queue: "Library · Reading Queue",
-  prisma: "PRISMA 2020 Systematic Review",
-  eln: "Electronic Lab Notebook (SHA-256)",
-  stats: "Biostatistics & Forest Plots",
-  rebuttal: "Peer Review & Rebuttals",
-  collab: "Lab Rooms & .scientifica-pack",
-  toolkit: "510+ Offline Scientific Toolkit",
-};
+type NavDest =
+  | "all"
+  | "favorites"
+  | "queue"
+  | "prisma"
+  | "eln"
+  | "stats"
+  | "rebuttal"
+  | "scholarly"
+  | "collab"
+  | "toolkit"
+  | `col:${string}`;
 
 export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [publications, setPublications] = useState<Publication[]>(STARTER_PUBLICATIONS);
+  const [collections, setCollections] = useState<UserCollection[]>([]);
+  const [highlights, setHighlights] = useState<PDFHighlight[]>([]);
   const [screeningRecords, setScreeningRecords] = useState<ScreeningRecord[]>([]);
   const [labEntries, setLabEntries] = useState<LabEntry[]>([]);
   const [rebuttalProjects, setRebuttalProjects] = useState<RebuttalProject[]>([]);
@@ -58,7 +74,9 @@ export default function App() {
   const [toolkitTab, setToolkitTab] = useState("chemistry");
   const [selectedPubID, setSelectedPubID] = useState<string | null>(STARTER_PUBLICATIONS[0]?.id ?? null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
   const [dark, setDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("scientifica-theme");
@@ -74,8 +92,12 @@ export default function App() {
   const [doiInput, setDoiInput] = useState("");
   const [resolvingDOI, setResolvingDOI] = useState(false);
 
+  const [addingCollection, setAddingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState("");
+
   const [auth, setAuth] = useState<AuthSession>({ authenticated: false });
   const [authMenuOpen, setAuthMenuOpen] = useState(false);
+  const authMenuRef = useRef<HTMLDivElement>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -85,6 +107,8 @@ export default function App() {
   useEffect(() => {
     loadWorkspace().then(snap => {
       setPublications(snap.publications);
+      setCollections(snap.collections ?? []);
+      setHighlights(snap.highlights ?? []);
       setScreeningRecords(snap.screeningRecords);
       setLabEntries(snap.labEntries);
       setRebuttalProjects(snap.rebuttalProjects);
@@ -104,8 +128,18 @@ export default function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    saveWorkspace({ publications, screeningRecords, labEntries, rebuttalProjects, labRooms, researcherName, researcherORCID });
-  }, [loaded, publications, screeningRecords, labEntries, rebuttalProjects, labRooms, researcherName, researcherORCID]);
+    saveWorkspace({
+      publications,
+      collections,
+      highlights,
+      screeningRecords,
+      labEntries,
+      rebuttalProjects,
+      labRooms,
+      researcherName,
+      researcherORCID,
+    });
+  }, [loaded, publications, collections, highlights, screeningRecords, labEntries, rebuttalProjects, labRooms, researcherName, researcherORCID]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -121,11 +155,39 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen(o => !o);
+      } else if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.toLowerCase() === "c") {
+        const pub = publications.find(p => p.id === selectedPubID) ?? publications[0];
+        if (pub) {
+          e.preventDefault();
+          navigator.clipboard?.writeText(formatCitation(pub, "APA 7th")).catch(() => {});
+          notify(`Quick Cite copied (APA 7th): ${pub.citekey}`);
+        }
+      } else if (e.key === "Escape") {
+        if (authMenuOpen) setAuthMenuOpen(false);
+        if (showAddDOI) setShowAddDOI(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [authMenuOpen, showAddDOI, publications, selectedPubID]);
+
+  useEffect(() => {
+    if (!authMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (authMenuRef.current && !authMenuRef.current.contains(e.target as Node)) {
+        setAuthMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [authMenuOpen]);
+
+  const selectDestination = (next: NavDest) => {
+    setDest(next);
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  };
 
   const handleResolveDOI = async () => {
     if (!doiInput.trim()) return;
@@ -145,91 +207,332 @@ export default function App() {
     }
   };
 
+  const handleCreateCollection = () => {
+    const name = newCollectionName.trim();
+    if (!name) return;
+    const col: UserCollection = {
+      id: crypto.randomUUID(),
+      name,
+      publicationIDs: selectedPubID ? [selectedPubID] : [],
+      createdAt: new Date().toISOString(),
+    };
+    setCollections(prev => [...prev, col]);
+    setNewCollectionName("");
+    setAddingCollection(false);
+    setDest(`col:${col.id}`);
+    notify(`Created collection '${name}'.`);
+  };
+
+  const currentBreadcrumb = (() => {
+    if (dest.startsWith("col:")) {
+      const col = collections.find(c => c.id === dest.slice(4));
+      return `Collection / ${col?.name ?? "Custom"}`;
+    }
+    const labels: Record<string, string> = {
+      all: "Library / All Papers",
+      favorites: "Library / Favorites",
+      queue: "Library / Reading Queue",
+      prisma: "Studio / PRISMA 2020 Review",
+      eln: "Studio / Lab Notebook (SHA-256)",
+      stats: "Studio / Biostatistics & Forest Plots",
+      rebuttal: "Studio / Peer Review & Rebuttals",
+      scholarly: "Studio / Citations, Manuscript & Duplicates",
+      collab: "Studio / Lab Rooms & Packs",
+      toolkit: "Studio / Scientific Toolkit",
+    };
+    return labels[dest] ?? "Scientifica";
+  })();
+
+  const isLibraryView = dest === "all" || dest === "favorites" || dest === "queue" || dest.startsWith("col:");
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between overflow-y-auto p-2.5 text-xs">
+      <div>
+        <div className="mb-1 flex items-center justify-between px-2.5 pt-1">
+          <span className="text-[11px] font-semibold text-[var(--muted)]">Library</span>
+          <button
+            onClick={() => setSidebarOpen(false)}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] md:hidden"
+            aria-label="Close navigation"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <SideItem
+          icon={<BookOpen className="h-3.5 w-3.5" />}
+          label="All Papers"
+          count={publications.length}
+          active={dest === "all"}
+          onClick={() => selectDestination("all")}
+        />
+        <SideItem
+          icon={<Star className="h-3.5 w-3.5" />}
+          label="Favorites"
+          count={publications.filter(p => p.isFavorite).length}
+          active={dest === "favorites"}
+          onClick={() => selectDestination("favorites")}
+        />
+        <SideItem
+          icon={<Bookmark className="h-3.5 w-3.5" />}
+          label="Reading Queue"
+          count={publications.filter(p => p.inReadingQueue).length}
+          active={dest === "queue"}
+          onClick={() => selectDestination("queue")}
+        />
+
+        {/* Collections */}
+        <div className="mb-1 mt-4 flex items-center justify-between px-2.5">
+          <span className="text-[11px] font-semibold text-[var(--muted)]">Collections</span>
+          <button
+            onClick={() => setAddingCollection(v => !v)}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            title="New Collection"
+            aria-label="New Collection"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </div>
+        {addingCollection && (
+          <div className="mb-1.5 flex gap-1 px-1.5">
+            <input
+              autoFocus
+              value={newCollectionName}
+              onChange={e => setNewCollectionName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter") handleCreateCollection();
+                if (e.key === "Escape") setAddingCollection(false);
+              }}
+              placeholder="Collection name"
+              className="h-7 min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              onClick={handleCreateCollection}
+              className="h-7 rounded bg-[var(--accent)] px-2 text-[11px] font-medium text-white"
+            >
+              Add
+            </button>
+          </div>
+        )}
+        {collections.map(col => (
+          <div key={col.id} className="group flex items-center">
+            <div className="min-w-0 flex-1">
+              <SideItem
+                icon={<Folder className="h-3.5 w-3.5" />}
+                label={col.name}
+                count={col.publicationIDs.length}
+                active={dest === `col:${col.id}`}
+                onClick={() => selectDestination(`col:${col.id}`)}
+              />
+            </div>
+            <button
+              onClick={() => {
+                setCollections(prev => prev.filter(c => c.id !== col.id));
+                if (dest === `col:${col.id}`) setDest("all");
+                notify(`Deleted collection '${col.name}'.`);
+              }}
+              className="ml-0.5 hidden h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--danger)] group-hover:inline-flex"
+              aria-label={`Delete ${col.name}`}
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+        ))}
+
+        <div className="mb-1 mt-5 px-2.5 text-[11px] font-semibold text-[var(--muted)]">Research Studio</div>
+        <SideItem
+          icon={<CheckSquare className="h-3.5 w-3.5" />}
+          label="PRISMA Review"
+          count={screeningRecords.length}
+          active={dest === "prisma"}
+          onClick={() => selectDestination("prisma")}
+        />
+        <SideItem
+          icon={<FlaskConical className="h-3.5 w-3.5" />}
+          label="Lab Notebook"
+          count={labEntries.length}
+          active={dest === "eln"}
+          onClick={() => selectDestination("eln")}
+        />
+        <SideItem
+          icon={<BarChart3 className="h-3.5 w-3.5" />}
+          label="Biostatistics"
+          active={dest === "stats"}
+          onClick={() => selectDestination("stats")}
+        />
+        <SideItem
+          icon={<MessageSquareText className="h-3.5 w-3.5" />}
+          label="Peer Review"
+          count={rebuttalProjects.length}
+          active={dest === "rebuttal"}
+          onClick={() => selectDestination("rebuttal")}
+        />
+        <SideItem
+          icon={<FileSearch className="h-3.5 w-3.5" />}
+          label="Citations & Audit"
+          active={dest === "scholarly"}
+          onClick={() => selectDestination("scholarly")}
+        />
+        <SideItem
+          icon={<Users className="h-3.5 w-3.5" />}
+          label="Lab Rooms"
+          count={labRooms.length}
+          active={dest === "collab"}
+          onClick={() => selectDestination("collab")}
+        />
+        <SideItem
+          icon={<Wrench className="h-3.5 w-3.5" />}
+          label="510+ Toolkit"
+          active={dest === "toolkit"}
+          onClick={() => selectDestination("toolkit")}
+        />
+      </div>
+
+      <div className="mt-6 space-y-2 border-t border-[var(--border)] pt-3">
+        <button
+          onClick={() => {
+            setPaletteOpen(true);
+            if (typeof window !== "undefined" && window.innerWidth < 768) setSidebarOpen(false);
+          }}
+          className="flex h-8 w-full items-center justify-between rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-left text-[11.5px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+        >
+          <span>Quick Calculate</span>
+          <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink)]">
+            ⌘K
+          </kbd>
+        </button>
+        <div className="space-y-0.5 px-1 pt-0.5 text-[11.5px] text-[var(--muted)]">
+          <a
+            href="https://scientifica.aulenor.com/roadmap.html"
+            target="_blank"
+            rel="noreferrer"
+            className="flex h-7 items-center justify-between rounded-md px-1.5 transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+          >
+            <span>macOS &amp; Linux CLI</span>
+            <ExternalLink className="h-3 w-3 shrink-0" />
+          </a>
+          <a
+            href="https://retypeset.aulenor.com/app"
+            target="_blank"
+            rel="noreferrer"
+            className="flex h-7 items-center justify-between rounded-md px-1.5 transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+          >
+            <span>Retypeset PDF Restorer</span>
+            <ExternalLink className="h-3 w-3 shrink-0" />
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
       {/* Precision Top Instrument Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-3">
-        <div className="flex items-center gap-2.5">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-3">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             onClick={() => setSidebarOpen(s => !s)}
-            className="rounded-md p-1.5 text-[var(--muted)] transition hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             aria-label="Toggle navigation rail"
+            aria-expanded={sidebarOpen}
             title="Toggle navigation rail"
           >
             <PanelLeft className="h-4 w-4" />
           </button>
-          <a href="https://scientifica.aulenor.com" className="flex items-center gap-2 text-[var(--ink)] hover:opacity-90" title="Scientifica Home">
-            <img src="/favicon.svg" alt="Scientifica reticle mark" className="h-6 w-6 rounded-md" />
-            <span className="text-[14px] font-bold tracking-tight">Scientifica</span>
+          <a
+            href="https://scientifica.aulenor.com"
+            className="flex items-center gap-2 rounded-md px-1 py-0.5 text-[var(--ink)] transition-opacity hover:opacity-85"
+            title="Scientifica Home"
+          >
+            <img src="/favicon.svg" alt="Scientifica" className="h-5 w-5 rounded" />
+            <span className="text-[14px] font-semibold tracking-tight">Scientifica</span>
           </a>
-          <span className="hidden items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--muted)] lg:inline-flex">
+          <span className="hidden h-4 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
+          <span className="hidden items-center gap-1.5 text-[11.5px] text-[var(--muted)] lg:inline-flex">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
-            {loaded ? "Local IndexedDB" : "Loading vault…"}
+            <span>{loaded ? "Local IndexedDB" : "Loading vault…"}</span>
           </span>
         </div>
 
         {/* Precision ⌘K Omni-Trigger */}
         <button
           onClick={() => setPaletteOpen(true)}
-          className="group flex w-full max-w-lg items-center justify-between rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--muted)] transition hover:border-[var(--accent)] hover:text-[var(--ink)]"
+          className="group flex h-8 min-w-0 max-w-md flex-1 items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
         >
-          <span className="flex items-center gap-2 truncate">
-            <Search className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span className="truncate">Search library or calculate (532 nm to eV, MW CuSO4·5H2O, grim)…</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            <span className="truncate">Search papers, units, formulas, GRIM…</span>
           </span>
-          <span className="ml-2 flex shrink-0 items-center gap-1.5">
-            <span className="hidden font-mono text-[10px] text-[var(--muted)] sm:inline">{TOTAL_INDEXED_CAPABILITIES}+</span>
-            <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ink)]">⌘K</kbd>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span className="hidden font-mono text-[10.5px] tabular-nums text-[var(--muted)] sm:inline">
+              {TOTAL_INDEXED_CAPABILITIES}+
+            </span>
+            <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ink)]">
+              ⌘K
+            </kbd>
           </span>
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             onClick={() => setShowAddDOI(true)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--accent-hover)] active:translate-y-px"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
           >
-            <Plus className="h-3.5 w-3.5" /> Add DOI
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Add DOI</span>
           </button>
           <button
             onClick={() => setDark(d => !d)}
-            className="rounded-md border border-transparent p-1.5 text-[var(--muted)] transition hover:border-[var(--border)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            aria-label="Toggle dark instrument mode"
-            title={dark ? "Switch to light porcelain mode" : "Switch to dark obsidian mode"}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-[var(--muted)] transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            aria-label="Toggle color theme"
+            title={dark ? "Switch to light mode" : "Switch to dark mode"}
           >
             {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
 
           {/* Optional Aulenor Unified SSO & Opt-In 2FA Hub */}
-          <div className="relative">
+          <div className="relative" ref={authMenuRef}>
             <button
               onClick={() => setAuthMenuOpen(o => !o)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-[var(--surface-alt)]"
+              aria-expanded={authMenuOpen}
+              aria-haspopup="menu"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
             >
               {auth.authenticated ? (
                 <>
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
-                  <span>{auth.user?.name?.split(" ")[0] ?? "Account"}</span>
+                  <span className="max-w-[96px] truncate">{auth.user?.name?.split(" ")[0] ?? "Account"}</span>
                 </>
               ) : (
                 "Sign In"
               )}
             </button>
             {authMenuOpen && (
-              <div className="absolute right-0 top-10 z-40 w-64 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 text-xs shadow-2xl">
+              <div
+                role="menu"
+                className="absolute right-0 top-10 z-40 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 text-xs shadow-lg"
+              >
                 {auth.authenticated ? (
-                  <div className="space-y-1.5">
-                    <div className="border-b border-[var(--border)] px-2 py-2">
+                  <div className="space-y-1">
+                    <div className="border-b border-[var(--border)] px-2.5 py-2">
                       <div className="font-semibold text-[var(--ink)]">{auth.user?.name}</div>
                       <div className="truncate font-mono text-[11px] text-[var(--muted)]">{auth.user?.email}</div>
-                      <div className="mt-1.5 inline-flex items-center gap-1.5 rounded bg-[var(--surface-alt)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
-                        2FA: {auth.user?.totpEnabled ? "Active (TOTP)" : "Not enabled (opt-in)"}
+                      <div className="mt-2 flex items-center justify-between rounded-md bg-[var(--surface-alt)] px-2 py-1 text-[11px]">
+                        <span className="text-[var(--muted)]">Two-factor auth</span>
+                        <span
+                          className={`font-mono font-medium ${
+                            auth.user?.totpEnabled ? "text-[var(--ok)]" : "text-[var(--muted)]"
+                          }`}
+                        >
+                          {auth.user?.totpEnabled ? "Enabled" : "Off"}
+                        </span>
                       </div>
                     </div>
                     <a
                       href={securityHubURL()}
-                      className="flex items-center gap-2 rounded-md px-2 py-1.5 font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                      className="flex h-8 items-center gap-2 rounded-md px-2.5 font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
                     >
-                      <Shield className="h-3.5 w-3.5 text-[var(--accent)]" /> Set up / Manage 2FA
+                      <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>Set up / Manage 2FA</span>
                     </a>
                     <button
                       onClick={async () => {
@@ -238,17 +541,44 @@ export default function App() {
                         setAuthMenuOpen(false);
                         notify("Signed out of Aulenor SSO.");
                       }}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-medium text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                      className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-subtle)]"
                     >
-                      <LogOut className="h-3.5 w-3.5" /> Sign Out
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign Out</span>
                     </button>
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    <div className="px-2 py-1.5 text-[11px] text-[var(--muted)]">Optional Aulenor SSO. Full local mode requires no account.</div>
-                    <button onClick={() => startAulenorOAuth("google")} className="w-full rounded-md px-2.5 py-1.5 text-left font-medium hover:bg-[var(--surface-alt)]">Continue with Google</button>
-                    <button onClick={() => startAulenorOAuth("github")} className="w-full rounded-md px-2.5 py-1.5 text-left font-medium hover:bg-[var(--surface-alt)]">Continue with GitHub</button>
-                    <button onClick={() => startAulenorOAuth("apple")} className="w-full rounded-md px-2.5 py-1.5 text-left font-medium hover:bg-[var(--surface-alt)]">Continue with Apple</button>
+                    <div className="px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                      Optional Aulenor SSO for cross-device sync and 2FA security. Local mode requires no account.
+                    </div>
+                    <button
+                      onClick={() => startAulenorOAuth("google")}
+                      className="flex h-8 w-full items-center rounded-md px-2.5 text-left font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                    >
+                      Continue with Google
+                    </button>
+                    <button
+                      onClick={() => startAulenorOAuth("github")}
+                      className="flex h-8 w-full items-center rounded-md px-2.5 text-left font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                    >
+                      Continue with GitHub
+                    </button>
+                    <button
+                      onClick={() => startAulenorOAuth("apple")}
+                      className="flex h-8 w-full items-center rounded-md px-2.5 text-left font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                    >
+                      Continue with Apple
+                    </button>
+                    <div className="border-t border-[var(--border)] pt-1">
+                      <a
+                        href={securityHubURL()}
+                        className="flex h-8 items-center gap-2 rounded-md px-2.5 text-[11.5px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                      >
+                        <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        <span>Aulenor Security &amp; 2FA Hub</span>
+                      </a>
+                    </div>
                   </div>
                 )}
               </div>
@@ -257,59 +587,67 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main 3-Pane Instrument Body */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* Main Workspace Body */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
-          <nav className="flex w-56 shrink-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs">
-            <div>
-              <div className="mb-1.5 px-2.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">Library</div>
-              <SideItem icon={<BookOpen className="h-3.5 w-3.5" />} label="All Papers" count={publications.length} active={dest === "all"} onClick={() => setDest("all")} />
-              <SideItem icon={<Star className="h-3.5 w-3.5" />} label="Favorites" count={publications.filter(p => p.isFavorite).length} active={dest === "favorites"} onClick={() => setDest("favorites")} />
-              <SideItem icon={<Bookmark className="h-3.5 w-3.5" />} label="Reading Queue" count={publications.filter(p => p.inReadingQueue).length} active={dest === "queue"} onClick={() => setDest("queue")} />
-
-              <div className="mb-1.5 mt-5 px-2.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">Research Studio</div>
-              <SideItem icon={<CheckSquare className="h-3.5 w-3.5" />} label="PRISMA Review" count={screeningRecords.length} active={dest === "prisma"} onClick={() => setDest("prisma")} />
-              <SideItem icon={<FlaskConical className="h-3.5 w-3.5" />} label="Lab Notebook" count={labEntries.length} active={dest === "eln"} onClick={() => setDest("eln")} />
-              <SideItem icon={<BarChart3 className="h-3.5 w-3.5" />} label="Biostatistics" active={dest === "stats"} onClick={() => setDest("stats")} />
-              <SideItem icon={<MessageSquareText className="h-3.5 w-3.5" />} label="Peer Review" count={rebuttalProjects.length} active={dest === "rebuttal"} onClick={() => setDest("rebuttal")} />
-              <SideItem icon={<Users className="h-3.5 w-3.5" />} label="Collaboration" count={labRooms.length} active={dest === "collab"} onClick={() => setDest("collab")} />
-              <SideItem icon={<Wrench className="h-3.5 w-3.5" />} label="510+ Toolkit" active={dest === "toolkit"} onClick={() => setDest("toolkit")} />
-            </div>
-
-            <div className="mt-6 space-y-2 border-t border-[var(--border)] pt-3">
-              <button
-                onClick={() => setPaletteOpen(true)}
-                className="flex w-full items-center justify-between rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-left text-[11px] font-medium text-[var(--muted)] transition hover:border-[var(--accent)] hover:text-[var(--ink)]"
-              >
-                <span>Quick Calculate</span>
-                <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px]">⌘K</kbd>
-              </button>
-              <div className="space-y-1 px-1.5 pt-1 text-[11px] text-[var(--muted)]">
-                <a href="https://scientifica.aulenor.com/roadmap.html" target="_blank" rel="noreferrer" className="flex items-center justify-between py-0.5 hover:text-[var(--accent)]">
-                  <span>Native macOS · Linux CLI</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <a href="https://retypeset.aulenor.com/app.html" target="_blank" rel="noreferrer" className="flex items-center justify-between py-0.5 hover:text-[var(--accent)]">
-                  <span>Retypeset PDF Restorer</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-            </div>
+          <nav
+            aria-label="Primary navigation"
+            className="hidden w-56 shrink-0 border-r border-[var(--border)] bg-[var(--surface)] md:block"
+          >
+            {sidebarContent}
           </nav>
         )}
 
+        {sidebarOpen && (
+          <div className="fixed inset-0 z-40 flex md:hidden">
+            <div className="fixed inset-0 bg-black/40" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
+            <nav
+              aria-label="Mobile navigation"
+              className="relative z-10 flex w-64 max-w-[82vw] flex-col border-r border-[var(--border)] bg-[var(--surface)] shadow-xl"
+            >
+              {sidebarContent}
+            </nav>
+          </div>
+        )}
+
         <main className="min-w-0 flex-1 overflow-hidden">
-          {(dest === "all" || dest === "favorites" || dest === "queue") && (
+          {isLibraryView && (
             <LibraryWorkspace
               publications={publications}
+              collections={collections}
+              highlights={highlights}
               filter={dest}
               selectedID={selectedPubID}
               onSelect={setSelectedPubID}
+              onAddPub={pub => {
+                setPublications(prev => [pub, ...prev]);
+                setSelectedPubID(pub.id);
+              }}
               onUpdatePub={pub => setPublications(prev => prev.map(p => (p.id === pub.id ? pub : p)))}
               onDeletePub={id => {
                 setPublications(prev => prev.filter(p => p.id !== id));
+                setHighlights(prev => prev.filter(h => h.publicationID !== id));
                 notify("Removed publication from local library.");
               }}
+              onToggleCollectionMember={(colID, pubID) => {
+                setCollections(prev =>
+                  prev.map(c => {
+                    if (c.id !== colID) return c;
+                    const exists = c.publicationIDs.includes(pubID);
+                    return {
+                      ...c,
+                      publicationIDs: exists
+                        ? c.publicationIDs.filter(id => id !== pubID)
+                        : [...c.publicationIDs, pubID],
+                    };
+                  })
+                );
+              }}
+              onAddHighlight={h => {
+                setHighlights(prev => [h, ...prev]);
+                notify(`Saved highlight on p. ${h.pageNumber}.`);
+              }}
+              onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               onToast={notify}
             />
           )}
@@ -356,6 +694,21 @@ export default function App() {
               onToast={notify}
             />
           )}
+          {dest === "scholarly" && (
+            <ScholarlyToolsStudio
+              publications={publications}
+              onImportPublications={imported => {
+                setPublications(prev => [...imported, ...prev]);
+                if (imported[0]) setSelectedPubID(imported[0].id);
+              }}
+              onMergeDuplicates={(merged, removedIDs) => {
+                setPublications(prev =>
+                  prev.filter(p => !removedIDs.includes(p.id)).map(p => (p.id === merged.id ? merged : p))
+                );
+              }}
+              onToast={notify}
+            />
+          )}
           {dest === "collab" && (
             <CollaborationStudio
               rooms={labRooms}
@@ -387,17 +740,27 @@ export default function App() {
       </div>
 
       {/* Precision Bottom Status Bar */}
-      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border)] bg-[var(--surface)] px-3 font-mono text-[10.5px] text-[var(--muted)]">
-        <div className="flex items-center gap-3 truncate">
-          <span className="font-semibold text-[var(--ink)]">{DEST_TITLES[dest]}</span>
-          <span className="hidden sm:inline">·</span>
-          <span className="hidden items-center gap-1 sm:inline-flex">
-            <HardDrive className="h-3 w-3" /> {publications.length} papers · {labEntries.length} ELN · {screeningRecords.length} PRISMA
+      <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--surface)] px-3 text-[11px] text-[var(--muted)]">
+        <div className="flex min-w-0 items-center gap-2.5 truncate">
+          <span className="truncate font-medium text-[var(--ink)]">{currentBreadcrumb}</span>
+          <span className="hidden h-3 w-px bg-[var(--border)] sm:inline-block" aria-hidden="true" />
+          <span className="hidden items-center gap-3 font-mono text-[10.5px] tabular-nums sm:inline-flex">
+            <span className="inline-flex items-center gap-1">
+              <HardDrive className="h-3 w-3" /> {publications.length} papers
+            </span>
+            <span>{highlights.length} highlights</span>
+            <span>{labEntries.length} ELN</span>
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden md:inline">0 telemetry · {TOTAL_INDEXED_CAPABILITIES}+ offline instruments</span>
-          <button onClick={() => setPaletteOpen(true)} className="font-semibold text-[var(--accent)] hover:underline">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <span className="hidden font-mono text-[10.5px] tabular-nums md:inline">
+            {TOTAL_INDEXED_CAPABILITIES}+ offline instruments
+          </span>
+          <span className="hidden h-3 w-px bg-[var(--border)] md:inline-block" aria-hidden="true" />
+          <button
+            onClick={() => setPaletteOpen(true)}
+            className="font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline"
+          >
             ⌘K Palette
           </button>
         </div>
@@ -405,22 +768,60 @@ export default function App() {
 
       {/* Add DOI Modal */}
       {showAddDOI && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 backdrop-blur-[2px]" onClick={() => setShowAddDOI(false)}>
-          <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Crossref · OpenAlex · arXiv</div>
-            <h3 className="mt-1 text-base font-bold">Add Paper by DOI, arXiv ID, or Title</h3>
-            <p className="mt-1 text-xs text-[var(--muted)]">Resolves live bibliographic metadata and retraction status directly from public open registries.</p>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+          onClick={() => setShowAddDOI(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-doi-title"
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="add-doi-title" className="text-[15px] font-semibold text-[var(--ink)]">
+                  Add paper by DOI, arXiv ID, or title
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                  Resolves bibliographic metadata and retraction checks directly from Crossref, OpenAlex, and arXiv.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowAddDOI(false)}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                aria-label="Close modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <label htmlFor="doi-resolver-input" className="mt-4 block text-xs font-medium text-[var(--ink)]">
+              Identifier or query
+            </label>
             <input
+              id="doi-resolver-input"
               autoFocus
               value={doiInput}
               onChange={e => setDoiInput(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter") handleResolveDOI(); }}
+              onKeyDown={e => {
+                if (e.key === "Enter") handleResolveDOI();
+              }}
               placeholder="10.1038/s41586-021-03819-2"
-              className="mt-3.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--accent)]"
+              className="mt-1.5 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 font-mono text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
             />
-            <div className="mt-4 flex justify-end gap-2">
-              <button onClick={() => setShowAddDOI(false)} className="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--surface-alt)]">Cancel</button>
-              <button disabled={resolvingDOI} onClick={handleResolveDOI} className="rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50">
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setShowAddDOI(false)}
+                className="h-9 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={resolvingDOI || !doiInput.trim()}
+                onClick={handleResolveDOI}
+                className="h-9 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
                 {resolvingDOI ? "Resolving…" : "Resolve & Add"}
               </button>
             </div>
@@ -446,7 +847,11 @@ export default function App() {
 
       {/* Quiet Status Toast */}
       {toast && (
-        <div className="fixed bottom-10 right-4 z-50 rounded-md border border-[var(--border)] bg-[var(--ink)] px-3.5 py-2 text-xs font-medium text-[var(--bg)] shadow-xl">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-10 right-4 z-50 max-w-sm rounded-lg border border-[var(--border)] bg-[var(--ink)] px-3.5 py-2 text-xs font-medium text-[var(--bg)] shadow-lg"
+        >
           {toast}
         </div>
       )}
@@ -454,19 +859,43 @@ export default function App() {
   );
 }
 
-function SideItem({ icon, label, count, active, onClick }: { icon: React.ReactNode; label: string; count?: number; active: boolean; onClick: () => void }) {
+function SideItem({
+  icon,
+  label,
+  count,
+  active,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  count?: number;
+  active: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       onClick={onClick}
-      className={`relative mb-0.5 flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition ${
+      aria-current={active ? "page" : undefined}
+      className={`relative mb-0.5 flex h-8 w-full items-center justify-between rounded-md px-2.5 text-left transition-colors ${
         active
-          ? "bg-[var(--accent)]/12 font-semibold text-[var(--accent)] before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full before:bg-[var(--accent)]"
-          : "text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+          ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)] before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-[var(--accent)]"
+          : "font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
       }`}
     >
-      <span className="flex items-center gap-2.5">{icon}<span>{label}</span></span>
+      <span className="flex min-w-0 items-center gap-2.5">
+        <span className={active ? "text-[var(--accent)]" : "text-[var(--muted)]"}>{icon}</span>
+        <span className="truncate">{label}</span>
+      </span>
       {count !== undefined && count > 0 && (
-        <span className="tabular-nums rounded bg-[var(--surface-alt)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">{count}</span>
+        <span
+          className={`ml-2 shrink-0 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums ${
+            active
+              ? "bg-[var(--surface)]/80 text-[var(--accent)]"
+              : "bg-[var(--surface-alt)] text-[var(--muted)]"
+          }`}
+        >
+          {count}
+        </span>
       )}
     </button>
   );

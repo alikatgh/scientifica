@@ -4,27 +4,240 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Introducing Scientifica 1.0 — Clean-Room Native macOS Research Workspace</title>
+  <meta name="description" content="Foundational launch essay for Scientifica 1.0: clean-room Swift macOS workspace with PDFKit reading, legal open-access reference retrieval, Live BibTeX sync, and Keychain BYOK AI.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
+  <style>
+    .essay-back {
+      display: inline-block;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--muted, #526074);
+      margin-bottom: 18px;
+      text-decoration: none;
+    }
+    .essay-back:hover { color: var(--accent, #1456d9); text-decoration: none; }
+    .essay-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      align-items: center;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted, #526074);
+      margin: 18px 0 36px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border, #d8dee8);
+    }
+    .essay-prose { max-width: 65ch; }
+    .essay-prose p { max-width: 65ch; }
+    .essay-spec {
+      margin: 26px 0 32px;
+      border-top: 1px solid var(--border, #d8dee8);
+    }
+    .essay-spec-row {
+      display: grid;
+      grid-template-columns: 164px minmax(0, 1fr);
+      gap: 10px 22px;
+      padding: 15px 0;
+      border-bottom: 1px solid var(--border, #d8dee8);
+      align-items: baseline;
+    }
+    .essay-spec-row dt {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink, #0e1116);
+    }
+    .essay-spec-row dd {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.64;
+      color: var(--ink-secondary, #334155);
+    }
+    .essay-callout {
+      margin: 30px 0;
+      padding: 20px 22px;
+      background: var(--surface-alt, #eef1f6);
+      border: 1px solid var(--border-strong, #bcc6d6);
+      border-radius: 8px;
+    }
+    .essay-callout h3 {
+      font-size: 15.5px;
+      margin: 0 0 8px;
+      color: var(--ink, #0e1116);
+    }
+    .essay-callout p {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.64;
+      color: var(--ink-secondary, #334155);
+    }
+    .continue-reading {
+      margin-top: 56px;
+      padding-top: 32px;
+      border-top: 1px solid var(--border-strong, #bcc6d6);
+    }
+    .continue-reading h2 {
+      font-size: 18px;
+      margin: 0 0 18px;
+      letter-spacing: -0.015em;
+    }
+    .continue-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .continue-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 16px 18px;
+      background: var(--surface, #ffffff);
+      border: 1px solid var(--border, #d8dee8);
+      border-radius: 8px;
+      text-decoration: none;
+      transition: border-color 150ms ease;
+    }
+    .continue-card:hover { border-color: var(--accent, #1456d9); text-decoration: none; }
+    .continue-ver {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11.5px;
+      color: var(--accent, #1456d9);
+      font-weight: 600;
+    }
+    .continue-card strong { font-size: 14.5px; line-height: 1.35; color: var(--ink, #0e1116); }
+    .continue-card span.continue-sub { font-size: 13px; color: var(--muted, #526074); }
+    @media (max-width: 680px) {
+      .essay-spec-row, .continue-grid { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .continue-card { transition: none; }
+    }
+  </style>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
   <header class="site-header">
     <div class="wrap nav-bar">
-      <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="Scientifica mark" width="28" height="28"><span>Scientifica</span></a>
-      <nav class="nav-links" aria-label="Primary"><a href="/">Overview</a><a href="/roadmap.html">Roadmap</a><a href="/changelog.html">Changelog</a></nav>
-      <div class="nav-actions"><a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a></div>
+      <a class="brand" href="/">
+        <img class="brand-mark" src="/favicon.svg" alt="Scientifica calibration reticle mark" width="28" height="28">
+        <span>Scientifica</span>
+      </a>
+      <nav class="nav-links" id="navLinks" aria-label="Primary">
+        <a href="/">Overview</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/privacy.html">Privacy</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-primary" href="https://app.scientifica.aulenor.com">Launch Browser App</a>
+        <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks">Menu</button>
+      </div>
     </div>
   </header>
-  <main class="wrap-narrow article-wrap article-body">
-    <p class="mono-tag">LAUNCH ESSAY · v1.0.0</p>
-    <h1>Introducing Scientifica 1.0: Your Paper, Its References, and a Native macOS Workspace</h1>
-    <div class="article-meta">December 29, 2026 · Aulenor LLC · Version 1.0.0</div>
-    <p>Reading a serious research paper almost never ends with one PDF. Within five minutes, you are chasing three foundational citations from the Methods section, comparing two figures side by side, checking an equation, and assembling notes you will still need two years from now.</p>
-    <p>Scientifica 1.0 is a clean room, local first macOS application written natively in Swift with SwiftUI, AppKit, PDFKit, SQLite WAL + FTS5, and macOS Keychain—pairing automatic open access reference retrieval, side by side PDFKit reading, explicit ask Keychain BYOK AI, and live BibTeX sync with public AGPL source on GitHub and a single $99 Mac App Store license.</p>
+
+  <main id="main" class="wrap-narrow article-wrap">
+    <article class="article-body essay-prose">
+      <a class="essay-back" href="/changelog.html">Back to Changelog</a>
+      <h1>Introducing Scientifica 1.0: Your Paper, Its References, and a Native macOS Workspace</h1>
+      <div class="essay-meta">
+        <time datetime="2026-12-29">December 29, 2026</time>
+        <span class="status-chip status-live">v1.0.0</span>
+        <span>3 min read</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Reading a serious paper almost never stops with a single PDF. Within five minutes, you are chasing three foundational citations from the Methods section, comparing two figures side by side, verifying an equation against an earlier proof, and writing notes you will still need two years from now when a manuscript enters revision.
+      </p>
+      <p>
+        Scientifica 1.0 was written from scratch as a clean-room native macOS application using SwiftUI, AppKit, PDFKit, SQLite WAL + FTS5, and macOS Keychain—built for speed, local data ownership, and long-term sustainability without subscription lock-in.
+      </p>
+
+      <h2>Foundational Architecture of v1.0</h2>
+      <dl class="essay-spec">
+        <div class="essay-spec-row">
+          <dt>PDFKit &amp; Lookup</dt>
+          <dd>Side-by-side PDFKit reading with Pin Page Peek so equations and tables stay visible while scrolling, paired with DOI, arXiv, PMID, PMCID, and ISBN resolution plus strictly legal open-access PDF retrieval.</dd>
+        </div>
+        <div class="essay-spec-row">
+          <dt>Integrity &amp; .bib</dt>
+          <dd>Automatic Crossref and OpenAlex retraction checks, Evidence Synthesis Matrix fields, eight formatted citation styles, and a live auto-syncing <code>.bib</code> file for LaTeX, Overleaf, Typst, and Quarto.</dd>
+        </div>
+        <div class="essay-spec-row">
+          <dt>Explicit-Ask AI</dt>
+          <dd>Optional BYOK credentials stay inside macOS Keychain. Selecting text never fires background network calls; requests execute only when you explicitly press Ask and link every <code>[p. N]</code> citation back to the source PDF page.</dd>
+        </div>
+        <div class="essay-spec-row">
+          <dt>Clean-Room Model</dt>
+          <dd>Authored 100% from scratch under Aulenor LLC sole copyright: auditable AGPL source on GitHub alongside a single $99 Mac App Store license that funds ongoing development with zero telemetry.</dd>
+        </div>
+      </dl>
+
+      <div class="essay-callout">
+        <h3>Read-Only Migration Guarantee</h3>
+        <p>
+          Moving an existing library should never risk corrupting years of references. Scientifica imports BibTeX, RIS, CSL-JSON, and external SQLite libraries strictly read-only through the macOS Open Panel—leaving your existing folders and database files untouched.
+        </p>
+      </div>
+
+      <section class="continue-reading" aria-label="Continue reading">
+        <h2>Continue reading</h2>
+        <div class="continue-grid">
+          <a class="continue-card" href="https://app.scientifica.aulenor.com">
+            <span class="continue-ver">Live Workbench</span>
+            <strong>Open Browser Workbench</strong>
+            <span class="continue-sub">Explore the local-first Scientifica workspace directly in your browser</span>
+          </a>
+          <a class="continue-card" href="/blog/scientifica-1-1-complete-research-environment.html">
+            <span class="continue-ver">v1.1.0 Essay</span>
+            <strong>Speaking the Real Language of Working Scientists</strong>
+            <span class="continue-sub">PRISMA 2020, SHA-256 ELN, Biostatistics, and Live Lab Rooms</span>
+          </a>
+          <a class="continue-card" href="/blog/scientifica-2-0-frontier-science-ecosystem.html">
+            <span class="continue-ver">v2.0.0 Manifesto</span>
+            <strong>Quiet on the Surface, 510+ Scientific Tools Underneath</strong>
+            <span class="continue-sub">The ⌘K Omni-Palette, 510+ tools, and multi-OS expansion</span>
+          </a>
+          <a class="continue-card" href="/blog/scientifica-browser-app-launch.html">
+            <span class="continue-ver">v2.1.0 Launch</span>
+            <strong>Scientifica in Your Browser: Local-First &amp; Zero Install</strong>
+            <span class="continue-sub">IndexedDB local PDF reading, Web Crypto ELN, and sandbox honesty</span>
+          </a>
+        </div>
+      </section>
+    </article>
   </main>
-  <footer class="site-footer"><div class="wrap footer-grid"><div>© 2026 Aulenor LLC · Scientifica</div><nav class="footer-links"><a href="/">Home</a><a href="/changelog.html">Changelog</a><a href="/privacy.html">Privacy</a></nav></div></footer>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>© 2026 Aulenor LLC — Scientifica Open-Source Scientific Ecosystem</div>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Browser App</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/privacy.html">Privacy</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    const menuBtn = document.getElementById("menuToggle");
+    const navLinks = document.getElementById("navLinks");
+    if (menuBtn && navLinks) {
+      menuBtn.addEventListener("click", () => {
+        const open = navLinks.classList.toggle("open");
+        menuBtn.setAttribute("aria-expanded", String(open));
+        menuBtn.textContent = open ? "Close" : "Menu";
+      });
+    }
+  </script>
 </body>
 </html>

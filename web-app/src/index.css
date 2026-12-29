@@ -2,37 +2,53 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Scientifica Web Workbench — Swiss Precision Laboratory Instrument Palette */
+/* Scientifica Web Workbench — Shared Precision Instrument Design System */
 :root {
-  --bg: #f7f8fa;
+  --bg: #fafafb;
   --surface: #ffffff;
-  --surface-alt: #eef1f6;
-  --ink: #0e1116;
-  --muted: #526074;
-  --accent: #1456d9;
-  --accent-hover: #0e43b0;
-  --border: #d8dee8;
-  --ok: #0f8a5f;
+  --surface-alt: #f1f3f6;
+  --ink: #111318;
+  --muted: #5c667a;
+  --accent: #0b4ce6;
+  --accent-hover: #083bb5;
+  --accent-subtle: rgba(11, 76, 230, 0.08);
+  --border: #e2e6ed;
+  --ok: #0e7c57;
+  --ok-subtle: rgba(14, 124, 87, 0.09);
+  --warn: #b45309;
+  --warn-subtle: rgba(180, 83, 9, 0.1);
+  --danger: #c81e1e;
+  --danger-subtle: rgba(200, 30, 30, 0.09);
 }
 
 .dark {
-  --bg: #0b0e14;
-  --surface: #121722;
-  --surface-alt: #192030;
-  --ink: #f1f5f9;
-  --muted: #94a3b8;
-  --accent: #4f8bff;
+  --bg: #0d1117;
+  --surface: #151b23;
+  --surface-alt: #1c232e;
+  --ink: #f0f4f8;
+  --muted: #8b96a8;
+  --accent: #4d8bff;
   --accent-hover: #3b78f0;
-  --border: #242e42;
+  --accent-subtle: rgba(77, 139, 255, 0.14);
+  --border: #283140;
   --ok: #34d399;
+  --ok-subtle: rgba(52, 211, 153, 0.12);
+  --warn: #fbbf24;
+  --warn-subtle: rgba(251, 191, 36, 0.14);
+  --danger: #f87171;
+  --danger-subtle: rgba(248, 113, 113, 0.14);
+}
+
+html, body, #root {
+  height: 100%;
 }
 
 body {
   background-color: var(--bg);
   color: var(--ink);
-  font-family: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 code, pre, kbd, .font-mono {
@@ -40,20 +56,21 @@ code, pre, kbd, .font-mono {
 }
 
 .font-serif-editorial {
-  font-family: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
-  letter-spacing: -0.02em;
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.015em;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-:focus-visible {
+/* Unified interactive focus ring */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
-/* Subtle lab scrollbars */
+/* Subtle precision scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -65,10 +82,14 @@ code, pre, kbd, .font-mono {
   background: var(--border);
   border-radius: 999px;
 }
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
