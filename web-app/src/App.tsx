@@ -43,7 +43,7 @@ import type {
   UserCollection,
 } from "./engines/types";
 import { fetchAulenorSession, logoutAulenor, resolveDOIorArxiv, securityHubURL, startAulenorOAuth } from "./services/network";
-import { loadWorkspace, saveWorkspace, STARTER_PUBLICATIONS } from "./services/storage";
+import { copyPDFBlob, deletePDFBlob, loadWorkspace, saveWorkspace, STARTER_PUBLICATIONS } from "./services/storage";
 
 type NavDest =
   | "all"
@@ -98,14 +98,24 @@ export default function App() {
   const [auth, setAuth] = useState<AuthSession>({ authenticated: false });
   const [authMenuOpen, setAuthMenuOpen] = useState(false);
   const authMenuRef = useRef<HTMLDivElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(curr => (curr === msg ? null : curr)), 4000);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4000);
   };
 
   useEffect(() => {
-    loadWorkspace().then(snap => {
+    let cancelled = false;
+    Promise.all([loadWorkspace(), fetchAulenorSession()]).then(([snap, sess]) => {
+      if (cancelled) return;
       setPublications(snap.publications);
       setCollections(snap.collections ?? []);
       setHighlights(snap.highlights ?? []);
@@ -113,32 +123,48 @@ export default function App() {
       setLabEntries(snap.labEntries);
       setRebuttalProjects(snap.rebuttalProjects);
       setLabRooms(snap.labRooms);
-      setResearcherName(snap.researcherName);
+      const resolvedName =
+        snap.researcherName === "Researcher" && sess.authenticated && sess.user?.name
+          ? sess.user.name
+          : snap.researcherName;
+      setResearcherName(resolvedName);
       setResearcherORCID(snap.researcherORCID);
       setSelectedPubID(snap.publications[0]?.id ?? null);
+      setAuth(sess);
       setLoaded(true);
     });
-    fetchAulenorSession().then(sess => {
-      setAuth(sess);
-      if (sess.authenticated && sess.user?.name) {
-        setResearcherName(curr => (curr === "Researcher" ? sess.user!.name : curr));
-      }
-    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     if (!loaded) return;
-    saveWorkspace({
-      publications,
-      collections,
-      highlights,
-      screeningRecords,
-      labEntries,
-      rebuttalProjects,
-      labRooms,
-      researcherName,
-      researcherORCID,
-    });
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveWorkspace({
+        publications,
+        collections,
+        highlights,
+        screeningRecords,
+        labEntries,
+        rebuttalProjects,
+        labRooms,
+        researcherName,
+        researcherORCID,
+      }).then(res => {
+        if (!res.ok && res.error) {
+          notify(`Local storage warning: ${res.error}`);
+        }
+      });
+    }, 350);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
   }, [loaded, publications, collections, highlights, screeningRecords, labEntries, rebuttalProjects, labRooms, researcherName, researcherORCID]);
 
   useEffect(() => {
@@ -611,12 +637,12 @@ export default function App() {
         )}
 
         <main className="min-w-0 flex-1 overflow-hidden">
-          {isLibraryView && (
+          <div className={isLibraryView ? "h-full" : "hidden"}>
             <LibraryWorkspace
               publications={publications}
               collections={collections}
               highlights={highlights}
-              filter={dest}
+              filter={isLibraryView ? dest : "all"}
               selectedID={selectedPubID}
               onSelect={setSelectedPubID}
               onAddPub={pub => {
@@ -627,7 +653,12 @@ export default function App() {
               onDeletePub={id => {
                 setPublications(prev => prev.filter(p => p.id !== id));
                 setHighlights(prev => prev.filter(h => h.publicationID !== id));
-                notify("Removed publication from local library.");
+                setCollections(prev =>
+                  prev.map(c => ({ ...c, publicationIDs: c.publicationIDs.filter(pid => pid !== id) }))
+                );
+                setScreeningRecords(prev => prev.filter(r => r.publicationID !== id));
+                deletePDFBlob(id).catch(() => {});
+                notify("Removed publication, PDF blob, and linked records.");
               }}
               onToggleCollectionMember={(colID, pubID) => {
                 setCollections(prev =>
@@ -645,12 +676,11 @@ export default function App() {
               }}
               onAddHighlight={h => {
                 setHighlights(prev => [h, ...prev]);
-                notify(`Saved highlight on p. ${h.pageNumber}.`);
               }}
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               onToast={notify}
             />
-          )}
+          </div>
           {dest === "prisma" && (
             <PrismaStudio
               publications={publications}
@@ -702,9 +732,44 @@ export default function App() {
                 if (imported[0]) setSelectedPubID(imported[0].id);
               }}
               onMergeDuplicates={(merged, removedIDs) => {
+                const removedSet = new Set(removedIDs);
+                // Copy PDF blob from secondary paper to primary if primary lacked a local PDF
+                const existingPrimary = publications.find(p => p.id === merged.id);
+                if (!existingPrimary?.hasLocalPDF) {
+                  const donorID = removedIDs.find(rid => publications.find(p => p.id === rid)?.hasLocalPDF);
+                  if (donorID) {
+                    copyPDFBlob(donorID, merged.id)
+                      .then(() => Promise.all(removedIDs.map(rid => deletePDFBlob(rid))))
+                      .catch(() => {});
+                  }
+                } else {
+                  Promise.all(removedIDs.map(rid => deletePDFBlob(rid))).catch(() => {});
+                }
                 setPublications(prev =>
-                  prev.filter(p => !removedIDs.includes(p.id)).map(p => (p.id === merged.id ? merged : p))
+                  prev.filter(p => !removedSet.has(p.id)).map(p => (p.id === merged.id ? merged : p))
                 );
+                // Reparent highlights, collections, and PRISMA records to merged primary ID
+                setHighlights(prev =>
+                  prev.map(h => (removedSet.has(h.publicationID) ? { ...h, publicationID: merged.id } : h))
+                );
+                setCollections(prev =>
+                  prev.map(c => {
+                    const hadRemoved = c.publicationIDs.some(pid => removedSet.has(pid));
+                    const filtered = c.publicationIDs.filter(pid => !removedSet.has(pid));
+                    if (hadRemoved && !filtered.includes(merged.id)) filtered.push(merged.id);
+                    return { ...c, publicationIDs: filtered };
+                  })
+                );
+                setScreeningRecords(prev => {
+                  const seen = new Set<string>();
+                  return prev
+                    .map(r => (removedSet.has(r.publicationID) ? { ...r, publicationID: merged.id } : r))
+                    .filter(r => {
+                      if (seen.has(r.publicationID)) return false;
+                      seen.add(r.publicationID);
+                      return true;
+                    });
+                });
               }}
               onToast={notify}
             />
@@ -725,10 +790,51 @@ export default function App() {
                 })
               }
               onImportPack={pack => {
-                if (pack.publications) setPublications(pack.publications);
-                if (pack.screeningRecords) setScreeningRecords(pack.screeningRecords);
-                if (pack.labEntries) setLabEntries(pack.labEntries);
-                if (pack.rebuttalProjects) setRebuttalProjects(pack.rebuttalProjects);
+                if (!pack || typeof pack !== "object") {
+                  notify("Rejected malformed .scientifica-pack payload.");
+                  return;
+                }
+                if (Array.isArray(pack.publications)) {
+                  const validPubs = pack.publications.filter(
+                    (p): p is Publication =>
+                      Boolean(p && typeof p === "object" && typeof p.id === "string" && typeof p.title === "string")
+                  );
+                  if (validPubs.length > 0) {
+                    setPublications(prev => {
+                      const byId = new Map(prev.map(p => [p.id, p]));
+                      for (const vp of validPubs) byId.set(vp.id, vp);
+                      return Array.from(byId.values());
+                    });
+                  }
+                }
+                if (Array.isArray(pack.screeningRecords)) {
+                  setScreeningRecords(prev => {
+                    const byPub = new Map(prev.map(r => [r.publicationID, r]));
+                    for (const sr of pack.screeningRecords!) {
+                      if (sr && typeof sr.publicationID === "string") byPub.set(sr.publicationID, sr);
+                    }
+                    return Array.from(byPub.values());
+                  });
+                }
+                if (Array.isArray(pack.labEntries)) {
+                  setLabEntries(prev => {
+                    const byId = new Map(prev.map(e => [e.id, e]));
+                    for (const le of pack.labEntries!) {
+                      if (le && typeof le.id === "string") byId.set(le.id, le);
+                    }
+                    return Array.from(byId.values());
+                  });
+                }
+                if (Array.isArray(pack.rebuttalProjects)) {
+                  setRebuttalProjects(prev => {
+                    const byId = new Map(prev.map(p => [p.id, p]));
+                    for (const rp of pack.rebuttalProjects!) {
+                      if (rp && typeof rp.id === "string") byId.set(rp.id, rp);
+                    }
+                    return Array.from(byId.values());
+                  });
+                }
+                notify("Merged validated .scientifica-pack into local workspace.");
               }}
               onToast={notify}
             />

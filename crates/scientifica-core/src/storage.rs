@@ -44,7 +44,13 @@ impl ScientificaStore {
         self.conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
+            PRAGMA busy_timeout = 5000;
             PRAGMA foreign_keys = ON;
+
+            CREATE TABLE IF NOT EXISTS app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS publications (
                 id TEXT PRIMARY KEY,
@@ -126,44 +132,129 @@ impl ScientificaStore {
     pub fn upsert_publication(&self, p: &Publication) -> SqlResult<()> {
         let authors_json = serde_json::to_string(&p.authors).unwrap_or_else(|_| "[]".into());
         let tags_json = serde_json::to_string(&p.tags).unwrap_or_else(|_| "[]".into());
-        self.conn.execute(
-            "INSERT OR REPLACE INTO publications
-             (id, citekey, title, authors_json, year, venue, volume, pages, doi, arxiv_id,
-              abstract_text, notes, tags_json, pdf_path, is_favorite, in_reading_queue, is_retracted, added_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
-            params![
-                p.id,
-                p.citekey,
-                p.title,
-                authors_json,
-                p.year,
-                p.venue,
-                p.volume,
-                p.pages,
-                p.doi,
-                p.arxiv_id,
-                p.abstract_text,
-                p.notes,
-                tags_json,
-                p.pdf_path,
-                p.is_favorite as i32,
-                p.in_reading_queue as i32,
-                p.is_retracted as i32,
-                p.added_at,
-            ],
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> SqlResult<()> {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO publications
+                 (id, citekey, title, authors_json, year, venue, volume, pages, doi, arxiv_id,
+                  abstract_text, notes, tags_json, pdf_path, is_favorite, in_reading_queue, is_retracted, added_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+                params![
+                    p.id,
+                    p.citekey,
+                    p.title,
+                    authors_json,
+                    p.year,
+                    p.venue,
+                    p.volume,
+                    p.pages,
+                    p.doi,
+                    p.arxiv_id,
+                    p.abstract_text,
+                    p.notes,
+                    tags_json,
+                    p.pdf_path,
+                    p.is_favorite as i32,
+                    p.in_reading_queue as i32,
+                    p.is_retracted as i32,
+                    p.added_at,
+                ],
+            )?;
+            self.conn.execute("DELETE FROM publications_fts WHERE id = ?1", params![p.id])?;
+            self.conn.execute(
+                "INSERT INTO publications_fts (id, title, authors, abstract_text, notes, tags)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    p.id,
+                    p.title,
+                    p.authors.join(" "),
+                    p.abstract_text,
+                    p.notes,
+                    p.tags.join(" "),
+                ],
+            )?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => self.conn.execute_batch("COMMIT"),
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
+    pub fn get_publication(&self, id: &str) -> SqlResult<Option<Publication>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, citekey, title, authors_json, year, venue, volume, pages, doi, arxiv_id,
+                    abstract_text, notes, tags_json, pdf_path, is_favorite, in_reading_queue, is_retracted, added_at
+             FROM publications WHERE id = ?1",
         )?;
-        self.conn.execute("DELETE FROM publications_fts WHERE id = ?1", params![p.id])?;
+        let mut rows = stmt.query_map(params![id], row_to_pub)?;
+        match rows.next() {
+            Some(r) => Ok(Some(r?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn delete_publication(&self, id: &str) -> SqlResult<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> SqlResult<()> {
+            self.conn.execute("DELETE FROM publications WHERE id = ?1", params![id])?;
+            self.conn.execute("DELETE FROM publications_fts WHERE id = ?1", params![id])?;
+            self.conn.execute("DELETE FROM pdf_highlights WHERE publication_id = ?1", params![id])?;
+            self.conn.execute("DELETE FROM prisma_records WHERE publication_id = ?1", params![id])?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => self.conn.execute_batch("COMMIT"),
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
+    pub fn attach_pdf(&self, publication_id: &str, pdf_path: &str) -> SqlResult<usize> {
         self.conn.execute(
-            "INSERT INTO publications_fts (id, title, authors, abstract_text, notes, tags)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                p.id,
-                p.title,
-                p.authors.join(" "),
-                p.abstract_text,
-                p.notes,
-                p.tags.join(" "),
-            ],
+            "UPDATE publications SET pdf_path = ?1 WHERE id = ?2",
+            params![pdf_path, publication_id],
+        )
+    }
+
+    pub fn delete_highlight(&self, id: &str) -> SqlResult<()> {
+        self.conn.execute("DELETE FROM pdf_highlights WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn delete_prisma(&self, id: &str) -> SqlResult<()> {
+        self.conn.execute("DELETE FROM prisma_records WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn delete_lab_entry(&self, id: &str) -> SqlResult<()> {
+        self.conn.execute("DELETE FROM lab_entries WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn delete_rebuttal(&self, id: &str) -> SqlResult<()> {
+        self.conn.execute("DELETE FROM rebuttal_items WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn get_meta(&self, key: &str) -> SqlResult<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT value FROM app_meta WHERE key = ?1")?;
+        let mut rows = stmt.query_map(params![key], |r| r.get::<_, String>(0))?;
+        match rows.next() {
+            Some(v) => Ok(Some(v?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> SqlResult<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?1, ?2)",
+            params![key, value],
         )?;
         Ok(())
     }
@@ -183,13 +274,44 @@ impl ScientificaStore {
         if q.is_empty() {
             return self.list_publications();
         }
-        let like = format!("%{}%", q.to_lowercase());
+        // Build safe FTS5 prefix query tokens first; fall back to escaped LIKE if punctuation-only
+        let fts_tokens: Vec<String> = q
+            .split_whitespace()
+            .map(|t| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("\"{}\"*", t))
+            .collect();
+        if !fts_tokens.is_empty() {
+            let fts_expr = fts_tokens.join(" AND ");
+            let mut stmt = self.conn.prepare(
+                "SELECT p.id, p.citekey, p.title, p.authors_json, p.year, p.venue, p.volume, p.pages,
+                        p.doi, p.arxiv_id, p.abstract_text, p.notes, p.tags_json, p.pdf_path,
+                        p.is_favorite, p.in_reading_queue, p.is_retracted, p.added_at
+                 FROM publications p
+                 INNER JOIN publications_fts f ON p.id = f.id
+                 WHERE publications_fts MATCH ?1
+                 ORDER BY bm25(publications_fts), p.year DESC",
+            )?;
+            if let Ok(mapped) = stmt.query_map(params![fts_expr], row_to_pub) {
+                let hits: SqlResult<Vec<Publication>> = mapped.collect();
+                if let Ok(list) = hits {
+                    if !list.is_empty() {
+                        return Ok(list);
+                    }
+                }
+            };
+        }
+        let escaped = q.to_lowercase().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let like = format!("%{}%", escaped);
         let mut stmt = self.conn.prepare(
             "SELECT id, citekey, title, authors_json, year, venue, volume, pages, doi, arxiv_id,
                     abstract_text, notes, tags_json, pdf_path, is_favorite, in_reading_queue, is_retracted, added_at
              FROM publications
-             WHERE lower(title) LIKE ?1 OR lower(authors_json) LIKE ?1 OR lower(abstract_text) LIKE ?1
-                OR lower(venue) LIKE ?1 OR lower(doi) LIKE ?1 OR lower(tags_json) LIKE ?1
+             WHERE lower(title) LIKE ?1 ESCAPE '\\' OR lower(authors_json) LIKE ?1 ESCAPE '\\'
+                OR lower(abstract_text) LIKE ?1 ESCAPE '\\' OR lower(notes) LIKE ?1 ESCAPE '\\'
+                OR lower(citekey) LIKE ?1 ESCAPE '\\' OR lower(venue) LIKE ?1 ESCAPE '\\'
+                OR lower(doi) LIKE ?1 ESCAPE '\\' OR lower(arxiv_id) LIKE ?1 ESCAPE '\\'
+                OR lower(tags_json) LIKE ?1 ESCAPE '\\'
              ORDER BY year DESC, title ASC",
         )?;
         let rows = stmt.query_map(params![like], row_to_pub)?;
@@ -332,11 +454,12 @@ impl ScientificaStore {
         rows.collect()
     }
 
-    /// Seed realistic starter scientific corpus when opening a brand-new database.
+    /// Seed realistic starter scientific corpus ONLY once on brand-new database (never re-seeds if user deletes all papers).
     pub fn seed_if_empty(&self) -> SqlResult<()> {
-        if !self.list_publications()?.is_empty() {
+        if self.get_meta("seeded_v1")?.is_some() || !self.list_publications()?.is_empty() {
             return Ok(());
         }
+        self.set_meta("seeded_v1", "1")?;
         for p in starter_publications() {
             self.upsert_publication(&p)?;
         }

@@ -104,10 +104,11 @@ export function twoTailedStudentTPValue(tAbs: number, df: number): number {
 export function parseNumbers(raw: string): number[] {
   return raw
     .split(/[,;\s]+/)
-    .map(s => Number(s.trim()))
-    .filter(n => Number.isFinite(n) && sNotEmpty(raw));
+    .map(s => s.trim())
+    .filter(s => s.length > 0)
+    .map(Number)
+    .filter(n => Number.isFinite(n));
 }
-function sNotEmpty(raw: string) { return raw.trim().length > 0; }
 
 // MARK: - Chemistry: Molecular Formula Parser (Parentheses + Hydrates)
 
@@ -156,48 +157,56 @@ export function analyzeFormula(raw: string): FormulaAnalysis | null {
 
 function parseSegment(s: string): Record<string, number> | null {
   let i = 0;
-  const stack: Array<Record<string, number>> = [{}];
-  const readInt = () => {
+  const stack: Array<{ opener: string | null; counts: Record<string, number> }> = [{ opener: null, counts: {} }];
+  const readInt = (): number | null => {
+    const start = i;
     let v = 0;
     while (i < s.length && /\d/.test(s[i]!)) { v = v * 10 + Number(s[i]); i++; }
-    return v > 0 ? v : 1;
+    if (i === start) return 1;
+    return v > 0 ? v : null;
   };
   while (i < s.length) {
     const ch = s[i]!;
     if (ch === "(" || ch === "[") {
-      stack.push({}); i++;
+      stack.push({ opener: ch, counts: {} }); i++;
     } else if (ch === ")" || ch === "]") {
       if (stack.length <= 1) return null;
+      const expected = ch === ")" ? "(" : "[";
       i++;
       const m = readInt();
+      if (m === null) return null;
       const grp = stack.pop()!;
-      const top = stack[stack.length - 1]!;
-      for (const [k, v] of Object.entries(grp)) top[k] = (top[k] ?? 0) + v * m;
+      if (grp.opener !== expected) return null;
+      const top = stack[stack.length - 1]!.counts;
+      for (const [k, v] of Object.entries(grp.counts)) top[k] = (top[k] ?? 0) + v * m;
     } else if (/[A-Z]/.test(ch)) {
       let sym = ch; i++;
       while (i < s.length && /[a-z]/.test(s[i]!)) { sym += s[i]; i++; }
       if (!ELEMENT_BY_SYMBOL.has(sym)) return null;
       const cnt = readInt();
-      const top = stack[stack.length - 1]!;
+      if (cnt === null) return null;
+      const top = stack[stack.length - 1]!.counts;
       top[sym] = (top[sym] ?? 0) + cnt;
     } else {
       return null;
     }
   }
-  return stack.length === 1 ? stack[0]! : null;
+  return stack.length === 1 ? stack[0]!.counts : null;
 }
 
 // MARK: - Units & Physics Conversions
 
 export function evaluateInlineConversion(query: string): { result: number; formatted: string } | null {
-  const norm = query.replace(/\s+in\s+/i, " to ");
+  const hasTo = /\s+(?:to|->)\s+/i.test(query);
+  const norm = hasTo ? query.replace(/\s+->\s+/i, " to ") : query.replace(/\s+in\s+/i, " to ");
   const parts = norm.split(/\s+to\s+/i);
   if (parts.length !== 2) return null;
-  const lhs = parts[0]!.trim().split(/\s+/);
-  if (lhs.length < 2) return null;
-  const val = Number(lhs[0]);
+  const lhsRaw = parts[0]!.trim();
+  const attachedMatch = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(.+)$/.exec(lhsRaw);
+  if (!attachedMatch) return null;
+  const val = Number(attachedMatch[1]);
   if (!Number.isFinite(val)) return null;
-  const fromTok = lhs.slice(1).join(" ");
+  const fromTok = attachedMatch[2]!.trim();
   const toTok = parts[1]!.trim();
 
   if (fromTok.toLowerCase() === "nm" && toTok.toLowerCase() === "ev" && val > 0) {
@@ -208,11 +217,27 @@ export function evaluateInlineConversion(query: string): { result: number; forma
     const nm = 1239.8419843320026 / val;
     return { result: nm, formatted: `${val} eV photon = ${nm.toPrecision(6)} nm` };
   }
-  const findU = (tok: string) =>
-    UNITS.find(u => u.symbol === tok || u.aliases.includes(tok)) ??
-    UNITS.find(u => u.symbol.toLowerCase() === tok.toLowerCase() || u.aliases.some(a => a.toLowerCase() === tok.toLowerCase()) || u.name.toLowerCase() === tok.toLowerCase());
-  const uFrom = findU(fromTok);
-  const uTo = findU(toTok);
+  const allMatches = (tok: string) => {
+    const exact = UNITS.filter(u => u.symbol === tok || u.aliases.includes(tok));
+    if (exact.length > 0) return exact;
+    const tl = tok.toLowerCase();
+    return UNITS.filter(
+      u => u.symbol.toLowerCase() === tl || u.aliases.some(a => a.toLowerCase() === tl) || u.name.toLowerCase() === tl
+    );
+  };
+  const fromCands = allMatches(fromTok);
+  const toCands = allMatches(toTok);
+  let uFrom = fromCands[0];
+  let uTo = toCands[0];
+  outer: for (const f of fromCands) {
+    for (const t of toCands) {
+      if (f.dimension === t.dimension) {
+        uFrom = f;
+        uTo = t;
+        break outer;
+      }
+    }
+  }
   if (!uFrom || !uTo || uFrom.dimension !== uTo.dimension) return null;
 
   let res: number;
@@ -437,18 +462,27 @@ export function analyze2x2(tp: number, fp: number, fn: number, tn: number) {
   const or = (aa * dd) / (bb * cc);
   const logChoose = (nv: number, kv: number) => (kv < 0 || kv > nv ? -Infinity : lgamma(nv + 1) - lgamma(kv + 1) - lgamma(nv - kv + 1));
   const r1 = tp + fp, r2 = fn + tn, c1 = tp + fn;
-  const hg = (k: number) => Math.exp(logChoose(r1, k) + logChoose(r2, c1 - k) - logChoose(n, c1));
-  const pObs = hg(tp);
-  let fisherP = 0;
-  for (let k = Math.max(0, c1 - r2); k <= Math.min(r1, c1); k++) {
-    const pk = hg(k);
-    if (pk <= pObs + 1e-12) fisherP += pk;
+  let fisherP = 1;
+  // Use exact Fisher hypergeometric for bounded tables; Pearson chi-square (df=1) for huge N so UI never freezes
+  const lo = Math.max(0, c1 - r2);
+  const hi = Math.min(r1, c1);
+  if (Number.isInteger(tp) && Number.isInteger(fp) && Number.isInteger(fn) && Number.isInteger(tn) && hi - lo <= 10_000) {
+    const hg = (k: number) => Math.exp(logChoose(r1, k) + logChoose(r2, c1 - k) - logChoose(n, c1));
+    const pObs = hg(tp);
+    fisherP = 0;
+    for (let k = lo; k <= hi; k++) {
+      const pk = hg(k);
+      if (pk <= pObs + 1e-12) fisherP += pk;
+    }
+  } else if (r1 > 0 && r2 > 0 && c1 > 0 && fp + tn > 0) {
+    const chi2 = (n * (tp * tn - fp * fn) ** 2) / (r1 * r2 * c1 * (fp + tn));
+    fisherP = 2 * (1 - standardNormalCDF(Math.sqrt(Math.max(0, chi2))));
   }
-  return { sens, spec, ppv, npv, f1, mcc, youdenJ: sens + spec - 1, or, fisherP: Math.min(1, fisherP) };
+  return { sens, spec, ppv, npv, f1, mcc, youdenJ: sens + spec - 1, or, fisherP: Math.min(1, Math.max(0, fisherP)) };
 }
 
 export function grimTest(reportedMean: number, sampleSize: number, decimals = 2) {
-  if (sampleSize <= 0) return null;
+  if (!Number.isFinite(reportedMean) || !Number.isInteger(sampleSize) || sampleSize <= 0 || decimals < 0 || decimals > 6) return null;
   const scale = 10 ** decimals;
   if (sampleSize >= scale) {
     return { isPossible: true, nearest: reportedMean, explanation: `GRIM is uninformative when n (${sampleSize}) ≥ 10^${decimals}.` };
@@ -471,10 +505,12 @@ export function grimTest(reportedMean: number, sampleSize: number, decimals = 2)
 }
 
 export function cohensKappa(records: ScreeningRecord[], reviewerA: string, reviewerB: string) {
+  const normA = reviewerA.trim().toLowerCase();
+  const normB = reviewerB.trim().toLowerCase();
   let a1b1 = 0, a1b0 = 0, a0b1 = 0, a0b0 = 0;
   for (const r of records) {
-    const va = [...r.votes].reverse().find(v => v.reviewerName === reviewerA);
-    const vb = [...r.votes].reverse().find(v => v.reviewerName === reviewerB);
+    const va = [...r.votes].reverse().find(v => v.reviewerName.trim().toLowerCase() === normA);
+    const vb = [...r.votes].reverse().find(v => v.reviewerName.trim().toLowerCase() === normB);
     if (!va || !vb) continue;
     if (!["Include", "Exclude"].includes(va.decision) || !["Include", "Exclude"].includes(vb.decision)) continue;
     if (va.decision === "Include" && vb.decision === "Include") a1b1++;
@@ -550,7 +586,18 @@ export function exportBibTeX(pubs: Publication[]): string {
 }
 
 export function exportRebuttalLaTeX(project: RebuttalProject): string {
-  const esc = (s: string) => s.replace(/\\/g, "\\textbackslash{}").replace(/&/g, "\\&").replace(/%/g, "\\%").replace(/_/g, "\\_").replace(/#/g, "\\#");
+  const esc = (s: string) =>
+    s
+      .replace(/\\/g, "\\textbackslash{}")
+      .replace(/\{/g, "\\{")
+      .replace(/\}/g, "\\}")
+      .replace(/&/g, "\\&")
+      .replace(/%/g, "\\%")
+      .replace(/\$/g, "\\$")
+      .replace(/_/g, "\\_")
+      .replace(/#/g, "\\#")
+      .replace(/\^/g, "\\textasciicircum{}")
+      .replace(/~/g, "\\textasciitilde{}");
   const lines = [
     "% Generated by Scientifica Web Peer Review Studio",
     "\\section*{Point-by-Point Response to Reviewers}",
@@ -618,6 +665,7 @@ export function searchOmniCatalog(rawQuery: string, publications: Publication[] 
     { id: "nav:eln", title: "Electronic Lab Notebook (ELN)", subtitle: "Hypotheses, protocols, parameters & Web Crypto SHA-256 witness seals", category: "Research Studio", action: { type: "nav", dest: "eln" } },
     { id: "nav:stats", title: "Biostatistics & Meta-Analysis Forest Plots", subtitle: "Welch t-test, BH-FDR, Power, DerSimonian-Laird SVG Forest Plot & bench helpers", category: "Research Studio", action: { type: "nav", dest: "stats" } },
     { id: "nav:rebuttal", title: "Peer Review & Rebuttal Studio", subtitle: "Track referee comments, attach library citekeys & export LaTeX / Markdown", category: "Research Studio", action: { type: "nav", dest: "rebuttal" } },
+    { id: "nav:scholarly", title: "Citations, Live .bib, Duplicates & Retraction Audit", subtitle: "8 citation styles, BibTeX/RIS/CSL-JSON, Live .bib sync, Duplicate Merger & Manuscript Scanner", category: "Research Studio", action: { type: "nav", dest: "scholarly" } },
     { id: "nav:collab", title: "Collaboration: Live Lab Rooms & Git Packs", subtitle: "Connect to collab.scientifica.aulenor.com (blind PRISMA) or export .scientifica-pack", category: "Research Studio", action: { type: "nav", dest: "collab" } },
     { id: "tk:chem", title: "Chemistry, Periodic Table (118) & Buffers", subtitle: "Formula molar mass parser, Henderson-Hasselbalch, RPM↔RCF & 15 buffers", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "chemistry" } },
     { id: "tk:phys", title: "Physics, CODATA 2022 & 112 Units", subtitle: "Dimensional converter, photon nm↔eV, Lorentz γ, Wien λ_max", category: "Scientific Toolkit", action: { type: "nav", dest: "toolkit", subtab: "physics" } },
@@ -648,10 +696,13 @@ export function searchOmniCatalog(rawQuery: string, publications: Publication[] 
   }
   if (q.toLowerCase().startsWith("grim ")) {
     const parts = q.slice(5).trim().split(/\s+/);
-    const m = Number(parts[0]), n = Number(parts[1]);
+    const meanTok = parts[0] ?? "";
+    const m = Number(meanTok), n = Number(parts[1]);
+    const inferredDec = meanTok.includes(".") ? meanTok.split(".")[1]!.length : 2;
+    const dec = parts[2] && Number.isInteger(Number(parts[2])) ? Number(parts[2]) : inferredDec;
     if (Number.isFinite(m) && Number.isInteger(n) && n > 0) {
-      const g = grimTest(m, n);
-      if (g) out.push({ id: "inline:grim", title: g.isPossible ? `GRIM Pass (${m}, n=${n})` : `GRIM FAIL (${m}, n=${n})`, subtitle: g.explanation, category: "Peer-Review Forensics", copyValue: g.explanation });
+      const g = grimTest(m, n, dec);
+      if (g) out.push({ id: "inline:grim", title: g.isPossible ? `GRIM Pass (${meanTok}, n=${n})` : `GRIM FAIL (${meanTok}, n=${n})`, subtitle: g.explanation, category: "Peer-Review Forensics", copyValue: g.explanation });
     }
   }
   if (q.toLowerCase().startsWith("dna ")) {

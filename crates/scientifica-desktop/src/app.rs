@@ -1,26 +1,30 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Main 3-pane Archival Reading Room GPUI Workbench for Linux, Windows & macOS.
+// Main 3-pane Archival Reading Room GPUI Workbench for Linux, Windows & macOS:
+// Scrollable panes, native file picker PDFium attachment, side-by-side Pin Page Peek, 5-color highlights,
+// live FTS5 search, clipboard integration, BibTeX paste import, full keyboard navigation & persisted preferences.
 
 use crate::command_palette::render_command_palette;
 use crate::pdf_viewer::{CachedPdfTile, PdfTileCache};
 use crate::studios::{
     render_biostats_studio, render_eln_studio, render_prisma_studio, render_rebuttal_studio,
-    render_toolkit_studio,
+    render_toolkit_studio, BiostatsCohortPreset,
 };
 use crate::theme::ArchivalTheme;
 use gpui::{
-    actions, div, img, prelude::*, px, Context, FocusHandle, ImageSource, KeyDownEvent,
-    MouseButton, Window,
+    actions, div, img, prelude::*, px, ClipboardItem, Context, FocusHandle, ImageSource,
+    KeyDownEvent, MouseButton, PathPromptOptions, Window,
 };
 use scientifica_core::citations::{
-    extract_repro_artifacts, format_citation, CitationStyle, Publication,
+    export_bibtex, extract_repro_artifacts, format_citation, parse_bibtex, CitationStyle,
+    Publication,
 };
 use scientifica_core::integrity::{LabEntry, PrismaDecision, RebuttalItem, ScreeningRecord};
+use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-actions!(scientifica, [TogglePalette, ToggleTheme, QuitApp]);
+actions!(scientifica, [TogglePalette, ToggleSearch, ToggleTheme, QuitApp]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceSection {
@@ -50,8 +54,11 @@ pub struct ScientificaWorkbench {
     section: WorkspaceSection,
     inspector_tab: InspectorTab,
     publications: Vec<Publication>,
+    search_active: bool,
+    search_query: String,
     selected_pub_id: Option<String>,
     citation_style: CitationStyle,
+    biostats_preset: BiostatsCohortPreset,
     prisma_records: Vec<ScreeningRecord>,
     lab_entries: Vec<LabEntry>,
     rebuttals: Vec<RebuttalItem>,
@@ -61,6 +68,7 @@ pub struct ScientificaWorkbench {
     pdf_zoom_px: u32,
     pinned_page_index: Option<usize>,
     current_pdf_tile: Option<Arc<CachedPdfTile>>,
+    pinned_pdf_tile: Option<Arc<CachedPdfTile>>,
     pdf_status_note: String,
     palette_open: bool,
     palette_query: String,
@@ -75,6 +83,12 @@ impl ScientificaWorkbench {
             .expect("SQLite WAL initialization failed");
         let _ = store.seed_if_empty();
 
+        let dark = store
+            .get_meta("theme")
+            .ok()
+            .flatten()
+            .map(|v| v == "dark")
+            .unwrap_or(false);
         let publications = store.list_publications().unwrap_or_default();
         let selected_pub_id = publications.first().map(|p| p.id.clone());
         let highlights = selected_pub_id
@@ -93,12 +107,15 @@ impl ScientificaWorkbench {
             store,
             db_path,
             pdf_cache,
-            dark: false,
+            dark,
             section: WorkspaceSection::Library,
             inspector_tab: InspectorTab::Metadata,
             publications,
+            search_active: false,
+            search_query: String::new(),
             selected_pub_id,
             citation_style: CitationStyle::Nature,
+            biostats_preset: BiostatsCohortPreset::ClinicalPositive,
             prisma_records,
             lab_entries,
             rebuttals,
@@ -108,6 +125,7 @@ impl ScientificaWorkbench {
             pdf_zoom_px: 840,
             pinned_page_index: None,
             current_pdf_tile: None,
+            pinned_pdf_tile: None,
             pdf_status_note,
             palette_open: false,
             palette_query: String::new(),
@@ -119,22 +137,57 @@ impl ScientificaWorkbench {
         self.focus_handle.clone()
     }
 
+    fn reload_publications(&mut self) {
+        self.publications = if self.search_query.trim().is_empty() {
+            self.store.list_publications().unwrap_or_default()
+        } else {
+            self.store
+                .search_publications(&self.search_query)
+                .unwrap_or_default()
+        };
+        self.ensure_valid_selection();
+    }
+
+    fn ensure_valid_selection(&mut self) {
+        let visible_ids: Vec<String> = self
+            .filtered_publications()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        let still_visible = self
+            .selected_pub_id
+            .as_ref()
+            .map(|id| visible_ids.contains(id))
+            .unwrap_or(false);
+        if !still_visible {
+            self.selected_pub_id = visible_ids.into_iter().next();
+            self.highlights = self
+                .selected_pub_id
+                .as_deref()
+                .and_then(|id| self.store.list_highlights(id).ok())
+                .unwrap_or_default();
+        }
+    }
+
     fn selected_pub(&self) -> Option<&Publication> {
         let id = self.selected_pub_id.as_deref()?;
         self.publications.iter().find(|p| p.id == id)
     }
 
-    fn select_publication(&mut self, id: String, cx: &mut Context<Self>) {
+    fn select_publication(&mut self, id: String, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.selected_pub_id = Some(id.clone());
         self.highlights = self.store.list_highlights(&id).unwrap_or_default();
         self.pdf_page_index = 0;
         self.pinned_page_index = None;
-        self.refresh_pdf_tile();
+        self.pinned_pdf_tile = None;
+        self.toast = None;
+        self.refresh_pdf_tile(window);
         cx.notify();
     }
 
-    fn refresh_pdf_tile(&mut self) {
+    fn refresh_pdf_tile(&mut self, mut window: Option<&mut Window>) {
         self.current_pdf_tile = None;
+        self.pinned_pdf_tile = None;
         let pdf_path = self.selected_pub().and_then(|p| p.pdf_path.clone());
         if let Some(path_str) = pdf_path {
             let p = Path::new(&path_str);
@@ -142,10 +195,12 @@ impl ScientificaWorkbench {
                 Ok(meta) => {
                     self.pdf_total_pages = meta.page_count.max(1);
                     self.pdf_page_index = self.pdf_page_index.min(self.pdf_total_pages - 1);
-                    match self
-                        .pdf_cache
-                        .get_or_render_page(p, self.pdf_page_index, self.pdf_zoom_px)
-                    {
+                    match self.pdf_cache.get_or_render_page(
+                        p,
+                        self.pdf_page_index,
+                        self.pdf_zoom_px,
+                        window.as_deref_mut(),
+                    ) {
                         Ok(tile) => {
                             self.pdf_status_note = format!(
                                 "PDFium GPU · Page {} / {} · {}×{} px",
@@ -157,7 +212,24 @@ impl ScientificaWorkbench {
                             self.current_pdf_tile = Some(tile);
                         }
                         Err(e) => {
-                            self.pdf_status_note = e;
+                            self.pdf_status_note = format!(
+                                "{} ({} pages, {:.1} KB) — {}",
+                                p.file_name().and_then(|s| s.to_str()).unwrap_or("PDF"),
+                                meta.page_count,
+                                (meta.file_bytes as f64) / 1024.0,
+                                e
+                            );
+                        }
+                    }
+                    if let Some(pin_idx) = self.pinned_page_index {
+                        let clamped = pin_idx.min(self.pdf_total_pages - 1);
+                        if let Ok(ptile) = self.pdf_cache.get_or_render_page(
+                            p,
+                            clamped,
+                            (self.pdf_zoom_px / 2).max(360),
+                            window.as_deref_mut(),
+                        ) {
+                            self.pinned_pdf_tile = Some(ptile);
                         }
                     }
                 }
@@ -167,16 +239,114 @@ impl ScientificaWorkbench {
             }
         } else {
             self.pdf_status_note = format!(
-                "{} · Attach a local PDF via CLI or library record to render GPU tiles",
+                "{} · Click 'Attach Local PDF…' above to render pages",
                 self.pdf_cache.backend_label()
             );
         }
     }
 
-    fn add_quick_highlight(&mut self, color: &str, cx: &mut Context<Self>) {
-        let Some(pub_item) = self.selected_pub().cloned() else {
+    fn prompt_attach_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pub_id) = self.selected_pub_id.clone() else {
+            self.toast = Some("Select a publication first.".into());
+            cx.notify();
             return;
         };
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Attach Local Scientific PDF".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let path_str = path.to_string_lossy().to_string();
+                    let _ = this.update_in(cx, |view, win, cx| {
+                        let _ = view.store.attach_pdf(&pub_id, &path_str);
+                        view.reload_publications();
+                        view.pdf_page_index = 0;
+                        view.refresh_pdf_tile(Some(win));
+                        view.toast = Some(format!(
+                            "Attached {}",
+                            path.file_name().and_then(|s| s.to_str()).unwrap_or("PDF")
+                        ));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn copy_text(&mut self, text: String, label: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.toast = Some(format!("Copied {} to clipboard", label));
+        cx.notify();
+    }
+
+    fn import_bibtex_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            self.toast = Some("Clipboard is empty — copy a BibTeX entry first.".into());
+            cx.notify();
+            return;
+        };
+        let raw = item.text().unwrap_or_default();
+        let parsed = parse_bibtex(&raw);
+        if parsed.is_empty() {
+            self.toast = Some("No valid @article/@inproceedings BibTeX entries found in clipboard.".into());
+            cx.notify();
+            return;
+        }
+        let count = parsed.len();
+        let first_id = parsed[0].id.clone();
+        for p in parsed {
+            let _ = self.store.upsert_publication(&p);
+        }
+        self.reload_publications();
+        self.selected_pub_id = Some(first_id);
+        self.toast = Some(format!("Imported {} publication(s) from BibTeX clipboard", count));
+        cx.notify();
+    }
+
+    fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
+        let Some(mut pub_item) = self.selected_pub().cloned() else { return };
+        pub_item.is_favorite = !pub_item.is_favorite;
+        let _ = self.store.upsert_publication(&pub_item);
+        self.reload_publications();
+        self.toast = Some(if pub_item.is_favorite {
+            "Marked as Favorite".into()
+        } else {
+            "Removed from Favorites".into()
+        });
+        cx.notify();
+    }
+
+    fn toggle_queue(&mut self, cx: &mut Context<Self>) {
+        let Some(mut pub_item) = self.selected_pub().cloned() else { return };
+        pub_item.in_reading_queue = !pub_item.in_reading_queue;
+        let _ = self.store.upsert_publication(&pub_item);
+        self.reload_publications();
+        self.toast = Some(if pub_item.in_reading_queue {
+            "Added to Reading Queue".into()
+        } else {
+            "Removed from Reading Queue".into()
+        });
+        cx.notify();
+    }
+
+    fn delete_selected_pub(&mut self, cx: &mut Context<Self>) {
+        let Some(pub_item) = self.selected_pub().cloned() else { return };
+        let _ = self.store.delete_publication(&pub_item.id);
+        self.prisma_records = self.store.list_prisma().unwrap_or_default();
+        self.reload_publications();
+        self.current_pdf_tile = None;
+        self.pinned_pdf_tile = None;
+        self.toast = Some(format!("Deleted '{}'", pub_item.citekey));
+        cx.notify();
+    }
+
+    fn add_quick_highlight(&mut self, color: &str, cx: &mut Context<Self>) {
+        let Some(pub_item) = self.selected_pub().cloned() else { return };
         let quote = self
             .current_pdf_tile
             .as_ref()
@@ -198,6 +368,15 @@ impl ScientificaWorkbench {
         cx.notify();
     }
 
+    fn delete_highlight(&mut self, hl_id: String, cx: &mut Context<Self>) {
+        let _ = self.store.delete_highlight(&hl_id);
+        if let Some(pid) = self.selected_pub_id.as_deref() {
+            self.highlights = self.store.list_highlights(pid).unwrap_or_default();
+        }
+        self.toast = Some("Removed highlight".into());
+        cx.notify();
+    }
+
     fn vote_prisma(&mut self, record_id: String, decision: PrismaDecision, cx: &mut Context<Self>) {
         if let Some(rec) = self.prisma_records.iter_mut().find(|r| r.id == record_id) {
             rec.reviewer_b = decision;
@@ -207,9 +386,70 @@ impl ScientificaWorkbench {
         cx.notify();
     }
 
+    fn toggle_prisma_stage(&mut self, record_id: String, cx: &mut Context<Self>) {
+        if let Some(rec) = self.prisma_records.iter_mut().find(|r| r.id == record_id) {
+            rec.stage = if rec.stage == "Full-Text" {
+                "Title/Abstract".into()
+            } else {
+                "Full-Text".into()
+            };
+            let _ = self.store.upsert_prisma(rec);
+        }
+        cx.notify();
+    }
+
+    fn sync_library_to_prisma(&mut self, cx: &mut Context<Self>) {
+        let existing_ids: std::collections::HashSet<String> = self
+            .prisma_records
+            .iter()
+            .map(|r| r.publication_id.clone())
+            .collect();
+        let mut added = 0usize;
+        for p in &self.publications {
+            if !existing_ids.contains(&p.id) {
+                let rec = ScreeningRecord {
+                    id: format!("pr-{}", p.id),
+                    publication_id: p.id.clone(),
+                    title: p.title.clone(),
+                    stage: "Title/Abstract".into(),
+                    reviewer_a: PrismaDecision::Pending,
+                    reviewer_b: PrismaDecision::Pending,
+                    exclusion_reason: String::new(),
+                };
+                let _ = self.store.upsert_prisma(&rec);
+                added += 1;
+            }
+        }
+        self.prisma_records = self.store.list_prisma().unwrap_or_default();
+        self.toast = Some(format!("Imported {} library paper(s) into PRISMA queue", added));
+        cx.notify();
+    }
+
+    fn create_eln_entry(&mut self, cx: &mut Context<Self>) {
+        let idx = self.lab_entries.len() + 1;
+        let now = chrono::Utc::now().to_rfc3339();
+        let entry = LabEntry {
+            id: format!("eln-{}-{}", idx, chrono::Utc::now().timestamp_millis()),
+            title: format!("EXP-{:03} · Bench Experiment Draft", idx),
+            hypothesis: "State testable hypothesis before sealing.".into(),
+            protocol: "Record exact reagents, concentrations, and instrument settings.".into(),
+            observations: "Log primary measurements and replicate variance.".into(),
+            parameters_json: r#"{"replicates":3,"temp_c":25}"#.into(),
+            status: "Draft".into(),
+            sealed_sha256: None,
+            sealed_at: None,
+            updated_at: now,
+        };
+        let _ = self.store.upsert_lab_entry(&entry);
+        self.lab_entries = self.store.list_lab_entries().unwrap_or_default();
+        self.toast = Some("Created new unsealed ELN draft".into());
+        cx.notify();
+    }
+
     fn seal_eln(&mut self, entry_id: String, cx: &mut Context<Self>) {
         if let Some(entry) = self.lab_entries.iter_mut().find(|e| e.id == entry_id) {
             let now = chrono::Utc::now().to_rfc3339();
+            entry.status = "Sealed".into();
             entry.seal(&now);
             let _ = self.store.upsert_lab_entry(entry);
             self.toast = Some("ELN entry cryptographically sealed (RFC-6234 SHA-256)".into());
@@ -217,32 +457,153 @@ impl ScientificaWorkbench {
         cx.notify();
     }
 
-    fn handle_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.palette_open {
-            return;
+    fn delete_eln(&mut self, entry_id: String, cx: &mut Context<Self>) {
+        let _ = self.store.delete_lab_entry(&entry_id);
+        self.lab_entries = self.store.list_lab_entries().unwrap_or_default();
+        self.toast = Some("Deleted ELN entry".into());
+        cx.notify();
+    }
+
+    fn add_rebuttal(&mut self, cx: &mut Context<Self>) {
+        let n = self.rebuttals.len() + 1;
+        let item = RebuttalItem {
+            id: format!("reb-{}", chrono::Utc::now().timestamp_millis()),
+            reviewer_code: format!("R1.{}", n),
+            severity: "Minor".into(),
+            status: "Open".into(),
+            comment: "Reviewer requested additional sensitivity analysis and citation verification.".into(),
+            response: "We performed the requested sensitivity check and updated Section 3 accordingly.".into(),
+            citekeys: self
+                .selected_pub()
+                .map(|p| vec![p.citekey.clone()])
+                .unwrap_or_default(),
+        };
+        let _ = self.store.upsert_rebuttal(&item);
+        self.rebuttals = self.store.list_rebuttals().unwrap_or_default();
+        self.toast = Some(format!("Added rebuttal item R1.{}", n));
+        cx.notify();
+    }
+
+    fn cycle_rebuttal_status(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(item) = self.rebuttals.iter_mut().find(|r| r.id == id) {
+            item.status = match item.status.as_str() {
+                "Open" => "Drafted".into(),
+                "Drafted" => "Resolved".into(),
+                _ => "Open".into(),
+            };
+            let _ = self.store.upsert_rebuttal(item);
         }
+        cx.notify();
+    }
+
+    fn delete_rebuttal(&mut self, id: String, cx: &mut Context<Self>) {
+        let _ = self.store.delete_rebuttal(&id);
+        self.rebuttals = self.store.list_rebuttals().unwrap_or_default();
+        self.toast = Some("Deleted rebuttal item".into());
+        cx.notify();
+    }
+
+    fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
-        match key {
-            "escape" => {
-                self.palette_open = false;
-                cx.notify();
+        let mod_primary = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
+
+        // 1. Command Palette input handling
+        if self.palette_open {
+            if mod_primary && key == "v" {
+                if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    self.palette_query.push_str(clip.trim());
+                    cx.notify();
+                }
+                return;
             }
-            "backspace" => {
-                self.palette_query.pop();
-                cx.notify();
-            }
-            "enter" => {
-                // Keep palette visible showing evaluated result
-                cx.notify();
-            }
-            _ => {
-                if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+            match key {
+                "escape" => {
+                    self.palette_open = false;
+                    cx.notify();
+                }
+                "backspace" => {
+                    self.palette_query.pop();
+                    cx.notify();
+                }
+                "enter" => {
+                    if let Some(ans) = evaluate_omni_query(&self.palette_query) {
+                        self.copy_text(ans.copy_value, "evaluated result", cx);
+                    }
+                }
+                _ if !mod_primary => {
                     if let Some(ref ch) = event.keystroke.key_char {
                         self.palette_query.push_str(ch);
                         cx.notify();
                     }
                 }
+                _ => {}
             }
+            return;
+        }
+
+        // 2. Library FTS5 search input handling
+        if self.search_active {
+            match key {
+                "escape" => {
+                    self.search_active = false;
+                    self.search_query.clear();
+                    self.reload_publications();
+                    cx.notify();
+                }
+                "backspace" => {
+                    self.search_query.pop();
+                    self.reload_publications();
+                    cx.notify();
+                }
+                "enter" => {
+                    self.search_active = false;
+                    cx.notify();
+                }
+                _ if !mod_primary => {
+                    if let Some(ref ch) = event.keystroke.key_char {
+                        self.search_query.push_str(ch);
+                        self.reload_publications();
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // 3. Global keyboard navigation (paper list Up/Down, PDF pages Left/Right)
+        match key {
+            "down" => {
+                let ids: Vec<String> = self.filtered_publications().iter().map(|p| p.id.clone()).collect();
+                if let Some(pos) = self.selected_pub_id.as_ref().and_then(|cur| ids.iter().position(|x| x == cur)) {
+                    if pos + 1 < ids.len() {
+                        self.select_publication(ids[pos + 1].clone(), Some(window), cx);
+                    }
+                }
+            }
+            "up" => {
+                let ids: Vec<String> = self.filtered_publications().iter().map(|p| p.id.clone()).collect();
+                if let Some(pos) = self.selected_pub_id.as_ref().and_then(|cur| ids.iter().position(|x| x == cur)) {
+                    if pos > 0 {
+                        self.select_publication(ids[pos - 1].clone(), Some(window), cx);
+                    }
+                }
+            }
+            "right" if self.inspector_tab == InspectorTab::PdfStudio => {
+                if self.pdf_page_index + 1 < self.pdf_total_pages {
+                    self.pdf_page_index += 1;
+                    self.refresh_pdf_tile(Some(window));
+                    cx.notify();
+                }
+            }
+            "left" if self.inspector_tab == InspectorTab::PdfStudio => {
+                if self.pdf_page_index > 0 {
+                    self.pdf_page_index -= 1;
+                    self.refresh_pdf_tile(Some(window));
+                    cx.notify();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -257,16 +618,8 @@ impl ScientificaWorkbench {
     fn render_sidebar(&self, theme: ArchivalTheme, cx: &mut Context<Self>) -> impl IntoElement {
         let nav_items: &[(&str, WorkspaceSection, usize)] = &[
             ("All Literature", WorkspaceSection::Library, self.publications.len()),
-            (
-                "Favorites",
-                WorkspaceSection::Favorites,
-                self.publications.iter().filter(|p| p.is_favorite).count(),
-            ),
-            (
-                "Reading Queue",
-                WorkspaceSection::ReadingQueue,
-                self.publications.iter().filter(|p| p.in_reading_queue).count(),
-            ),
+            ("Favorites", WorkspaceSection::Favorites, self.publications.iter().filter(|p| p.is_favorite).count()),
+            ("Reading Queue", WorkspaceSection::ReadingQueue, self.publications.iter().filter(|p| p.in_reading_queue).count()),
         ];
 
         let studios: &[(&str, WorkspaceSection)] = &[
@@ -277,26 +630,8 @@ impl ScientificaWorkbench {
             ("510+ Toolkit", WorkspaceSection::Toolkit),
         ];
 
-        let mut bar = div()
-            .w(px(224.0))
-            .h_full()
-            .bg(theme.soot)
-            .border_r_1()
-            .border_color(theme.smoke)
-            .flex()
-            .flex_col()
-            .justify_between()
-            .p_3();
-
-        let mut top = div().flex().flex_col().gap_1();
-        top = top.child(
-            div()
-                .px_2()
-                .pb_2()
-                .text_xs()
-                .text_color(theme.stone)
-                .child("LIBRARY"),
-        );
+        let mut top = div().id("sidebar-scroll").flex().flex_col().flex_1().overflow_y_scroll().gap_1();
+        top = top.child(div().px_2().pb_2().text_xs().text_color(theme.stone).child("LIBRARY"));
 
         for (idx, (label, sec, count)) in nav_items.iter().enumerate() {
             let active = self.section == *sec;
@@ -315,31 +650,19 @@ impl ScientificaWorkbench {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             this.section = target;
+                            this.ensure_valid_selection();
                             cx.notify();
                         }),
                     )
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(if active { theme.snow } else { theme.fog })
-                            .child(*label),
-                    )
+                    .child(div().text_xs().text_color(if active { theme.snow } else { theme.fog }).child(*label))
                     .child(div().text_xs().text_color(theme.stone).child(count.to_string())),
             );
         }
 
-        top = top.child(
-            div()
-                .px_2()
-                .pt_4()
-                .pb_2()
-                .text_xs()
-                .text_color(theme.stone)
-                .child("RESEARCH STUDIOS"),
-        );
+        top = top.child(div().px_2().pt_4().pb_2().text_xs().text_color(theme.stone).child("RESEARCH STUDIOS"));
 
         for (idx, (label, sec)) in studios.iter().enumerate() {
             let active = self.section == *sec;
@@ -361,12 +684,7 @@ impl ScientificaWorkbench {
                             cx.notify();
                         }),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(if active { theme.accent } else { theme.fog })
-                            .child(*label),
-                    ),
+                    .child(div().text_xs().text_color(if active { theme.accent } else { theme.fog }).child(*label)),
             );
         }
 
@@ -378,21 +696,33 @@ impl ScientificaWorkbench {
             .flex_col()
             .gap_1()
             .child(div().text_xs().text_color(theme.stone).child("AULENOR GPUI + PDFIUM"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.fog)
-                    .child(format!("Core v{} · Apache-2.0", scientifica_core::ENGINE_VERSION)),
-            );
+            .child(div().text_xs().text_color(theme.fog).child(format!("Core v{} · Apache-2.0", scientifica_core::ENGINE_VERSION)));
 
-        bar = bar.child(top).child(footer);
-        bar
+        div()
+            .w(px(224.0))
+            .h_full()
+            .bg(theme.soot)
+            .border_r_1()
+            .border_color(theme.smoke)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .p_3()
+            .child(top)
+            .child(footer)
     }
 
     fn render_library_split(&self, theme: ArchivalTheme, cx: &mut Context<Self>) -> impl IntoElement {
         let items = self.filtered_publications();
 
-        // Middle pane: Quiet manuscript list
+        let search_label = if self.search_active {
+            format!("FTS5 Search: {}|", self.search_query)
+        } else if !self.search_query.is_empty() {
+            format!("Filter: {} (⌘F)", self.search_query)
+        } else {
+            "Search library FTS5… (⌘F)".into()
+        };
+
         let mut list_pane = div()
             .w(px(340.0))
             .h_full()
@@ -402,21 +732,63 @@ impl ScientificaWorkbench {
             .flex()
             .flex_col()
             .p_3()
-            .gap_2();
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id("lib-search-box")
+                            .cursor_pointer()
+                            .flex_1()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(theme.onyx)
+                            .border_1()
+                            .border_color(if self.search_active { theme.accent } else { theme.smoke })
+                            .text_xs()
+                            .text_color(if self.search_query.is_empty() && !self.search_active { theme.stone } else { theme.snow })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.search_active = !this.search_active;
+                                    this.focus_handle.focus(window, cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(search_label),
+                    )
+                    .child(tool_btn(
+                        "paste-bib-btn",
+                        "+ BibTeX",
+                        theme,
+                        cx.listener(|this, _, _, cx| this.import_bibtex_from_clipboard(cx)),
+                    )),
+            )
+            .child(
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme.stone)
+                    .child(format!("{} PUBLICATIONS · ↑↓ NAVIGATE", items.len())),
+            );
 
-        list_pane = list_pane.child(
-            div()
-                .px_1()
-                .pb_1()
-                .text_xs()
-                .text_color(theme.stone)
-                .child(format!("{} PUBLICATIONS · SQLITE WAL+FTS5", items.len())),
-        );
+        let mut scroll_rows = div()
+            .id("pub-list-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .overflow_y_scroll()
+            .gap_2();
 
         for (idx, p) in items.iter().enumerate() {
             let selected = self.selected_pub_id.as_deref() == Some(p.id.as_str());
             let pid = p.id.clone();
-            list_pane = list_pane.child(
+            scroll_rows = scroll_rows.child(
                 div()
                     .id(("pub-row", idx))
                     .cursor_pointer()
@@ -424,15 +796,31 @@ impl ScientificaWorkbench {
                     .rounded_sm()
                     .bg(if selected { theme.onyx } else { theme.void })
                     .border_1()
-                    .border_color(if selected { theme.accent } else { theme.smoke })
+                    .border_color(if p.is_retracted {
+                        theme.terracotta
+                    } else if selected {
+                        theme.accent
+                    } else {
+                        theme.smoke
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| this.select_publication(pid.clone(), cx)),
+                        cx.listener(move |this, _, window, cx| this.select_publication(pid.clone(), Some(window), cx)),
                     )
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_sm().text_color(theme.snow).child(p.title.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(div().text_sm().text_color(theme.snow).child(p.title.clone()))
+                            .when(p.is_retracted, |d| {
+                                d.child(div().text_xs().text_color(theme.terracotta).child("RETRACTED"))
+                            }),
+                    )
                     .child(
                         div()
                             .text_xs()
@@ -443,48 +831,69 @@ impl ScientificaWorkbench {
                         div()
                             .text_xs()
                             .text_color(theme.stone)
-                            .child(format!("\\cite{{{}}}", p.citekey)),
+                            .child(format!(
+                                "\\cite{{{}}}{}{}",
+                                p.citekey,
+                                if p.is_favorite { " · ★" } else { "" },
+                                if p.pdf_path.is_some() { " · PDF" } else { "" }
+                            )),
                     ),
             );
         }
 
-        // Right pane: Reading Room Inspector & PDFium Studio
-        let inspector = self.render_inspector(theme, cx);
+        list_pane = list_pane.child(scroll_rows);
 
-        div().flex().flex_1().h_full().child(list_pane).child(inspector)
+        div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .child(list_pane)
+            .child(self.render_inspector(theme, cx))
     }
 
     fn render_inspector(&self, theme: ArchivalTheme, cx: &mut Context<Self>) -> impl IntoElement {
         let mut pane = div()
+            .id("inspector-scroll")
             .flex()
             .flex_col()
             .flex_1()
             .h_full()
+            .overflow_y_scroll()
             .bg(theme.onyx)
             .p_6()
             .gap_4();
 
-        let Some(p) = self.selected_pub() else {
+        let Some(p) = self.selected_pub().cloned() else {
             return pane.child(
                 div()
                     .text_sm()
                     .text_color(theme.stone)
-                    .child("Select a publication from the library to inspect metadata, citations, or PDF pages."),
+                    .child("Select a publication from the library or click '+ BibTeX' to import from clipboard."),
             );
         };
 
-        // Tab strip
         let tabs: &[(&str, InspectorTab)] = &[
             ("01 Reading Brief", InspectorTab::Metadata),
             ("02 PDFium Studio", InspectorTab::PdfStudio),
             ("03 8-Style Citations", InspectorTab::Citations),
         ];
 
-        let mut tab_row = div().flex().gap_2().pb_3().border_b_1().border_color(theme.smoke);
+        let mut tab_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap_2()
+            .pb_3()
+            .border_b_1()
+            .border_color(theme.smoke);
+
+        let mut tab_buttons = div().flex().gap_1p5();
         for (idx, (label, tab)) in tabs.iter().enumerate() {
             let active = self.inspector_tab == *tab;
             let target = *tab;
-            tab_row = tab_row.child(
+            tab_buttons = tab_buttons.child(
                 div()
                     .id(("insp-tab", idx))
                     .cursor_pointer()
@@ -498,10 +907,10 @@ impl ScientificaWorkbench {
                     .text_color(if active { theme.snow_inv } else { theme.fog })
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, window, cx| {
                             this.inspector_tab = target;
                             if target == InspectorTab::PdfStudio {
-                                this.refresh_pdf_tile();
+                                this.refresh_pdf_tile(Some(window));
                             }
                             cx.notify();
                         }),
@@ -509,6 +918,30 @@ impl ScientificaWorkbench {
                     .child(*label),
             );
         }
+
+        let quick_actions = div()
+            .flex()
+            .gap_1p5()
+            .child(tool_btn(
+                "pub-fav",
+                if p.is_favorite { "★ Favorited" } else { "☆ Favorite" },
+                theme,
+                cx.listener(|this, _, _, cx| this.toggle_favorite(cx)),
+            ))
+            .child(tool_btn(
+                "pub-queue",
+                if p.in_reading_queue { "In Queue ✓" } else { "+ Queue" },
+                theme,
+                cx.listener(|this, _, _, cx| this.toggle_queue(cx)),
+            ))
+            .child(tool_btn(
+                "pub-del",
+                "Delete",
+                theme,
+                cx.listener(|this, _, _, cx| this.delete_selected_pub(cx)),
+            ));
+
+        tab_row = tab_row.child(tab_buttons).child(quick_actions);
 
         pane = pane
             .child(
@@ -565,109 +998,154 @@ impl ScientificaWorkbench {
                     );
 
                 if !artifacts.is_empty() {
-                    pane = pane.child(
-                        div()
-                            .p_3()
-                            .rounded_sm()
-                            .bg(theme.soot)
-                            .border_1()
-                            .border_color(theme.smoke)
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(div().text_xs().text_color(theme.sage).child("EXTRACTED REPRODUCIBILITY ARTIFACTS"))
-                            .children(artifacts.into_iter().map(|a| {
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.snow)
-                                    .child(format!("{} → {}", a.kind, a.identifier))
-                            })),
-                    );
+                    let mut art_box = div()
+                        .p_3()
+                        .rounded_sm()
+                        .bg(theme.soot)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme.sage).child("EXTRACTED REPRODUCIBILITY ARTIFACTS (CLICK TO OPEN)"));
+                    for (idx, a) in artifacts.into_iter().enumerate() {
+                        let url = if a.identifier.starts_with("http") {
+                            a.identifier.clone()
+                        } else if a.identifier.starts_with("NCT") {
+                            format!("https://clinicaltrials.gov/study/{}", a.identifier)
+                        } else {
+                            format!("https://{}", a.identifier)
+                        };
+                        art_box = art_box.child(
+                            div()
+                                .id(("repro-link", idx))
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(theme.accent)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| cx.open_url(&url)),
+                                )
+                                .child(format!("{} → {} ↗", a.kind, a.identifier)),
+                        );
+                    }
+                    pane = pane.child(art_box);
                 }
             }
             InspectorTab::PdfStudio => {
-                let zoom_minus = cx.listener(|this, _, _, cx| {
-                    this.pdf_zoom_px = this.pdf_zoom_px.saturating_sub(120).max(480);
-                    this.refresh_pdf_tile();
+                let attach_cb = cx.listener(|this, _, window, cx| this.prompt_attach_pdf(window, cx));
+                let zoom_minus = cx.listener(|this, _, window, cx| {
+                    this.pdf_zoom_px = this.pdf_zoom_px.saturating_sub(140).max(480);
+                    this.refresh_pdf_tile(Some(window));
                     cx.notify();
                 });
-                let zoom_plus = cx.listener(|this, _, _, cx| {
-                    this.pdf_zoom_px = (this.pdf_zoom_px + 120).min(1600);
-                    this.refresh_pdf_tile();
+                let zoom_plus = cx.listener(|this, _, window, cx| {
+                    this.pdf_zoom_px = (this.pdf_zoom_px + 140).min(1680);
+                    this.refresh_pdf_tile(Some(window));
                     cx.notify();
                 });
-                let prev_page = cx.listener(|this, _, _, cx| {
+                let prev_page = cx.listener(|this, _, window, cx| {
                     this.pdf_page_index = this.pdf_page_index.saturating_sub(1);
-                    this.refresh_pdf_tile();
+                    this.refresh_pdf_tile(Some(window));
                     cx.notify();
                 });
-                let next_page = cx.listener(|this, _, _, cx| {
+                let next_page = cx.listener(|this, _, window, cx| {
                     if this.pdf_page_index + 1 < this.pdf_total_pages {
                         this.pdf_page_index += 1;
                     }
-                    this.refresh_pdf_tile();
+                    this.refresh_pdf_tile(Some(window));
                     cx.notify();
                 });
-                let pin_toggle = cx.listener(|this, _, _, cx| {
+                let pin_toggle = cx.listener(|this, _, window, cx| {
                     this.pinned_page_index = if this.pinned_page_index.is_some() {
                         None
                     } else {
                         Some(this.pdf_page_index)
                     };
+                    this.refresh_pdf_tile(Some(window));
                     cx.notify();
                 });
-                let hl_amber = cx.listener(|this, _, _, cx| this.add_quick_highlight("amber", cx));
-                let hl_sage = cx.listener(|this, _, _, cx| this.add_quick_highlight("sage", cx));
 
-                pane = pane.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .p_2()
-                        .rounded_sm()
-                        .bg(theme.soot)
-                        .border_1()
-                        .border_color(theme.smoke)
-                        .child(
-                            div()
-                                .flex()
-                                .gap_1p5()
-                                .child(tool_btn("pdf-prev", "← Prev", theme, prev_page))
-                                .child(tool_btn("pdf-next", "Next →", theme, next_page))
-                                .child(tool_btn("pdf-zminus", "−", theme, zoom_minus))
-                                .child(tool_btn("pdf-zplus", "+", theme, zoom_plus))
-                                .child(tool_btn(
-                                    "pdf-pin",
-                                    if self.pinned_page_index.is_some() { "Unpin Peek" } else { "Pin Page Peek" },
-                                    theme,
-                                    pin_toggle,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_1p5()
-                                .child(tool_btn("hl-amber", "+ Amber Highlight", theme, hl_amber))
-                                .child(tool_btn("hl-sage", "+ Sage Highlight", theme, hl_sage)),
-                        ),
-                );
-
-                if let Some(tile) = &self.current_pdf_tile {
-                    pane = pane.child(
+                pane = pane
+                    .child(
                         div()
                             .flex()
-                            .justify_center()
-                            .p_4()
+                            .items_center()
+                            .justify_between()
+                            .flex_wrap()
+                            .gap_2()
+                            .p_2()
                             .rounded_sm()
-                            .bg(theme.void)
+                            .bg(theme.soot)
                             .border_1()
                             .border_color(theme.smoke)
                             .child(
-                                img(ImageSource::Render(Arc::clone(&tile.image)))
-                                    .w(px((tile.width_px as f32).min(760.0))),
+                                div()
+                                    .flex()
+                                    .gap_1p5()
+                                    .child(tool_btn("pdf-attach", "Attach Local PDF…", theme, attach_cb))
+                                    .child(tool_btn("pdf-prev", "← Prev", theme, prev_page))
+                                    .child(tool_btn("pdf-next", "Next →", theme, next_page))
+                                    .child(tool_btn("pdf-zminus", "−", theme, zoom_minus))
+                                    .child(tool_btn("pdf-zplus", "+", theme, zoom_plus))
+                                    .child(tool_btn(
+                                        "pdf-pin",
+                                        if self.pinned_page_index.is_some() { "Unpin Peek" } else { "Pin Page Peek" },
+                                        theme,
+                                        pin_toggle,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .child(tool_btn("hl-amber", "Amber", theme, cx.listener(|this, _, _, cx| this.add_quick_highlight("amber", cx))))
+                                    .child(tool_btn("hl-sage", "Sage", theme, cx.listener(|this, _, _, cx| this.add_quick_highlight("sage", cx))))
+                                    .child(tool_btn("hl-slate", "Slate", theme, cx.listener(|this, _, _, cx| this.add_quick_highlight("slate", cx))))
+                                    .child(tool_btn("hl-ochre", "Ochre", theme, cx.listener(|this, _, _, cx| this.add_quick_highlight("ochre", cx))))
+                                    .child(tool_btn("hl-rose", "Rose", theme, cx.listener(|this, _, _, cx| this.add_quick_highlight("rose", cx)))),
                             ),
                     );
+
+                if let Some(tile) = &self.current_pdf_tile {
+                    let mut stage = div()
+                        .flex()
+                        .items_start()
+                        .gap_4()
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.void)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .child(
+                            img(ImageSource::Render(Arc::clone(&tile.image)))
+                                .w(px(tile.width_px as f32)),
+                        );
+
+                    if let (Some(pin_idx), Some(pin_tile)) = (self.pinned_page_index, &self.pinned_pdf_tile) {
+                        stage = stage.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(theme.soot)
+                                .border_1()
+                                .border_color(theme.accent)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.accent)
+                                        .child(format!("PINNED PEEK · PAGE {}", pin_idx + 1)),
+                                )
+                                .child(
+                                    img(ImageSource::Render(Arc::clone(&pin_tile.image)))
+                                        .w(px((pin_tile.width_px as f32).min(340.0))),
+                                ),
+                        );
+                    }
+                    pane = pane.child(stage);
                 } else {
                     pane = pane.child(
                         div()
@@ -685,35 +1163,64 @@ impl ScientificaWorkbench {
                                 div()
                                     .text_xs()
                                     .text_color(theme.stone)
-                                    .child("Set PDFIUM_PATH or bundle libpdfium.so / pdfium.dll beside scientifica-desktop for 120 FPS Vulkan/DX12 PDF tile rasterization."),
+                                    .child("Click 'Attach Local PDF…' above or run 'scientifica lib attach-pdf <ID> <FILE.pdf>'. Drop libpdfium beside the binary or set PDFIUM_PATH for 120 FPS GPU page rasterization."),
                             ),
                     );
                 }
 
                 if !self.highlights.is_empty() {
-                    pane = pane.child(
-                        div()
-                            .p_3()
-                            .rounded_sm()
-                            .bg(theme.void)
-                            .border_1()
-                            .border_color(theme.smoke)
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.stone)
-                                    .child(format!("PERSISTED HIGHLIGHTS ({})", self.highlights.len())),
-                            )
-                            .children(self.highlights.iter().take(4).map(|h| {
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.fog)
-                                    .child(format!("[p. {} · {}] {}", h.page_index + 1, h.color, h.quote))
-                            })),
-                    );
+                    let mut hl_box = div()
+                        .p_3()
+                        .rounded_sm()
+                        .bg(theme.void)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.stone)
+                                .child(format!("PERSISTED HIGHLIGHTS ({}) — CLICK TO JUMP PAGE", self.highlights.len())),
+                        );
+                    for (idx, h) in self.highlights.iter().enumerate() {
+                        let jump_page = h.page_index;
+                        let hid_del = h.id.clone();
+                        hl_box = hl_box.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .py_1()
+                                .border_b_1()
+                                .border_color(theme.soot)
+                                .child(
+                                    div()
+                                        .id(("hl-jump", idx))
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(theme.fog)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.pdf_page_index = jump_page;
+                                                this.refresh_pdf_tile(Some(window));
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(format!("[p. {} · {}] {}", h.page_index + 1, h.color, h.quote)),
+                                )
+                                .child(tool_btn(
+                                    ("hl-del", idx),
+                                    "×",
+                                    theme,
+                                    cx.listener(move |this, _, _, cx| this.delete_highlight(hid_del.clone(), cx)),
+                                )),
+                        );
+                    }
+                    pane = pane.child(hl_box);
                 }
             }
             InspectorTab::Citations => {
@@ -744,8 +1251,10 @@ impl ScientificaWorkbench {
                     );
                 }
 
-                let formatted = format_citation(p, &self.citation_style);
-                let bib = scientifica_core::citations::export_bibtex(std::slice::from_ref(p));
+                let formatted = format_citation(&p, &self.citation_style);
+                let formatted_copy = formatted.clone();
+                let bib = export_bibtex(std::slice::from_ref(&p));
+                let bib_copy = bib.clone();
 
                 pane = pane
                     .child(style_bar)
@@ -758,8 +1267,22 @@ impl ScientificaWorkbench {
                             .border_color(theme.smoke)
                             .flex()
                             .flex_col()
-                            .gap_1()
-                            .child(div().text_xs().text_color(theme.accent).child(self.citation_style.label()))
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(theme.accent).child(self.citation_style.label()))
+                                    .child(tool_btn(
+                                        "copy-cite",
+                                        "Copy Citation",
+                                        theme,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.copy_text(formatted_copy.clone(), "formatted citation", cx)
+                                        }),
+                                    )),
+                            )
                             .child(div().text_sm().text_color(theme.snow).child(formatted)),
                     )
                     .child(
@@ -771,8 +1294,22 @@ impl ScientificaWorkbench {
                             .border_color(theme.smoke)
                             .flex()
                             .flex_col()
-                            .gap_1()
-                            .child(div().text_xs().text_color(theme.stone).child("BIBTEX"))
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(theme.stone).child("BIBTEX"))
+                                    .child(tool_btn(
+                                        "copy-bib",
+                                        "Copy BibTeX",
+                                        theme,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.copy_text(bib_copy.clone(), "BibTeX entry", cx)
+                                        }),
+                                    )),
+                            )
                             .child(div().text_xs().text_color(theme.fog).child(bib)),
                     );
             }
@@ -834,8 +1371,9 @@ impl Render for ScientificaWorkbench {
                             .text_color(theme.fog)
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
+                                cx.listener(|this, _, window, cx| {
                                     this.palette_open = !this.palette_open;
+                                    this.focus_handle.focus(window, cx);
                                     cx.notify();
                                 }),
                             )
@@ -857,6 +1395,7 @@ impl Render for ScientificaWorkbench {
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.dark = !this.dark;
+                                    let _ = this.store.set_meta("theme", if this.dark { "dark" } else { "light" });
                                     cx.notify();
                                 }),
                             )
@@ -873,16 +1412,57 @@ impl Render for ScientificaWorkbench {
                 theme,
                 cx,
                 |this, id, dec, cx| this.vote_prisma(id, dec, cx),
+                |this, id, cx| this.toggle_prisma_stage(id, cx),
+                |this, cx| this.sync_library_to_prisma(cx),
+                |this, svg, cx| this.copy_text(svg, "PRISMA 2020 SVG", cx),
             ),
-            WorkspaceSection::Eln => render_eln_studio(&self.lab_entries, theme, cx, |this, id, cx| {
-                this.seal_eln(id, cx)
+            WorkspaceSection::Eln => render_eln_studio(
+                &self.lab_entries,
+                theme,
+                cx,
+                |this, cx| this.create_eln_entry(cx),
+                |this, id, cx| this.seal_eln(id, cx),
+                |this, id, cx| this.delete_eln(id, cx),
+                |this, digest, cx| this.copy_text(digest, "SHA-256 witness digest", cx),
+            ),
+            WorkspaceSection::Biostats => render_biostats_studio(
+                self.biostats_preset,
+                theme,
+                cx,
+                |this, preset, cx| {
+                    this.biostats_preset = preset;
+                    cx.notify();
+                },
+            ),
+            WorkspaceSection::Rebuttals => render_rebuttal_studio(
+                &self.rebuttals,
+                theme,
+                cx,
+                |this, cx| this.add_rebuttal(cx),
+                |this, id, cx| this.cycle_rebuttal_status(id, cx),
+                |this, id, cx| this.delete_rebuttal(id, cx),
+                |this, tex, cx| this.copy_text(tex, "LaTeX Rebuttal", cx),
+            ),
+            WorkspaceSection::Toolkit => render_toolkit_studio(theme, cx, |this, query, cx| {
+                this.palette_query = query;
+                this.palette_open = true;
+                cx.notify();
             }),
-            WorkspaceSection::Biostats => render_biostats_studio(theme),
-            WorkspaceSection::Rebuttals => render_rebuttal_studio(&self.rebuttals, theme),
-            WorkspaceSection::Toolkit => render_toolkit_studio(theme),
+        };
+
+        let status_right = if let Some(msg) = &self.toast {
+            msg.clone()
+        } else {
+            let mode = if self.pdf_cache.is_pdfium_active() {
+                "PDFium GPU Active"
+            } else {
+                "Structural Fallback"
+            };
+            format!("PDF Engine: {} ({})", mode, self.pdf_cache.backend_label())
         };
 
         let statusbar = div()
+            .id("status-bar")
             .h(px(28.0))
             .w_full()
             .px_4()
@@ -894,34 +1474,38 @@ impl Render for ScientificaWorkbench {
             .justify_between()
             .text_xs()
             .text_color(theme.stone)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.toast = None;
+                    cx.notify();
+                }),
+            )
             .child(format!(
                 "Local SQLite WAL: {} · {} papers",
                 self.db_path.display(),
                 self.publications.len()
             ))
-            .child(
-                self.toast
-                    .clone()
-                    .unwrap_or_else(|| {
-                        let mode = if self.pdf_cache.is_pdfium_active() {
-                            "PDFium GPU Active"
-                        } else {
-                            "Structural Fallback"
-                        };
-                        format!("PDF Engine: {} ({})", mode, self.pdf_cache.backend_label())
-                    }),
-            );
+            .child(status_right);
 
         let mut root = div()
             .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_action(cx.listener(|this, _: &TogglePalette, _, cx| {
+            .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
                 this.palette_open = !this.palette_open;
+                this.focus_handle.focus(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSearch, window, cx| {
+                this.section = WorkspaceSection::Library;
+                this.search_active = true;
+                this.focus_handle.focus(window, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| {
                 this.dark = !this.dark;
+                let _ = this.store.set_meta("theme", if this.dark { "dark" } else { "light" });
                 cx.notify();
             }))
             .on_action(|_: &QuitApp, _, cx| cx.quit())
@@ -955,6 +1539,7 @@ impl Render for ScientificaWorkbench {
                     this.palette_query = sample;
                     cx.notify();
                 },
+                |this, val, cx| this.copy_text(val, "Omni-Palette value", cx),
             ));
         }
 
@@ -963,7 +1548,7 @@ impl Render for ScientificaWorkbench {
 }
 
 fn tool_btn(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     label: &'static str,
     theme: ArchivalTheme,
     cb: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static,

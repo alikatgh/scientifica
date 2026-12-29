@@ -1032,31 +1032,38 @@ export function PDFStudioReader({
     [currentPage, goToPage, readingMode]
   );
 
-  // Keyboard shortcuts (ArrowLeft/ArrowRight, Cmd/Ctrl+F inside reader)
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const tag = (e.target as HTMLElement)?.tagName;
-    const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && pdfDoc) {
-      e.preventDefault();
-      setSearchOpen(true);
-      requestAnimationFrame(() => searchInputRef.current?.focus());
-      return;
-    }
-    if (isTyping || !pdfDoc) return;
-    if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      stepPage(-1);
-    } else if (e.key === "ArrowRight") {
-      e.preventDefault();
-      stepPage(1);
-    } else if (e.key === "+" || e.key === "=") {
-      e.preventDefault();
-      setZoom(z => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))));
-    } else if (e.key === "-") {
-      e.preventDefault();
-      setZoom(z => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))));
-    }
-  };
+  // Keyboard shortcuts bound on window while reader has a loaded PDF (works even without clicking canvas)
+  useEffect(() => {
+    if (!pdfDoc) return;
+    const onWinKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+        return;
+      }
+      if (isTyping) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepPage(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepPage(1);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setZoom(z => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))));
+      } else if (e.key === "-") {
+        e.preventDefault();
+        setZoom(z => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))));
+      }
+    };
+    window.addEventListener("keydown", onWinKey);
+    return () => window.removeEventListener("keydown", onWinKey);
+  }, [pdfDoc, stepPage]);
+
+  const handleKeyDown = (_e: React.KeyboardEvent<HTMLDivElement>) => {};
 
   // Search computation across extracted pages
   const searchHits = useMemo<SearchHit[]>(() => {
@@ -1146,12 +1153,30 @@ export function PDFStudioReader({
         return;
       }
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = rateOverride ?? speechRate;
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
+      // Chunk long page text into sentence groups (<= 220 chars) to prevent Chrome/macOS 15s Web Speech stalls
+      const sentences = text.match(/[^.!?]+[.!?]*\s*/g) ?? [text];
+      const chunks: string[] = [];
+      let buf = "";
+      for (const s of sentences) {
+        if ((buf + s).length > 220 && buf.trim().length > 0) {
+          chunks.push(buf.trim());
+          buf = s;
+        } else {
+          buf += s;
+        }
+      }
+      if (buf.trim().length > 0) chunks.push(buf.trim());
+      const rate = rateOverride ?? speechRate;
       setIsSpeaking(true);
-      window.speechSynthesis.speak(utterance);
+      chunks.forEach((chunk, idx) => {
+        const u = new SpeechSynthesisUtterance(chunk);
+        u.rate = rate;
+        if (idx === chunks.length - 1) {
+          u.onend = () => setIsSpeaking(false);
+        }
+        u.onerror = () => setIsSpeaking(false);
+        window.speechSynthesis.speak(u);
+      });
     },
     [currentPage, currentPageText, extractingText, onToast, speechRate]
   );
@@ -1186,7 +1211,13 @@ export function PDFStudioReader({
       onToast("Please attach a valid .pdf file.");
       return;
     }
-    await onAttachPDF(file);
+    try {
+      await onAttachPDF(file);
+    } catch (err) {
+      onToast(`Failed to attach PDF: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   };
 
   const handleGenerateSamplePDF = async () => {
@@ -1717,7 +1748,14 @@ export function PDFStudioReader({
                 onKeyDown={e => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    jumpToSearchHit(e.shiftKey ? activeHitIdx - 1 : activeHitIdx + 1);
+                    if (searchHits.length > 0) {
+                      const currentHit = searchHits[activeHitIdx];
+                      if (!e.shiftKey && currentHit && currentHit.page !== currentPage) {
+                        jumpToSearchHit(activeHitIdx);
+                      } else {
+                        jumpToSearchHit(e.shiftKey ? activeHitIdx - 1 : activeHitIdx + 1);
+                      }
+                    }
                   } else if (e.key === "Escape") {
                     setSearchOpen(false);
                   }

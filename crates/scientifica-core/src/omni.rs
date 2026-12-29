@@ -48,14 +48,34 @@ pub fn evaluate_omni_query(raw: &str) -> Option<OmniAnswer> {
     let lower = q.to_lowercase();
     let parts: Vec<&str> = q.split_whitespace().collect();
 
-    // 1. Unit conversion: "<val> <from> to <to>" or "<val> <from> -> <to>"
-    if parts.len() == 4 && (parts[2].eq_ignore_ascii_case("to") || parts[2] == "->" || parts[2] == "in") {
-        if let Ok(val) = parts[0].parse::<f64>() {
-            if let Some(res) = convert_units(val, parts[1], parts[3]) {
+    // 1. Unit conversion: "<val> <from> to <to>" or attached "<val><from> to <to>" (e.g. "532nm to eV")
+    let norm_parts: Vec<String> = if parts.len() == 3 && (parts[1].eq_ignore_ascii_case("to") || parts[1] == "->") {
+        // Split leading number from attached unit like "532nm" or "-40C"
+        let first = parts[0];
+        let split_at = first
+            .char_indices()
+            .find(|(idx, c)| *idx > 0 && !c.is_ascii_digit() && *c != '.' && *c != 'e' && *c != 'E' && *c != '+' && *c != '-')
+            .map(|(idx, _)| idx);
+        if let Some(idx) = split_at {
+            vec![first[..idx].to_string(), first[idx..].to_string(), "to".to_string(), parts[2].to_string()]
+        } else {
+            parts.iter().map(|s| s.to_string()).collect()
+        }
+    } else {
+        parts.iter().map(|s| s.to_string()).collect()
+    };
+
+    if norm_parts.len() == 4
+        && (norm_parts[2].eq_ignore_ascii_case("to")
+            || norm_parts[2] == "->"
+            || norm_parts[2].eq_ignore_ascii_case("in"))
+    {
+        if let Ok(val) = norm_parts[0].parse::<f64>() {
+            if let Some(res) = convert_units(val, &norm_parts[1], &norm_parts[3]) {
                 let copy = format!("{:.6}", res);
                 return Some(OmniAnswer {
                     category: "Unit Conversion".into(),
-                    headline: format!("{} {} = {:.6} {}", val, parts[1], res, parts[3]),
+                    headline: format!("{} {} = {:.6} {}", val, norm_parts[1], res, norm_parts[3]),
                     detail: "Exact SI / CODATA 2022 dimensional conversion".into(),
                     copy_value: copy,
                 });
@@ -84,18 +104,23 @@ pub fn evaluate_omni_query(raw: &str) -> Option<OmniAnswer> {
     // 3. GRIM test: "grim <mean> <n> [decimals]"
     if parts.len() >= 3 && parts[0].eq_ignore_ascii_case("grim") {
         if let (Ok(m), Ok(n)) = (parts[1].parse::<f64>(), parts[2].parse::<usize>()) {
-            let dec = parts.get(3).and_then(|s| s.parse::<u32>().ok()).unwrap_or(2);
+            let inferred_dec = parts[1]
+                .split_once('.')
+                .map(|(_, frac)| frac.len() as u32)
+                .unwrap_or(2);
+            let dec = parts.get(3).and_then(|s| s.parse::<u32>().ok()).unwrap_or(inferred_dec);
             let (ok, nearest) = grim_test(m, n, dec);
+            let p = dec as usize;
             return Some(OmniAnswer {
                 category: "Research Integrity · GRIM".into(),
                 headline: format!(
-                    "GRIM {} — mean {:.2} (n = {})",
+                    "GRIM {} — mean {:.p$} (n = {})",
                     if ok { "PASS" } else { "FAIL (Impossible)" },
                     m,
                     n
                 ),
-                detail: format!("Nearest mathematically valid mean: {:.2}", nearest),
-                copy_value: if ok { "PASS".into() } else { format!("FAIL (nearest {:.2})", nearest) },
+                detail: format!("Nearest mathematically valid mean: {:.p$}", nearest),
+                copy_value: if ok { "PASS".into() } else { format!("FAIL (nearest {:.p$})", nearest) },
             });
         }
     }
@@ -215,7 +240,7 @@ pub fn evaluate_omni_query(raw: &str) -> Option<OmniAnswer> {
                 copy_value: format!("{:.4}", el.atomic_mass),
             });
         }
-        if q.chars().any(|c| c.is_ascii_digit()) && !lower.starts_with("http") {
+        if !lower.starts_with("http") && q.chars().any(|c| c.is_ascii_uppercase()) {
             if let Some(res) = formula_molar_mass(q) {
                 return Some(OmniAnswer {
                     category: "Chemistry · Molar Mass".into(),

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// GPU-accelerated PDFium Page Renderer for GPUI (Apache-2.0 / BSD-3, RGBA->BGRA swizzled RenderImage tiles).
+// GPU-accelerated PDFium Page Renderer for GPUI (Apache-2.0 / BSD-3, RGBA->BGRA swizzled RenderImage tiles + GPU atlas cleanup).
 
-use gpui::RenderImage;
+use gpui::{RenderImage, Window};
 use image::{Frame, RgbaImage};
-use scientifica_core::pdf_engine::{PdfDocumentMeta, PdfEngine, RenderedPage};
+use scientifica_core::pdf_engine::{PdfDocumentMeta, PdfEngine, PdfSearchHit, RenderedPage};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::path::Path;
@@ -54,12 +54,18 @@ impl PdfTileCache {
         self.engine.inspect(path).map_err(|e| e.to_string())
     }
 
-    /// Render or fetch a cached GPU RenderImage for a 0-indexed PDF page.
+    #[allow(dead_code)]
+    pub fn search_text(&self, path: &Path, query: &str) -> Result<Vec<PdfSearchHit>, String> {
+        self.engine.search_text(path, query).map_err(|e| e.to_string())
+    }
+
+    /// Render or fetch a cached GPU RenderImage for a 0-indexed PDF page, dropping evicted textures cleanly from GPU atlas.
     pub fn get_or_render_page(
         &mut self,
         path: &Path,
         page_index: usize,
         target_width_px: u32,
+        window: Option<&mut Window>,
     ) -> Result<Arc<CachedPdfTile>, String> {
         let key = TileKey {
             path: path.display().to_string(),
@@ -76,8 +82,12 @@ impl PdfTileCache {
             .map_err(|e| e.to_string())?;
 
         let tile = Arc::new(rendered_page_to_gpui_tile(rendered)?);
-        // Keep tile cache bounded (< 24 pages in GPU RAM)
         if self.tiles.len() >= 24 {
+            if let Some(win) = window {
+                for evicted in self.tiles.values() {
+                    let _ = win.drop_image(Arc::clone(&evicted.image));
+                }
+            }
             self.tiles.clear();
         }
         self.tiles.insert(key, Arc::clone(&tile));

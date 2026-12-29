@@ -50,7 +50,7 @@ public enum ResearchIntegrityEngine {
     /// Verifies whether a reported mean (at `decimalPlaces` precision) is mathematically possible
     /// for a sample of `sampleSize` integer-valued responses (e.g. Likert scales, counts).
     public static func grimTest(reportedMean: Double, sampleSize: Int, decimalPlaces: Int = 2) -> GrimTestResult? {
-        guard sampleSize > 0, decimalPlaces >= 0, decimalPlaces <= 4 else { return nil }
+        guard reportedMean.isFinite, sampleSize > 0, decimalPlaces >= 0, decimalPlaces <= 4 else { return nil }
         let scale = pow(10.0, Double(decimalPlaces))
         if Double(sampleSize) >= scale {
             return GrimTestResult(
@@ -63,6 +63,7 @@ public enum ResearchIntegrityEngine {
             )
         }
         let targetSum = reportedMean * Double(sampleSize)
+        guard targetSum.isFinite, abs(targetSum) < Double(Int.max / 4) else { return nil }
         let lo = Int(floor(targetSum))
         let hi = Int(ceil(targetSum))
         let candidates = [lo, hi]

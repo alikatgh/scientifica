@@ -205,13 +205,19 @@ public enum ChemistryEngine {
             var idx = s.startIndex
             var leadingMult = 0
             while idx < s.endIndex, let d = s[idx].wholeNumberValue {
-                leadingMult = leadingMult * 10 + d
+                let (m1, ov1) = leadingMult.multipliedReportingOverflow(by: 10)
+                let (m2, ov2) = m1.addingReportingOverflow(d)
+                guard !ov1, !ov2, m2 <= 10_000 else { return nil }
+                leadingMult = m2
                 idx = s.index(after: idx)
             }
             let mult = leadingMult > 0 ? leadingMult : 1
             guard let parsed = parseSegment(String(s[idx...])) else { return nil }
             for (sym, cnt) in parsed {
-                totalCounts[sym, default: 0] += cnt * mult
+                let (scaled, ov1) = cnt.multipliedReportingOverflow(by: mult)
+                let (sum, ov2) = (totalCounts[sym] ?? 0).addingReportingOverflow(scaled)
+                guard !ov1, !ov2 else { return nil }
+                totalCounts[sym] = sum
             }
         }
         guard !totalCounts.isEmpty else { return nil }
@@ -240,13 +246,18 @@ public enum ChemistryEngine {
         var i = 0
         var stack: [[String: Int]] = [[:]]
 
-        func readInt() -> Int {
+        func readInt() -> Int? {
+            let start = i
             var val = 0
             while i < chars.count, let d = chars[i].wholeNumberValue {
-                val = val * 10 + d
+                let (m1, ov1) = val.multipliedReportingOverflow(by: 10)
+                let (m2, ov2) = m1.addingReportingOverflow(d)
+                guard !ov1, !ov2, m2 <= 100_000 else { return nil }
+                val = m2
                 i += 1
             }
-            return val > 0 ? val : 1
+            if i == start { return 1 }
+            return val > 0 ? val : nil
         }
 
         while i < chars.count {
@@ -257,7 +268,7 @@ public enum ChemistryEngine {
             } else if ch == ")" || ch == "]" {
                 guard stack.count > 1 else { return nil }
                 i += 1
-                let mult = readInt()
+                guard let mult = readInt() else { return nil }
                 let group = stack.removeLast()
                 for (sym, cnt) in group {
                     stack[stack.count - 1][sym, default: 0] += cnt * mult
@@ -270,8 +281,10 @@ public enum ChemistryEngine {
                     i += 1
                 }
                 guard bySymbol[sym] != nil else { return nil }
-                let count = readInt()
-                stack[stack.count - 1][sym, default: 0] += count
+                guard let count = readInt() else { return nil }
+                let (sum, ov) = (stack[stack.count - 1][sym] ?? 0).addingReportingOverflow(count)
+                guard !ov else { return nil }
+                stack[stack.count - 1][sym] = sum
             } else {
                 return nil
             }

@@ -30,8 +30,19 @@ public final class MobileAppState {
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
         let root = docs.appendingPathComponent("ScientificaMobile", isDirectory: true)
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
-        self.store = try! SQLiteStore(databaseURL: root.appendingPathComponent("library.sqlite"))
-        self.vault = try! ManagedFileVault(vaultDirectory: root.appendingPathComponent("Vault", isDirectory: true))
+        let fallback = fm.temporaryDirectory.appendingPathComponent("ScientificaMobileFallback", isDirectory: true)
+        try? fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+        if let openedStore = try? SQLiteStore(databaseURL: root.appendingPathComponent("library.sqlite")) {
+            self.store = openedStore
+        } else {
+            self.store = try! SQLiteStore(databaseURL: fallback.appendingPathComponent("library-recovery.sqlite"))
+            self.statusMessage = "Running in temporary recovery store (primary DB unavailable)."
+        }
+        if let openedVault = try? ManagedFileVault(vaultDirectory: root.appendingPathComponent("Vault", isDirectory: true)) {
+            self.vault = openedVault
+        } else {
+            self.vault = try! ManagedFileVault(vaultDirectory: fallback.appendingPathComponent("Vault", isDirectory: true))
+        }
         try? SampleLibrarySeeder.seedIfEmpty(store: store)
         reload()
     }
@@ -75,9 +86,16 @@ public final class MobileAppState {
         var rec = screeningRecord(for: pubID)
         rec.votes.removeAll { $0.reviewerName.caseInsensitiveCompare(reviewerName) == .orderedSame }
         rec.votes.append(ReviewerVote(reviewerName: reviewerName, decision: decision, exclusionReason: decision == .exclude ? (reason ?? .other) : nil))
-        rec.finalDecision = decision
-        rec.finalExclusionReason = decision == .exclude ? (reason ?? .other) : nil
-        rec.stage = decision == .include ? .included : (decision == .exclude ? .excluded : .titleAbstract)
+        let distinctDecisions = Set(rec.votes.map(\.decision).filter { $0 != .undecided })
+        if distinctDecisions.count == 1, let consensus = distinctDecisions.first {
+            rec.finalDecision = consensus
+            rec.finalExclusionReason = consensus == .exclude ? (reason ?? .other) : nil
+            rec.stage = consensus == .include ? .included : (consensus == .exclude ? .excluded : .titleAbstract)
+        } else {
+            // Preserve dual-reviewer conflict for adjudication instead of silently clobbering
+            rec.finalDecision = .undecided
+            rec.stage = .titleAbstract
+        }
         rec.updatedAt = Date()
         try? store.saveScreeningRecord(rec)
         reload()

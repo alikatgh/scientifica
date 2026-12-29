@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Quiet ⌘K / Ctrl+K Scientific Omni-Palette modal rendered natively in GPUI.
+// Quiet ⌘K / Ctrl+K Scientific Omni-Palette modal (scrollable, click-to-copy, Enter-to-copy, backdrop close).
 
 use crate::theme::ArchivalTheme;
 use gpui::{div, prelude::*, px, AnyElement, MouseButton, SharedString};
@@ -9,8 +9,9 @@ pub fn render_command_palette<V: 'static>(
     query: &str,
     theme: ArchivalTheme,
     cx: &mut gpui::Context<V>,
-    on_close: impl Fn(&mut V, &mut gpui::Context<V>) + 'static,
+    on_close: impl Fn(&mut V, &mut gpui::Context<V>) + Copy + 'static,
     on_pick_sample: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
+    on_copy_answer: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
 ) -> AnyElement {
     let answer = evaluate_omni_query(query);
     let q_lower = query.trim().to_lowercase();
@@ -22,22 +23,21 @@ pub fn render_command_palette<V: 'static>(
                 || c.category.to_lowercase().contains(&q_lower)
                 || c.sample_query.to_lowercase().contains(&q_lower)
         })
-        .take(7)
         .collect();
 
     let display_query: SharedString = if query.is_empty() {
-        "Type a scientific query: 532 nm to eV · MW CuSO4·5H2O · grim 3.45 18 · buffer PBS · hbar".into()
+        "Type query: 532nm to eV · MW CuSO4·5H2O · NaCl · grim 3.45 18 · buffer PBS · hbar".into()
     } else {
         format!("{}|", query).into()
     };
 
-    let close_cb = cx.listener(move |this, _, _window, cx| {
-        on_close(this, cx);
-    });
+    let close_btn_cb = cx.listener(move |this, _, _, cx| on_close(this, cx));
+    let close_scrim_cb = cx.listener(move |this, _, _, cx| on_close(this, cx));
 
     let mut card = div()
-        .w(px(640.0))
-        .max_h(px(540.0))
+        .id("palette-card")
+        .w(px(660.0))
+        .max_h(px(580.0))
         .bg(theme.onyx)
         .border_1()
         .border_color(theme.smoke)
@@ -45,8 +45,7 @@ pub fn render_command_palette<V: 'static>(
         .shadow_lg()
         .flex()
         .flex_col()
-        .overflow_hidden()
-        // Header / Live input bar
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .flex()
@@ -90,13 +89,14 @@ pub fn render_command_palette<V: 'static>(
                         .border_color(theme.smoke)
                         .text_xs()
                         .text_color(theme.stone)
-                        .on_mouse_down(MouseButton::Left, close_cb)
+                        .on_mouse_down(MouseButton::Left, close_btn_cb)
                         .child("ESC"),
                 ),
         );
 
-    // Pinned live answer card
     if let Some(ans) = answer {
+        let copy_val = ans.copy_value.clone();
+        let copy_cb = cx.listener(move |this, _, _, cx| on_copy_answer(this, copy_val.clone(), cx));
         card = card.child(
             div()
                 .mx_4()
@@ -107,45 +107,55 @@ pub fn render_command_palette<V: 'static>(
                 .border_1()
                 .border_color(theme.accent)
                 .flex()
-                .flex_col()
-                .gap_1()
+                .items_center()
+                .justify_between()
+                .gap_3()
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(theme.accent)
-                        .child(ans.category),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme.accent).child(ans.category))
+                        .child(div().text_base().text_color(theme.snow).child(ans.headline))
+                        .child(div().text_xs().text_color(theme.fog).child(ans.detail)),
                 )
                 .child(
                     div()
-                        .text_base()
-                        .text_color(theme.snow)
-                        .child(ans.headline),
-                )
-                .child(
-                    div()
+                        .id("palette-copy-ans")
+                        .cursor_pointer()
+                        .px_2p5()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(theme.snow)
+                        .text_color(theme.snow_inv)
                         .text_xs()
-                        .text_color(theme.fog)
-                        .child(ans.detail),
+                        .on_mouse_down(MouseButton::Left, copy_cb)
+                        .child("Copy (↵)"),
                 ),
         );
     }
 
-    // Starter & filtered capability list
-    let mut list = div().flex().flex_col().p_3().gap_1();
+    let mut list = div()
+        .id("palette-scroll-list")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .overflow_y_scroll()
+        .p_3()
+        .gap_1p5();
+
     list = list.child(
         div()
             .px_2()
             .pb_1()
             .text_xs()
             .text_color(theme.stone)
-            .child("OFFLINE SCIENTIFIC INSTRUMENTS (CLICK TO RUN OR TYPE DIRECTLY)"),
+            .child("OFFLINE SCIENTIFIC INSTRUMENTS · CLICK TO RUN · ⌘V TO PASTE · ↵ TO COPY RESULT"),
     );
 
     for (idx, item) in matching.iter().enumerate() {
         let sample = item.sample_query.to_string();
-        let pick_cb = cx.listener(move |this, _, _window, cx| {
-            on_pick_sample(this, sample.clone(), cx);
-        });
+        let pick_cb = cx.listener(move |this, _, _, cx| on_pick_sample(this, sample.clone(), cx));
         list = list.child(
             div()
                 .id(("omni-item", idx))
@@ -184,8 +194,8 @@ pub fn render_command_palette<V: 'static>(
 
     card = card.child(list);
 
-    // Full-window calm scrim
     div()
+        .id("palette-scrim")
         .absolute()
         .top_0()
         .left_0()
@@ -194,7 +204,8 @@ pub fn render_command_palette<V: 'static>(
         .flex()
         .items_start()
         .justify_center()
-        .pt(px(84.0))
+        .pt(px(72.0))
+        .on_mouse_down(MouseButton::Left, close_scrim_cb)
         .child(card)
         .into_any_element()
 }

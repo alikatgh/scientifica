@@ -254,8 +254,8 @@ export const UNITS: ScientificUnit[] = [
   { symbol: "Sv", aliases: ["sievert"], name: "Sievert", dimension: "Radiation", toBase: 1 },
   { symbol: "mSv", aliases: [], name: "Millisievert", dimension: "Radiation", toBase: 1e-3 },
   { symbol: "rem", aliases: [], name: "Rem", dimension: "Radiation", toBase: 0.01 },
-  { symbol: "rad_ang", aliases: ["radian"], name: "Radian", dimension: "Angle", toBase: 1 },
-  { symbol: "deg", aliases: ["°"], name: "Degree", dimension: "Angle", toBase: Math.PI / 180 },
+  { symbol: "rad_ang", aliases: ["rad", "radian", "radians"], name: "Radian", dimension: "Angle", toBase: 1 },
+  { symbol: "deg", aliases: ["°", "degree", "degrees"], name: "Degree", dimension: "Angle", toBase: Math.PI / 180 },
   { symbol: "arcmin", aliases: ["'"], name: "Arcminute", dimension: "Angle", toBase: Math.PI / 10800 },
   { symbol: "arcsec", aliases: ['"'], name: "Arcsecond", dimension: "Angle", toBase: Math.PI / 648000 }
 ];

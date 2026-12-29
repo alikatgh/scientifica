@@ -677,8 +677,20 @@ public final class SQLiteStore: @unchecked Sendable {
         defer { lock.unlock() }
         guard let db else { throw StoreError.openFailed("Database closed") }
         try deleteFTSRow(publicationID: publicationID)
-        let pubs = try fetchPublications(includeDeleted: true)
-        guard let pub = pubs.first(where: { $0.id == publicationID }) else { return }
+
+        // O(1) single-row lookup instead of deserializing the entire library on every edit
+        var fetchStmt: OpaquePointer?
+        var foundPub: Publication?
+        if sqlite3_prepare_v2(db, "SELECT payload FROM records WHERE kind = 'publication' AND id = ?1 LIMIT 1;", -1, &fetchStmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(fetchStmt, 1, publicationID.uuidString, -1, SQLITE_TRANSIENT)
+            if sqlite3_step(fetchStmt) == SQLITE_ROW, let bytes = sqlite3_column_blob(fetchStmt, 0) {
+                let len = Int(sqlite3_column_bytes(fetchStmt, 0))
+                let data = Data(bytes: bytes, count: len)
+                foundPub = try? decoder.decode(Publication.self, from: data)
+            }
+        }
+        sqlite3_finalize(fetchStmt)
+        guard let pub = foundPub, !pub.isDeleted else { return }
 
         let notes = try fetchNotes(publicationID: publicationID)
         let notesBlob = notes.map { "\($0.title)\n\($0.markdownBody)" }.joined(separator: "\n")

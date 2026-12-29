@@ -1,43 +1,103 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Clean-room Scientifica CLI 2.5 — powered by shared scientifica-core.
+// Clean-room Scientifica CLI — powered by shared scientifica-core (SQLite WAL+FTS5, BibTeX/RIS, Packs, Stats, Chemistry, Genomics).
 
-use scientifica_cli::{
-    audit_bibtex, benjamini_hochberg_fdr, convert_units, dersimonian_laird, dna_summary,
-    evaluate_omni_query, formula_molar_mass, grim_test, inspect_research_pack,
-    render_ascii_forest_plot, sha256_hex, welch_t_test, MetaStudy,
+use scientifica_core::biostats::{
+    benjamini_hochberg_fdr, dersimonian_laird, descriptive_stats, render_ascii_forest_plot,
+    welch_t_test, MetaStudy,
 };
+use scientifica_core::chemistry::formula_molar_mass;
+use scientifica_core::citations::{
+    audit_bibtex, export_bibtex, export_ris, find_duplicates, format_citation, parse_bibtex,
+    parse_ris, CitationStyle,
+};
+use scientifica_core::genomics::dna_summary;
+use scientifica_core::integrity::{
+    export_research_pack, grim_test, import_research_pack, inspect_research_pack, sha256_hex,
+    ResearchPackData,
+};
+use scientifica_core::omni::evaluate_omni_query;
+use scientifica_core::physics::convert_units;
+use scientifica_core::storage::ScientificaStore;
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
+
+fn default_db_path() -> PathBuf {
+    if let Ok(p) = env::var("SCIENTIFICA_DB") {
+        return PathBuf::from(p);
+    }
+    if let Ok(home) = env::var("HOME").or_else(|_| env::var("USERPROFILE")) {
+        PathBuf::from(home).join(".scientifica").join("library.sqlite3")
+    } else {
+        PathBuf::from("scientifica-library.sqlite3")
+    }
+}
+
+fn open_store() -> ScientificaStore {
+    let p = default_db_path();
+    let store = ScientificaStore::open_file(&p).unwrap_or_else(|e| {
+        eprintln!("Failed to open SQLite store {}: {}", p.display(), e);
+        process::exit(1);
+    });
+    let _ = store.seed_if_empty();
+    store
+}
 
 fn print_usage() {
     println!(
-        "Scientifica CLI 2.5.0 — Clean-Room Scientific Workbench (powered by scientifica-core)\n\
+        "Scientifica CLI {} — Clean-Room Scientific Workbench (powered by scientifica-core)\n\
          \n\
          USAGE:\n\
-           scientifica eval <QUERY...>              Instant ⌘K/Ctrl+K evaluator (e.g. '532 nm to eV', 'MW CuSO4·5H2O', 'buffer PBS')\n\
-           scientifica chem mw <FORMULA>            Molar mass & mass% (supports parentheses & hydrates)\n\
-           scientifica units <VAL> <FROM> <TO>      Convert units (C/K/F, nm/eV/THz, eV/kJ/mol, atm/Torr/bar)\n\
-           scientifica dna <SEQUENCE>               GC%, salt-adjusted Tm, reverse complement & Frame 1 protein\n\
-           scientifica grim <MEAN> <N> [DECIMALS]   Peer-review GRIM mean granularity test\n\
-           scientifica stats welch <A_CSV> <B_CSV>  Welch's t-test (exact p), Cohen's d & Hedges' g\n\
-           scientifica stats fdr <P_CSV>            Benjamini-Hochberg FDR adjusted q-values\n\
-           scientifica stats meta <L:ES:SE,...>     DerSimonian-Laird meta-analysis + ASCII Forest Plot\n\
-           scientifica bib check <FILE.bib>         Audit BibTeX citekeys & brace balance\n\
-           scientifica pack inspect <PACK_DIR>      Verify a .scientifica-pack research folder\n\
-           scientifica sha256 <FILE>                Compute RFC-6234 SHA-256 provenance digest"
+           scientifica --version                           Print version\n\
+           scientifica eval <QUERY...>                     Instant ⌘K/Ctrl+K evaluator ('532nm to eV', 'MW CuSO4·5H2O', 'NaCl', 'buffer PBS')\n\
+           scientifica lib list                            List publications in local SQLite WAL store\n\
+           scientifica lib search <QUERY...>               Full-text FTS5 search across library\n\
+           scientifica lib attach-pdf <PUB_ID> <FILE.pdf>  Attach a local PDF to a publication\n\
+           scientifica lib delete <PUB_ID>                 Delete a publication and its highlights/PRISMA rows\n\
+           scientifica cite <PUB_ID> [STYLE]               Format citation (apa7|ieee|nature|chicago|mla9|vancouver|harvard)\n\
+           scientifica bib check <FILE.bib>                Audit BibTeX citekeys & brace balance\n\
+           scientifica bib import <FILE.bib|.ris>          Import BibTeX or RIS file into local SQLite library\n\
+           scientifica bib export [bib|ris]                Export local library as BibTeX or RIS\n\
+           scientifica bib dedup                           Detect duplicate DOIs, arXiv IDs, and titles\n\
+           scientifica pack export <OUT_DIR>               Export deterministic zero-credential .scientifica-pack\n\
+           scientifica pack import <PACK_DIR>              Import verified .scientifica-pack into local library\n\
+           scientifica pack inspect <PACK_DIR>             Verify pack schema & ELN SHA-256 witness seals\n\
+           scientifica chem mw <FORMULA>                   Molar mass & composition (supports parentheses & hydrates)\n\
+           scientifica units <VAL> <FROM> <TO>             Case-sensitive SI & spectroscopy unit conversion\n\
+           scientifica dna <SEQUENCE>                      GC%, Wallace/Salt Tm, reverse complement & Frame 1 protein\n\
+           scientifica grim <MEAN> <N> [DECIMALS]          Peer-review GRIM mean granularity test (exits 2 on FAIL)\n\
+           scientifica stats desc <CSV>                    Descriptive stats (mean, SD, median, IQR, Student-t 95% CI)\n\
+           scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
+           scientifica stats fdr <P_CSV>                   Benjamini-Hochberg FDR adjusted q-values\n\
+           scientifica stats meta <L:ES:SE;...>            DerSimonian-Laird meta-analysis + ASCII Forest Plot\n\
+           scientifica sha256 <FILE>                       Compute RFC-6234 SHA-256 provenance digest",
+        env!("CARGO_PKG_VERSION")
     );
 }
 
-fn parse_csv(raw: &str) -> Vec<f64> {
-    raw.split(',').filter_map(|s| s.trim().parse::<f64>().ok()).collect()
+fn parse_csv_strict(raw: &str) -> Result<Vec<f64>, String> {
+    let mut out = Vec::new();
+    for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let v: f64 = tok
+            .parse()
+            .map_err(|_| format!("Invalid numeric value in CSV: '{}'", tok))?;
+        if !v.is_finite() {
+            return Err(format!("Non-finite number in CSV: '{}'", tok));
+        }
+        out.push(v);
+    }
+    Ok(out)
 }
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         print_usage();
+        return;
+    }
+    if args[0] == "-V" || args[0] == "--version" {
+        println!("scientifica {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -48,6 +108,64 @@ fn main() {
                 Some(ans) => println!("[{}] {}\n{}", ans.category, ans.headline, ans.detail),
                 None => {
                     eprintln!("No scientific evaluation matched '{}'", query);
+                    process::exit(1);
+                }
+            }
+        }
+        "lib" if args.len() >= 2 => {
+            let store = open_store();
+            match args[1].as_str() {
+                "list" => {
+                    let pubs = store.list_publications().unwrap_or_default();
+                    for p in pubs {
+                        let pdf_mark = if p.pdf_path.is_some() { "[PDF]" } else { "     " };
+                        println!("{:<18} {} ({}) {} — {}", p.id, pdf_mark, p.year, p.citekey, p.title);
+                    }
+                }
+                "search" if args.len() >= 3 => {
+                    let q = args[2..].join(" ");
+                    let hits = store.search_publications(&q).unwrap_or_default();
+                    for p in hits {
+                        println!("{:<18} ({}) {} — {}", p.id, p.year, p.citekey, p.title);
+                    }
+                }
+                "attach-pdf" if args.len() >= 4 => {
+                    let pdf_path = Path::new(&args[3]);
+                    if !pdf_path.exists() {
+                        eprintln!("PDF not found: {}", pdf_path.display());
+                        process::exit(1);
+                    }
+                    let abs = fs::canonicalize(pdf_path).unwrap_or_else(|_| pdf_path.to_path_buf());
+                    let updated = store.attach_pdf(&args[2], &abs.to_string_lossy()).unwrap_or(0);
+                    if updated == 0 {
+                        eprintln!("Publication ID '{}' not found.", args[2]);
+                        process::exit(1);
+                    }
+                    println!("Attached {} to {}", abs.display(), args[2]);
+                }
+                "delete" if args.len() >= 3 => {
+                    if let Err(e) = store.delete_publication(&args[2]) {
+                        eprintln!("Delete failed: {}", e);
+                        process::exit(1);
+                    }
+                    println!("Deleted publication {}", args[2]);
+                }
+                _ => {
+                    print_usage();
+                    process::exit(1);
+                }
+            }
+        }
+        "cite" if args.len() >= 2 => {
+            let store = open_store();
+            let style = args
+                .get(2)
+                .and_then(|s| CitationStyle::from_name(s))
+                .unwrap_or(CitationStyle::Nature);
+            match store.get_publication(&args[1]).ok().flatten() {
+                Some(p) => println!("{}", format_citation(&p, &style)),
+                None => {
+                    eprintln!("Publication '{}' not found.", args[1]);
                     process::exit(1);
                 }
             }
@@ -64,7 +182,7 @@ fn main() {
         }
         "units" if args.len() >= 4 => {
             let v: f64 = args[1].parse().unwrap_or_else(|_| {
-                eprintln!("Invalid number");
+                eprintln!("Invalid number '{}'", args[1]);
                 process::exit(1);
             });
             match convert_units(v, &args[2], &args[3]) {
@@ -77,7 +195,7 @@ fn main() {
         }
         "dna" if args.len() >= 2 => match dna_summary(&args[1]) {
             Some(s) => println!(
-                "{} bp | GC {:.1}% | Salt Tm {:.1} C | RevComp: {} | Frame1: {}",
+                "{} bp | GC {:.1}% | Tm {:.1} C | RevComp: {} | Frame1: {}",
                 s.length_bp, s.gc_percent, s.salt_tm_celsius, s.reverse_complement, s.protein_frame1
             ),
             None => {
@@ -86,49 +204,75 @@ fn main() {
             }
         },
         "grim" if args.len() >= 3 => {
-            let m: f64 = args[1].parse().unwrap_or(0.0);
-            let n: usize = args[2].parse().unwrap_or(0);
-            let d: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(2);
+            let m: f64 = args[1].parse().unwrap_or_else(|_| {
+                eprintln!("Invalid mean '{}'", args[1]);
+                process::exit(1);
+            });
+            let n: usize = args[2].parse().unwrap_or_else(|_| {
+                eprintln!("Invalid integer sample size '{}'", args[2]);
+                process::exit(1);
+            });
+            if n == 0 {
+                eprintln!("Sample size N must be >= 1.");
+                process::exit(1);
+            }
+            let inferred = args[1].split_once('.').map(|(_, f)| f.len() as u32).unwrap_or(2);
+            let d: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(inferred);
             let (ok, nearest) = grim_test(m, n, d);
+            let p = d as usize;
             println!(
-                "GRIM {} (reported={:.2}, n={}, nearest={:.2})",
+                "GRIM {} (reported={:.p$}, n={}, nearest={:.p$})",
                 if ok { "PASS" } else { "FAIL" },
                 m,
                 n,
                 nearest
             );
+            if !ok {
+                process::exit(2);
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("desc") && args.len() >= 3 => {
+            let vals = parse_csv_strict(&args[2]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            match descriptive_stats(&vals) {
+                Some(d) => println!(
+                    "n={} | Mean={:.4} (SD={:.4}, SEM={:.4}) | Median={:.4} (IQR={:.4}) | 95% t-CI=[{:.4}, {:.4}]",
+                    d.n, d.mean, d.sd, d.sem, d.median, d.iqr, d.ci95_low, d.ci95_high
+                ),
+                None => { eprintln!("Need >= 1 valid number."); process::exit(1); }
+            }
         }
         "stats" if args.get(1).map(String::as_str) == Some("welch") && args.len() >= 4 => {
-            let a = parse_csv(&args[2]);
-            let b = parse_csv(&args[3]);
+            let a = parse_csv_strict(&args[2]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            let b = parse_csv_strict(&args[3]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
             match welch_t_test(&a, &b) {
                 Some(r) => println!(
                     "Welch t = {:.4} (df = {:.2}, p = {:.4e}) | Cohen's d = {:.3} | Hedges' g = {:.3} | Mean A = {:.3}, B = {:.3}",
                     r.t, r.df, r.p_two_tailed, r.cohens_d, r.hedges_g, r.mean_a, r.mean_b
                 ),
                 None => {
-                    eprintln!("Need >= 2 numbers per group.");
+                    eprintln!("Need >= 2 numbers per group with non-zero variance.");
                     process::exit(1);
                 }
             }
         }
         "stats" if args.get(1).map(String::as_str) == Some("fdr") && args.len() >= 3 => {
-            let ps = parse_csv(&args[2]);
+            let ps = parse_csv_strict(&args[2]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
             let qs = benjamini_hochberg_fdr(&ps);
             for (i, (p, q)) in ps.iter().zip(qs.iter()).enumerate() {
                 println!("Test {:>2}: p = {:.5} -> q(BH-FDR) = {:.5}", i + 1, p, q);
             }
         }
         "stats" if args.get(1).map(String::as_str) == Some("meta") && args.len() >= 3 => {
+            let sep = if args[2].contains(';') { ';' } else { ',' };
             let studies: Vec<MetaStudy> = args[2]
-                .split(',')
+                .split(sep)
                 .filter_map(|item| {
                     let p: Vec<&str> = item.split(':').collect();
                     if p.len() == 3 {
                         Some(MetaStudy {
-                            label: p[0].to_string(),
-                            effect: p[1].parse().ok()?,
-                            se: p[2].parse().ok()?,
+                            label: p[0].trim().to_string(),
+                            effect: p[1].trim().parse().ok()?,
+                            se: p[2].trim().parse().ok()?,
                         })
                     } else {
                         None
@@ -138,40 +282,94 @@ fn main() {
             match dersimonian_laird(&studies) {
                 Some(res) => print!("{}", render_ascii_forest_plot(&studies, &res)),
                 None => {
-                    eprintln!("Provide >= 2 studies as Label:Effect:SE,...");
+                    eprintln!("Provide >= 2 studies as Label:Effect:SE (separated by ';' or ',')");
                     process::exit(1);
                 }
             }
         }
-        "bib" if args.get(1).map(String::as_str) == Some("check") && args.len() >= 3 => {
-            let content = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
-                eprintln!("Read error: {}", e);
-                process::exit(1);
-            });
-            let issues = audit_bibtex(&content);
-            if issues.is_empty() {
-                println!("BibTeX OK: zero duplicate citekeys or brace mismatches.");
-            } else {
-                for i in issues {
-                    println!("[ISSUE] {}", i);
+        "bib" if args.len() >= 2 => match args[1].as_str() {
+            "check" if args.len() >= 3 => {
+                let content = fs::read_to_string(&args[2]).unwrap_or_else(|e| { eprintln!("Read error: {}", e); process::exit(1); });
+                let issues = audit_bibtex(&content);
+                if issues.is_empty() {
+                    println!("BibTeX OK: zero duplicate citekeys or brace mismatches.");
+                } else {
+                    for i in issues {
+                        println!("[ISSUE] {}", i);
+                    }
+                    process::exit(2);
                 }
-                process::exit(2);
             }
-        }
-        "pack" if args.get(1).map(String::as_str) == Some("inspect") && args.len() >= 3 => {
-            match inspect_research_pack(Path::new(&args[2])) {
+            "import" if args.len() >= 3 => {
+                let content = fs::read_to_string(&args[2]).unwrap_or_else(|e| { eprintln!("Read error: {}", e); process::exit(1); });
+                let parsed = if args[2].to_lowercase().ends_with(".ris") {
+                    parse_ris(&content)
+                } else {
+                    parse_bibtex(&content)
+                };
+                let store = open_store();
+                for p in &parsed {
+                    let _ = store.upsert_publication(p);
+                }
+                println!("Imported {} publications into {}", parsed.len(), default_db_path().display());
+            }
+            "export" => {
+                let fmt = args.get(2).map(String::as_str).unwrap_or("bib");
+                let store = open_store();
+                let pubs = store.list_publications().unwrap_or_default();
+                if fmt.eq_ignore_ascii_case("ris") {
+                    print!("{}", export_ris(&pubs));
+                } else {
+                    print!("{}", export_bibtex(&pubs));
+                }
+            }
+            "dedup" => {
+                let store = open_store();
+                let pubs = store.list_publications().unwrap_or_default();
+                let dups = find_duplicates(&pubs);
+                if dups.is_empty() {
+                    println!("No duplicates found across {} publications.", pubs.len());
+                } else {
+                    for d in dups {
+                        println!("[DUP] {} <-> {} ({})", d.id_a, d.id_b, d.reason);
+                    }
+                }
+            }
+            _ => { print_usage(); process::exit(1); }
+        },
+        "pack" if args.len() >= 3 => match args[1].as_str() {
+            "inspect" => match inspect_research_pack(Path::new(&args[2])) {
                 Ok(msg) => println!("{}", msg),
-                Err(e) => {
-                    eprintln!("{}", e);
-                    process::exit(1);
+                Err(e) => { eprintln!("{}", e); process::exit(1); }
+            },
+            "export" => {
+                let store = open_store();
+                let data = ResearchPackData {
+                    publications: store.list_publications().unwrap_or_default(),
+                    prisma_records: store.list_prisma().unwrap_or_default(),
+                    lab_entries: store.list_lab_entries().unwrap_or_default(),
+                    rebuttals: store.list_rebuttals().unwrap_or_default(),
+                };
+                match export_research_pack(Path::new(&args[2]), &data) {
+                    Ok(m) => println!("Exported .scientifica-pack (schema v{}, {} papers, {} ELN, 0 secrets) -> {}", m.schema_version, m.paper_count, m.eln_count, args[2]),
+                    Err(e) => { eprintln!("{}", e); process::exit(1); }
                 }
             }
-        }
+            "import" => match import_research_pack(Path::new(&args[2])) {
+                Ok((_, data)) => {
+                    let store = open_store();
+                    for p in &data.publications { let _ = store.upsert_publication(p); }
+                    for r in &data.prisma_records { let _ = store.upsert_prisma(r); }
+                    for e in &data.lab_entries { let _ = store.upsert_lab_entry(e); }
+                    for b in &data.rebuttals { let _ = store.upsert_rebuttal(b); }
+                    println!("Imported pack into {}: {} papers, {} ELN, {} PRISMA, {} rebuttals", default_db_path().display(), data.publications.len(), data.lab_entries.len(), data.prisma_records.len(), data.rebuttals.len());
+                }
+                Err(e) => { eprintln!("{}", e); process::exit(1); }
+            },
+            _ => { print_usage(); process::exit(1); }
+        },
         "sha256" if args.len() >= 2 => {
-            let bytes = fs::read(&args[1]).unwrap_or_else(|e| {
-                eprintln!("Read error: {}", e);
-                process::exit(1);
-            });
+            let bytes = fs::read(&args[1]).unwrap_or_else(|e| { eprintln!("Read error: {}", e); process::exit(1); });
             println!("{}  {}", sha256_hex(&bytes), args[1]);
         }
         _ => {

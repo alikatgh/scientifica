@@ -189,7 +189,7 @@ function corsHeaders(origin: string | null): Record<string, string> {
   if (allowed && origin) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-    headers["Access-Control-Allow-Headers"] = "Content-Type";
+    headers["Access-Control-Allow-Headers"] = "Content-Type, X-Scientifica-Invite";
     headers["Access-Control-Max-Age"] = "86400";
   }
   return headers;
@@ -309,6 +309,9 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
     if (method === "POST" && path === "/api/rooms/join") {
       const body = await readBoundedJSON(request);
       const inviteCode = requireNonEmptyString(body.inviteCode, "inviteCode", 64).toUpperCase();
+      if (!/^[A-Z0-9-]{6,40}$/.test(inviteCode)) {
+        throw new HttpError(400, "Invalid invite code format.");
+      }
       const memberName = requireNonEmptyString(body.memberName, "memberName", 120);
       const memberORCID = optionalString(body.memberORCID, 64);
       const role = optionalString(body.role, 40) || "Co-Author";
@@ -325,7 +328,7 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       return respond(joined);
     }
 
-    const roomMatch = /^\/api\/rooms\/([a-zA-Z0-9-]+)\/(snapshot|sync|comments|prisma-vote)$/.exec(path);
+    const roomMatch = /^\/api\/rooms\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(snapshot|sync|comments|prisma-vote)$/i.exec(path);
     if (!roomMatch) {
       throw new HttpError(404, "Endpoint not found.");
     }
@@ -333,7 +336,10 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
     const action = roomMatch[2] ?? "";
 
     if (method === "GET" && action === "snapshot") {
-      const inviteCode = url.searchParams.get("inviteCode") ?? "";
+      const inviteCode = (request.headers.get("X-Scientifica-Invite") ?? url.searchParams.get("inviteCode") ?? "").trim();
+      if (!/^[A-Z0-9-]{6,40}$/i.test(inviteCode)) {
+        throw new HttpError(403, "Invalid invite code for this lab room.");
+      }
       const reviewer = url.searchParams.get("reviewer") ?? "";
       const res = await backend.getSnapshot({ roomId, inviteCode, reviewer });
       if (res.status !== "ok") {
@@ -385,7 +391,10 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
         roomID: roomId,
         publicationKey: requireNonEmptyString(comment.publicationKey, "comment.publicationKey", 200),
         publicationTitle: requireNonEmptyString(comment.publicationTitle, "comment.publicationTitle", 300),
-        pageNumber: typeof comment.pageNumber === "number" && Number.isInteger(comment.pageNumber) ? comment.pageNumber : null,
+        pageNumber:
+          typeof comment.pageNumber === "number" && Number.isInteger(comment.pageNumber) && comment.pageNumber >= 1
+            ? comment.pageNumber
+            : null,
         quotedPassage: optionalString(comment.quotedPassage, 2000),
         authorName: requireNonEmptyString(comment.authorName, "comment.authorName", 120),
         authorORCID: optionalString(comment.authorORCID, 64),

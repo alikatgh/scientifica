@@ -65,7 +65,7 @@ pub struct Clinical2x2Result {
 }
 
 pub fn descriptive_stats(values: &[f64]) -> Option<DescriptiveStats> {
-    if values.is_empty() {
+    if values.is_empty() || values.iter().any(|v| !v.is_finite()) {
         return None;
     }
     let n = values.len();
@@ -90,6 +90,7 @@ pub fn descriptive_stats(values: &[f64]) -> Option<DescriptiveStats> {
     let q1 = quantile(0.25);
     let median = quantile(0.50);
     let q3 = quantile(0.75);
+    let t_crit = if n > 1 { student_t_crit_95((n - 1) as f64) } else { 0.0 };
     Some(DescriptiveStats {
         n,
         mean,
@@ -99,9 +100,27 @@ pub fn descriptive_stats(values: &[f64]) -> Option<DescriptiveStats> {
         q1,
         q3,
         iqr: q3 - q1,
-        ci95_low: mean - 1.959964 * sem,
-        ci95_high: mean + 1.959964 * sem,
+        ci95_low: mean - t_crit * sem,
+        ci95_high: mean + t_crit * sem,
     })
+}
+
+/// Two-tailed 95% Student's t critical value via bisection on exact incomplete-beta p-value.
+fn student_t_crit_95(df: f64) -> f64 {
+    if df > 500.0 {
+        return 1.959_963_984_54;
+    }
+    let mut lo = 1.9;
+    let mut hi = 13.0;
+    for _ in 0..48 {
+        let mid = 0.5 * (lo + hi);
+        if student_t_two_tailed_p(mid, df) > 0.05 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 /// Lanczos log-gamma approximation (accurate to ~1e-14)
@@ -225,7 +244,7 @@ pub fn normal_two_tailed_p(z: f64) -> f64 {
 }
 
 pub fn welch_t_test(a: &[f64], b: &[f64]) -> Option<WelchResult> {
-    if a.len() < 2 || b.len() < 2 {
+    if a.len() < 2 || b.len() < 2 || a.iter().chain(b).any(|v| !v.is_finite()) {
         return None;
     }
     let na = a.len() as f64;
@@ -279,7 +298,11 @@ pub fn benjamini_hochberg_fdr(p_values: &[f64]) -> Vec<f64> {
 
 /// DerSimonian-Laird Random-Effects Meta-Analysis
 pub fn dersimonian_laird(studies: &[MetaStudy]) -> Option<MetaResult> {
-    if studies.len() < 2 || studies.iter().any(|s| s.se <= 0.0) {
+    if studies.len() < 2
+        || studies
+            .iter()
+            .any(|s| !s.effect.is_finite() || !s.se.is_finite() || s.se <= 0.0)
+    {
         return None;
     }
     let w: Vec<f64> = studies.iter().map(|s| 1.0 / (s.se * s.se)).collect();
@@ -342,9 +365,10 @@ pub fn render_ascii_forest_plot(studies: &[MetaStudy], res: &MetaResult) -> Stri
         }
         bar[m] = '#';
         let bar_str: String = bar.into_iter().collect();
+        let truncated_label: String = s.label.chars().take(18).collect();
         out.push_str(&format!(
             "{:<18} | {} | {:+.2} [{:+.2}, {:+.2}]\n",
-            &s.label[..s.label.len().min(18)],
+            truncated_label,
             bar_str,
             s.effect,
             s.effect - 1.96 * s.se,
@@ -370,17 +394,23 @@ pub fn render_ascii_forest_plot(studies: &[MetaStudy], res: &MetaResult) -> Stri
 }
 
 pub fn clinical_2x2(tp: f64, fp: f64, fn_: f64, tn: f64) -> Option<Clinical2x2Result> {
-    if tp < 0.0 || fp < 0.0 || fn_ < 0.0 || tn < 0.0 {
+    if ![tp, fp, fn_, tn].iter().all(|v| v.is_finite() && *v >= 0.0) {
         return None;
     }
     let sens = if (tp + fn_) > 0.0 { tp / (tp + fn_) } else { 0.0 };
     let spec = if (tn + fp) > 0.0 { tn / (tn + fp) } else { 0.0 };
     let ppv = if (tp + fp) > 0.0 { tp / (tp + fp) } else { 0.0 };
     let npv = if (tn + fn_) > 0.0 { tn / (tn + fn_) } else { 0.0 };
-    let or = if fp > 0.0 && fn_ > 0.0 { (tp * tn) / (fp * fn_) } else { f64::INFINITY };
+    // Haldane-Anscombe 0.5 continuity correction when any zero cell would produce non-JSON Infinity
+    let (tp_c, fp_c, fn_c, tn_c) = if fp == 0.0 || fn_ == 0.0 {
+        (tp + 0.5, fp + 0.5, fn_ + 0.5, tn + 0.5)
+    } else {
+        (tp, fp, fn_, tn)
+    };
+    let or = (tp_c * tn_c) / (fp_c * fn_c);
     let r1 = if (tp + fp) > 0.0 { tp / (tp + fp) } else { 0.0 };
     let r2 = if (fn_ + tn) > 0.0 { fn_ / (fn_ + tn) } else { 0.0 };
-    let rr = if r2 > 0.0 { r1 / r2 } else { f64::INFINITY };
+    let rr = if r2 > 0.0 { r1 / r2 } else { (tp_c / (tp_c + fp_c)) / (fn_c / (fn_c + tn_c)) };
     let arr = r2 - r1;
     let nnt = if arr.abs() > 1e-9 { Some(1.0 / arr.abs()) } else { None };
     let denom = ((tp + fp) * (tp + fn_) * (tn + fp) * (tn + fn_)).sqrt();

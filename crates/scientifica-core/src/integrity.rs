@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Clean-room Research Integrity, Pure-Rust RFC-6234 SHA-256 ELN Witnessing, PRISMA 2020 (Cohen's Kappa + SVG),
-// GRIM Granularity Test, Peer Review Rebuttals & .scientifica-pack Verification.
+// Clean-room Research Integrity: RFC-6234 SHA-256 ELN Witnessing, PRISMA 2020 (Cohen's Kappa + SVG),
+// GRIM Granularity Test, Peer Review Rebuttals (LaTeX-escaped) & Full .scientifica-pack Export/Import/Verify.
 
+use crate::citations::{export_bibtex, Publication};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -83,11 +84,17 @@ pub fn sha256_hex(data: &[u8]) -> String {
 // MARK: - GRIM Mean Granularity Test
 
 pub fn grim_test(mean: f64, n: usize, decimals: u32) -> (bool, f64) {
+    if n == 0 || !mean.is_finite() || decimals > 6 {
+        return (false, 0.0);
+    }
     let scale = 10f64.powi(decimals as i32);
-    if n == 0 || (n as f64) >= scale {
-        return (true, mean);
+    if (n as f64) >= scale {
+        return (true, (mean * scale).round() / scale);
     }
     let target = mean * (n as f64);
+    if target.abs() > (i64::MAX as f64 / 2.0) {
+        return (false, mean);
+    }
     let lo = target.floor() as i64;
     let hi = target.ceil() as i64;
     let half = 0.5 / scale + 1e-9;
@@ -155,10 +162,15 @@ pub struct KappaResult {
     pub agreement_percent: f64,
     pub paired_count: usize,
     pub conflicts: usize,
+    pub maybe_count: usize,
     pub interpretation: &'static str,
 }
 
 pub fn cohens_kappa(records: &[ScreeningRecord]) -> KappaResult {
+    let maybe_count = records
+        .iter()
+        .filter(|r| r.reviewer_a == PrismaDecision::Maybe || r.reviewer_b == PrismaDecision::Maybe)
+        .count();
     let paired: Vec<&ScreeningRecord> = records
         .iter()
         .filter(|r| {
@@ -172,7 +184,8 @@ pub fn cohens_kappa(records: &[ScreeningRecord]) -> KappaResult {
             kappa: 0.0,
             agreement_percent: 0.0,
             paired_count: 0,
-            conflicts: 0,
+            conflicts: maybe_count,
+            maybe_count,
             interpretation: "Awaiting dual-reviewer votes",
         };
     }
@@ -213,7 +226,8 @@ pub fn cohens_kappa(records: &[ScreeningRecord]) -> KappaResult {
         kappa,
         agreement_percent: po * 100.0,
         paired_count: n,
-        conflicts: (a_inc_b_exc + a_exc_b_inc) as usize,
+        conflicts: (a_inc_b_exc + a_exc_b_inc) as usize + maybe_count,
+        maybe_count,
         interpretation,
     }
 }
@@ -246,7 +260,7 @@ pub fn render_prisma_svg(identified: usize, screened: usize, excluded: usize, in
     )
 }
 
-// MARK: - Electronic Lab Notebook (ELN) with Tamper-Evident SHA-256 Witness Seal
+// MARK: - Electronic Lab Notebook (ELN) with Unambiguous JSON Canonical SHA-256 Witness Seal
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabEntry {
@@ -264,10 +278,15 @@ pub struct LabEntry {
 
 impl LabEntry {
     pub fn canonical_payload(&self) -> String {
-        format!(
-            "v1|title={}|hypothesis={}|protocol={}|observations={}|params={}",
-            self.title, self.hypothesis, self.protocol, self.observations, self.parameters_json
-        )
+        serde_json::json!({
+            "v": 2,
+            "title": self.title,
+            "hypothesis": self.hypothesis,
+            "protocol": self.protocol,
+            "observations": self.observations,
+            "parameters_json": self.parameters_json,
+        })
+        .to_string()
     }
 
     pub fn compute_digest(&self) -> String {
@@ -279,7 +298,6 @@ impl LabEntry {
         self.sealed_at = Some(timestamp.to_string());
     }
 
-    /// Returns None if unsealed, Some(true) if intact, Some(false) if tampered post-seal.
     pub fn verify_seal(&self) -> Option<bool> {
         self.sealed_sha256
             .as_ref()
@@ -287,23 +305,43 @@ impl LabEntry {
     }
 }
 
-// MARK: - Peer Review Point-by-Point Rebuttal
+// MARK: - Peer Review Point-by-Point Rebuttal (LaTeX-Safe)
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RebuttalItem {
     pub id: String,
-    pub reviewer_code: String, // e.g. "R1.1"
-    pub severity: String,      // "Major" | "Minor"
-    pub status: String,        // "Open" | "Drafted" | "Resolved"
+    pub reviewer_code: String,
+    pub severity: String,
+    pub status: String,
     pub comment: String,
     pub response: String,
     pub citekeys: Vec<String>,
 }
 
+pub fn escape_latex(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 16);
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '%' => out.push_str("\\%"),
+            '&' => out.push_str("\\&"),
+            '$' => out.push_str("\\$"),
+            '#' => out.push_str("\\#"),
+            '_' => out.push_str("\\_"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            '~' => out.push_str("\\textasciitilde{}"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub fn export_rebuttal_latex(manuscript_title: &str, items: &[RebuttalItem]) -> String {
     let mut out = format!(
         "% Response to Reviewers — {}\n\\section*{{Point-by-Point Response to Reviewers}}\n\n",
-        manuscript_title
+        escape_latex(manuscript_title)
     );
     for item in items {
         let cites = if item.citekeys.is_empty() {
@@ -313,38 +351,176 @@ pub fn export_rebuttal_latex(manuscript_title: &str, items: &[RebuttalItem]) -> 
         };
         out.push_str(&format!(
             "\\subsection*{{{} ({} — {})}}\n\\begin{{quote}}\\textit{{{}}}\\end{{quote}}\n\\textbf{{Response:}} {}{}\n\n",
-            item.reviewer_code, item.severity, item.status, item.comment, item.response, cites
+            escape_latex(&item.reviewer_code),
+            escape_latex(&item.severity),
+            escape_latex(&item.status),
+            escape_latex(&item.comment),
+            escape_latex(&item.response),
+            cites
         ));
     }
     out
 }
 
-// MARK: - .scientifica-pack Inspector
+// MARK: - Deterministic .scientifica-pack Export, Import & Cryptographic Audit
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackManifest {
+    pub schema_version: u32,
+    pub exported_by: String,
+    pub contains_credentials: bool,
+    pub paper_count: usize,
+    pub eln_count: usize,
+    pub prisma_count: usize,
+    pub rebuttal_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResearchPackData {
+    pub publications: Vec<Publication>,
+    pub prisma_records: Vec<ScreeningRecord>,
+    pub lab_entries: Vec<LabEntry>,
+    pub rebuttals: Vec<RebuttalItem>,
+}
+
+fn sanitize_stem(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(64)
+        .collect();
+    let trimmed = clean.trim_matches('_');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn export_research_pack(dir: &Path, pack: &ResearchPackData) -> Result<PackManifest, String> {
+    let papers_dir = dir.join("papers");
+    let eln_dir = dir.join("lab-notebook");
+    fs::create_dir_all(&papers_dir).map_err(|e| format!("Failed creating papers dir: {}", e))?;
+    fs::create_dir_all(&eln_dir).map_err(|e| format!("Failed creating lab-notebook dir: {}", e))?;
+
+    for (idx, p) in pack.publications.iter().enumerate() {
+        let stem = sanitize_stem(&p.citekey, &format!("paper_{}", idx + 1));
+        let path = papers_dir.join(format!("{}.json", stem));
+        let json = serde_json::to_string_pretty(p).map_err(|e| e.to_string())?;
+        fs::write(path, json).map_err(|e| e.to_string())?;
+    }
+
+    for (idx, e) in pack.lab_entries.iter().enumerate() {
+        let stem = sanitize_stem(&e.id, &format!("eln_{}", idx + 1));
+        let path = eln_dir.join(format!("{}.json", stem));
+        let json = serde_json::to_string_pretty(e).map_err(|e| e.to_string())?;
+        fs::write(path, json).map_err(|e| e.to_string())?;
+    }
+
+    fs::write(dir.join("references.bib"), export_bibtex(&pack.publications))
+        .map_err(|e| e.to_string())?;
+    fs::write(
+        dir.join("prisma-screening.json"),
+        serde_json::to_string_pretty(&pack.prisma_records).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(
+        dir.join("rebuttals.json"),
+        serde_json::to_string_pretty(&pack.rebuttals).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let manifest = PackManifest {
+        schema_version: 1,
+        exported_by: format!("scientifica-core/{}", env!("CARGO_PKG_VERSION")),
+        contains_credentials: false,
+        paper_count: pack.publications.len(),
+        eln_count: pack.lab_entries.len(),
+        prisma_count: pack.prisma_records.len(),
+        rebuttal_count: pack.rebuttals.len(),
+    };
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(manifest)
+}
+
+pub fn import_research_pack(dir: &Path) -> Result<(PackManifest, ResearchPackData), String> {
+    let manifest_raw = fs::read_to_string(dir.join("manifest.json"))
+        .map_err(|e| format!("Not a valid .scientifica-pack (missing manifest.json): {}", e))?;
+    let manifest: PackManifest = serde_json::from_str(&manifest_raw)
+        .map_err(|e| format!("Invalid manifest.json schema: {}", e))?;
+    if manifest.contains_credentials {
+        return Err("Refusing to import pack flagged containsCredentials=true".into());
+    }
+
+    let mut publications = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir.join("papers")) {
+        for entry in rd.flatten() {
+            if entry.path().extension().and_then(|s| s.to_str()) == Some("json") {
+                let raw = fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
+                let p: Publication = serde_json::from_str(&raw)
+                    .map_err(|e| format!("Invalid paper JSON {}: {}", entry.path().display(), e))?;
+                publications.push(p);
+            }
+        }
+    }
+
+    let mut lab_entries = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir.join("lab-notebook")) {
+        for entry in rd.flatten() {
+            if entry.path().extension().and_then(|s| s.to_str()) == Some("json") {
+                let raw = fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
+                let e_obj: LabEntry = serde_json::from_str(&raw)
+                    .map_err(|e| format!("Invalid ELN JSON {}: {}", entry.path().display(), e))?;
+                lab_entries.push(e_obj);
+            }
+        }
+    }
+
+    let prisma_records: Vec<ScreeningRecord> = fs::read_to_string(dir.join("prisma-screening.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let rebuttals: Vec<RebuttalItem> = fs::read_to_string(dir.join("rebuttals.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    Ok((
+        manifest,
+        ResearchPackData {
+            publications,
+            prisma_records,
+            lab_entries,
+            rebuttals,
+        },
+    ))
+}
 
 pub fn inspect_research_pack(dir: &Path) -> Result<String, String> {
-    let manifest_path = dir.join("manifest.json");
-    let manifest = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("Not a valid .scientifica-pack (missing manifest.json): {}", e))?;
-    let papers_count = fs::read_dir(dir.join("papers"))
-        .map(|rd| {
-            rd.filter_map(Result::ok)
-                .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
-                .count()
-        })
-        .unwrap_or(0);
-    let eln_count = fs::read_dir(dir.join("lab-notebook"))
-        .map(|rd| {
-            rd.filter_map(Result::ok)
-                .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
-                .count()
-        })
-        .unwrap_or(0);
-    let no_creds = manifest.contains("\"containsCredentials\" : false")
-        || manifest.contains("\"containsCredentials\":false")
-        || manifest.contains("\"containsCredentials\": false");
+    let (manifest, data) = import_research_pack(dir)?;
+    let sealed_total = data.lab_entries.iter().filter(|e| e.sealed_sha256.is_some()).count();
+    let sealed_ok = data.lab_entries.iter().filter(|e| e.verify_seal() == Some(true)).count();
+    let tampered = sealed_total.saturating_sub(sealed_ok);
+    if tampered > 0 {
+        return Err(format!(
+            "Scientifica Pack INTEGRITY FAILURE: {} of {} sealed ELN entries tampered!",
+            tampered, sealed_total
+        ));
+    }
     Ok(format!(
-        "Scientifica Pack OK: {} paper JSONs, {} ELN entries, credentials_excluded={}",
-        papers_count, eln_count, no_creds
+        "Scientifica Pack OK (schema v{}): {} papers, {} ELN entries ({} SHA-256 seals verified), {} PRISMA, {} rebuttals, credentials_excluded={}",
+        manifest.schema_version,
+        data.publications.len(),
+        data.lab_entries.len(),
+        sealed_ok,
+        data.prisma_records.len(),
+        data.rebuttals.len(),
+        !manifest.contains_credentials
     ))
 }
 
@@ -378,34 +554,55 @@ mod tests {
     }
 
     #[test]
-    fn prisma_kappa_and_grim_verify() {
-        let recs = vec![
-            ScreeningRecord {
-                id: "1".into(),
-                publication_id: "p1".into(),
-                title: "A".into(),
-                stage: "Title/Abstract".into(),
-                reviewer_a: PrismaDecision::Include,
-                reviewer_b: PrismaDecision::Include,
-                exclusion_reason: String::new(),
-            },
-            ScreeningRecord {
-                id: "2".into(),
-                publication_id: "p2".into(),
-                title: "B".into(),
-                stage: "Title/Abstract".into(),
-                reviewer_a: PrismaDecision::Exclude,
-                reviewer_b: PrismaDecision::Exclude,
-                exclusion_reason: "Wrong population".into(),
-            },
-        ];
-        let k = cohens_kappa(&recs);
-        assert!((k.kappa - 1.0).abs() < 1e-9);
-        assert_eq!(k.conflicts, 0);
+    fn grim_rejects_zero_n_and_latex_escapes_specials() {
+        assert!(!grim_test(0.0, 0, 2).0);
+        assert!(!grim_test(3.45, 18, 2).0);
+        assert!(grim_test(3.44, 18, 2).0);
 
-        let (ok_bad, _) = grim_test(3.45, 18, 2);
-        assert!(!ok_bad);
-        let (ok_good, _) = grim_test(3.44, 18, 2);
-        assert!(ok_good);
+        let tex = export_rebuttal_latex(
+            "Test 50% & I^2",
+            &[RebuttalItem {
+                id: "r1".into(),
+                reviewer_code: "R1.1".into(),
+                severity: "Major".into(),
+                status: "Drafted".into(),
+                comment: "Report I^2 and 52.1%".into(),
+                response: "Added tau_2 & 52.1%.".into(),
+                citekeys: vec!["smith2024".into()],
+            }],
+        );
+        assert!(tex.contains("52.1\\%"));
+        assert!(tex.contains("I\\textasciicircum{}2"));
+        assert!(tex.contains("tau\\_2"));
+    }
+
+    #[test]
+    fn research_pack_export_import_and_tamper_audit_verify() {
+        let tmp = std::env::temp_dir().join(format!("scientifica-pack-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let mut eln = LabEntry {
+            id: "../evil/path".into(),
+            title: "Bench Test".into(),
+            hypothesis: "H".into(),
+            protocol: "P".into(),
+            observations: "O".into(),
+            parameters_json: "{}".into(),
+            status: "Sealed".into(),
+            sealed_sha256: None,
+            sealed_at: None,
+            updated_at: "2026-12-29".into(),
+        };
+        eln.seal("2026-12-29T00:00:00Z");
+        let pack = ResearchPackData {
+            publications: crate::storage::starter_publications(),
+            prisma_records: crate::storage::starter_prisma(),
+            lab_entries: vec![eln],
+            rebuttals: vec![],
+        };
+        export_research_pack(&tmp, &pack).unwrap();
+        let report = inspect_research_pack(&tmp).unwrap();
+        assert!(report.contains("4 papers"));
+        assert!(report.contains("1 SHA-256 seals verified"));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

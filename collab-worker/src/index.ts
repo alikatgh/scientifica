@@ -122,12 +122,19 @@ export class LabRoomDO extends DurableObject<Env> {
     });
   }
 
-  // Shard-per-invite-code pointer RPCs (zero global bottleneck)
-  async registerInvite(roomId: string): Promise<void> {
+  // Shard-per-invite-code pointer RPCs (zero global bottleneck, collision-safe)
+  async registerInvite(roomId: string): Promise<boolean> {
+    const existing = this.ctx.storage.sql
+      .exec<InvitePointerRow>("SELECT room_id FROM invite_pointer WHERE singleton = 1")
+      .toArray();
+    if (existing.length > 0 && existing[0]?.room_id !== roomId) {
+      return false;
+    }
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO invite_pointer (singleton, room_id) VALUES (1, ?)",
+      "INSERT OR IGNORE INTO invite_pointer (singleton, room_id) VALUES (1, ?)",
       roomId
     );
+    return true;
   }
 
   async resolveInvite(): Promise<string | null> {
@@ -193,8 +200,8 @@ export class LabRoomDO extends DurableObject<Env> {
       `INSERT INTO room_members (member_name, member_orcid, role, joined_at)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(member_name) DO UPDATE SET
-         member_orcid = excluded.member_orcid,
-         role = excluded.role`,
+         member_orcid = CASE WHEN room_members.role = 'PI / Admin' THEN room_members.member_orcid ELSE excluded.member_orcid END,
+         role = CASE WHEN room_members.role = 'PI / Admin' THEN room_members.role ELSE excluded.role END`,
       input.memberName,
       input.memberORCID,
       input.role,
@@ -296,20 +303,28 @@ export class LabRoomDO extends DurableObject<Env> {
     const meta = await this.verifyInvite(input.inviteCode);
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
 
-    for (const pub of input.publications) {
+    this.ctx.storage.transactionSync(() => {
+      for (const pub of input.publications) {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO room_publications (publication_id, payload_json, updated_by, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(publication_id) DO UPDATE SET
+             payload_json = excluded.payload_json,
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at`,
+          pub.id,
+          JSON.stringify(pub.payload),
+          input.memberName,
+          input.now
+        );
+      }
+      // Enforce bounded room storage ceiling (keep most recent 500 papers)
       this.ctx.storage.sql.exec(
-        `INSERT INTO room_publications (publication_id, payload_json, updated_by, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(publication_id) DO UPDATE SET
-           payload_json = excluded.payload_json,
-           updated_by = excluded.updated_by,
-           updated_at = excluded.updated_at`,
-        pub.id,
-        JSON.stringify(pub.payload),
-        input.memberName,
-        input.now
+        `DELETE FROM room_publications WHERE publication_id NOT IN (
+           SELECT publication_id FROM room_publications ORDER BY updated_at DESC LIMIT 500
+         )`
       );
-    }
+    });
     return { status: "ok", syncedCount: input.publications.length };
   }
 
@@ -321,6 +336,13 @@ export class LabRoomDO extends DurableObject<Env> {
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
 
     const c = input.comment;
+    // Prevent overwriting another researcher's comment by reusing an existing comment ID
+    const existing = this.ctx.storage.sql
+      .exec<{ author_name: string }>("SELECT author_name FROM room_comments WHERE id = ?", c.id)
+      .toArray();
+    if (existing.length > 0 && existing[0]!.author_name.toLowerCase() !== c.authorName.toLowerCase()) {
+      return { status: "forbidden" };
+    }
     this.ctx.storage.sql.exec(
       `INSERT INTO room_comments (id, room_id, publication_key, publication_title, page_number, quoted_passage, author_name, author_orcid, body, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -349,22 +371,25 @@ export class LabRoomDO extends DurableObject<Env> {
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
 
     const v = input.vote;
-    this.ctx.storage.sql.exec(
-      `INSERT INTO room_prisma_votes (id, publication_key, reviewer_name, decision, exclusion_reason, rationale, voted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(publication_key, reviewer_name) DO UPDATE SET
-         decision = excluded.decision,
-         exclusion_reason = excluded.exclusion_reason,
-         rationale = excluded.rationale,
-         voted_at = excluded.voted_at`,
-      v.id,
-      v.publicationKey,
-      v.reviewerName,
-      v.decision,
-      v.exclusionReason,
-      v.rationale,
-      v.votedAt
-    );
+    // Deduplicate reviewer votes case-insensitively before inserting canonical record
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "DELETE FROM room_prisma_votes WHERE publication_key = ? AND lower(reviewer_name) = lower(?)",
+        v.publicationKey,
+        v.reviewerName
+      );
+      this.ctx.storage.sql.exec(
+        `INSERT INTO room_prisma_votes (id, publication_key, reviewer_name, decision, exclusion_reason, rationale, voted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        v.id,
+        v.publicationKey,
+        v.reviewerName,
+        v.decision,
+        v.exclusionReason,
+        v.rationale,
+        v.votedAt
+      );
+    });
     return { status: "ok", votedAt: v.votedAt };
   }
 }

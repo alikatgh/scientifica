@@ -38,6 +38,21 @@ struct CommandPaletteOverlay: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 14.5))
                     .focused($queryFocused)
+                    .onChange(of: query) { _, _ in
+                        selectedIndex = 0
+                    }
+                    .onKeyPress(.downArrow) {
+                        if !results.isEmpty {
+                            selectedIndex = (selectedIndex + 1) % results.count
+                        }
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        if !results.isEmpty {
+                            selectedIndex = (selectedIndex - 1 + results.count) % results.count
+                        }
+                        return .handled
+                    }
                     .onSubmit {
                         if !results.isEmpty {
                             let idx = min(selectedIndex, results.count - 1)

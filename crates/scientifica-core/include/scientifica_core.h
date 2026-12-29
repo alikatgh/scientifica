@@ -4,6 +4,9 @@
 #ifndef SCIENTIFICA_CORE_H
 #define SCIENTIFICA_CORE_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -13,6 +16,11 @@ char *scientifica_core_version(void);
 char *scientifica_eval_omni_json(const char *query_utf8);
 char *scientifica_welch_json(const char *payload_utf8);
 char *scientifica_meta_json(const char *studies_json);
+char *scientifica_molar_mass_json(const char *formula_utf8);
+char *scientifica_dna_json(const char *seq_utf8);
+char *scientifica_grim_json(double mean, size_t n, uint32_t decimals);
+char *scientifica_fdr_json(const char *pvals_json);
+char *scientifica_audit_bibtex_json(const char *bibtex_utf8);
 
 #ifdef __cplusplus
 }

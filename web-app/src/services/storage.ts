@@ -101,17 +101,28 @@ export const STARTER_PUBLICATIONS: Publication[] = [
   },
 ];
 
+let cachedDBPromise: Promise<IDBDatabase> | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDBPromise) return cachedDBPromise;
+  cachedDBPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_KV)) db.createObjectStore(STORE_KV);
       if (!db.objectStoreNames.contains(STORE_PDFS)) db.createObjectStore(STORE_PDFS);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => { cachedDBPromise = null; };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDBPromise = null;
+      reject(req.error);
+    };
   });
+  return cachedDBPromise;
 }
 
 export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
@@ -146,7 +157,7 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
   };
 }
 
-export async function saveWorkspace(snapshot: WorkspaceSnapshot): Promise<void> {
+export async function saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }> {
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
@@ -155,8 +166,34 @@ export async function saveWorkspace(snapshot: WorkspaceSnapshot): Promise<void> 
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function deletePDFBlob(pubID: string): Promise<void> {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PDFS, "readwrite");
+      tx.objectStore(STORE_PDFS).delete(pubID);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   } catch {
-    // Non-fatal in private browsing
+    // non-fatal
+  }
+}
+
+export async function copyPDFBlob(fromPubID: string, toPubID: string): Promise<boolean> {
+  try {
+    const existing = await loadPDFBlob(fromPubID);
+    if (!existing) return false;
+    await savePDFBlob(toPubID, existing);
+    return true;
+  } catch {
+    return false;
   }
 }
 

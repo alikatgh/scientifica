@@ -7,7 +7,7 @@ mod pdf_viewer;
 mod studios;
 mod theme;
 
-use crate::app::{QuitApp, ScientificaWorkbench, TogglePalette, ToggleTheme};
+use crate::app::{QuitApp, ScientificaWorkbench, TogglePalette, ToggleSearch, ToggleTheme};
 use gpui::{
     App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
@@ -18,6 +18,8 @@ fn main() {
         cx.bind_keys([
             KeyBinding::new("cmd-k", TogglePalette, None),
             KeyBinding::new("ctrl-k", TogglePalette, None),
+            KeyBinding::new("cmd-f", ToggleSearch, None),
+            KeyBinding::new("ctrl-f", ToggleSearch, None),
             KeyBinding::new("cmd-shift-t", ToggleTheme, None),
             KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
             KeyBinding::new("cmd-q", QuitApp, None),

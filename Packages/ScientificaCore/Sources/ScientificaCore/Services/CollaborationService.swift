@@ -19,11 +19,9 @@ public enum CollabError: Error, LocalizedError, Sendable {
 /// Dual-mode scientific collaboration engine:
 /// 1. Live Cloudflare Lab Rooms (`https://collab.scientifica.aulenor.com` or self-hosted institutional Worker)
 /// 2. Git-Native Research Packs (deterministic folder of JSON + BibTeX + Markdown + CSV for GitHub/GitLab/air-gapped labs)
-public final class CollaborationService: @unchecked Sendable {
+public final class CollaborationService: Sendable {
     public static let defaultServerURL = "https://collab.scientifica.aulenor.com"
     private let session: URLSession
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
 
     public init(session: URLSession? = nil) {
         if let session {
@@ -33,11 +31,19 @@ public final class CollaborationService: @unchecked Sendable {
             cfg.timeoutIntervalForRequest = 20
             self.session = URLSession(configuration: cfg)
         }
-        self.encoder = JSONEncoder()
-        self.encoder.dateEncodingStrategy = .iso8601
-        self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        self.decoder = JSONDecoder()
-        self.decoder.dateDecodingStrategy = .iso8601
+    }
+
+    private func makeEncoder() -> JSONEncoder {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return enc
+    }
+
+    private func makeDecoder() -> JSONDecoder {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        return dec
     }
 
     // MARK: - Live Cloudflare Lab Rooms API
@@ -64,7 +70,7 @@ public final class CollaborationService: @unchecked Sendable {
         let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
         struct CreateResp: Decodable { let roomId: String; let name: String; let inviteCode: String; let blindScreening: Bool }
-        let parsed = try decoder.decode(CreateResp.self, from: data)
+        let parsed = try makeDecoder().decode(CreateResp.self, from: data)
         return LabRoom(
             id: parsed.roomId,
             name: parsed.name,
@@ -100,7 +106,7 @@ public final class CollaborationService: @unchecked Sendable {
         let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
         struct JoinResp: Decodable { let roomId: String; let name: String; let inviteCode: String; let blindScreening: Bool }
-        let parsed = try decoder.decode(JoinResp.self, from: data)
+        let parsed = try makeDecoder().decode(JoinResp.self, from: data)
         return LabRoom(
             id: parsed.roomId,
             name: parsed.name,
@@ -118,29 +124,39 @@ public final class CollaborationService: @unchecked Sendable {
         let base = room.serverBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         var comps = URLComponents(string: "\(base)/api/rooms/\(room.id)/snapshot")
         comps?.queryItems = [
-            URLQueryItem(name: "inviteCode", value: room.inviteCode),
             URLQueryItem(name: "reviewer", value: room.memberName)
         ]
         guard let url = comps?.url else { throw CollabError.invalidEndpoint(base) }
-        let (data, resp) = try await session.data(from: url)
+        var req = URLRequest(url: url)
+        req.setValue(room.inviteCode, forHTTPHeaderField: "X-Scientifica-Invite")
+        let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
-        return try decoder.decode(RemoteRoomSnapshot.self, from: data)
+        return try makeDecoder().decode(RemoteRoomSnapshot.self, from: data)
     }
 
     public func syncPublications(room: LabRoom, publications: [Publication]) async throws {
         let base = room.serverBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: "\(base)/api/rooms/\(room.id)/sync") else { throw CollabError.invalidEndpoint(base) }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         struct SyncBody: Encodable {
             let inviteCode: String
             let memberName: String
             let publications: [Publication]
         }
-        req.httpBody = try encoder.encode(SyncBody(inviteCode: room.inviteCode, memberName: room.memberName, publications: publications))
-        let (data, resp) = try await session.data(for: req)
-        try validateHTTP(resp, data: data)
+        let enc = makeEncoder()
+        // Chunk into batches of 50 to stay safely under Worker's 512 KiB HTTP 413 body limit
+        let batchSize = 50
+        var idx = 0
+        while idx < publications.count {
+            let end = min(idx + batchSize, publications.count)
+            let chunk = Array(publications[idx..<end])
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try enc.encode(SyncBody(inviteCode: room.inviteCode, memberName: room.memberName, publications: chunk))
+            let (data, resp) = try await session.data(for: req)
+            try validateHTTP(resp, data: data)
+            idx = end
+        }
     }
 
     public func postComment(room: LabRoom, comment: PaperDiscussionComment) async throws {
@@ -153,7 +169,7 @@ public final class CollaborationService: @unchecked Sendable {
             let inviteCode: String
             let comment: PaperDiscussionComment
         }
-        req.httpBody = try encoder.encode(CommentBody(inviteCode: room.inviteCode, comment: comment))
+        req.httpBody = try makeEncoder().encode(CommentBody(inviteCode: room.inviteCode, comment: comment))
         let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
     }
@@ -212,21 +228,27 @@ public final class CollaborationService: @unchecked Sendable {
         try BibTeXCodec.encode(publications).write(to: packRoot.appendingPathComponent("references.bib"), atomically: true, encoding: .utf8)
         try EvidenceMatrixExporter.toCSV(publications: publications).write(to: packRoot.appendingPathComponent("evidence-matrix.csv"), atomically: true, encoding: .utf8)
 
-        // 2. One deterministic JSON file per publication (zero merge conflicts in Git!)
+        let enc = makeEncoder()
+
+        // 2. One deterministic JSON file per publication (path-traversal safe, zero merge conflicts in Git!)
         for pub in publications {
-            let filename = "\(pub.citekey.isEmpty ? pub.id.uuidString : pub.citekey)-\(pub.id.uuidString.prefix(8)).json"
-            let data = try encoder.encode(pub)
-            try data.write(to: packRoot.appendingPathComponent("papers/\(filename)"), options: .atomic)
+            let rawStem = "\(pub.citekey.isEmpty ? pub.id.uuidString : pub.citekey)-\(pub.id.uuidString.prefix(8))"
+            let safeFilename = ManagedFileVault.sanitizeFilename(rawStem, defaultExtension: "json")
+            let data = try enc.encode(pub)
+            try data.write(to: packRoot.appendingPathComponent("papers", isDirectory: true).appendingPathComponent(safeFilename), options: .atomic)
         }
 
         // 3. PRISMA screening ledger
-        let prismaData = try encoder.encode(screeningRecords)
+        let prismaData = try enc.encode(screeningRecords)
         try prismaData.write(to: packRoot.appendingPathComponent("prisma-screening.json"), options: .atomic)
 
-        // 4. Lab Notebook entries (JSON + human-readable Markdown)
+        // 4. Lab Notebook entries (JSON + human-readable Markdown, sanitized stems)
         for entry in labEntries {
-            let stem = "\(entry.projectCode)-\(entry.id.uuidString.prefix(8))"
-            try encoder.encode(entry).write(to: packRoot.appendingPathComponent("lab-notebook/\(stem).json"), options: .atomic)
+            let rawStem = "\(entry.projectCode)-\(entry.id.uuidString.prefix(8))"
+            let jsonFile = ManagedFileVault.sanitizeFilename(rawStem, defaultExtension: "json")
+            let mdFile = ManagedFileVault.sanitizeFilename(rawStem, defaultExtension: "md")
+            let labDir = packRoot.appendingPathComponent("lab-notebook", isDirectory: true)
+            try enc.encode(entry).write(to: labDir.appendingPathComponent(jsonFile), options: .atomic)
             let md = """
             # \(entry.projectCode): \(entry.title)
             - **Author:** \(entry.authorName)
@@ -242,13 +264,13 @@ public final class CollaborationService: @unchecked Sendable {
             ## Observations
             \(entry.observations)
             """
-            try md.write(to: packRoot.appendingPathComponent("lab-notebook/\(stem).md"), atomically: true, encoding: .utf8)
+            try md.write(to: labDir.appendingPathComponent(mdFile), atomically: true, encoding: .utf8)
         }
 
         // 5. Rebuttal projects
         for project in rebuttals {
             let stem = "rebuttal-\(project.id.uuidString.prefix(8))"
-            try encoder.encode(project).write(to: packRoot.appendingPathComponent("rebuttals/\(stem).json"), options: .atomic)
+            try enc.encode(project).write(to: packRoot.appendingPathComponent("rebuttals/\(stem).json"), options: .atomic)
             try RebuttalExporter.toMarkdown(project).write(to: packRoot.appendingPathComponent("rebuttals/\(stem).md"), atomically: true, encoding: .utf8)
         }
 
@@ -282,39 +304,45 @@ public final class CollaborationService: @unchecked Sendable {
         rebuttals: [RebuttalProject]
     ) {
         let fm = FileManager.default
+        let dec = makeDecoder()
+        let manifestURL = packRoot.appendingPathComponent("manifest.json")
+        guard fm.fileExists(atPath: manifestURL.path) else {
+            throw CollabError.invalidEndpoint("Not a valid .scientifica-pack folder (missing manifest.json)")
+        }
         var pubs: [Publication] = []
         let papersDir = packRoot.appendingPathComponent("papers", isDirectory: true)
-        if let files = try? fm.contentsOfDirectory(at: papersDir, includingPropertiesForKeys: nil) {
+        if fm.fileExists(atPath: papersDir.path) {
+            let files = try fm.contentsOfDirectory(at: papersDir, includingPropertiesForKeys: nil)
             for f in files where f.pathExtension == "json" {
-                if let data = try? Data(contentsOf: f), let pub = try? decoder.decode(Publication.self, from: data) {
-                    pubs.append(pub)
-                }
+                let data = try Data(contentsOf: f)
+                pubs.append(try dec.decode(Publication.self, from: data))
             }
         }
 
         var screening: [ScreeningRecord] = []
         let prismaURL = packRoot.appendingPathComponent("prisma-screening.json")
-        if let data = try? Data(contentsOf: prismaURL), let decoded = try? decoder.decode([ScreeningRecord].self, from: data) {
-            screening = decoded
+        if fm.fileExists(atPath: prismaURL.path) {
+            let data = try Data(contentsOf: prismaURL)
+            screening = try dec.decode([ScreeningRecord].self, from: data)
         }
 
         var labEntries: [LabNotebookEntry] = []
         let labDir = packRoot.appendingPathComponent("lab-notebook", isDirectory: true)
-        if let files = try? fm.contentsOfDirectory(at: labDir, includingPropertiesForKeys: nil) {
+        if fm.fileExists(atPath: labDir.path) {
+            let files = try fm.contentsOfDirectory(at: labDir, includingPropertiesForKeys: nil)
             for f in files where f.pathExtension == "json" {
-                if let data = try? Data(contentsOf: f), let entry = try? decoder.decode(LabNotebookEntry.self, from: data) {
-                    labEntries.append(entry)
-                }
+                let data = try Data(contentsOf: f)
+                labEntries.append(try dec.decode(LabNotebookEntry.self, from: data))
             }
         }
 
         var rebuttals: [RebuttalProject] = []
         let rebDir = packRoot.appendingPathComponent("rebuttals", isDirectory: true)
-        if let files = try? fm.contentsOfDirectory(at: rebDir, includingPropertiesForKeys: nil) {
+        if fm.fileExists(atPath: rebDir.path) {
+            let files = try fm.contentsOfDirectory(at: rebDir, includingPropertiesForKeys: nil)
             for f in files where f.pathExtension == "json" {
-                if let data = try? Data(contentsOf: f), let reb = try? decoder.decode(RebuttalProject.self, from: data) {
-                    rebuttals.append(reb)
-                }
+                let data = try Data(contentsOf: f)
+                rebuttals.append(try dec.decode(RebuttalProject.self, from: data))
             }
         }
 

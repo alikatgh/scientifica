@@ -183,9 +183,16 @@ pub fn lookup_element(query: &str) -> Option<&'static ElementInfo> {
 
 pub fn lookup_buffer(query: &str) -> Option<&'static BufferRecipe> {
     let q = query.trim().to_lowercase();
-    WET_LAB_BUFFERS
-        .iter()
-        .find(|b| b.code.to_lowercase() == q || b.name.to_lowercase().contains(&q))
+    if q.len() < 2 {
+        return None;
+    }
+    if let Some(exact) = WET_LAB_BUFFERS.iter().find(|b| b.code.to_lowercase() == q) {
+        return Some(exact);
+    }
+    if q.len() >= 3 {
+        return WET_LAB_BUFFERS.iter().find(|b| b.name.to_lowercase().contains(&q));
+    }
+    None
 }
 
 pub fn atomic_weight(symbol: &str) -> Option<f64> {
@@ -193,7 +200,11 @@ pub fn atomic_weight(symbol: &str) -> Option<f64> {
 }
 
 pub fn formula_molar_mass(formula: &str) -> Option<FormulaResult> {
-    let normalized = formula.trim().replace('·', ".").replace('*', ".");
+    let normalized = formula
+        .trim()
+        .replace('·', ".")
+        .replace('*', ".")
+        .replace(' ', "");
     if normalized.is_empty() {
         return None;
     }
@@ -207,13 +218,20 @@ pub fn formula_molar_mass(formula: &str) -> Option<FormulaResult> {
         let mut idx = 0usize;
         let mut lead = 0usize;
         while idx < chars.len() && chars[idx].is_ascii_digit() {
-            lead = lead * 10 + (chars[idx] as usize - '0' as usize);
+            lead = lead.checked_mul(10)?.checked_add(chars[idx] as usize - '0' as usize)?;
             idx += 1;
         }
-        let mult = if lead > 0 { lead } else { 1 };
+        let mult = if idx > 0 {
+            if lead == 0 { return None; }
+            lead
+        } else {
+            1
+        };
         let parsed = parse_segment(&chars[idx..])?;
         for (k, v) in parsed {
-            *total.entry(k).or_insert(0) += v * mult;
+            let scaled = v.checked_mul(mult)?;
+            let entry = total.entry(k).or_insert(0);
+            *entry = entry.checked_add(scaled)?;
         }
     }
     if total.is_empty() {
@@ -238,30 +256,43 @@ pub fn formula_molar_mass(formula: &str) -> Option<FormulaResult> {
 
 fn parse_segment(chars: &[char]) -> Option<BTreeMap<String, usize>> {
     let mut i = 0usize;
-    let mut stack: Vec<BTreeMap<String, usize>> = vec![BTreeMap::new()];
-    let read_int = |idx: &mut usize| -> usize {
+    let mut stack: Vec<(Option<char>, BTreeMap<String, usize>)> = vec![(None, BTreeMap::new())];
+    let read_int = |idx: &mut usize| -> Option<usize> {
+        let start = *idx;
         let mut v = 0usize;
         while *idx < chars.len() && chars[*idx].is_ascii_digit() {
-            v = v * 10 + (chars[*idx] as usize - '0' as usize);
+            v = v.checked_mul(10)?.checked_add(chars[*idx] as usize - '0' as usize)?;
             *idx += 1;
         }
-        if v > 0 { v } else { 1 }
+        if *idx == start {
+            Some(1)
+        } else if v == 0 {
+            None
+        } else {
+            Some(v)
+        }
     };
     while i < chars.len() {
         let ch = chars[i];
         if ch == '(' || ch == '[' {
-            stack.push(BTreeMap::new());
+            stack.push((Some(ch), BTreeMap::new()));
             i += 1;
         } else if ch == ')' || ch == ']' {
             if stack.len() <= 1 {
                 return None;
             }
+            let expected = if ch == ')' { '(' } else { '[' };
             i += 1;
-            let m = read_int(&mut i);
-            let group = stack.pop()?;
-            let top = stack.last_mut()?;
+            let m = read_int(&mut i)?;
+            let (opener, group) = stack.pop()?;
+            if opener != Some(expected) {
+                return None;
+            }
+            let top = &mut stack.last_mut()?.1;
             for (k, v) in group {
-                *top.entry(k).or_insert(0) += v * m;
+                let scaled = v.checked_mul(m)?;
+                let entry = top.entry(k).or_insert(0);
+                *entry = entry.checked_add(scaled)?;
             }
         } else if ch.is_ascii_uppercase() {
             let mut sym = String::new();
@@ -272,15 +303,16 @@ fn parse_segment(chars: &[char]) -> Option<BTreeMap<String, usize>> {
                 i += 1;
             }
             atomic_weight(&sym)?;
-            let cnt = read_int(&mut i);
-            let top = stack.last_mut()?;
-            *top.entry(sym).or_insert(0) += cnt;
+            let cnt = read_int(&mut i)?;
+            let top = &mut stack.last_mut()?.1;
+            let entry = top.entry(sym).or_insert(0);
+            *entry = entry.checked_add(cnt)?;
         } else {
             return None;
         }
     }
     if stack.len() == 1 {
-        stack.pop()
+        stack.pop().map(|(_, m)| m)
     } else {
         None
     }

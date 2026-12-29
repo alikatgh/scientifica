@@ -447,6 +447,8 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
     /// Checks Crossref and OpenAlex for retraction flags, expressions of concern,
     /// or a published journal version superseding an arXiv preprint.
     public func checkIntegrityAndPreprintUpgrade(for publication: Publication) async -> IntegrityCheckResult {
+        var verifiedByAuthority = false
+
         // 1. Check OpenAlex by DOI (or title for arXiv preprints)
         if let doi = publication.doi, !doi.isEmpty {
             let encoded = doi.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? doi
@@ -454,6 +456,7 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
                let (data, resp) = try? await session.data(from: url),
                let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                let work = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                verifiedByAuthority = true
                 if (work["is_retracted"] as? Bool) == true {
                     return IntegrityCheckResult(
                         status: .retracted,
@@ -467,6 +470,7 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
                let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let msg = root["message"] as? [String: Any] {
+                verifiedByAuthority = true
                 if let relation = msg["relation"] as? [String: Any],
                    let isRetracted = relation["is-retracted-by"] as? [[String: Any]], !isRetracted.isEmpty {
                     let noticeDOI = isRetracted.first?["id"] as? String
@@ -495,23 +499,32 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
         // 2. If this is a preprint (or has an arXiv DOI), check if a peer-reviewed published version exists
         let isPreprintRecord = publication.type == .preprint || (publication.doi?.lowercased().hasPrefix("10.48550/arxiv.") ?? false)
         if isPreprintRecord {
-            let candidates = (try? await searchOpenAlex(query: publication.title, limit: 5)) ?? []
-            let expectedNorm = DuplicateDetector.normalizeTitle(publication.title)
-            for hit in candidates {
-                guard let hitDOI = hit.publication.doi,
-                      !hitDOI.lowercased().hasPrefix("10.48550/arxiv."),
-                      !hit.publication.venue.isEmpty,
-                      hit.publication.venue.lowercased() != "arxiv" else { continue }
-                if DuplicateDetector.normalizeTitle(hit.publication.title) == expectedNorm {
-                    return IntegrityCheckResult(
-                        status: .supersededByPublished,
-                        detail: "Peer-reviewed version published in \(hit.publication.venue)\(hit.publication.year.map { " (\($0))" } ?? "").",
-                        publishedDOI: hitDOI,
-                        publishedVenue: hit.publication.venue,
-                        publishedYear: hit.publication.year
-                    )
+            if let candidates = try? await searchOpenAlex(query: publication.title, limit: 5) {
+                verifiedByAuthority = true
+                let expectedNorm = DuplicateDetector.normalizeTitle(publication.title)
+                for hit in candidates {
+                    guard let hitDOI = hit.publication.doi,
+                          !hitDOI.lowercased().hasPrefix("10.48550/arxiv."),
+                          !hit.publication.venue.isEmpty,
+                          hit.publication.venue.lowercased() != "arxiv" else { continue }
+                    if DuplicateDetector.normalizeTitle(hit.publication.title) == expectedNorm {
+                        return IntegrityCheckResult(
+                            status: .supersededByPublished,
+                            detail: "Peer-reviewed version published in \(hit.publication.venue)\(hit.publication.year.map { " (\($0))" } ?? "").",
+                            publishedDOI: hitDOI,
+                            publishedVenue: hit.publication.venue,
+                            publishedYear: hit.publication.year
+                        )
+                    }
                 }
             }
+        }
+
+        guard verifiedByAuthority else {
+            return IntegrityCheckResult(
+                status: .unchecked,
+                detail: "Offline or upstream Crossref/OpenAlex APIs unavailable — retraction status not verified."
+            )
         }
 
         return IntegrityCheckResult(

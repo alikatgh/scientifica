@@ -182,11 +182,8 @@ struct PeerReviewStudioView: View {
                     .controlSize(.small)
                 }
 
-                ForEach(project.comments.indices, id: \.self) { idx in
-                    let item = project.comments[idx]
-                    if filterStatus == nil || item.status == filterStatus {
-                        commentCard(projectBinding: projBinding, index: idx)
-                    }
+                ForEach(project.comments.filter { filterStatus == nil || $0.status == filterStatus }) { item in
+                    commentCard(projectBinding: projBinding, commentID: item.id)
                 }
             }
             .padding(18)
@@ -194,13 +191,18 @@ struct PeerReviewStudioView: View {
     }
 
     @ViewBuilder
-    private func commentCard(projectBinding: Binding<RebuttalProject>, index: Int) -> some View {
+    private func commentCard(projectBinding: Binding<RebuttalProject>, commentID: UUID) -> some View {
+        if let initial = projectBinding.wrappedValue.comments.first(where: { $0.id == commentID }) {
         let itemBinding = Binding<ReviewerCommentItem>(
-            get: { projectBinding.wrappedValue.comments[index] },
+            get: {
+                projectBinding.wrappedValue.comments.first(where: { $0.id == commentID }) ?? initial
+            },
             set: { newVal in
                 var copy = projectBinding.wrappedValue
-                copy.comments[index] = newVal
-                projectBinding.wrappedValue = copy
+                if let idx = copy.comments.firstIndex(where: { $0.id == commentID }) {
+                    copy.comments[idx] = newVal
+                    projectBinding.wrappedValue = copy
+                }
             }
         )
         let item = itemBinding.wrappedValue
@@ -229,7 +231,7 @@ struct PeerReviewStudioView: View {
                 Spacer()
                 Button {
                     var copy = projectBinding.wrappedValue
-                    copy.comments.remove(at: index)
+                    copy.comments.removeAll(where: { $0.id == commentID })
                     projectBinding.wrappedValue = copy
                 } label: {
                     Image(systemName: "trash")
@@ -312,5 +314,6 @@ struct PeerReviewStudioView: View {
         .background(ScientificaTheme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(ScientificaTheme.separator, lineWidth: 0.7))
+        }
     }
 }

@@ -211,8 +211,20 @@ public final class AppState {
         }()
         try? fm.createDirectory(at: rootDir, withIntermediateDirectories: true)
 
-        self.store = try! SQLiteStore(databaseURL: rootDir.appendingPathComponent("library.sqlite"))
-        self.vault = try! ManagedFileVault(vaultDirectory: rootDir.appendingPathComponent("Vault", isDirectory: true))
+        let fallbackRoot = fm.temporaryDirectory.appendingPathComponent("ScientificaFallback", isDirectory: true)
+        try? fm.createDirectory(at: fallbackRoot, withIntermediateDirectories: true)
+
+        if let openedStore = try? SQLiteStore(databaseURL: rootDir.appendingPathComponent("library.sqlite")) {
+            self.store = openedStore
+        } else {
+            self.store = try! SQLiteStore(databaseURL: fallbackRoot.appendingPathComponent("library-recovery.sqlite"))
+            self.statusBanner = "Primary library database could not be opened — running in temporary recovery store."
+        }
+        if let openedVault = try? ManagedFileVault(vaultDirectory: rootDir.appendingPathComponent("Vault", isDirectory: true)) {
+            self.vault = openedVault
+        } else {
+            self.vault = try! ManagedFileVault(vaultDirectory: fallbackRoot.appendingPathComponent("Vault", isDirectory: true))
+        }
         self.metadataService = ScholarlyMetadataService()
         self.referenceEngine = ReferenceRetrievalEngine(metadataService: metadataService, store: store, vault: vault)
         self.aiService = AIChatService()
@@ -1263,12 +1275,14 @@ public final class AppState {
 
     public func configureLiveBibTeXSync(url: URL) {
         do {
+            // Ensure file exists on disk BEFORE creating security-scoped bookmark (avoids NSCocoaErrorDomain 260 on new NSSavePanel paths)
+            let bib = BibTeXCodec.encode(activePublications)
+            try bib.write(to: url, atomically: true, encoding: .utf8)
             let bookmark = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
             liveBibSyncBookmark = bookmark
             liveBibSyncPathDisplay = url.lastPathComponent
             try store.saveSetting(bookmark, forKey: "live_bib_sync_bookmark")
             try store.saveSetting(url.lastPathComponent, forKey: "live_bib_sync_name")
-            syncLiveBibTeXIfConfigured()
             statusBanner = "Live Auto-Sync enabled for \(url.lastPathComponent)."
         } catch {
             statusBanner = "Could not enable Live BibTeX Sync: \(error.localizedDescription)"

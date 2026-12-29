@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 // Stable C-ABI JSON FFI Bridge for Swift (macOS/iOS XCFramework) & Kotlin (Android JNI).
 
-use crate::biostats::{dersimonian_laird, welch_t_test, MetaStudy};
+use crate::biostats::{benjamini_hochberg_fdr, dersimonian_laird, welch_t_test, MetaStudy};
+use crate::chemistry::formula_molar_mass;
+use crate::citations::audit_bibtex;
+use crate::genomics::dna_summary;
+use crate::integrity::grim_test;
 use crate::omni::evaluate_omni_query;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -74,9 +78,75 @@ pub unsafe extern "C" fn scientifica_meta_json(studies_json: *const c_char) -> *
         return to_c_string("null".into());
     }
     let raw = CStr::from_ptr(studies_json).to_string_lossy();
-    let studies: Vec<MetaStudy> = serde_json::from_str(&raw).unwrap_or_default();
+    let Ok(studies) = serde_json::from_str::<Vec<MetaStudy>>(&raw) else {
+        return to_c_string(r#"{"error":"invalid JSON array of MetaStudy"}"#.into());
+    };
     let res = dersimonian_laird(&studies);
     to_c_string(serde_json::to_string(&res).unwrap_or_else(|_| "null".into()))
+}
+
+/// Compute molar mass & elemental composition JSON for a chemical formula.
+///
+/// # Safety
+/// `formula_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_molar_mass_json(formula_utf8: *const c_char) -> *mut c_char {
+    if formula_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    let f = CStr::from_ptr(formula_utf8).to_string_lossy();
+    let res = formula_molar_mass(&f);
+    to_c_string(serde_json::to_string(&res).unwrap_or_else(|_| "null".into()))
+}
+
+/// Compute DNA summary JSON (length, GC%, Wallace/Salt Tm, reverse complement, Frame 1 protein).
+///
+/// # Safety
+/// `seq_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_dna_json(seq_utf8: *const c_char) -> *mut c_char {
+    if seq_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    let s = CStr::from_ptr(seq_utf8).to_string_lossy();
+    let res = dna_summary(&s);
+    to_c_string(serde_json::to_string(&res).unwrap_or_else(|_| "null".into()))
+}
+
+/// Run GRIM mean granularity test and return JSON `{"pass":bool,"nearest":f64}`.
+#[no_mangle]
+pub extern "C" fn scientifica_grim_json(mean: f64, n: usize, decimals: u32) -> *mut c_char {
+    let (pass, nearest) = grim_test(mean, n, decimals);
+    to_c_string(serde_json::json!({ "pass": pass, "nearest": nearest }).to_string())
+}
+
+/// Compute Benjamini-Hochberg FDR adjusted q-values from a JSON array of p-values.
+///
+/// # Safety
+/// `pvals_json` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_fdr_json(pvals_json: *const c_char) -> *mut c_char {
+    if pvals_json.is_null() {
+        return to_c_string("[]".into());
+    }
+    let raw = CStr::from_ptr(pvals_json).to_string_lossy();
+    let Ok(ps) = serde_json::from_str::<Vec<f64>>(&raw) else {
+        return to_c_string(r#"{"error":"invalid JSON array of p-values"}"#.into());
+    };
+    to_c_string(serde_json::to_string(&benjamini_hochberg_fdr(&ps)).unwrap_or_else(|_| "[]".into()))
+}
+
+/// Audit BibTeX content and return JSON array of issue strings.
+///
+/// # Safety
+/// `bibtex_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_audit_bibtex_json(bibtex_utf8: *const c_char) -> *mut c_char {
+    if bibtex_utf8.is_null() {
+        return to_c_string("[]".into());
+    }
+    let raw = CStr::from_ptr(bibtex_utf8).to_string_lossy();
+    to_c_string(serde_json::to_string(&audit_bibtex(&raw)).unwrap_or_else(|_| "[]".into()))
 }
 
 #[cfg(test)]

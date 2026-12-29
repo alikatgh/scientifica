@@ -15,6 +15,7 @@ import {
   grimTest,
   needlemanWunsch,
   oneWayANOVA,
+  parseNumbers,
   searchOmniCatalog,
   welchTTest,
 } from "./scientificMath";
@@ -103,5 +104,21 @@ describe("Scientifica Web 510+ Scientific Engines", () => {
 
     expect(searchOmniCatalog("MW H2SO4").length).toBeGreaterThan(0);
     expect(searchOmniCatalog("grim 3.45 18").length).toBeGreaterThan(0);
+  });
+
+  it("prevents parseNumbers zero-injection, inch/rad collisions, bad brackets, and large-N Fisher freezes", () => {
+    expect(parseNumbers(" 12.4, 13.1, , 14.0 \n ")).toEqual([12.4, 13.1, 14.0]);
+    expect(parseNumbers("   ")).toEqual([]);
+
+    expect(evaluateInlineConversion("10 in to cm")?.result).toBeCloseTo(25.4, 3);
+    expect(evaluateInlineConversion("532nm to eV")?.result).toBeCloseTo(2.3305, 3);
+    expect(evaluateInlineConversion("3.14159265 rad to deg")?.result).toBeCloseTo(180, 2);
+
+    expect(analyzeFormula("Ca(OH]2")).toBeNull();
+    expect(analyzeFormula("H0O")).toBeNull();
+
+    const big2x2 = analyze2x2(250000, 10000, 15000, 225000);
+    expect(big2x2).not.toBeNull();
+    expect(big2x2!.fisherP).toBeLessThan(0.001);
   });
 });

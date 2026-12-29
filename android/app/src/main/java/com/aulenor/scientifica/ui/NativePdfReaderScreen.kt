@@ -170,13 +170,15 @@ class NativePdfSession private constructor(
             val title = resolveDisplayName(context, uri)
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 ?: throw IllegalStateException("Unable to open PDF file descriptor.")
+            var renderer: PdfRenderer? = null
             try {
-                val renderer = PdfRenderer(pfd)
+                renderer = PdfRenderer(pfd)
                 val count = renderer.pageCount
                 if (count <= 0) {
-                    runCatching { renderer.close() }
-                    runCatching { pfd.close() }
                     throw IllegalStateException("This PDF contains zero readable pages.")
+                }
+                if (!kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.isActive) {
+                    throw CancellationException("PDF open cancelled")
                 }
                 NativePdfSession(
                     pfd = pfd,
@@ -185,6 +187,7 @@ class NativePdfSession private constructor(
                     pageCount = count
                 )
             } catch (t: Throwable) {
+                runCatching { renderer?.close() }
                 runCatching { pfd.close() }
                 throw t
             }
@@ -333,9 +336,14 @@ class PdfReaderStateHolder {
                 )
                 if (session === activeSession && currentPageIndex == targetIndex) {
                     currentPageBitmap = bmp
+                    errorMessage = null
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (oom: OutOfMemoryError) {
+                errorMessage = "Page ${targetIndex + 1} exceeded graphics memory budget; try lower zoom."
+            } catch (t: Throwable) {
+                errorMessage = t.message ?: "Unable to render page ${targetIndex + 1}."
             } finally {
                 if (session === activeSession) {
                     isRenderingPage = false

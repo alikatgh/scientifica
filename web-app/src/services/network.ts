@@ -202,19 +202,47 @@ export async function joinLabRoomAPI(input: {
 export async function fetchRoomSnapshotAPI(room: LabRoom): Promise<RemoteRoomSnapshot> {
   const base = room.serverBaseURL.replace(/\/+$/, "");
   const u = new URL(`${base}/api/rooms/${room.id}/snapshot`);
-  u.searchParams.set("inviteCode", room.inviteCode);
   u.searchParams.set("reviewer", room.memberName);
-  const res = await fetch(u.toString());
+  const res = await fetch(u.toString(), {
+    headers: { "X-Scientifica-Invite": room.inviteCode },
+  });
   if (!res.ok) throw new Error(await res.text());
   return (await res.json()) as RemoteRoomSnapshot;
 }
 
-export async function syncPublicationsToRoomAPI(room: LabRoom, pubs: Publication[]): Promise<void> {
+export async function syncPublicationsToRoomAPI(room: LabRoom, pubs: Publication[]): Promise<number> {
   const base = room.serverBaseURL.replace(/\/+$/, "");
-  const res = await fetch(`${base}/api/rooms/${room.id}/sync`, {
+  const BATCH = 50;
+  let totalSynced = 0;
+  for (let i = 0; i < pubs.length; i += BATCH) {
+    const slice = pubs.slice(i, i + BATCH);
+    const res = await fetch(`${base}/api/rooms/${room.id}/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ inviteCode: room.inviteCode, memberName: room.memberName, publications: slice }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    totalSynced += slice.length;
+  }
+  return totalSynced;
+}
+
+export async function submitPrismaVoteAPI(
+  room: LabRoom,
+  vote: { publicationKey: string; decision: "Include" | "Exclude" | "Maybe" | "Undecided"; exclusionReason?: string | null; rationale?: string }
+): Promise<void> {
+  const base = room.serverBaseURL.replace(/\/+$/, "");
+  const res = await fetch(`${base}/api/rooms/${room.id}/prisma-vote`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ inviteCode: room.inviteCode, memberName: room.memberName, publications: pubs.slice(0, 200) }),
+    body: JSON.stringify({
+      inviteCode: room.inviteCode,
+      publicationKey: vote.publicationKey,
+      reviewerName: room.memberName,
+      decision: vote.decision,
+      exclusionReason: vote.exclusionReason ?? null,
+      rationale: vote.rationale ?? "",
+    }),
   });
   if (!res.ok) throw new Error(await res.text());
 }
@@ -555,7 +583,9 @@ export async function askBYOKScientificAI(
   config: AIProviderConfig,
   question: string,
   stagedPaper: Publication,
-  pageTexts: Array<{ page: number; text: string }>
+  pageTexts: Array<{ page: number; text: string }>,
+  history: Array<{ role: "user" | "assistant"; content: string }> = [],
+  signal?: AbortSignal
 ): Promise<string> {
   const trimmedQuestion = question.trim();
   if (!trimmedQuestion) {
@@ -605,10 +635,16 @@ export async function askBYOKScientificAI(
   contextParts.push(`\nResearch question:\n${trimmedQuestion}`);
   const userPrompt = contextParts.join("\n");
 
+  const priorTurns = history
+    .slice(-10)
+    .filter(m => m.content.trim().length > 0)
+    .map(m => ({ role: m.role, content: m.content }));
+
   if (config.provider === "anthropic") {
     const endpoint = base.endsWith("/messages") ? base : `${base}/messages`;
     const res = await fetch(endpoint, {
       method: "POST",
+      signal,
       headers: {
         "Content-Type": "application/json",
         "x-api-key": apiKey,
@@ -619,7 +655,7 @@ export async function askBYOKScientificAI(
         model,
         max_tokens: 4096,
         system: SCIENTIFIC_AI_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userPrompt }],
+        messages: [...priorTurns, { role: "user", content: userPrompt }],
       }),
     });
     if (!res.ok) {
@@ -639,12 +675,17 @@ export async function askBYOKScientificAI(
 
   if (config.provider === "gemini") {
     const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const geminiContents = [
+      ...priorTurns.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+      { role: "user", parts: [{ text: userPrompt }] },
+    ];
     const res = await fetch(endpoint, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: SCIENTIFIC_AI_SYSTEM_PROMPT }] },
-        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        contents: geminiContents,
       }),
     });
     if (!res.ok) {
@@ -669,11 +710,13 @@ export async function askBYOKScientificAI(
   }
   const res = await fetch(endpoint, {
     method: "POST",
+    signal,
     headers,
     body: JSON.stringify({
       model,
       messages: [
         { role: "system", content: SCIENTIFIC_AI_SYSTEM_PROMPT },
+        ...priorTurns,
         { role: "user", content: userPrompt },
       ],
     }),

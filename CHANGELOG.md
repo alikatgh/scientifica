@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.1 — 2026-12-29
+
+Cross-platform core hardening & QA-readiness pass across Web PWA, Cloudflare Lab Rooms, Rust Core / GPUI Desktop / CLI, macOS/iOS (`ScientificaCore`), and Android.
+
+### Highlights
+- **Web App & PDF Studio (`app.scientifica.aulenor.com`):** Fixed `parseNumbers` silent `0` injection in Welch *t* / ANOVA; added React `ErrorBoundary`; fixed duplicate merge to copy IndexedDB PDF blobs & reparent highlights/collections/PRISMA; fixed delete to purge PDF blobs & prune linked records; added debounced singleton IndexedDB writes with quota warning; kept `LibraryWorkspace` mounted across studio switches so PDF position & AI chat survive navigation; upgraded BYOK AI to multi-turn conversation history + `AbortSignal`; fixed `"10 in to cm"` & `"rad"` angle unit collisions, Fisher's Exact large-$N$ chi-square guard, `window`-bound PDF shortcuts, hit-0 search jump, sentence-chunked Read Aloud, and `pdfjs-dist` code splitting.
+- **Cloudflare Lab Rooms (`collab.scientifica.aulenor.com`):** Hardened UUID/invite validation before Durable Object instantiation, added `X-Scientifica-Invite` header auth (stopping URL query token leakage), enforced comment author ownership & PI role protection, case-normalized PRISMA votes, and bounded transactional room sync.
+- **Rust Core, GPUI Desktop & CLI (`crates/scientifica-core`, `crates/scientifica-desktop`, `scientifica-cli`):** Added real SQLite FTS5 `MATCH` search, full CRUD delete APIs, BibTeX/RIS/CSL-JSON parsers, full `.scientifica-pack` export/import/verify, case-sensitive SI prefixes (`meV`/`MeV`, `mPa`/`MPa`), Student-$t$ 95% CI, cached PDFium instance, LaTeX-escaped rebuttals, scrollable GPUI panes, native PDF file picker, working zoom + side-by-side Pin Page Peek, 5-color highlights, clipboard/URL actions, keyboard navigation, signed Forest Plots, and expanded CLI (`lib`, `cite`, `bib import/export/dedup`, `pack export/import`).
+- **Apple Native (`ScientificaCore`, macOS & iOS):** Eliminated startup `try!` crashes and integer overflow traps, fixed O(1) FTS5 rebuild excluding trashed papers, fixed offline retraction false-verified stamp, thread-safe chunked `CollaborationService` + sanitized pack filenames, fixed Live `.bib` first-save bookmark error, stable-ID Peer Review Studio rows, `⌘K` arrow-key navigation, scroll-preserving `SnapshotWebReaderView`, and iOS dual-reviewer PRISMA conflict preservation.
+- **Android (`android/`):** Added atomic `ScientificaVault` local persistence across rotation/process death, fixed `PdfRenderer` cancellation leak & OOM guards, added Aulenor Archival Reading Room Light/Dark theme + `enableEdgeToEdge()` + `.imePadding()`, expanded `ScientificaEngine` to all 118 IUPAC elements + Wallace short-DNA $T_m$ + `Locale.US`, and upgraded `CollabClient` with Create/Join/Snapshot/PRISMA vote endpoints.
+
 ## 2.5.0 — 2026-12-29
 
 Clean-room Shared Rust Core (`scientifica-core`) + Native GPU-Accelerated Linux/Windows Desktop Workbench (`scientifica-desktop`, Zed GPUI 0.3 Apache-2.0 + PDFium).

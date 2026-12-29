@@ -4,7 +4,7 @@ import ScientificaCore
 import SwiftUI
 import WebKit
 
-/// Sandboxed local HTML web snapshot and EPUB reader with JavaScript disabled by default for security.
+/// Sandboxed local HTML web snapshot reader with JavaScript disabled by default and scroll-preserving coordinator.
 struct SnapshotWebReaderView: View {
     @Bindable var state: AppState
     let attachment: Attachment
@@ -38,21 +38,41 @@ struct SnapshotWebReaderView: View {
 private struct LocalHTMLWebView: NSViewRepresentable {
     let fileURL: URL
 
+    final class Coordinator {
+        var loadedURL: URL?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         let webView = WKWebView(frame: .zero, configuration: config)
-        load(in: webView)
+        loadIfNeeded(in: webView, coordinator: context.coordinator)
         return webView
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
-        load(in: nsView)
+        loadIfNeeded(in: nsView, coordinator: context.coordinator)
     }
 
-    private func load(in webView: WKWebView) {
+    private func loadIfNeeded(in webView: WKWebView, coordinator: Coordinator) {
+        guard coordinator.loadedURL != fileURL else { return }
+        coordinator.loadedURL = fileURL
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
         if let html = try? String(contentsOf: fileURL, encoding: .utf8) {
             webView.loadHTMLString(html, baseURL: nil)
+        } else {
+            let fallback = """
+            <html><body style="font-family:-apple-system,sans-serif;padding:32px;background:#f6f5f0;color:#12161d">
+            <h3>Archival Package Preview</h3>
+            <p>Binary archive (<code>\(fileURL.lastPathComponent)</code>) cannot be rendered as raw UTF-8 HTML. Open in Books or export chapters to HTML/PDF.</p>
+            </body></html>
+            """
+            webView.loadHTMLString(fallback, baseURL: nil)
         }
     }
 }

@@ -102,7 +102,14 @@ pub fn dna_summary(raw: &str) -> Option<DnaSummary> {
             _ => 'N',
         })
         .collect();
-    let tm = 81.5 + 16.6 * 0.05f64.log10() + 0.41 * gc - (675.0 / (seq.len() as f64));
+    let at = seq.chars().filter(|&c| c == 'A' || c == 'T').count() as f64;
+    let gc_cnt = seq.chars().filter(|&c| c == 'G' || c == 'C').count() as f64;
+    // Wallace rule for short oligos (< 14 bp); standard salt-adjusted (50 mM Na+) formula for >= 14 bp
+    let tm = if seq.len() < 14 {
+        2.0 * at + 4.0 * gc_cnt
+    } else {
+        81.5 + 16.6 * 0.05f64.log10() + 0.41 * gc - (675.0 / (seq.len() as f64))
+    };
     let mut prot = String::new();
     let bytes = seq.as_bytes();
     let mut i = 0;
@@ -136,10 +143,22 @@ pub fn qpcr_ddct_fold_change(
     (ddct, 2.0_f64.powf(-ddct))
 }
 
-/// Global Needleman-Wunsch pairwise sequence alignment (match=+1, mismatch=-1, gap=-2)
+/// Global Needleman-Wunsch pairwise sequence alignment (match=+1, mismatch=-1, gap=-2; capped at 2000 nt per sequence).
 pub fn needleman_wunsch(a: &str, b: &str) -> AlignmentResult {
-    let sa: Vec<char> = a.to_uppercase().chars().filter(|c| c.is_ascii_alphabetic()).collect();
-    let sb: Vec<char> = b.to_uppercase().chars().filter(|c| c.is_ascii_alphabetic()).collect();
+    let sa: Vec<char> = a
+        .to_uppercase()
+        .replace('U', "T")
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .take(2000)
+        .collect();
+    let sb: Vec<char> = b
+        .to_uppercase()
+        .replace('U', "T")
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .take(2000)
+        .collect();
     let m = sa.len();
     let n = sb.len();
     let gap = -2i32;

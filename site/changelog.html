@@ -181,6 +181,7 @@
         Engineering releases across the native macOS Brain, zero-install Browser Workbench, iOS and Android companions, zero-dependency Linux/Windows Rust CLI, and Cloudflare Lab Rooms.
       </p>
       <nav class="cl-jump" aria-label="Jump to release version">
+        <a href="#v2-5-1">v2.5.1</a>
         <a href="#v2-5-0">v2.5.0</a>
         <a href="#v2-2-0">v2.2.0</a>
         <a href="#v2-1-0">v2.1.0</a>
@@ -191,11 +192,39 @@
     </header>
 
     <div class="cl-timeline">
+      <article class="changelog-entry" id="v2-5-1">
+        <div class="changelog-date">
+          <span class="cl-version">v2.5.1</span>
+          <time class="cl-date" datetime="2026-12-29">2026-12-29</time>
+          <span class="status-chip status-live">Latest release</span>
+        </div>
+        <div class="changelog-content">
+          <h2>Cross-Platform Core Hardening &amp; Polish Pass</h2>
+          <p class="cl-summary">
+            Systematic audit-driven engineering pass closing P0/P1 data-integrity, security, math, persistence, and UX holes across Web PWA, Cloudflare Lab Rooms, Rust/GPUI Desktop, CLI, macOS/iOS, and Android.
+          </p>
+          <dl class="cl-changes">
+            <div class="cl-change-row">
+              <dt>Web &amp; Lab Rooms</dt>
+              <dd>Eliminated silent <code>0</code> injection in stats parsing, fixed PDF blob preservation on merge/delete, added React <code>ErrorBoundary</code>, debounced singleton IndexedDB writes, multi-turn BYOK AI, <code>pdfjs-dist</code> chunk splitting, and hardened <code>collab-worker</code> with UUID pre-validation, <code>X-Scientifica-Invite</code> header auth, comment ownership, and transactional sync.</dd>
+            </div>
+            <div class="cl-change-row">
+              <dt>GPUI Desktop &amp; CLI</dt>
+              <dd>Added scrollable GPUI panes, native PDF file picker, live Pin Page Peek, 5-color highlights, FTS5 library search, BibTeX/RIS parsers, full <code>.scientifica-pack</code> export/import/verify, clipboard &amp; keyboard navigation, signed Forest Plots, and expanded CLI library/pack commands.</dd>
+            </div>
+            <div class="cl-change-row">
+              <dt>macOS, iOS &amp; Android</dt>
+              <dd>Removed startup <code>try!</code> and overflow traps, fixed O(1) SQLite FTS5 &amp; offline retraction status, fixed Live <code>.bib</code> first-save &amp; Peer Review deletion, added <code>⌘K</code> arrow navigation, and shipped Android <code>ScientificaVault</code> persistence, <code>PdfRenderer</code> leak/OOM guards, 118 IUPAC elements, and Light/Dark archival theming.</dd>
+            </div>
+          </dl>
+        </div>
+      </article>
+
       <article class="changelog-entry" id="v2-5-0">
         <div class="changelog-date">
           <span class="cl-version">v2.5.0</span>
           <time class="cl-date" datetime="2026-12-29">2026-12-29</time>
-          <span class="status-chip status-live">Latest release</span>
+          <span class="status-chip status-live">Rust &amp; GPUI</span>
         </div>
         <div class="changelog-content">
           <h2>Clean-Room Shared Rust Core &amp; Zed GPUI + PDFium Native Desktop</h2>
