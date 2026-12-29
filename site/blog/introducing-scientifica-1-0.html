@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Introducing Scientifica 1.0 — A Clean-Room Native macOS Research Workspace</title>
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#FAF9F6; color:#141C1B; line-height:1.7; }
+    .container { max-width:740px; margin:0 auto; padding:48px 24px; }
+    a { color:#0F766E; text-decoration:none; }
+    h1, h2 { font-family:"Iowan Old Style",Georgia,serif; line-height:1.2; }
+    .meta { font-size:13px; color:#52615F; margin-bottom:28px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <p><a href="../index.html">← Back to Scientifica</a> · <a href="../changelog.html">Changelog</a></p>
+    <h1>Introducing Scientifica 1.0: Your Paper, Its References, and a Native macOS Workspace</h1>
+    <div class="meta">December 29, 2026 · Aulenor LLC · Version 1.0.0</div>
+
+    <p>
+      Reading a serious research paper almost never ends with one PDF. Within five minutes, you are chasing three
+      foundational citations from the Methods section, comparing two figures side by side, checking an equation,
+      and assembling notes you will still need two years from now.
+    </p>
+    <p>
+      Today we are releasing <strong>Scientifica 1.0</strong>—a clean-room, local-first macOS application written
+      natively in Swift with SwiftUI, AppKit, PDFKit, SQLite WAL + FTS5, and macOS Keychain.
+    </p>
+
+    <h2>What ships in Scientifica 1.0</h2>
+    <p>
+      <strong>Automatic Open-Access Reference Retrieval:</strong> Add a paper by DOI, arXiv ID, PMID, PMCID, ISBN,
+      or drag-and-drop PDF. Scientifica resolves its bibliography, retrieves legal open-access PDFs from arXiv,
+      OpenAlex, Unpaywall, and Europe PMC, verifies PDF integrity, and groups them into a dedicated per-paper collection.
+    </p>
+    <p>
+      <strong>Native PDFKit Reading &amp; Side-by-Side Comparison:</strong> Switch between vertical, horizontal, and
+      two-page spread flows, highlight and underline in five scholarly colors, export annotations into structured
+      Markdown notes, listen offline with macOS Read Aloud, or open two papers side by side.
+    </p>
+    <p>
+      <strong>Explicit-Ask Scientific AI (BYOK &amp; Local):</strong> Connect Anthropic Claude, OpenAI, Google Gemini,
+      DeepSeek, OpenRouter, or a local Ollama / LM Studio server. API keys stay strictly inside macOS Keychain.
+      Selecting text or staging papers never triggers a request—answers stream only when you press Ask, complete
+      with clickable page citations that jump directly to the cited page.
+    </p>
+    <p>
+      <strong>Citations, Manuscripts &amp; Safe Migration:</strong> Format bibliographies in APA 7th, IEEE, Nature,
+      Chicago, MLA 9th, Vancouver, and Harvard (Plain Text, HTML, RTF); import/export BibTeX, RIS, and CSL-JSON;
+      scan Markdown/RTF/LaTeX manuscripts; merge duplicates losslessly; and migrate existing external SQLite
+      libraries strictly read-only.
+    </p>
+
+    <h2>Open Source on GitHub, $99 on the Mac App Store</h2>
+    <p>
+      Scientists should never be locked into opaque formats or forced into recurring subscriptions just to read
+      their own library. Scientifica's complete clean-room Swift source is open on GitHub under AGPL-3.0-or-later
+      for anyone who wants to audit it or compile it locally with Xcode (no prebuilt DMGs are distributed on GitHub).
+      For researchers and labs who want a signed, sandboxed Mac App Store build and want to sustain independent
+      development, Scientifica is available on the Mac App Store for a one-time $99 purchase.
+    </p>
+  </div>
+</body>
+</html>

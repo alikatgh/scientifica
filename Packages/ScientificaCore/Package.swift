@@ -1,0 +1,29 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "ScientificaCore",
+    platforms: [
+        .macOS(.v14)
+    ],
+    products: [
+        .library(
+            name: "ScientificaCore",
+            targets: ["ScientificaCore"]
+        )
+    ],
+    targets: [
+        .target(
+            name: "ScientificaCore",
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+                .linkedFramework("PDFKit"),
+                .linkedFramework("Security")
+            ]
+        ),
+        .testTarget(
+            name: "ScientificaCoreTests",
+            dependencies: ["ScientificaCore"]
+        )
+    ]
+)

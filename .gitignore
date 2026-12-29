@@ -1,0 +1,17 @@
+.DS_Store
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcarchive
+*.dmg
+*.pkg
+*.xcuserdata/
+xcuserdata/
+*.xcuserstate
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.local
+dist/
