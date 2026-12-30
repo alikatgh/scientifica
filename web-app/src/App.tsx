@@ -73,12 +73,12 @@ export default function App() {
 
   const [dest, setDest] = useState<NavDest>("all");
   const [openPdfNonce, setOpenPdfNonce] = useState(0);
+  const [readingPdf, setReadingPdf] = useState(true);
   const [toolkitTab, setToolkitTab] = useState("chemistry");
   const [selectedPubID, setSelectedPubID] = useState<string | null>(STARTER_PUBLICATIONS[0]?.id ?? null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 768 : true
-  );
+  // Start with left rail collapsed so the PDF gets 100% full viewport width immediately
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [dark, setDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("scientifica-theme");
@@ -489,10 +489,10 @@ export default function App() {
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
-            href="https://scientifica.aulenor.com"
+            href="https://scientifica.aulenor.com/docs.html"
             className="hidden font-mono text-[11.5px] text-[var(--muted)] no-underline hover:text-[var(--accent)] hover:underline lg:inline"
           >
-            Manual
+            Docs
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <span className="hidden items-center gap-1.5 font-mono text-[11px] text-[var(--muted)] lg:inline-flex">
@@ -706,6 +706,10 @@ export default function App() {
               }}
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               openPdfNonce={openPdfNonce}
+              onReadingPdfChange={isPdf => {
+                setReadingPdf(isPdf);
+                if (isPdf) setSidebarOpen(false);
+              }}
               onToast={notify}
             />
           </div>
@@ -970,7 +974,8 @@ export default function App() {
         </main>
       </div>
 
-      {/* Precision Bottom Status Bar */}
+      {/* Compact Status Bar (hidden during full-screen PDF reading) */}
+      {!(isLibraryView && readingPdf) && (
       <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--surface-alt)] px-3 font-mono text-[11px] text-[var(--muted)]">
         <div className="flex min-w-0 items-center gap-2.5 truncate">
           <span className="truncate font-medium text-[var(--ink)]">{currentBreadcrumb}</span>
@@ -996,6 +1001,7 @@ export default function App() {
           </button>
         </div>
       </footer>
+      )}
 
       {/* Add DOI Modal */}
       {showAddDOI && (

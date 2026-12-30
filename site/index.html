@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scientifica — Local-First Scientific Workbench &amp; Reference Library</title>
-  <meta name="description" content="Clean-room, local-first scientific library, PDF reader, PRISMA 2020 screening workbench, SHA-256 lab notebook, biostatistics engine, and Rust/Swift CLI. Apache-2.0 source on GitHub.">
-  <meta property="og:title" content="Scientifica — Local-First Scientific Workbench">
-  <meta property="og:description" content="Clean-room Rust and Swift scientific workbench: SQLite WAL/FTS5 library, PDFium/PDFKit reader, PRISMA 2020, DerSimonian-Laird meta-analysis, GRIM audits, and SHA-256 ELN.">
+  <title>Scientifica — PDF Reader &amp; Manuscript Workbench for Scientists</title>
+  <meta name="description" content="Local-first PDF reader, reference library, OpenAlex/arXiv/PubMed search, and pre-submission manuscript verifier for working scientists.">
+  <meta property="og:title" content="Scientifica — PDF Reader &amp; Manuscript Workbench for Scientists">
+  <meta property="og:description" content="Search OpenAlex, arXiv, and PubMed, read and annotate PDFs offline, audit reported statistics and citations before submission, and keep every file in plain SQLite and BibTeX.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://scientifica.aulenor.com">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -35,440 +35,118 @@
         <span class="brand-ver">v2.8.0</span>
       </a>
       <nav class="topnav" aria-label="Primary">
-        <a href="#downloads">Downloads</a>
-        <a href="#methods">Methods</a>
-        <a href="#cli">CLI &amp; Formats</a>
-        <a href="#boundaries">Boundaries</a>
-        <a href="#verification">Tests</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="#install">Install</a>
         <a href="/changelog.html">Changelog</a>
-        <a href="/roadmap.html">Roadmap</a>
         <a href="https://github.com/alikatgh/scientifica">Source</a>
-        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
         <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle light or dark theme">theme</button>
       </nav>
     </div>
   </header>
 
   <main id="main" class="doc">
-    <!-- Overview & Common Links -->
     <section class="doc-head">
       <div>
         <h1>Scientifica</h1>
         <p class="doc-abstract">
-          Scientifica is a clean-room, local-first scientific reference library, PDF reader, and quantitative workbench written in Rust and Swift. Libraries, highlights, PRISMA 2020 screening logs, SHA-256 lab notebooks, and referee rebuttals are stored locally in standard SQLite WAL/FTS5 databases and plain-text JSON/BibTeX files with zero telemetry and zero mandatory cloud accounts.
+          A local-first PDF reader, reference library, and manuscript verifier for scientists. Search OpenAlex, arXiv, and PubMed, read and annotate PDFs offline, check reported statistics and citations before submission, and keep every file in plain SQLite and BibTeX.
         </p>
-        <ul class="doc-facts">
-          <li><strong>Release:</strong> 2.8.0 (2026-12-30)</li>
-          <li><strong>License:</strong> Apache-2.0 (clean-room source)</li>
-          <li><strong>Verification:</strong> 105 tests / 6 runtimes</li>
-          <li><strong>Repo:</strong> <a href="https://github.com/alikatgh/scientifica">github.com/alikatgh/scientifica</a></li>
-        </ul>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;">
+          <a href="https://app.scientifica.aulenor.com" style="display:inline-block;padding:7px 14px;background:var(--link);color:#ffffff;border:1px solid var(--link);border-radius:3px;text-decoration:none;font-family:var(--font-mono);font-size:12.5px;font-weight:500;">Open PDF Workbench &rarr;</a>
+          <a href="/docs.html" style="display:inline-block;padding:7px 14px;background:var(--bg-subtle);color:var(--ink);border:1px solid var(--rule-strong);border-radius:3px;text-decoration:none;font-family:var(--font-mono);font-size:12.5px;">Documentation</a>
+          <a href="https://github.com/alikatgh/scientifica" style="display:inline-block;padding:7px 14px;background:var(--bg-subtle);color:var(--ink);border:1px solid var(--rule);border-radius:3px;text-decoration:none;font-family:var(--font-mono);font-size:12.5px;">GitHub Source</a>
+        </div>
       </div>
 
-      <aside class="quick-index" aria-label="Quick index">
-        <p class="quick-index-title">Index</p>
+      <aside class="quick-index" aria-label="Documentation links">
+        <p class="quick-index-title">Documentation</p>
         <ul>
-          <li><a href="#downloads">Platform &amp; Build Matrix</a></li>
-          <li><a href="#methods">Algorithms &amp; Literature Citations</a></li>
-          <li><a href="#cli">CLI Reference (<code>scientifica</code>)</a></li>
-          <li><a href="#formats">SQLite Schema &amp; .scientifica-pack</a></li>
-          <li><a href="#boundaries">Engineering Boundaries</a></li>
-          <li><a href="#verification">Test Ledger &amp; Citation</a></li>
-          <li><a href="https://app.scientifica.aulenor.com">Open Browser Workbench (PWA)</a></li>
+          <li><a href="/docs.html#methods">Quantitative Methods &amp; Citations</a></li>
+          <li><a href="/docs.html#cli">CLI &amp; CI Gate Reference</a></li>
+          <li><a href="/docs.html#formats">SQLite Schema &amp; .scientifica-pack</a></li>
+          <li><a href="/docs.html#boundaries">Explicit Non-Goals</a></li>
+          <li><a href="/docs.html#cite">How to Cite (BibTeX)</a></li>
+          <li><a href="/changelog.html">Release Changelog</a></li>
         </ul>
       </aside>
     </section>
 
-    <!-- 1. Downloads & Platform Matrix -->
-    <section class="doc-section" id="downloads">
-      <h2><span class="sec-num">1.</span>Platform &amp; Build Matrix</h2>
-      <p>
-        All source code is public under Apache-2.0 on GitHub and compiles from source without proprietary SDKs or GPL/AGPL runtime dependencies. Optional signed convenience binaries ($99 one-time on the Mac App Store / direct notarized release) fund continued maintenance; there is no feature gating or recurring subscription.
-      </p>
+    <section class="doc-section">
+      <h2>What it does while reading and writing a paper</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>PDF Reading</dt>
+          <dd>Full-canvas offline PDF reader with page pinning (keep Figure 2 or Table 1 visible while reading Methods), side-by-side paper comparison, verbatim acronym glossary with <code>p. N</code> jump, figure/table caption index, and in-PDF <code>statcheck</code>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Paper Search &amp; Fetch</dt>
+          <dd>Search OpenAlex (250M+ works), arXiv, and PubMed / Europe PMC without leaving the reader, and attach legal Open-Access PDFs to your local library in one click.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Pre-Submission Audit</dt>
+          <dd>Verify reported <em>t</em>, <em>F</em>, <em>r</em>, &chi;&sup2;, and <em>z</em> <em>p</em>-values (<code>statcheck</code>), check integer mean/SD granularity (<code>GRIM</code> / <code>GRIMMER</code>), scan for double-blind anonymization leaks, check retracted references, verify <code>\label</code>/<code>\ref</code> and 10 journal word/reference budgets, and export ANSI/NISO CRediT statements.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Review &amp; Provenance</dt>
+          <dd>PRISMA 2020 screening with exact Cohen's &kappa; and SVG diagrams, DerSimonian-Laird meta-analysis forest plots, SHA-256 witnessed lab notes, point-by-point LaTeX referee rebuttals, and Live <code>.bib</code> sync.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Local Ownership</dt>
+          <dd>Every library is plain SQLite WAL/FTS5 (or browser IndexedDB offline), plain BibTeX / RIS / CSL-JSON, and Git-versionable <code>.scientifica-pack</code> folders. No accounts or cloud lock-in required.</dd>
+        </div>
+      </dl>
+    </section>
 
+    <section class="doc-section" id="install">
+      <h2>Run or Build</h2>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Target</th>
-              <th>Stack &amp; PDF Engine</th>
-              <th>Local Storage</th>
-              <th>Build / Access</th>
+              <th>Platform</th>
+              <th>Access / Build Command</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>macOS</td>
-              <td>SwiftUI + AppKit + PDFKit (<code>ScientificaCore</code>)</td>
-              <td>SQLite WAL + FTS5 (<code>unicode61</code>)</td>
-              <td class="col-mono">xcodegen &amp;&amp; swift test · <a href="https://github.com/alikatgh/scientifica">source</a> (signed binary $99)</td>
+              <td>Browser (Offline PWA)</td>
+              <td><a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a> — zero install, PDFs stored locally in IndexedDB</td>
             </tr>
             <tr>
-              <td>Linux Desktop</td>
-              <td>Rust + Zed GPUI 0.3 (Wayland/X11, Vulkan) + PDFium</td>
-              <td>SQLite WAL + FTS5 (<code>scientifica-core</code>)</td>
+              <td>Linux / Windows Desktop</td>
               <td class="col-mono">cargo build --release -p scientifica-desktop</td>
             </tr>
             <tr>
-              <td>Windows Desktop</td>
-              <td>Rust + Zed GPUI 0.3 (Win32, DirectX 12) + PDFium</td>
-              <td>SQLite WAL + FTS5 (<code>scientifica-core</code>)</td>
-              <td class="col-mono">cargo build --release -p scientifica-desktop</td>
+              <td>macOS / iOS / iPadOS</td>
+              <td class="col-mono">xcodegen generate &amp;&amp; swift test</td>
             </tr>
             <tr>
               <td>Linux / macOS / HPC CLI</td>
-              <td>Native Rust binary (<code>scientifica-cli</code>), air-gap ready</td>
-              <td>SQLite WAL + FTS5, plain JSON/BibTeX</td>
               <td class="col-mono">cargo build --release -p scientifica-cli</td>
             </tr>
             <tr>
-              <td>iOS &amp; iPadOS</td>
-              <td>SwiftUI + PDFKit (<code>ScientificaMobile</code>)</td>
-              <td>Shared <code>ScientificaCore</code> SQLite store</td>
-              <td class="col-mono">project.yml / Xcode target ScientificaMobile</td>
-            </tr>
-            <tr>
               <td>Android</td>
-              <td>Kotlin + Jetpack Compose + native <code>PdfRenderer</code></td>
-              <td>Atomic RFC-8259 JSON <code>ScientificaVault</code></td>
-              <td class="col-mono">gradle assembleRelease (android/)</td>
-            </tr>
-            <tr>
-              <td>Browser (Offline PWA)</td>
-              <td>TypeScript + React + <code>pdfjs-dist</code></td>
-              <td>Browser IndexedDB (zero server upload)</td>
-              <td><a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a></td>
-            </tr>
-            <tr>
-              <td>Lab Rooms Sync (Optional)</td>
-              <td>Cloudflare Workers + SQLite Durable Objects</td>
-              <td>Per-room SQLite DO (blind PRISMA)</td>
-              <td>Self-host <code>collab-worker/</code> or use <code>collab.scientifica.aulenor.com</code></td>
+              <td class="col-mono">cd android &amp;&amp; gradle assembleRelease</td>
             </tr>
           </tbody>
         </table>
       </div>
-    </section>
-
-    <!-- 2. Implemented Methods & Literature Citations -->
-    <section class="doc-section" id="methods">
-      <h2><span class="sec-num">2.</span>Implemented Quantitative Methods &amp; Primary Citations</h2>
-      <p>
-        Every built-in calculator, statistical test, and forensic audit executes offline in deterministic Rust (<code>scientifica-core</code>), Swift (<code>ScientificaCore</code>), Kotlin, and TypeScript with shared test fixtures. Exact formulas and references:
-      </p>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Domain</th>
-              <th>Implemented Method</th>
-              <th>Numerical Safeguards</th>
-              <th>Primary Reference</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Two-Sample Inference</td>
-              <td>Welch's <em>t</em>-test, Welch-Satterthwaite df, regularized incomplete beta two-tailed <em>p</em>, Cohen's <em>d</em>, Hedges' <em>g</em></td>
-              <td>Filters non-finite inputs; rejects zero-variance/<code>n &lt; 2</code>; exact Student-<em>t</em> 95% CI</td>
-              <td>Welch (1947), <em>Biometrika</em>; Hedges (1981)</td>
-            </tr>
-            <tr>
-              <td>Meta-Analysis</td>
-              <td>DerSimonian-Laird random-effects (&theta;<sub>RE</sub>, SE, 95% CI, Cochran's <em>Q</em>, <em>I</em><sup>2</sup>, &tau;<sup>2</sup>) + SVG / ASCII Forest Plots</td>
-              <td>Rejects non-positive SE / <code>k &lt; 2</code>; signed <code>x = 0</code> null reference line</td>
-              <td>DerSimonian &amp; Laird (1986), <em>Control Clin Trials</em></td>
-            </tr>
-            <tr>
-              <td>Multiple Testing</td>
-              <td>Bonferroni, Holm-Bonferroni step-down, Benjamini-Hochberg step-up FDR <em>q</em>-values</td>
-              <td>Clamps finite <em>p</em> &isin; [0, 1]; enforces monotonic step-up/step-down bounds</td>
-              <td>Holm (1979); Benjamini &amp; Hochberg (1995), <em>JRSS-B</em></td>
-            </tr>
-            <tr>
-              <td>Epidemiology &amp; ANOVA</td>
-              <td>One-Way ANOVA (&eta;<sup>2</sup>, &omega;<sup>2</sup>), Fisher's Exact 2&times;2, Sensitivity, Specificity, PPV, NPV, OR, RR, ARR, NNT, MCC, Bayes post-test, Schoenfeld events</td>
-              <td>Haldane-Anscombe 0.5 continuity correction on zero cells; Pearson &chi;<sup>2</sup> fallback for large <em>N</em></td>
-              <td>Fisher (1922); Haldane (1956); Schoenfeld (1983)</td>
-            </tr>
-            <tr>
-              <td>Systematic Reviews</td>
-              <td>PRISMA 2020 screening workflow, server-enforced blind dual-reviewer voting, exact Cohen's &kappa;, SVG flow diagram export</td>
-              <td>Case-insensitive reviewer deduplication; tracks <code>Maybe</code> conflicts explicitly</td>
-              <td>Page et al. (2021), <em>BMJ</em>; Cohen (1960); Landis &amp; Koch (1977)</td>
-            </tr>
-            <tr>
-              <td>Peer-Review Forensics</td>
-              <td><code>statcheck</code> statistical reporting auditor (exact <em>p</em> for <code>t</code>, <code>F</code>, <code>r</code>, <code>&chi;&sup2;</code>, <code>z</code>; gross &alpha; = 0.05 decision errors), <code>GRIM</code> &amp; <code>GRIMMER</code> (integer sum-of-squares parity SD auditor), Double-Blind Anonymity Audit, in-PDF Audit + Figure/Table/Artifact jump index, and 10-journal Manuscript Flight-Check</td>
-              <td>Exact incomplete-beta / Lentz incomplete-gamma CDFs; <code>&Sigma;x<sub>i</sub>&sup2; &equiv; &Sigma;x<sub>i</sub> (mod 2)</code> parity check; linear ReDoS-safe parser; CLI exits code <code>2</code> on blockers; full Rust/Swift/Kotlin/TS parity</td>
-              <td>Nuijten et al. (2016); Brown &amp; Heathers (2017); Anaya (2016)</td>
-            </tr>
-            <tr>
-              <td>Chemistry &amp; Wet-Lab</td>
-              <td>118 IUPAC elements, nested bracket &amp; hydrate formula parser (<code>CuSO4·5H2O</code>), 15 wet-lab buffers, Henderson-Hasselbalch, Beer-Lambert, RPM&harr;RCF, dilution, Gibbs, decay</td>
-              <td>Strict bracket matching (<code>(</code> vs <code>[</code>); checked integer overflow; depth cap 32</td>
-              <td>IUPAC Commission on Isotopic Abundances (2021)</td>
-            </tr>
-            <tr>
-              <td>Physics &amp; Metrology</td>
-              <td>CODATA 2022 constants, dimensional unit converter, photon wavelength &harr; energy (<code>nm &harr; eV</code>), Lorentz &gamma;, Wien &lambda;<sub>max</sub></td>
-              <td>Case-sensitive SI prefixes (<code>meV</code> vs <code>MeV</code>, <code>mPa</code> vs <code>MPa</code>, <code>mM</code> vs <code>M</code>)</td>
-              <td>CODATA Recommended Values (2022)</td>
-            </tr>
-            <tr>
-              <td>Genomics &amp; Proteomics</td>
-              <td>64-codon translation, 20 amino acids (MW, pI bisection, &epsilon;<sub>280</sub>, GRAVY), 15–20 restriction enzymes, DNA GC%/<em>T</em><sub>m</sub>, Needleman-Wunsch alignment, qPCR 2<sup>&minus;&Delta;&Delta;Ct</sup></td>
-              <td>Wallace rule for short oligos (&lt;14 bp), 50 mM Na<sup>+</sup> salt-adjusted for &ge;14 bp; 2,000-nt DP cap</td>
-              <td>Needleman &amp; Wunsch (1970); Livak &amp; Schmittgen (2001)</td>
-            </tr>
-            <tr>
-              <td>Provenance &amp; Citations</td>
-              <td>RFC-6234 SHA-256 canonical ELN witnessing, ANSI/NISO CRediT 14-role author contribution matrices (Prose + LaTeX), verbatim PDF acronym glossary (Schwartz-Hearst alignment), 8 citation styles, BibTeX / RIS / CSL-JSON codecs, LaTeX-escaped rebuttals, <code>CITATION.cff</code> v1.2.0</td>
-              <td>Single-pass LaTeX escaping; unclosed-brace BibTeX recovery; SHA-256 tamper verification on import</td>
-              <td>FIPS 180-4; ANSI/NISO Z39.104-2022; Schwartz &amp; Hearst (2003); CSL 1.0.2</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 3. CLI Reference -->
-    <section class="doc-section" id="cli">
-      <h2><span class="sec-num">3.</span>Command-Line Interface (<code>scientifica</code>)</h2>
-      <p>
-        <code>scientifica-cli</code> links directly against <code>scientifica-core</code> with zero runtime network dependencies, enabling air-gapped reproducibility checks in CI pipelines and Slurm batch scripts. Build locally with <code>cargo build --release -p scientifica-cli</code>.
-      </p>
-
-<pre><code># Instant evaluator (units, CODATA 2022, molar mass, buffers, GRIM, DNA)
-$ scientifica eval "532nm to eV"
-[Unit Conversion] 532 nm = 2.330530 eV
-
-$ scientifica chem mw "CuSO4·5H2O"
-CuSO4·5H2O = 249.6770 g/mol ({"Cu": 1, "H": 10, "O": 9, "S": 1})
-
-$ scientifica units 1000 meV eV &amp;&amp; scientifica units 1 MeV eV
-1000 meV = 1.000000 eV
-1 MeV = 1000000.000000 eV
-
-# Global literature search &amp; 1-click legal Open-Access PDF download to local SQLite library
-$ scientifica search "Attention Is All You Need" --download
-
-# Peer-review &amp; pre-submission CI gates (exit 0 on clean, exit 2 on decision error / blockers)
-$ scientifica statcheck paper.tex
-L42   [DECISION_ERROR] t(20) = 1.10, p = 0.012 -&gt; recomputed p = 0.28440
-
-$ scientifica manuscript check paper.tex --journal nature
-Manuscript Flight-Check: 2,840 body words | 190 abstract words | 44 unique citations
-
-$ scientifica manuscript blind-check paper.tex --deny "Smith,Stanford"
-Double-blind audit PASS: 0 anonymization leaks detected.
-
-$ scientifica grim 3.45 18
-GRIM FAIL (reported=3.45, n=18, nearest=3.44)
-
-$ scientifica grimmer 5.00 1.00 10
-GRIMMER FAIL — SD 1.00 impossible for integer mean 5.00 (n = 10); nearest valid SD = 1.05
-
-# Biostatistics &amp; ASCII Forest Plot
-$ scientifica stats desc "12.1,13.4,11.8,12.9"
-$ scientifica stats welch "12.1,13.4,11.8,12.9" "9.4,10.1,9.8,10.5"
-$ scientifica stats fdr "0.001,0.02,0.04,0.50"
-$ scientifica stats meta "TrialA:0.45:0.12;TrialB:0.62:0.15;TrialC:0.30:0.10"
-
-# Local SQLite WAL/FTS5 library, BibTeX/RIS interchange &amp; SHA-256 pack verification
-$ scientifica bib import cohort.bib
-$ scientifica lib search "Cryo-EM"
-$ scientifica bib dedup
-$ scientifica pack export ./study-2026.scientifica-pack
-$ scientifica pack inspect ./study-2026.scientifica-pack</code></pre>
-    </section>
-
-    <!-- 4. Storage Schema, .scientifica-pack & C-ABI -->
-    <section class="doc-section" id="formats">
-      <h2><span class="sec-num">4.</span>Storage Schema, Interchange Format &amp; C-ABI</h2>
-      <p>
-        Data durability is treated as a primary requirement. Every local record can be inspected with standard <code>sqlite3</code>, versioned in Git as a <code>.scientifica-pack</code> directory, or exported to BibTeX, RIS, CSL-JSON, CSV, Markdown, and LaTeX without lock-in.
-      </p>
-
-      <div class="spec-cols">
-        <div>
-          <h3>Local SQLite WAL + FTS5 Tables</h3>
-<pre><code>PRAGMA journal_mode = WAL;
-PRAGMA busy_timeout = 5000;
-PRAGMA foreign_keys = ON;
-
-publications     (id, citekey, title, authors_json, year,
-                  venue, doi, arxiv_id, pdf_path, ...)
-publications_fts USING fts5(id UNINDEXED, title, authors,
-                            abstract_text, notes, tags)
-pdf_highlights   (id, publication_id, page_index, color, quote, note)
-prisma_records   (id, publication_id, stage, reviewer_a, reviewer_b)
-lab_entries      (id, title, hypothesis, protocol, observations,
-                  parameters_json, sealed_sha256, sealed_at)
-rebuttal_items   (id, reviewer_code, severity, status, comment,
-                  response, citekeys_json)</code></pre>
-        </div>
-
-        <div>
-          <h3>Deterministic <code>.scientifica-pack/</code> Layout</h3>
-<pre><code>study-2026.scientifica-pack/
-├── manifest.json         # schema_version, counts, contains_credentials: false
-├── references.bib        # standard BibTeX bibliography
-├── prisma-screening.json # dual-reviewer votes &amp; exclusion taxonomy
-├── rebuttals.json        # referee comments, responses &amp; citekeys
-├── papers/
-│   └── &lt;sanitized_citekey&gt;.json
-└── lab-notebook/
-    └── &lt;sanitized_id&gt;.json  # canonical payload + SHA-256 witness seal</code></pre>
-        </div>
-      </div>
-
-      <h3>Stable C-ABI Header (<code>crates/scientifica-core/include/scientifica_core.h</code>)</h3>
-<pre><code>char *scientifica_core_version(void);
-char *scientifica_eval_omni_json(const char *query_utf8);
-char *scientifica_welch_json(const char *payload_utf8);
-char *scientifica_meta_json(const char *studies_json);
-char *scientifica_molar_mass_json(const char *formula_utf8);
-char *scientifica_dna_json(const char *seq_utf8);
-char *scientifica_grim_json(double mean, size_t n, uint32_t decimals);
-char *scientifica_fdr_json(const char *pvals_json);
-char *scientifica_audit_bibtex_json(const char *bibtex_utf8);
-char *scientifica_statcheck_json(const char *text_utf8);
-char *scientifica_grimmer_json(double mean, double sd, size_t n, uint32_t mean_dec, uint32_t sd_dec);
-char *scientifica_blind_audit_json(const char *text_utf8);
-void  scientifica_free_string(char *ptr);</code></pre>
-    </section>
-
-    <!-- 5. Engineering Boundaries -->
-    <section class="doc-section" id="boundaries">
-      <h2><span class="sec-num">5.</span>Explicit Engineering Boundaries (Non-Goals)</h2>
-      <p>
-        Scientifica is scoped to local library management, PDF reading, structured review, and rapid verified checks. It deliberately does not claim to replace specialized domain pipelines:
-      </p>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Not Replaced</th>
-              <th>Actual Behavior &amp; Boundary</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>R, Python, Julia, or Stan modeling</td>
-              <td>Built-in biostatistics handles immediate checks during reading and refereeing (Welch <em>t</em>, ANOVA, BH-FDR, DerSimonian-Laird, 2&times;2, power). Run hierarchical mixed models, MCMC, and omics pipelines in R, Python, Julia, or Stan.</td>
-            </tr>
-            <tr>
-              <td>Institutional paywall bypass</td>
-              <td>Metadata resolution queries only public scholarly APIs (Crossref, OpenAlex, arXiv, Europe PMC). Paywalled PDFs are opened via publisher DOI or attached locally by the user.</td>
-            </tr>
-            <tr>
-              <td>FDA 21 CFR Part 11 clinical GMP/GLP</td>
-              <td>Local RFC-6234 SHA-256 seals prove an ELN entry has not changed since witnessing. This provides cryptographic academic provenance, not a regulated clinical timestamp authority.</td>
-            </tr>
-            <tr>
-              <td>Human verification of LLM outputs</td>
-              <td>AI assistance is strictly opt-in BYOK (user's own key, stored in macOS Keychain or local browser session). Zero bytes are transmitted on text selection; requests fire only on explicit submit and link page citations directly to the PDF.</td>
-            </tr>
-            <tr>
-              <td>Legacy Microsoft Word COM plugins</td>
-              <td>Uses Live Auto-Sync <code>.bib</code> files (LaTeX, Overleaf, Typst, Quarto, Pandoc) and formatted RTF/HTML/plain clipboard citations across 8 styles rather than brittle Office COM injections.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 6. Verification Ledger & Citation -->
-    <section class="doc-section" id="verification">
-      <h2><span class="sec-num">6.</span>Cross-Platform Test Ledger &amp; How to Cite</h2>
-      <p>
-        Release <code>v2.7.0</code> maintains 104 automated tests across all 6 runtimes with native parity for <code>statcheck</code>, <code>GRIMMER</code>, and double-blind auditing across Rust, Apple SwiftPM, Android Kotlin, and Browser TypeScript, plus in-PDF forensic auditing, 8-thread SQLite WAL contention, deep-JSON DLP fail-closed bounds, 150-operation Lab Room concurrency, formula overflow traps, and ReDoS timing checks.
-      </p>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Component</th>
-              <th>Command</th>
-              <th>Status (v2.7.0)</th>
-              <th>Scope Covered</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><code>scientifica-core</code> &amp; CLI</td>
-              <td class="col-mono">cargo test -p scientifica-core -p scientifica-cli</td>
-              <td class="status-pass">23 / 23 PASS</td>
-              <td><code>statcheck</code>, <code>GRIMMER</code>, double-blind audit, flight-check, SQLite FTS5 WAL, C-ABI FFI</td>
-            </tr>
-            <tr>
-              <td><code>ScientificaCore</code> (SwiftPM)</td>
-              <td class="col-mono">swift test (Packages/ScientificaCore)</td>
-              <td class="status-pass">28 / 28 PASS</td>
-              <td><code>statcheck</code>, <code>GRIMMER</code>, double-blind parity, SQLiteStore concurrency, overflow &amp; NaN guards</td>
-            </tr>
-            <tr>
-              <td><code>web-app</code> (Browser PWA)</td>
-              <td class="col-mono">tsc --noEmit &amp;&amp; vitest run &amp;&amp; vite build</td>
-              <td class="status-pass">22 / 22 PASS</td>
-              <td>In-PDF forensic audit, <code>statcheck</code>, <code>GRIMMER</code>, double-blind, flight-check, CRediT, PDF glossary</td>
-            </tr>
-            <tr>
-              <td><code>gateway-worker</code> (DLP)</td>
-              <td class="col-mono">tsc --noEmit &amp;&amp; vitest run</td>
-              <td class="status-pass">11 / 11 PASS</td>
-              <td>Depth &gt; 32 fail-closed 400, malformed JSON/+json PHI/key redaction, prototype pollution, R2 key sanitization</td>
-            </tr>
-            <tr>
-              <td><code>android</code> (Kotlin/Compose)</td>
-              <td class="col-mono">gradle testDebugUnitTest</td>
-              <td class="status-pass">12 / 12 PASS</td>
-              <td><code>statcheck</code>, <code>GRIMMER</code>, double-blind parity, 8-thread <code>ScientificaVault</code>, 118-element overflow</td>
-            </tr>
-            <tr>
-              <td><code>collab-worker</code> (Lab Rooms &amp; OA Relay)</td>
-              <td class="col-mono">tsc --noEmit &amp;&amp; vitest run</td>
-              <td class="status-pass">9 / 9 PASS</td>
-              <td>UUID pre-validation, PI role guard, 150 concurrent ops, legal OA PDF allowlist/SSRF/%PDF- verification &amp; arXiv XML parser</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <h3>Cite Scientifica (BibTeX)</h3>
-<pre id="bibtexBlock"><code>@software{aulenor2026scientifica,
-  author  = {Aulenor LLC},
-  title   = {Scientifica: Local-First Scientific Workbench and Reference Library},
-  version = {2.8.0},
-  year    = {2026},
-  license = {Apache-2.0},
-  url     = {https://github.com/alikatgh/scientifica}
-}</code></pre>
-      <button class="copy-btn" id="copyBibBtn" type="button">Copy BibTeX</button>
-
       <p class="note-line">
-        <strong>Documentation &amp; Release Notes:</strong>
-        <a href="/changelog.html">Changelog (v1.0 &ndash; v2.8.0)</a> &middot;
-        <a href="/blog/scientifica-2-8-literature-search-oa-pdf.html">v2.8 Literature Search &amp; Direct OA PDF</a> &middot;
-        <a href="/blog/scientifica-2-7-pdf-audit-grimmer-blindcheck.html">v2.7 In-PDF Audit, GRIMMER &amp; Blind-Check</a> &middot;
-        <a href="/roadmap.html">Architecture &amp; Roadmap</a> &middot;
-        <a href="/privacy.html">Privacy Specification</a>
+        Full CLI reference, statistical formulas and primary literature citations, SQLite schema, C-ABI header, explicit limitations, and BibTeX citation live in the <a href="/docs.html">Documentation</a>.
       </p>
     </section>
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v2.8.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v2.8.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
-      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
-      <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+      <a href="https://app.scientifica.aulenor.com">PDF Workbench</a>
+      <a href="/docs.html">Docs</a>
       <a href="/changelog.html">Changelog</a>
       <a href="/roadmap.html">Roadmap</a>
       <a href="/privacy.html">Privacy</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
     </nav>
   </footer>
 
@@ -485,17 +163,6 @@ void  scientifica_free_string(char *ptr);</code></pre>
             document.documentElement.setAttribute("data-theme", "dark");
             try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
           }
-        });
-      }
-
-      var copyBtn = document.getElementById("copyBibBtn");
-      var bibEl = document.getElementById("bibtexBlock");
-      if (copyBtn && bibEl && navigator.clipboard) {
-        copyBtn.addEventListener("click", function () {
-          navigator.clipboard.writeText(bibEl.textContent || "").then(function () {
-            copyBtn.textContent = "Copied";
-            setTimeout(function () { copyBtn.textContent = "Copy BibTeX"; }, 1400);
-          });
         });
       }
     })();

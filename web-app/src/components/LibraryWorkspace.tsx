@@ -48,6 +48,7 @@ interface Props {
   onAddHighlight: (h: PDFHighlight) => void;
   onDeleteHighlight: (id: string) => void;
   openPdfNonce?: number;
+  onReadingPdfChange?: (readingPdf: boolean) => void;
   onToast: (msg: string) => void;
 }
 
@@ -67,10 +68,12 @@ export function LibraryWorkspace({
   onAddHighlight,
   onDeleteHighlight,
   openPdfNonce,
+  onReadingPdfChange,
   onToast,
 }: Props) {
   const [search, setSearch] = useState("");
-  const [mode, setMode] = useState<"list" | "matrix" | "pdf">("list");
+  // PDF-first default: open directly on the paper reading canvas
+  const [mode, setMode] = useState<"list" | "matrix" | "pdf">("pdf");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("info");
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [pageTexts, setPageTexts] = useState<Array<{ page: number; text: string }>>([]);
@@ -106,6 +109,10 @@ export function LibraryWorkspace({
       setMode("pdf");
     }
   }, [openPdfNonce]);
+
+  useEffect(() => {
+    onReadingPdfChange?.(mode === "pdf");
+  }, [mode, onReadingPdfChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -502,9 +509,10 @@ export function LibraryWorkspace({
   return (
     <div className="relative flex h-full min-h-0 flex-1 overflow-hidden">
       {/* Main Center Pane */}
-      <div className="flex min-w-0 flex-1 flex-col lg:border-r lg:border-[var(--border)]">
-        {/* Precision Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
+      <div className={`flex min-w-0 flex-1 flex-col ${mode !== "pdf" ? "lg:border-r lg:border-[var(--border)]" : ""}`}>
+        {/* Library List / Matrix Toolbar (hidden in PDF mode so the PDF gets full height) */}
+        {mode !== "pdf" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
@@ -567,6 +575,7 @@ export function LibraryWorkspace({
             )}
           </div>
         </div>
+        )}
 
         {/* Workspace Content */}
         <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg)]">
@@ -616,12 +625,20 @@ export function LibraryWorkspace({
                         }`}
                       >
                         <td className="px-4 py-2.5 font-medium text-[var(--ink)]">
-                          <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              onSelect(p.id);
+                              setMode("pdf");
+                            }}
+                            className="flex items-center gap-2 text-left hover:text-[var(--accent)] hover:underline"
+                          >
                             {p.hasLocalPDF && (
                               <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-label="Local PDF attached" />
                             )}
                             <span className="line-clamp-1">{p.title}</span>
-                          </div>
+                          </button>
                         </td>
                         <td className="hidden max-w-[180px] truncate px-3 py-2.5 text-[var(--muted)] sm:table-cell">
                           {p.authors}
@@ -735,6 +752,9 @@ export function LibraryWorkspace({
                     downloadTextFile(`${selected.citekey}-highlights.md`, md, "text/markdown");
                     onToast(`Exported ${selectedHighlights.length} highlights to Markdown.`);
                   }}
+                  onBackToLibrary={() => setMode("list")}
+                  onSelectPublication={onSelect}
+                  paperInspectorNode={inspectorBody}
                   onToast={onToast}
                 />
               ) : (
@@ -747,15 +767,15 @@ export function LibraryWorkspace({
         </div>
       </div>
 
-      {/* Desktop Right Research Inspector */}
-      {selected && (
-        <aside className="hidden w-[360px] shrink-0 overflow-hidden bg-[var(--surface)] lg:block">
+      {/* Desktop Right Research Inspector (List/Matrix only — in PDF mode it lives inside the single collapsible Panel) */}
+      {selected && mode !== "pdf" && (
+        <aside className="hidden w-[340px] shrink-0 overflow-hidden bg-[var(--surface)] lg:block">
           {inspectorBody}
         </aside>
       )}
 
       {/* Responsive Inspector Sheet on < lg */}
-      {selected && mobileInspectorOpen && (
+      {selected && mode !== "pdf" && mobileInspectorOpen && (
         <div className="fixed inset-0 z-40 flex justify-end lg:hidden">
           <div
             className="fixed inset-0 bg-black/40"
