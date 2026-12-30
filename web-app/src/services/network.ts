@@ -1107,18 +1107,43 @@ export async function searchScientificLiterature(opts: {
   return out;
 }
 
+export interface PDFDownloadProgress {
+  stage: "resolving" | "connecting" | "downloading" | "verifying";
+  message: string;
+  sourceHost: string;
+  sourceUrl?: string;
+  destination: string;
+  receivedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  attempt: number;
+  totalAttempts: number;
+}
+
+export function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 /**
- * Fetches a strictly legal Open-Access PDF via Scientifica's allowlisted edge CORS relay
- * and verifies %PDF- magic bytes before returning a local File ready for IndexedDB storage.
+ * Fetches a strictly legal Open-Access PDF via Scientifica's allowlisted edge CORS relay,
+ * streams chunks with real byte/percentage progress, and verifies %PDF- magic bytes before
+ * returning a local File ready for IndexedDB storage.
  */
-export async function downloadOpenAccessPDF(target: {
-  title: string;
-  citekey?: string;
-  pdfUrl?: string;
-  arxivID?: string;
-  doi?: string;
-  pmcid?: string;
-}): Promise<{ file: File; sourceUrl: string }> {
+export async function downloadOpenAccessPDF(
+  target: {
+    title: string;
+    citekey?: string;
+    pdfUrl?: string;
+    arxivID?: string;
+    doi?: string;
+    pmcid?: string;
+  },
+  onProgress?: (p: PDFDownloadProgress) => void
+): Promise<{ file: File; sourceUrl: string }> {
+  const destination = "Browser IndexedDB (local offline vault)";
   const candidates: string[] = [];
   const pushUnique = (u?: string | null) => {
     if (!u) return;
@@ -1139,6 +1164,19 @@ export async function downloadOpenAccessPDF(target: {
 
   // If no direct OA PDF URL yet, query OpenAlex by DOI or title to discover legal OA PDF locations
   if (candidates.length === 0 && (target.doi || target.title)) {
+    onProgress?.({
+      stage: "resolving",
+      message: target.doi
+        ? `Resolving Open-Access PDF locations for DOI ${target.doi}…`
+        : "Resolving Open-Access PDF locations via OpenAlex…",
+      sourceHost: "api.openalex.org",
+      destination,
+      receivedBytes: 0,
+      totalBytes: null,
+      percent: null,
+      attempt: 1,
+      totalAttempts: 1,
+    });
     try {
       const lookupUrl = target.doi
         ? `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(target.doi)}?mailto=support@aulenor.com`
@@ -1180,28 +1218,121 @@ export async function downloadOpenAccessPDF(target: {
   }
 
   let lastError = "Unable to retrieve Open-Access PDF.";
-  for (const candidate of candidates) {
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const candidate = candidates[idx]!;
+    const host = (() => {
+      try {
+        return new URL(candidate).hostname;
+      } catch {
+        return candidate;
+      }
+    })();
+
+    onProgress?.({
+      stage: "connecting",
+      message: `Connecting to ${host}…`,
+      sourceHost: host,
+      sourceUrl: candidate,
+      destination,
+      receivedBytes: 0,
+      totalBytes: null,
+      percent: null,
+      attempt: idx + 1,
+      totalAttempts: candidates.length,
+    });
+
+    const controller = new AbortController();
+    const timer = typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 25_000) : null;
     try {
       const proxyUrl = `${DEFAULT_COLLAB_SERVER}/api/oa-pdf?url=${encodeURIComponent(candidate)}`;
-      const res = await fetch(proxyUrl);
+      const res = await fetch(proxyUrl, { signal: controller.signal });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        lastError = body?.error ?? `HTTP ${res.status} from ${new URL(candidate).hostname}`;
+        lastError = body?.error ?? `HTTP ${res.status} from ${host}`;
         continue;
       }
-      const buf = await res.arrayBuffer();
-      const head = new TextDecoder("latin1").decode(new Uint8Array(buf.slice(0, 1024)));
+
+      const rawLen = Number(res.headers.get("content-length") ?? "0");
+      const totalBytes = Number.isFinite(rawLen) && rawLen > 0 ? rawLen : null;
+      let merged: Uint8Array;
+
+      if (res.body && typeof res.body.getReader === "function") {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        let lastEmit = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.byteLength;
+            const now = Date.now();
+            if (now - lastEmit >= 60 || (totalBytes !== null && received >= totalBytes)) {
+              lastEmit = now;
+              const pct = totalBytes ? Math.min(100, Math.round((received / totalBytes) * 100)) : null;
+              onProgress?.({
+                stage: "downloading",
+                message: totalBytes
+                  ? `Downloading ${formatByteSize(received)} / ${formatByteSize(totalBytes)} (${pct}%)`
+                  : `Downloading ${formatByteSize(received)}…`,
+                sourceHost: host,
+                sourceUrl: candidate,
+                destination,
+                receivedBytes: received,
+                totalBytes,
+                percent: pct,
+                attempt: idx + 1,
+                totalAttempts: candidates.length,
+              });
+            }
+          }
+        }
+        merged = new Uint8Array(received);
+        let offset = 0;
+        for (const c of chunks) {
+          merged.set(c, offset);
+          offset += c.byteLength;
+        }
+      } else {
+        const buf = await res.arrayBuffer();
+        merged = new Uint8Array(buf);
+      }
+
+      onProgress?.({
+        stage: "verifying",
+        message: `Verifying PDF header (${formatByteSize(merged.byteLength)}) & saving locally…`,
+        sourceHost: host,
+        sourceUrl: candidate,
+        destination,
+        receivedBytes: merged.byteLength,
+        totalBytes: merged.byteLength,
+        percent: 100,
+        attempt: idx + 1,
+        totalAttempts: candidates.length,
+      });
+
+      const head = new TextDecoder("latin1").decode(merged.subarray(0, Math.min(1024, merged.byteLength)));
       if (!head.includes("%PDF-")) {
-        lastError = "Upstream returned non-PDF content.";
+        lastError = `Upstream ${host} returned non-PDF content.`;
         continue;
       }
       const safeName = `${(target.citekey || target.arxivID || "paper").replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
+      const pdfBytes = new Uint8Array(merged.byteLength);
+      pdfBytes.set(merged);
       return {
-        file: new File([buf], safeName, { type: "application/pdf" }),
+        file: new File([pdfBytes.buffer], safeName, { type: "application/pdf" }),
         sourceUrl: candidate,
       };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      lastError =
+        err instanceof DOMException && err.name === "AbortError"
+          ? `Timed out waiting for ${host} (trying next mirror)…`
+          : err instanceof Error
+            ? err.message
+            : String(err);
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
     }
   }
 

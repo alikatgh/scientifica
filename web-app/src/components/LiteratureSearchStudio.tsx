@@ -17,11 +17,13 @@ import {
 import type { Publication } from "../engines/types";
 import {
   downloadOpenAccessPDF,
+  formatByteSize,
   searchResultToPublication,
   searchScientificLiterature,
   type LiteratureSearchResult,
   type LiteratureSort,
   type LiteratureSource,
+  type PDFDownloadProgress,
 } from "../services/network";
 
 interface LiteratureSearchStudioProps {
@@ -57,6 +59,7 @@ export function LiteratureSearchStudio({
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<PDFDownloadProgress | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -115,18 +118,29 @@ export function LiteratureSearchStudio({
 
   const handleDownloadAndRead = async (hit: LiteratureSearchResult, existing?: Publication) => {
     setBusyId(hit.id);
+    setDownloadProgress(null);
     try {
       const targetPub = existing ?? searchResultToPublication(hit);
-      const { file } = await downloadOpenAccessPDF({
-        title: targetPub.title,
-        citekey: targetPub.citekey,
-        pdfUrl: hit.pdfUrl,
-        arxivID: targetPub.arxivID ?? hit.arxivID,
-        doi: targetPub.doi ?? hit.doi,
-        pmcid: hit.pmcid,
-      });
+      const { file, sourceUrl } = await downloadOpenAccessPDF(
+        {
+          title: targetPub.title,
+          citekey: targetPub.citekey,
+          pdfUrl: hit.pdfUrl,
+          arxivID: targetPub.arxivID ?? hit.arxivID,
+          doi: targetPub.doi ?? hit.doi,
+          pmcid: hit.pmcid,
+        },
+        p => setDownloadProgress(p)
+      );
       await onAddAndAttachPDF(targetPub, file, true);
-      onToast(`Downloaded & opened PDF: ${targetPub.title.slice(0, 60)}`);
+      const host = (() => {
+        try {
+          return new URL(sourceUrl).hostname;
+        } catch {
+          return "open-access mirror";
+        }
+      })();
+      onToast(`Downloaded ${formatByteSize(file.size)} from ${host} → Local IndexedDB.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Direct PDF unavailable.";
       // Still save metadata if not already in library so the user keeps the reference
@@ -139,6 +153,7 @@ export function LiteratureSearchStudio({
       }
     } finally {
       setBusyId(null);
+      setDownloadProgress(null);
     }
   };
 
@@ -457,6 +472,40 @@ export function LiteratureSearchStudio({
                         )}
                       </div>
                     </div>
+
+                    {isBusy && downloadProgress && (
+                      <div className="mt-3 space-y-1.5 border-t border-[var(--border)] pt-2.5 font-mono text-[11px]">
+                        <div className="flex items-center justify-between gap-2 text-[var(--ink)]">
+                          <span className="truncate">{downloadProgress.message}</span>
+                          {downloadProgress.percent !== null && (
+                            <span className="shrink-0 tabular-nums text-[var(--accent)]">
+                              {downloadProgress.percent}%
+                            </span>
+                          )}
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-alt)]">
+                          <div
+                            className={`h-full bg-[var(--accent)] transition-[width] duration-150 ${
+                              downloadProgress.percent === null ? "w-1/3 animate-pulse" : ""
+                            }`}
+                            style={
+                              downloadProgress.percent !== null
+                                ? { width: `${downloadProgress.percent}%` }
+                                : undefined
+                            }
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[10.5px] text-[var(--muted)]">
+                          <span className="truncate">
+                            <span className="text-[var(--ink)]">From:</span>{" "}
+                            {downloadProgress.sourceUrl ?? downloadProgress.sourceHost}
+                          </span>
+                          <span>
+                            <span className="text-[var(--ink)]">To:</span> {downloadProgress.destination}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

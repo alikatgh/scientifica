@@ -38,7 +38,7 @@ import {
 } from "lucide-react";
 import type { Publication } from "../engines/types";
 import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
-import { downloadOpenAccessPDF } from "../services/network";
+import { downloadOpenAccessPDF, formatByteSize, type PDFDownloadProgress } from "../services/network";
 import { loadPDFBlob } from "../services/storage";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -347,6 +347,7 @@ export function PDFStudioReader({
   // Drag-and-drop PDF attachment & 1-click legal OA PDF retrieval
   const [isDragging, setIsDragging] = useState(false);
   const [fetchingOA, setFetchingOA] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<PDFDownloadProgress | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -966,19 +967,31 @@ export function PDFStudioReader({
                 disabled={fetchingOA}
                 onClick={async () => {
                   setFetchingOA(true);
+                  setDownloadProgress(null);
                   try {
-                    const { file } = await downloadOpenAccessPDF({
-                      title: publication.title,
-                      citekey: publication.citekey,
-                      arxivID: cleanArxiv,
-                      doi: cleanDoi,
-                    });
+                    const { file, sourceUrl } = await downloadOpenAccessPDF(
+                      {
+                        title: publication.title,
+                        citekey: publication.citekey,
+                        arxivID: cleanArxiv,
+                        doi: cleanDoi,
+                      },
+                      progress => setDownloadProgress(progress)
+                    );
                     await onAttachPDF(file);
-                    onToast(`Downloaded & attached Open-Access PDF (${file.name}).`);
+                    const host = (() => {
+                      try {
+                        return new URL(sourceUrl).hostname;
+                      } catch {
+                        return "open-access mirror";
+                      }
+                    })();
+                    onToast(`Downloaded ${file.name} (${formatByteSize(file.size)}) from ${host}.`);
                   } catch (err) {
                     onToast(err instanceof Error ? err.message : "No legal Open-Access PDF found.");
                   } finally {
                     setFetchingOA(false);
+                    setDownloadProgress(null);
                   }
                 }}
                 className="inline-flex items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
@@ -1021,6 +1034,37 @@ export function PDFStudioReader({
               </a>
             )}
           </div>
+
+          {fetchingOA && downloadProgress && (
+            <div className="mt-4 space-y-1.5 border-t border-[var(--border)] pt-3 font-mono text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[var(--ink)]">
+                <span className="truncate font-medium">{downloadProgress.message}</span>
+                {downloadProgress.percent !== null && (
+                  <span className="shrink-0 tabular-nums text-[var(--accent)]">{downloadProgress.percent}%</span>
+                )}
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-alt)]">
+                <div
+                  className={`h-full bg-[var(--accent)] transition-[width] duration-150 ${
+                    downloadProgress.percent === null ? "w-1/3 animate-pulse" : ""
+                  }`}
+                  style={downloadProgress.percent !== null ? { width: `${downloadProgress.percent}%` } : undefined}
+                />
+              </div>
+              <div className="space-y-0.5 text-[10.5px] text-[var(--muted)]">
+                <div className="truncate">
+                  <span className="text-[var(--ink)]">From:</span>{" "}
+                  {downloadProgress.sourceUrl ?? downloadProgress.sourceHost}
+                  {downloadProgress.totalAttempts > 1 && (
+                    <span> ({downloadProgress.attempt}/{downloadProgress.totalAttempts})</span>
+                  )}
+                </div>
+                <div className="truncate">
+                  <span className="text-[var(--ink)]">To:</span> {downloadProgress.destination}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
         </div>
         {drawerOpen && paperInspectorNode && (
