@@ -31,7 +31,6 @@ import { LiteratureSearchStudio } from "./components/LiteratureSearchStudio";
 import { BiostatisticsStudio, LabNotebookStudio, PrismaStudio, RebuttalStudio } from "./components/ResearchStudios";
 import { CollaborationStudio, ScientificToolkit } from "./components/CollaborationAndToolkit";
 import { ScholarlyToolsStudio } from "./components/ScholarlyParityPanels";
-import { TOTAL_INDEXED_CAPABILITIES } from "./engines/scientificData";
 import { formatCitation } from "./engines/parityEngines";
 import type {
   AuthSession,
@@ -278,11 +277,13 @@ export default function App() {
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between overflow-y-auto p-2.5 text-xs">
       <div>
-        <div className="mb-1 flex items-center justify-between px-2.5 pt-1">
-          <span className="text-[11px] font-semibold text-[var(--muted)]">Library</span>
+        <div className="mb-1.5 flex items-center justify-between px-2 pt-1">
+          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)]">
+            Library
+          </span>
           <button
             onClick={() => setSidebarOpen(false)}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] md:hidden"
+            className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] md:hidden"
             aria-label="Close navigation"
           >
             <X className="h-3.5 w-3.5" />
@@ -317,8 +318,10 @@ export default function App() {
         />
 
         {/* Collections */}
-        <div className="mb-1 mt-4 flex items-center justify-between px-2.5">
-          <span className="text-[11px] font-semibold text-[var(--muted)]">Collections</span>
+        <div className="mb-1.5 mt-4 flex items-center justify-between px-2">
+          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)]">
+            Collections
+          </span>
           <button
             onClick={() => setAddingCollection(v => !v)}
             className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
@@ -374,7 +377,9 @@ export default function App() {
           </div>
         ))}
 
-        <div className="mb-1 mt-5 px-2.5 text-[11px] font-semibold text-[var(--muted)]">Research Studio</div>
+        <div className="mb-1.5 mt-5 px-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)]">
+          Research Studio
+        </div>
         <SideItem
           icon={<CheckSquare className="h-3.5 w-3.5" />}
           label="PRISMA Review"
@@ -462,12 +467,12 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Precision Top Instrument Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-3">
+      {/* Plain Technical Index Topbar (matching scientifica.aulenor.com) */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--bg)] px-3">
         <div className="flex shrink-0 items-center gap-2">
           <button
             onClick={() => setSidebarOpen(s => !s)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded border border-transparent text-[var(--muted)] transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             aria-label="Toggle navigation rail"
             aria-expanded={sidebarOpen}
             title="Toggle navigation rail"
@@ -476,33 +481,37 @@ export default function App() {
           </button>
           <a
             href="https://scientifica.aulenor.com"
-            className="flex items-center gap-2 rounded-md px-1 py-0.5 text-[var(--ink)] transition-opacity hover:opacity-85"
-            title="Scientifica Home"
+            className="inline-flex items-baseline gap-2 px-1 py-0.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]"
+            title="Scientifica Manual & Index"
           >
-            <img src="/favicon.svg" alt="Scientifica" className="h-5 w-5 rounded" />
-            <span className="text-[14px] font-semibold tracking-tight">Scientifica</span>
+            <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v2.8.0</span>
           </a>
-          <span className="hidden h-4 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
-          <span className="hidden items-center gap-1.5 text-[11.5px] text-[var(--muted)] lg:inline-flex">
+          <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
+          <a
+            href="https://scientifica.aulenor.com"
+            className="hidden font-mono text-[11.5px] text-[var(--muted)] no-underline hover:text-[var(--accent)] hover:underline lg:inline"
+          >
+            Manual
+          </a>
+          <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
+          <span className="hidden items-center gap-1.5 font-mono text-[11px] text-[var(--muted)] lg:inline-flex">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
-            <span>{loaded ? "Local IndexedDB" : "Loading vault…"}</span>
+            <span>{loaded ? "IndexedDB" : "loading…"}</span>
           </span>
         </div>
 
-        {/* Precision ⌘K Omni-Trigger */}
+        {/* Plain Hairline ⌘K Omni-Trigger */}
         <button
           onClick={() => setPaletteOpen(true)}
-          className="group flex h-8 min-w-0 max-w-md flex-1 items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+          className="group flex h-7 min-w-0 max-w-md flex-1 items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 text-xs text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
         >
           <span className="flex min-w-0 items-center gap-2">
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-            <span className="truncate">Search papers, units, formulas, GRIM…</span>
+            <span className="truncate">Search papers, units, formulas, GRIM / GRIMMER…</span>
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
-            <span className="hidden font-mono text-[10.5px] tabular-nums text-[var(--muted)] sm:inline">
-              {TOTAL_INDEXED_CAPABILITIES}+
-            </span>
-            <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ink)]">
+            <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ink)]">
               ⌘K
             </kbd>
           </span>
@@ -511,25 +520,26 @@ export default function App() {
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             onClick={() => selectDestination("discover")}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)] px-2.5 font-mono text-[11.5px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
           >
-            <Search className="h-3.5 w-3.5" />
+            <Search className="h-3 w-3" />
             <span className="hidden sm:inline">Find Papers</span>
           </button>
           <button
             onClick={() => setShowAddDOI(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 font-mono text-[11.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Add DOI</span>
+            <Plus className="h-3 w-3" />
+            <span className="hidden md:inline">DOI</span>
           </button>
           <button
             onClick={() => setDark(d => !d)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-[var(--muted)] transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[11px] text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             aria-label="Toggle color theme"
             title={dark ? "Switch to light mode" : "Switch to dark mode"}
           >
-            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            {dark ? <Sun className="h-3 w-3" /> : <Moon className="h-3 w-3" />}
+            <span className="hidden sm:inline">theme</span>
           </button>
 
           {/* Optional Aulenor Unified SSO & Opt-In 2FA Hub */}
@@ -538,7 +548,7 @@ export default function App() {
               onClick={() => setAuthMenuOpen(o => !o)}
               aria-expanded={authMenuOpen}
               aria-haspopup="menu"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
             >
               {auth.authenticated ? (
                 <>
@@ -961,7 +971,7 @@ export default function App() {
       </div>
 
       {/* Precision Bottom Status Bar */}
-      <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--surface)] px-3 text-[11px] text-[var(--muted)]">
+      <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--surface-alt)] px-3 font-mono text-[11px] text-[var(--muted)]">
         <div className="flex min-w-0 items-center gap-2.5 truncate">
           <span className="truncate font-medium text-[var(--ink)]">{currentBreadcrumb}</span>
           <span className="hidden h-3 w-px bg-[var(--border)] sm:inline-block" aria-hidden="true" />
@@ -974,8 +984,8 @@ export default function App() {
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2.5">
-          <span className="hidden font-mono text-[10.5px] tabular-nums md:inline">
-            {TOTAL_INDEXED_CAPABILITIES}+ offline instruments
+          <span className="hidden font-mono text-[10.5px] md:inline">
+            local-first · zero telemetry
           </span>
           <span className="hidden h-3 w-px bg-[var(--border)] md:inline-block" aria-hidden="true" />
           <button
@@ -1097,24 +1107,18 @@ function SideItem({
     <button
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className={`relative mb-0.5 flex h-8 w-full items-center justify-between rounded-md px-2.5 text-left transition-colors ${
+      className={`relative mb-0.5 flex h-7 w-full items-center justify-between rounded px-2 text-left transition-colors ${
         active
-          ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)] before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-[var(--accent)]"
-          : "font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+          ? "bg-[var(--surface-alt)] font-semibold text-[var(--accent)] before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:bg-[var(--accent)]"
+          : "font-medium text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
       }`}
     >
-      <span className="flex min-w-0 items-center gap-2.5">
+      <span className="flex min-w-0 items-center gap-2">
         <span className={active ? "text-[var(--accent)]" : "text-[var(--muted)]"}>{icon}</span>
         <span className="truncate">{label}</span>
       </span>
       {count !== undefined && count > 0 && (
-        <span
-          className={`ml-2 shrink-0 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums ${
-            active
-              ? "bg-[var(--surface)]/80 text-[var(--accent)]"
-              : "bg-[var(--surface-alt)] text-[var(--muted)]"
-          }`}
-        >
+        <span className="ml-2 shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
           {count}
         </span>
       )}

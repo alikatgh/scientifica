@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, Copy, ArrowRight, X } from "lucide-react";
-import { TOTAL_INDEXED_CAPABILITIES } from "../engines/scientificData";
 import { searchOmniCatalog, type OmniResult } from "../engines/scientificMath";
 import type { Publication } from "../engines/types";
 
@@ -75,10 +74,10 @@ export function CommandPalette({ open, onClose, publications, onNavigate, onOpen
       aria-label="Command Palette"
     >
       <div
-        className="w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+        className="w-full max-w-2xl overflow-hidden rounded border border-[var(--border-strong)] bg-[var(--bg)] shadow-xl"
         onClick={e => e.stopPropagation()}
       >
-        <div className="flex h-12 items-center gap-3 border-b border-[var(--border)] px-4">
+        <div className="flex h-11 items-center gap-3 border-b border-[var(--border)] px-3.5">
           <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" />
           <input
             ref={inputRef}
@@ -100,8 +99,8 @@ export function CommandPalette({ open, onClose, publications, onNavigate, onOpen
             placeholder="Search papers, navigate studios, or calculate (e.g. 532 nm to eV, MW CuSO4·5H2O)"
             className="w-full bg-transparent font-mono text-[13px] text-[var(--ink)] outline-none placeholder:font-sans placeholder:text-[var(--muted)]"
           />
-          <span className="hidden shrink-0 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)] sm:inline">
-            {TOTAL_INDEXED_CAPABILITIES}+ tools
+          <span className="hidden shrink-0 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)] sm:inline">
+            offline
           </span>
           <button
             onClick={onClose}

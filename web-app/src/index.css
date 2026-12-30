@@ -2,150 +2,192 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Self-hosted Aulenor Typeface */
-@font-face {
-  font-family: "Aulenor";
-  src: url("/fonts/aulenor/Aulenor-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
+/* Scientifica Web Workbench — Unified Technical Manual Design Language
+   1:1 visual parity with https://scientifica.aulenor.com/ (site/manual.css):
+   flat archival paper & ink surfaces, crisp 1px hairlines, 3px/4px corners,
+   Literata serif headings, native system UI sans, JetBrains Mono tabular data. */
+
+@theme {
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 4px;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: 0 4px 16px rgba(20, 23, 28, 0.10);
+  --shadow-xl: 0 8px 24px rgba(20, 23, 28, 0.14);
+  --shadow-2xl: 0 12px 32px rgba(20, 23, 28, 0.18);
 }
 
-@font-face {
-  font-family: "Aulenor";
-  src: url("/fonts/aulenor/Aulenor-Medium.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Aulenor";
-  src: url("/fonts/aulenor/Aulenor-SemiBold.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Aulenor";
-  src: url("/fonts/aulenor/Aulenor-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-/* Scientifica Web Workbench — Canonical Aulenor "Archival Reading Room" Design Language */
 :root {
-  --bg: #f6f5f0;
-  --surface: #ffffff;
-  --surface-alt: #eeece5;
-  --ink: #12161d;
-  --muted: #5c636e;
-  --accent: #284b7a;
-  --accent-hover: #1d3a61;
-  --accent-subtle: rgba(40, 75, 122, 0.09);
-  --border: #d4d0c5;
-  --ok: #2d6a4f;
-  --ok-subtle: rgba(45, 106, 79, 0.1);
+  --bg: #fbfbf8;
+  --surface: #fbfbf8;
+  --surface-alt: #f3f2ec;
+  --bg-code: #f0efe8;
+  --ink: #14171c;
+  --ink-2: #343b46;
+  --muted: #59616e;
+  --accent: #1c447c;
+  --accent-hover: #0f2c56;
+  --accent-subtle: rgba(28, 68, 124, 0.08);
+  --border: #d5d2c7;
+  --border-strong: #a7a396;
+  --ok: #1f5f3b;
+  --ok-subtle: rgba(31, 95, 59, 0.09);
   --warn: #8a5a1e;
-  --warn-subtle: rgba(138, 90, 30, 0.1);
-  --danger: #9c3832;
-  --danger-subtle: rgba(156, 56, 50, 0.1);
+  --warn-subtle: rgba(138, 90, 30, 0.10);
+  --danger: #8a2c2c;
+  --danger-subtle: rgba(138, 44, 44, 0.09);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Literata", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .dark {
-  --bg: #12151b;
-  --surface: #181c24;
-  --surface-alt: #1d222b;
-  --ink: #f2f5f8;
-  --muted: #959fad;
-  --accent: #7ea8e0;
-  --accent-hover: #5e8bc7;
-  --accent-subtle: rgba(126, 168, 224, 0.13);
-  --border: #333b49;
-  --ok: #52b788;
-  --ok-subtle: rgba(82, 183, 136, 0.14);
+  --bg: #111419;
+  --surface: #111419;
+  --surface-alt: #181c23;
+  --bg-code: #161a21;
+  --ink: #eceff4;
+  --ink-2: #c5ccd6;
+  --muted: #8e98a8;
+  --accent: #84b0ec;
+  --accent-hover: #a8c7f3;
+  --accent-subtle: rgba(132, 176, 236, 0.12);
+  --border: #2a313d;
+  --border-strong: #465063;
+  --ok: #65c28d;
+  --ok-subtle: rgba(101, 194, 141, 0.12);
   --warn: #d9a05e;
-  --warn-subtle: rgba(217, 160, 94, 0.14);
-  --danger: #e06c65;
-  --danger-subtle: rgba(224, 108, 101, 0.14);
+  --warn-subtle: rgba(217, 160, 94, 0.13);
+  --danger: #e68888;
+  --danger-subtle: rgba(230, 136, 136, 0.12);
 }
 
-html, body, #root {
+html,
+body,
+#root {
   height: 100%;
 }
 
 body {
   background-color: var(--bg);
   color: var(--ink);
-  font-family: "Aulenor", system-ui, sans-serif;
-  font-feature-settings: "ss01", "cv11";
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-code, pre, kbd, .font-mono {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+code,
+pre,
+kbd,
+.font-mono {
+  font-family: var(--font-mono);
 }
 
+.font-serif,
 .font-serif-editorial {
-  font-family: "Literata", Georgia, serif;
+  font-family: var(--font-serif);
+}
+
+/* Match manual.css serif headings across all workbench studios & dashboards */
+main h1,
+main h2 {
+  font-family: var(--font-serif);
+  letter-spacing: -0.015em;
+}
+
+/* Match manual.css dense scientific tables across all dashboards */
+main table {
+  border-collapse: collapse;
+}
+
+main thead th {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  background-color: var(--surface-alt);
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+main tbody td {
+  border-bottom: 1px solid var(--border);
+}
+
+main pre {
+  background-color: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 3px;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Custom Aulenor Form Controls (Zero Default Browser Slop) ── */
+/* Focus visibility matching manual.css */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ── Utilitarian Form Controls ── */
 select {
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
   border: 1px solid var(--border);
-  padding-right: 2rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%235c636e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  padding-right: 1.75rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2359616e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 0.6rem center;
+  background-position: right 0.5rem center;
   background-size: 12px 12px;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .dark select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23959fad' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238e98a8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 select:hover:not(:disabled) {
-  border-color: var(--muted);
+  border-color: var(--border-strong);
 }
 
 input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
-  width: 15px;
-  height: 15px;
-  min-width: 15px;
-  min-height: 15px;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
   flex-shrink: 0;
   display: inline-grid;
   place-content: center;
   vertical-align: middle;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
   background-color: var(--surface);
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 input[type="checkbox"]:hover:not(:disabled) {
-  border-color: var(--ink);
+  border-color: var(--accent);
 }
 
 input[type="checkbox"]:checked {
-  background-color: var(--ink);
-  border-color: var(--ink);
+  background-color: var(--accent);
+  border-color: var(--accent);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none'%3E%3Cpath d='M2 5.2L4.1 7.3L8.2 2.8' stroke='%23ffffff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: center;
@@ -153,7 +195,7 @@ input[type="checkbox"]:checked {
 }
 
 .dark input[type="checkbox"]:checked {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none'%3E%3Cpath d='M2 5.2L4.1 7.3L8.2 2.8' stroke='%2312151b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none'%3E%3Cpath d='M2 5.2L4.1 7.3L8.2 2.8' stroke='%23111419' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 input[type="range"] {
@@ -167,72 +209,60 @@ input[type="range"] {
 input[type="range"]::-webkit-slider-runnable-track {
   height: 2px;
   background: var(--border);
-  border-radius: 999px;
+  border-radius: 2px;
 }
 
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -5px;
-  border-radius: 9999px;
-  background: var(--ink);
-  border: 1.5px solid var(--surface);
-  transition: transform 120ms ease, background-color 120ms ease;
-}
-
-input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
+  width: 11px;
+  height: 11px;
+  margin-top: -4.5px;
+  border-radius: 2px;
   background: var(--accent);
+  border: 1px solid var(--surface);
 }
 
 input[type="range"]::-moz-range-track {
   height: 2px;
   background: var(--border);
-  border-radius: 999px;
+  border-radius: 2px;
 }
 
 input[type="range"]::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 9999px;
-  background: var(--ink);
-  border: 1.5px solid var(--surface);
-  transition: transform 120ms ease, background-color 120ms ease;
-}
-
-input[type="range"]::-moz-range-thumb:hover {
-  transform: scale(1.12);
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
   background: var(--accent);
+  border: 1px solid var(--surface);
 }
 
-/* Unified interactive focus ring */
-:where(button, a, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-/* Subtle precision scrollbars */
+/* Custom hairline scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
+  border-radius: 2px;
 }
 
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
+/* Reduced motion honoring manual.css */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    transition-duration: 0.01ms !important;
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
 }
