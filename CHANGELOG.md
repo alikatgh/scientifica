@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.9.0 — 2026-12-30
+
+Full-featured continuous scientific PDF engine (Acrobat-beating reader with real selectable text layer, clickable internal/external links, virtualized all-pages scrolling, Thumbnails & PDF Outline sidebar, 6 scroll/spread modes, Hand Pan tool, Fit Width/Page, Presentation Mode, Document Properties, and on-page highlight popover).
+
+### Highlights
+- **Virtualized Continuous All-Pages PDF Engine (`PDFPageTile.tsx`, `PDFStudioReader.tsx`):** Defaults to seamless continuous **Vertical Scrolling** of all `1..N` pages with `IntersectionObserver` lazy high-DPI rendering and automatic active-page tracking as you scroll.
+- **Complete Layout & Tool Suite (`View` Menu + Shortcuts):** Supports **Vertical Scrolling**, **Page Scrolling**, **Horizontal Scrolling**, **Wrapped Grid Scrolling**, **No / Odd / Even Spreads**, **Text Selection Tool (`V`)**, **Hand Pan Tool (`H`)**, **Fit Width / Fit Page / `Ctrl+Wheel` Zoom**, **Rotate CW (`R`) / CCW (`Shift+R`)**, **First (`Home`) / Last (`End`) Page**, **Presentation Mode (Fullscreen)**, **Download Local Copy**, **Print PDF**, and **Document Properties** modal (exact PDF metadata, version, file size, mm/in paper dimensions).
+- **Real PDF.js 6.5 Selectable TextLayer + Clickable Links + On-Page Highlight Popover:** Select any text directly on the PDF to highlight in 5 scientific colors (`Key Finding`, `Method`, `Equation`, `Critique`, `Follow-up`) or copy with `[p. N]` citation; click internal PDF references (`[12]`, `Figure 2`, TOC links) to jump straight to the target page; live `⌘F` matches highlight directly on the page.
+- **Collapsible Left `Pages / TOC` Sidebar (`PDFThumbnailsAndOutline.tsx`):** Lazy visual thumbnails of all pages + recursive embedded PDF Table of Contents (`doc.getOutline()`) with instant jump.
+- **Live Streaming OA PDF Download Progress:** Real-time byte counter (`MB / MB · %`), progress bar, `From: <URL>` mirror readout, and `To: Browser IndexedDB` destination across the PDF Reader and Find Papers (`24/24` web tests; `107/107` total across all 6 runtimes).
+
 ## 2.8.0 — 2026-12-30
 
 Built-in global scientific literature search (OpenAlex 250M+ works, arXiv, PubMed / Europe PMC) and 1-click legal Open-Access PDF download directly into Scientifica's local library & PDF reader—no leaving the workbench to find or fetch papers.

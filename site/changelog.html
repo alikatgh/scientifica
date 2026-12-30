@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.8.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.9.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v2-9-0">v2.9.0</a> &middot;
         <a href="#v2-8-0">v2.8.0</a> &middot;
         <a href="#v2-7-0">v2.7.0</a> &middot;
         <a href="#v2-6-0">v2.6.0</a> &middot;
@@ -58,6 +59,24 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v2-9-0">
+          <div class="entry-meta">
+            <strong>v2.9.0</strong>
+            <time datetime="2026-12-30">2026-12-30</time>
+            <span>Continuous Virtualized PDF Engine, Selectable TextLayer, Thumbnails/TOC &amp; Acrobat-Complete View Modes</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>PDFStudioReader (Web)</dt>
+              <dd>Replaced single-page viewer with a virtualized continuous all-pages PDF.js 6.5 engine: <strong>Vertical</strong> (default), <strong>Page</strong>, <strong>Horizontal</strong>, and <strong>Wrapped Grid</strong> scrolling; <strong>No / Odd / Even Spreads</strong>; pixel-aligned selectable <code>TextLayer</code> with floating on-page 5-color highlight + citation copy popover; clickable internal/external PDF link annotations; collapsible left <strong>Pages (Thumbnails) / TOC (Outline)</strong> sidebar; <strong>Text Selection (<code>V</code>)</strong> &amp; <strong>Hand Pan (<code>H</code>)</strong> tools; <strong>Fit Width / Fit Page / Ctrl+Wheel</strong> zoom; CW/CCW rotation; <strong>Presentation Mode</strong>; Download/Print; <strong>Document Properties</strong> modal; and live streaming OA PDF byte/URL download progress (24/24 tests). See <a href="/blog/scientifica-2-9-acrobat-pdf-engine.html">v2.9 technical notes</a>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>scientifica.aulenor.com</dt>
+              <dd>Unified dashboard &amp; portal visual language (<code>manual.css</code>) and separated the quiet scientist home page from the full technical reference at <a href="/docs.html">/docs.html</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v2-8-0">
           <div class="entry-meta">
             <strong>v2.8.0</strong>

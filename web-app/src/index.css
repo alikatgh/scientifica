@@ -256,6 +256,64 @@ input[type="range"]::-moz-range-thumb {
   background: var(--border-strong);
 }
 
+/* ── PDF.js 6.5 Selectable TextLayer & Clickable Link Annotation Layer ── */
+.scientifica-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 2;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.scientifica-text-layer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.scientifica-text-layer > :not(.markedContent),
+.scientifica-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.scientifica-text-layer .markedContent {
+  display: contents;
+}
+
+.scientifica-text-layer ::selection {
+  background: rgba(28, 68, 124, 0.28);
+  color: transparent;
+}
+
+.scientifica-text-layer .pdf-search-hit {
+  background: rgba(245, 158, 11, 0.38);
+  border-radius: 2px;
+}
+
+.scientifica-text-layer.hand-mode,
+.scientifica-text-layer.hand-mode :is(span, br) {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* Reduced motion honoring manual.css */
 @media (prefers-reduced-motion: reduce) {
   *,

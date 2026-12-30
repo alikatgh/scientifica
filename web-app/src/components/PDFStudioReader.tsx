@@ -11,20 +11,32 @@ import {
   ArrowLeft,
   ArrowUpRight,
   BookOpen,
+  ChevronFirst,
+  ChevronLast,
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Copy,
   Download,
   File as FileIcon,
   FileText,
+  Grid2X2,
+  Hand,
+  Info,
   Loader2,
+  Maximize2,
   Moon,
+  MoreHorizontal,
+  MousePointer2,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Pin,
   PinOff,
   Plus,
+  Printer,
   Quote,
+  RotateCcw,
   RotateCw,
   Search,
   Square,
@@ -40,6 +52,19 @@ import type { Publication } from "../engines/types";
 import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
 import { downloadOpenAccessPDF, formatByteSize, type PDFDownloadProgress } from "../services/network";
 import { loadPDFBlob } from "../services/storage";
+import { PDFPageTile } from "./pdf/PDFPageTile";
+import { PDFThumbnailsAndOutline } from "./pdf/PDFThumbnailsAndOutline";
+import {
+  computeFitScale,
+  extractPdfOutline,
+  extractPdfProperties,
+  groupPagesForSpreads,
+  type InteractionTool,
+  type OutlineNode,
+  type PdfDocProperties,
+  type ScrollMode,
+  type SpreadMode,
+} from "./pdf/pdfTypes";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -144,8 +169,8 @@ const HIGHLIGHT_META: Record<
 };
 
 const HIGHLIGHT_COLORS: HighlightColor[] = ["amber", "emerald", "blue", "red", "slate"];
-const MIN_ZOOM = 0.75;
-const MAX_ZOOM = 2.25;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3.0;
 const ZOOM_STEP = 0.15;
 
 function themeCanvasFilter(theme: ReadingTheme): string {
@@ -305,11 +330,46 @@ export function PDFStudioReader({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
 
-  // View & Comfort settings (crisp 135% default reading scale)
-  const [readingMode, setReadingMode] = useState<ReadingMode>("single");
+  // View & Comfort settings (Continuous Vertical Scrolling of ALL pages by default!)
+  const [scrollMode, setScrollMode] = useState<ScrollMode>("vertical");
+  const [spreadMode, setSpreadMode] = useState<SpreadMode>("none");
+  const [tool, setTool] = useState<InteractionTool>("select");
   const [readingTheme, setReadingTheme] = useState<ReadingTheme>("paper");
-  const [zoom, setZoom] = useState(1.35);
+  const [zoom, setZoom] = useState(1.25);
   const [rotation, setRotation] = useState(0);
+  const [baseSizePt, setBaseSizePt] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
+
+  // Left Thumbnails / Outline Sidebar, View Menu & Document Properties Modal
+  const [leftRailOpen, setLeftRailOpen] = useState(false);
+  const [outline, setOutline] = useState<OutlineNode[]>([]);
+  const [docProps, setDocProps] = useState<PdfDocProperties | null>(null);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [propsModalOpen, setPropsModalOpen] = useState(false);
+
+  // Virtualized visible page tracking + Floating Selection Highlight Popover
+  const [visiblePages, setVisiblePages] = useState<Set<number>>(() => new Set([1, 2, 3]));
+  const [selectionPopover, setSelectionPopover] = useState<{
+    text: string;
+    page: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const rootContainerRef = useRef<HTMLDivElement | null>(null);
+  const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const handPanRef = useRef<{ active: boolean; startX: number; startY: number; scrollLeft: number; scrollTop: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    scrollLeft: 0,
+    scrollTop: 0,
+  });
+
+  const registerPageElement = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
+    if (el) pageElementsRef.current.set(pageNumber, el);
+    else pageElementsRef.current.delete(pageNumber);
+  }, []);
 
   // Pin Page Peek (signature macOS feature)
   const [pinnedPage, setPinnedPage] = useState<number | null>(null);
@@ -383,9 +443,25 @@ export function PDFStudioReader({
     setDraftQuote("");
     setDraftNote("");
     setExtractedPages([]);
+    setOutline([]);
+    setDocProps(null);
+    setSelectionPopover(null);
+    setVisiblePages(new Set([1, 2, 3]));
   }, [publication.id, stopSpeech]);
 
-  // Load primary PDF Blob into PDF.js
+  // Close View dropdown on outside click
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) {
+        setViewMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [viewMenuOpen]);
+
+  // Load primary PDF Blob into PDF.js + measure page dimensions + extract outline & properties
   useEffect(() => {
     if (!pdfBlob) {
       setPdfDoc(null);
@@ -393,6 +469,8 @@ export function PDFStudioReader({
       setDocError(null);
       setLoadingDoc(false);
       setExtractedPages([]);
+      setOutline([]);
+      setDocProps(null);
       return;
     }
 
@@ -411,10 +489,35 @@ export function PDFStudioReader({
           loadingTask.destroy().catch(() => {});
           return;
         }
+        let w = 612;
+        let h = 792;
+        try {
+          const p1 = await doc.getPage(1);
+          const vp1 = p1.getViewport({ scale: 1 });
+          w = vp1.width;
+          h = vp1.height;
+        } catch {
+          // fallback to US Letter
+        }
+        if (cancelled) return;
+
+        setBaseSizePt({ w, h });
         setPdfDoc(doc);
         setNumPages(doc.numPages);
         setCurrentPage(prev => Math.max(1, Math.min(doc.numPages, prev)));
+        setVisiblePages(new Set([1, 2, 3, 4].filter(n => n <= doc.numPages)));
         setLoadingDoc(false);
+
+        // Background outline & document properties extraction (zero render blocking)
+        const fileName = publication.localPDFName || `${publication.citekey || "document"}.pdf`;
+        Promise.all([
+          extractPdfOutline(doc),
+          extractPdfProperties(doc, fileName, pdfBlob.size, w, h),
+        ]).then(([ol, props]) => {
+          if (cancelled) return;
+          setOutline(ol);
+          setDocProps(props);
+        });
       } catch (err) {
         if (cancelled) return;
         setDocError(err instanceof Error ? err.message : "Could not parse PDF document.");
@@ -431,7 +534,7 @@ export function PDFStudioReader({
         loadingTask.destroy().catch(() => {});
       }
     };
-  }, [pdfBlob]);
+  }, [pdfBlob, publication.citekey, publication.localPDFName]);
 
   // Async full-text extraction per page once pdfDoc loads
   useEffect(() => {
@@ -576,26 +679,126 @@ export function PDFStudioReader({
     };
   }, [compareOpen, comparePubId]);
 
-  // Navigation helpers
+  // Virtualized visibility + live currentPage tracking across ALL pages in continuous scroll modes
+  useEffect(() => {
+    const stage = canvasStageRef.current;
+    if (!stage || !pdfDoc || numPages <= 0 || scrollMode === "page") return;
+
+    const visObserver = new IntersectionObserver(
+      entries => {
+        setVisiblePages(prev => {
+          const next = new Set(prev);
+          let changed = false;
+          for (const e of entries) {
+            const p = Number((e.target as HTMLElement).dataset.pdfPage);
+            if (!Number.isInteger(p)) continue;
+            if (e.isIntersecting) {
+              if (!next.has(p)) {
+                next.add(p);
+                changed = true;
+              }
+            } else if (next.size > 8 && Math.abs(p - currentPage) > 4) {
+              if (next.delete(p)) changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      { root: stage, rootMargin: "900px 400px" }
+    );
+
+    const activeObserver = new IntersectionObserver(
+      entries => {
+        let bestPage = -1;
+        let bestRatio = 0;
+        for (const e of entries) {
+          if (e.isIntersecting && e.intersectionRatio > bestRatio) {
+            bestRatio = e.intersectionRatio;
+            bestPage = Number((e.target as HTMLElement).dataset.pdfPage);
+          }
+        }
+        if (bestPage >= 1 && bestPage <= numPages) {
+          setCurrentPage(bestPage);
+        }
+      },
+      { root: stage, threshold: [0.25, 0.55, 0.8] }
+    );
+
+    for (const el of pageElementsRef.current.values()) {
+      visObserver.observe(el);
+      activeObserver.observe(el);
+    }
+
+    return () => {
+      visObserver.disconnect();
+      activeObserver.disconnect();
+    };
+  }, [pdfDoc, numPages, scrollMode, spreadMode, zoom, rotation, currentPage]);
+
+  // Smooth Ctrl/⌘ + Wheel Zoom inside the PDF stage
+  useEffect(() => {
+    const stage = canvasStageRef.current;
+    if (!stage || !pdfDoc) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((z + delta).toFixed(2)))));
+    };
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", onWheel);
+  }, [pdfDoc]);
+
+  const applyFitZoom = useCallback(
+    (fitMode: "fit-width" | "fit-page") => {
+      const stage = canvasStageRef.current;
+      if (!stage) return;
+      const sideways = rotation % 180 !== 0;
+      const wPt = sideways ? baseSizePt.h : baseSizePt.w;
+      const hPt = sideways ? baseSizePt.w : baseSizePt.h;
+      const cols = spreadMode !== "none" ? 2 : scrollMode === "wrapped" ? 2 : 1;
+      const next = computeFitScale(fitMode, stage.clientWidth, stage.clientHeight, wPt, hPt, cols, MIN_ZOOM, MAX_ZOOM);
+      setZoom(next);
+    },
+    [baseSizePt, rotation, spreadMode, scrollMode]
+  );
+
+  // Navigation helpers (scrolls smoothly to exact page in continuous modes!)
   const goToPage = useCallback(
     (page: number) => {
       if (numPages <= 0) return;
       const clamped = Math.max(1, Math.min(numPages, Math.floor(page)));
       setCurrentPage(clamped);
-      canvasStageRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      setVisiblePages(prev => {
+        const next = new Set(prev);
+        for (let k = Math.max(1, clamped - 1); k <= Math.min(numPages, clamped + 2); k++) {
+          next.add(k);
+        }
+        return next;
+      });
+      if (scrollMode === "page") {
+        canvasStageRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        requestAnimationFrame(() => {
+          const targetEl = pageElementsRef.current.get(clamped);
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: "smooth", block: "start", inline: "nearest" });
+          }
+        });
+      }
     },
-    [numPages]
+    [numPages, scrollMode]
   );
 
   const stepPage = useCallback(
     (delta: number) => {
-      const step = readingMode === "spread" ? delta * 2 : delta;
+      const step = spreadMode !== "none" && scrollMode === "page" ? delta * 2 : delta;
       goToPage(currentPage + step);
     },
-    [currentPage, goToPage, readingMode]
+    [currentPage, goToPage, spreadMode, scrollMode]
   );
 
-  // Keyboard shortcuts bound on window while reader has a loaded PDF (works even without clicking canvas)
+  // Keyboard shortcuts bound on window while reader has a loaded PDF
   useEffect(() => {
     if (!pdfDoc) return;
     const onWinKey = (e: KeyboardEvent) => {
@@ -614,17 +817,127 @@ export function PDFStudioReader({
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         stepPage(1);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        goToPage(1);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        goToPage(numPages);
       } else if (e.key === "+" || e.key === "=") {
         e.preventDefault();
         setZoom(z => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))));
       } else if (e.key === "-") {
         e.preventDefault();
         setZoom(z => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))));
+      } else if (e.key === "0" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        setZoom(1.0);
+      } else if (e.key.toLowerCase() === "h" && !e.metaKey && !e.ctrlKey) {
+        setTool("hand");
+      } else if (e.key.toLowerCase() === "v" && !e.metaKey && !e.ctrlKey) {
+        setTool("select");
+      } else if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey) {
+        setRotation(r => (e.shiftKey ? (r + 270) % 360 : (r + 90) % 360));
       }
     };
     window.addEventListener("keydown", onWinKey);
     return () => window.removeEventListener("keydown", onWinKey);
-  }, [pdfDoc, stepPage]);
+  }, [pdfDoc, stepPage, goToPage, numPages]);
+
+  // Selection Popover handler for direct on-PDF text highlighting
+  const handleStageMouseUp = useCallback(() => {
+    if (tool !== "select") {
+      setSelectionPopover(null);
+      return;
+    }
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      setSelectionPopover(null);
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (text.length < 3) {
+      setSelectionPopover(null);
+      return;
+    }
+    const anchorEl =
+      sel.anchorNode instanceof HTMLElement ? sel.anchorNode : sel.anchorNode?.parentElement ?? null;
+    const pageHost = anchorEl?.closest<HTMLElement>("[data-pdf-page]");
+    if (!pageHost) {
+      setSelectionPopover(null);
+      return;
+    }
+    const pageNum = Number(pageHost.dataset.pdfPage) || currentPage;
+    try {
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      setSelectionPopover({
+        text: text.slice(0, 500),
+        page: pageNum,
+        x: Math.max(120, Math.min(window.innerWidth - 160, rect.left + rect.width / 2)),
+        y: Math.max(64, rect.top - 10),
+      });
+    } catch {
+      setSelectionPopover(null);
+    }
+  }, [tool, currentPage]);
+
+  const saveQuickHighlight = (color: HighlightColor) => {
+    if (!selectionPopover) return;
+    onAddHighlight({
+      id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      publicationID: publication.id,
+      pageNumber: selectionPopover.page,
+      color,
+      quote: selectionPopover.text,
+      note: "",
+      createdAt: new Date().toISOString(),
+    });
+    window.getSelection()?.removeAllRanges();
+    setSelectionPopover(null);
+    onToast(`Saved ${HIGHLIGHT_META[color].label} highlight on p. ${selectionPopover.page}.`);
+  };
+
+  const handleDownloadLocalCopy = () => {
+    if (!pdfBlob) return;
+    const url = URL.createObjectURL(pdfBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = publication.localPDFName || `${publication.citekey || "paper"}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onToast(`Downloaded ${a.download}`);
+  };
+
+  const handlePrintPdf = () => {
+    if (!pdfBlob) return;
+    const url = URL.createObjectURL(pdfBlob);
+    const w = window.open(url, "_blank");
+    if (w) {
+      w.addEventListener("load", () => {
+        try {
+          w.print();
+        } catch {
+          // user can press Cmd+P in opened tab
+        }
+      });
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+
+  const handlePresentationMode = () => {
+    const el = rootContainerRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      el.requestFullscreen?.().catch(() => {
+        onToast("Fullscreen blocked by browser.");
+      });
+    }
+    setViewMenuOpen(false);
+  };
 
   const handleKeyDown = (_e: React.KeyboardEvent<HTMLDivElement>) => {};
 
@@ -854,14 +1167,24 @@ export function PDFStudioReader({
     }
   };
 
-  // Determine pages rendered on primary stage
-  const visiblePrimaryPages = useMemo(() => {
+  // Compute spread rows for ALL pages (continuous scroll) or active page/spread (page mode)
+  const spreadRows = useMemo(() => {
     if (!pdfDoc || numPages <= 0) return [];
-    if (readingMode === "spread" && currentPage + 1 <= numPages) {
-      return [currentPage, currentPage + 1];
+    const allRows = groupPagesForSpreads(numPages, spreadMode);
+    if (scrollMode === "page") {
+      const match = allRows.find(row => row.includes(currentPage));
+      return match ? [match] : [[currentPage]];
     }
-    return [currentPage];
-  }, [pdfDoc, numPages, readingMode, currentPage]);
+    return allRows;
+  }, [pdfDoc, numPages, spreadMode, scrollMode, currentPage]);
+
+  const highlightCountByPage = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const h of pubHighlights) {
+      map.set(h.pageNumber, (map.get(h.pageNumber) ?? 0) + 1);
+    }
+    return map;
+  }, [pubHighlights]);
 
   const comparePub = otherPublications.find(p => p.id === comparePubId) ?? null;
 
@@ -1082,6 +1405,7 @@ export function PDFStudioReader({
   // -------------------------------------------------------------------------
   return (
     <div
+      ref={rootContainerRef}
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       onDragOver={e => {
@@ -1122,7 +1446,7 @@ export function PDFStudioReader({
       {/* Single-Row Quiet PDF Reader Bar (38px, zero stacking)             */}
       {/* ================================================================= */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-2.5">
-        {/* Left: Back to Library, Page Nav, Zoom */}
+        {/* Left: Back to Library, Thumbnails/TOC toggle, Page Nav, Zoom + Fit */}
         <div className="flex shrink-0 items-center gap-1.5">
           {onBackToLibrary && (
             <button
@@ -1135,6 +1459,21 @@ export function PDFStudioReader({
               <span className="hidden sm:inline">Library</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setLeftRailOpen(v => !v)}
+            disabled={!pdfDoc}
+            title={leftRailOpen ? "Hide Page Thumbnails & Outline" : "Show Page Thumbnails & Table of Contents"}
+            aria-label="Toggle Page Thumbnails and Outline"
+            className={`inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-40 ${
+              leftRailOpen
+                ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--ink)] hover:border-[var(--border-strong)]"
+            }`}
+          >
+            <PanelLeftOpen className="h-3.5 w-3.5" />
+          </button>
 
           <div className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--surface-alt)] p-0.5">
             <button
@@ -1196,8 +1535,8 @@ export function PDFStudioReader({
             </button>
             <button
               type="button"
-              onClick={() => setZoom(1.35)}
-              title="Reset Zoom to 135%"
+              onClick={() => applyFitZoom("fit-width")}
+              title="Fit Width (click to fit width)"
               className="px-1.5 font-mono text-[11px] tabular-nums text-[var(--ink)] hover:text-[var(--accent)]"
             >
               {Math.round(zoom * 100)}%
@@ -1211,6 +1550,42 @@ export function PDFStudioReader({
               className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--bg)] disabled:opacity-35"
             >
               <ZoomIn className="h-3 w-3" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => applyFitZoom("fit-width")}
+            disabled={!pdfDoc}
+            title="Fit Page Width"
+            className="hidden h-7 items-center rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[10.5px] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-40 xl:inline-flex"
+          >
+            Fit
+          </button>
+
+          {/* Select Text vs Hand Pan Tool */}
+          <div className="hidden items-center rounded border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 md:inline-flex">
+            <button
+              type="button"
+              onClick={() => setTool("select")}
+              title="Text Selection Tool (V)"
+              aria-label="Text Selection Tool"
+              className={`inline-flex h-6 w-6 items-center justify-center rounded ${
+                tool === "select" ? "bg-[var(--bg)] text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <MousePointer2 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setTool("hand")}
+              title="Hand Pan Tool (H)"
+              aria-label="Hand Pan Tool"
+              className={`inline-flex h-6 w-6 items-center justify-center rounded ${
+                tool === "hand" ? "bg-[var(--bg)] text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <Hand className="h-3 w-3" />
             </button>
           </div>
         </div>
@@ -1299,21 +1674,6 @@ export function PDFStudioReader({
 
           <button
             type="button"
-            onClick={() => setReadingMode(m => (m === "single" ? "spread" : "single"))}
-            disabled={!pdfDoc}
-            title={readingMode === "single" ? "Switch to Two-Page Spread" : "Switch to Single Page"}
-            aria-label="Toggle single or spread view"
-            className={`inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-40 ${
-              readingMode === "spread"
-                ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            }`}
-          >
-            {readingMode === "spread" ? <BookOpen className="h-3.5 w-3.5" /> : <FileIcon className="h-3.5 w-3.5" />}
-          </button>
-
-          <button
-            type="button"
             onClick={() =>
               setReadingTheme(t => (t === "paper" ? "sepia" : t === "sepia" ? "night" : "paper"))
             }
@@ -1322,16 +1682,6 @@ export function PDFStudioReader({
           >
             {readingTheme === "night" ? <Moon className="h-3 w-3" /> : <Sun className="h-3 w-3" />}
             <span className="hidden md:inline">{readingTheme}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setRotation(r => (r + 90) % 360)}
-            title={`Rotate 90° (${rotation}°)`}
-            aria-label="Rotate 90 degrees"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-          >
-            <RotateCw className="h-3 w-3" />
           </button>
 
           <button
@@ -1349,15 +1699,66 @@ export function PDFStudioReader({
             {isSpeaking ? <Square className="h-3 w-3 fill-current" /> : <Volume2 className="h-3.5 w-3.5" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="Replace local PDF file"
-            aria-label="Replace local PDF"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-          >
-            <Upload className="h-3 w-3" />
-          </button>
+          {/* Acrobat-Complete View & Document Tools Menu */}
+          <div className="relative" ref={viewMenuRef}>
+            <button
+              type="button"
+              onClick={() => setViewMenuOpen(v => !v)}
+              title="View Modes, Spreads, Rotation, Presentation, Print & Properties"
+              aria-label="PDF View and Document Menu"
+              aria-expanded={viewMenuOpen}
+              className={`inline-flex h-7 items-center gap-1 rounded border px-2 font-mono text-[11px] ${
+                viewMenuOpen
+                  ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                  : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--ink)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">View</span>
+            </button>
+
+            {viewMenuOpen && (
+              <div className="absolute right-0 top-9 z-40 w-60 rounded border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 text-xs shadow-xl">
+                <div className="space-y-0.5 border-b border-[var(--border)] pb-1.5">
+                  <MenuRow icon={<Maximize2 className="h-3.5 w-3.5" />} label="Presentation Mode" onClick={handlePresentationMode} />
+                  <MenuRow icon={<ChevronFirst className="h-3.5 w-3.5" />} label="Go to First Page" shortcut="Home" onClick={() => { goToPage(1); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<ChevronLast className="h-3.5 w-3.5" />} label="Go to Last Page" shortcut="End" onClick={() => { goToPage(numPages); setViewMenuOpen(false); }} />
+                </div>
+
+                <div className="space-y-0.5 border-b border-[var(--border)] py-1.5">
+                  <MenuRow icon={<RotateCw className="h-3.5 w-3.5" />} label="Rotate Clockwise" shortcut="R" onClick={() => setRotation(r => (r + 90) % 360)} />
+                  <MenuRow icon={<RotateCcw className="h-3.5 w-3.5" />} label="Rotate Counterclockwise" shortcut="⇧R" onClick={() => setRotation(r => (r + 270) % 360)} />
+                  <MenuRow icon={<ZoomIn className="h-3.5 w-3.5" />} label="Fit Width" onClick={() => { applyFitZoom("fit-width"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<FileIcon className="h-3.5 w-3.5" />} label="Fit Page" onClick={() => { applyFitZoom("fit-page"); setViewMenuOpen(false); }} />
+                </div>
+
+                <div className="space-y-0.5 border-b border-[var(--border)] py-1.5">
+                  <MenuRow icon={<MousePointer2 className="h-3.5 w-3.5" />} label="Text Selection Tool" active={tool === "select"} shortcut="V" onClick={() => { setTool("select"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Hand className="h-3.5 w-3.5" />} label="Hand Tool (Pan)" active={tool === "hand"} shortcut="H" onClick={() => { setTool("hand"); setViewMenuOpen(false); }} />
+                </div>
+
+                <div className="space-y-0.5 border-b border-[var(--border)] py-1.5">
+                  <MenuRow icon={<FileIcon className="h-3.5 w-3.5" />} label="Page Scrolling" active={scrollMode === "page"} onClick={() => { setScrollMode("page"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<FileText className="h-3.5 w-3.5" />} label="Vertical Scrolling" active={scrollMode === "vertical"} onClick={() => { setScrollMode("vertical"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Columns2 className="h-3.5 w-3.5" />} label="Horizontal Scrolling" active={scrollMode === "horizontal"} onClick={() => { setScrollMode("horizontal"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Grid2X2 className="h-3.5 w-3.5" />} label="Wrapped Scrolling" active={scrollMode === "wrapped"} onClick={() => { setScrollMode("wrapped"); setViewMenuOpen(false); }} />
+                </div>
+
+                <div className="space-y-0.5 border-b border-[var(--border)] py-1.5">
+                  <MenuRow icon={<FileIcon className="h-3.5 w-3.5" />} label="No Spreads" active={spreadMode === "none"} onClick={() => { setSpreadMode("none"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<BookOpen className="h-3.5 w-3.5" />} label="Odd Spreads" active={spreadMode === "odd"} onClick={() => { setSpreadMode("odd"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<BookOpen className="h-3.5 w-3.5" />} label="Even Spreads" active={spreadMode === "even"} onClick={() => { setSpreadMode("even"); setViewMenuOpen(false); }} />
+                </div>
+
+                <div className="space-y-0.5 pt-1.5">
+                  <MenuRow icon={<Download className="h-3.5 w-3.5" />} label="Download PDF Copy" onClick={() => { handleDownloadLocalCopy(); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Printer className="h-3.5 w-3.5" />} label="Print PDF…" onClick={() => { handlePrintPdf(); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Upload className="h-3.5 w-3.5" />} label="Replace Local PDF…" onClick={() => { fileInputRef.current?.click(); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Info className="h-3.5 w-3.5" />} label="Document Properties…" onClick={() => { setPropsModalOpen(true); setViewMenuOpen(false); }} />
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -1532,9 +1933,21 @@ export function PDFStudioReader({
       )}
 
       {/* ================================================================= */}
-      {/* Main Studio Body: [Pinned Peek] | [Primary Canvas] | [Compare] | [Highlights Drawer] */}
+      {/* Main Studio Body: [Thumbs/TOC] | [Pinned] | [All-Pages Stage] | [Compare] | [Panel] */}
       {/* ================================================================= */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
+        {leftRailOpen && pdfDoc && (
+          <PDFThumbnailsAndOutline
+            doc={pdfDoc}
+            numPages={numPages}
+            currentPage={currentPage}
+            outline={outline}
+            rotation={rotation}
+            onSelectPage={goToPage}
+            onClose={() => setLeftRailOpen(false)}
+          />
+        )}
+
         {/* --------------------------------------------------------------- */}
         {/* Docked / Collapsible Pin Page Peek Reference Panel              */}
         {/* --------------------------------------------------------------- */}
@@ -1633,11 +2046,35 @@ export function PDFStudioReader({
         )}
 
         {/* --------------------------------------------------------------- */}
-        {/* Primary Live PDF.js High-DPI Canvas Stage                       */}
+        {/* Primary Continuous Virtualized High-DPI PDF Stage               */}
         {/* --------------------------------------------------------------- */}
         <div
           ref={canvasStageRef}
-          className="relative flex min-w-0 flex-1 flex-col items-center overflow-auto p-5"
+          onMouseUp={handleStageMouseUp}
+          onMouseDown={e => {
+            if (tool !== "hand" || !canvasStageRef.current) return;
+            handPanRef.current = {
+              active: true,
+              startX: e.clientX,
+              startY: e.clientY,
+              scrollLeft: canvasStageRef.current.scrollLeft,
+              scrollTop: canvasStageRef.current.scrollTop,
+            };
+          }}
+          onMouseMove={e => {
+            if (!handPanRef.current.active || !canvasStageRef.current) return;
+            canvasStageRef.current.scrollLeft = handPanRef.current.scrollLeft - (e.clientX - handPanRef.current.startX);
+            canvasStageRef.current.scrollTop = handPanRef.current.scrollTop - (e.clientY - handPanRef.current.startY);
+          }}
+          onMouseUpCapture={() => {
+            handPanRef.current.active = false;
+          }}
+          onMouseLeave={() => {
+            handPanRef.current.active = false;
+          }}
+          className={`relative flex min-w-0 flex-1 overflow-auto p-5 ${
+            tool === "hand" ? "cursor-grab active:cursor-grabbing select-none" : ""
+          } ${scrollMode === "horizontal" ? "flex-row items-start" : "flex-col items-center"}`}
           style={{ backgroundColor: themeStageBg(readingTheme) }}
         >
           {loadingDoc && (
@@ -1648,14 +2085,14 @@ export function PDFStudioReader({
           )}
 
           {!loadingDoc && docError && (
-            <div className="my-auto max-w-sm rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
+            <div className="my-auto max-w-sm rounded border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
               <AlertCircle className="mx-auto h-6 w-6 text-[var(--danger)]" />
               <h4 className="mt-2 text-sm font-semibold text-[var(--ink)]">Unable to Render PDF</h4>
               <p className="mt-1 text-xs text-[var(--muted)]">{docError}</p>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white"
+                className="mt-4 inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Attach Another PDF
@@ -1665,20 +2102,45 @@ export function PDFStudioReader({
 
           {!loadingDoc && !docError && pdfDoc && (
             <div
-              className={`flex items-start justify-center gap-5 ${
-                readingMode === "spread" ? "flex-wrap xl:flex-nowrap" : "flex-col items-center"
-              }`}
+              className={
+                scrollMode === "horizontal"
+                  ? "flex flex-row items-start gap-6 pr-8"
+                  : scrollMode === "wrapped"
+                    ? "flex flex-wrap items-start justify-center gap-6"
+                    : "flex flex-col items-center gap-6 pb-10"
+              }
             >
-              {visiblePrimaryPages.map(pageNum => (
-                <PDFPageCanvas
-                  key={`${publication.id}-p-${pageNum}`}
-                  doc={pdfDoc}
-                  pageNumber={pageNum}
-                  scale={readingMode === "spread" ? Math.min(zoom, 1.15) : zoom}
-                  rotation={rotation}
-                  theme={readingTheme}
-                  badge={`p. ${pageNum} / ${numPages}`}
-                />
+              {spreadRows.map((row, rowIdx) => (
+                <div
+                  key={`row-${rowIdx}-${row.join("-")}`}
+                  className="flex items-start justify-center gap-4"
+                >
+                  {row.map(pageNum => (
+                    <PDFPageTile
+                      key={`${publication.id}-p-${pageNum}`}
+                      doc={pdfDoc}
+                      pageNumber={pageNum}
+                      scale={
+                        spreadMode !== "none"
+                          ? Math.min(zoom, 1.15)
+                          : scrollMode === "wrapped"
+                            ? Math.min(zoom, 0.85)
+                            : zoom
+                      }
+                      rotation={rotation}
+                      themeFilter={themeCanvasFilter(readingTheme)}
+                      tool={tool}
+                      baseWidthPt={baseSizePt.w}
+                      baseHeightPt={baseSizePt.h}
+                      isVisible={scrollMode === "page" || visiblePages.has(pageNum)}
+                      searchHighlightQuery={searchOpen ? searchQuery : ""}
+                      highlightCountOnPage={highlightCountByPage.get(pageNum) ?? 0}
+                      badge={`p. ${pageNum} / ${numPages}`}
+                      onJumpToPage={goToPage}
+                      registerPageElement={registerPageElement}
+                    />
+                  ))}
+                </div>
               ))}
             </div>
           )}
@@ -2234,6 +2696,136 @@ export function PDFStudioReader({
           </aside>
         )}
       </div>
+
+      {/* Floating On-Page Text Selection Highlight Popover */}
+      {selectionPopover && (
+        <div
+          style={{
+            position: "fixed",
+            left: `${selectionPopover.x}px`,
+            top: `${selectionPopover.y}px`,
+            transform: "translate(-50%, -100%)",
+          }}
+          className="z-50 flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 shadow-xl"
+        >
+          <span className="font-mono text-[10px] text-[var(--muted)]">p.{selectionPopover.page}</span>
+          {HIGHLIGHT_COLORS.map(c => (
+            <button
+              key={c}
+              type="button"
+              title={`Highlight: ${HIGHLIGHT_META[c].label}`}
+              aria-label={`Highlight ${HIGHLIGHT_META[c].label}`}
+              onClick={() => saveQuickHighlight(c)}
+              className="h-4 w-4 rounded-full border border-black/15 transition-transform hover:scale-115"
+              style={{ backgroundColor: HIGHLIGHT_META[c].dot }}
+            />
+          ))}
+          <span className="h-3.5 w-px bg-[var(--border)]" />
+          <button
+            type="button"
+            onClick={() => {
+              const cite = `"${selectionPopover.text}" (${publication.citekey}, p. ${selectionPopover.page})`;
+              navigator.clipboard?.writeText(cite).catch(() => {});
+              setSelectionPopover(null);
+              window.getSelection()?.removeAllRanges();
+              onToast(`Copied quote with p. ${selectionPopover.page} citation.`);
+            }}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+          >
+            <Copy className="h-3 w-3" />
+            <span>Copy</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectionPopover(null)}
+            aria-label="Dismiss selection toolbar"
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--ink)]"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
+      {/* Document Properties Modal */}
+      {propsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setPropsModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Document Properties"
+        >
+          <div
+            className="w-full max-w-md rounded border border-[var(--border-strong)] bg-[var(--bg)] p-5 shadow-xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-2.5">
+              <h3 className="font-serif text-sm font-semibold text-[var(--ink)]">Document Properties</h3>
+              <button
+                type="button"
+                onClick={() => setPropsModalOpen(false)}
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <dl className="mt-3 divide-y divide-[var(--border)] text-xs">
+              {(
+                [
+                  ["File name", docProps?.fileName ?? publication.localPDFName ?? "—"],
+                  ["File size", docProps ? formatByteSize(docProps.fileSizeBytes) : "—"],
+                  ["Pages", String(docProps?.pageCount ?? numPages)],
+                  ["Page size", docProps?.pageSizeLabel ?? "—"],
+                  ["PDF version", docProps?.pdfVersion ?? "—"],
+                  ["Title", docProps?.title ?? publication.title],
+                  ["Author", docProps?.author ?? publication.authors],
+                  ["Subject", docProps?.subject ?? "—"],
+                  ["Creator", docProps?.creator ?? "—"],
+                  ["Producer", docProps?.producer ?? "—"],
+                  ["Created", docProps?.creationDate ?? "—"],
+                ] as Array<[string, string]>
+              ).map(([k, v]) => (
+                <div key={k} className="grid grid-cols-[110px_1fr] gap-2 py-1.5">
+                  <dt className="font-mono text-[11px] font-medium text-[var(--muted)]">{k}</dt>
+                  <dd className="break-words text-[var(--ink)]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function MenuRow({
+  icon,
+  label,
+  active,
+  shortcut,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  active?: boolean;
+  shortcut?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-[11.5px] transition-colors ${
+        active
+          ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
+          : "text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+      }`}
+    >
+      <span className="flex items-center gap-2">
+        <span className={active ? "text-[var(--accent)]" : "text-[var(--muted)]"}>{icon}</span>
+        <span>{label}</span>
+      </span>
+      {shortcut && <span className="font-mono text-[10px] text-[var(--muted)]">{shortcut}</span>}
+    </button>
   );
 }
