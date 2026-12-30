@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 import { describe, expect, it } from "vitest";
+import { buildCitekeyFromMetadata, reconstructOpenAlexAbstract } from "../services/network";
 import {
   auditDoubleBlind,
   auditPdfPages,
@@ -170,5 +171,18 @@ describe("manuscriptEngine: statcheck, flight-check, CRediT & PDF glossary", () 
     expect(pdfAudit.artifacts.some(a => a.kind === "ClinicalTrial" && a.value === "NCT04280705")).toBe(true);
     expect(pdfAudit.artifacts.some(a => a.kind === "Code/Data")).toBe(true);
     expect(pdfAudit.artifacts.some(a => a.kind === "DOI")).toBe(true);
+
+    // OpenAlex inverted-index abstract reconstruction & citekey builder
+    const abstract = reconstructOpenAlexAbstract({
+      Attention: [0],
+      is: [1],
+      all: [2],
+      you: [3],
+      need: [4],
+    });
+    expect(abstract).toBe("Attention is all you need");
+    expect(buildCitekeyFromMetadata("Ashish Vaswani, Noam Shazeer", 2017, "Attention Is All You Need")).toBe(
+      "vaswani2017attention"
+    );
   });
 });

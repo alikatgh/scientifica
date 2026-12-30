@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { LibraryWorkspace } from "./components/LibraryWorkspace";
+import { LiteratureSearchStudio } from "./components/LiteratureSearchStudio";
 import { BiostatisticsStudio, LabNotebookStudio, PrismaStudio, RebuttalStudio } from "./components/ResearchStudios";
 import { CollaborationStudio, ScientificToolkit } from "./components/CollaborationAndToolkit";
 import { ScholarlyToolsStudio } from "./components/ScholarlyParityPanels";
@@ -43,9 +44,10 @@ import type {
   UserCollection,
 } from "./engines/types";
 import { fetchAulenorSession, logoutAulenor, resolveDOIorArxiv, securityHubURL, startAulenorOAuth } from "./services/network";
-import { copyPDFBlob, deletePDFBlob, loadWorkspace, saveWorkspace, STARTER_PUBLICATIONS } from "./services/storage";
+import { copyPDFBlob, deletePDFBlob, loadWorkspace, savePDFBlob, saveWorkspace, STARTER_PUBLICATIONS } from "./services/storage";
 
 type NavDest =
+  | "discover"
   | "all"
   | "favorites"
   | "queue"
@@ -71,6 +73,7 @@ export default function App() {
   const [researcherORCID, setResearcherORCID] = useState("");
 
   const [dest, setDest] = useState<NavDest>("all");
+  const [openPdfNonce, setOpenPdfNonce] = useState(0);
   const [toolkitTab, setToolkitTab] = useState("chemistry");
   const [selectedPubID, setSelectedPubID] = useState<string | null>(STARTER_PUBLICATIONS[0]?.id ?? null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -255,6 +258,7 @@ export default function App() {
       return `Collection / ${col?.name ?? "Custom"}`;
     }
     const labels: Record<string, string> = {
+      discover: "Discover / Find & Download Papers",
       all: "Library / All Papers",
       favorites: "Library / Favorites",
       queue: "Library / Reading Queue",
@@ -284,6 +288,12 @@ export default function App() {
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
+        <SideItem
+          icon={<Search className="h-3.5 w-3.5" />}
+          label="Find Papers"
+          active={dest === "discover"}
+          onClick={() => selectDestination("discover")}
+        />
         <SideItem
           icon={<BookOpen className="h-3.5 w-3.5" />}
           label="All Papers"
@@ -500,11 +510,18 @@ export default function App() {
 
         <div className="flex shrink-0 items-center gap-1.5">
           <button
-            onClick={() => setShowAddDOI(true)}
+            onClick={() => selectDestination("discover")}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
           >
+            <Search className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Find Papers</span>
+          </button>
+          <button
+            onClick={() => setShowAddDOI(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+          >
             <Plus className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Add DOI</span>
+            <span className="hidden md:inline">Add DOI</span>
           </button>
           <button
             onClick={() => setDark(d => !d)}
@@ -678,9 +695,38 @@ export default function App() {
                 setHighlights(prev => [h, ...prev]);
               }}
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
+              openPdfNonce={openPdfNonce}
               onToast={notify}
             />
           </div>
+          {dest === "discover" && (
+            <LiteratureSearchStudio
+              publications={publications}
+              onAddAndAttachPDF={async (pub, pdfFile, openInReader) => {
+                let targetPub = pub;
+                if (pdfFile) {
+                  await savePDFBlob(pub.id, pdfFile);
+                  targetPub = { ...pub, hasLocalPDF: true, localPDFName: pdfFile.name };
+                }
+                setPublications(prev => {
+                  const idx = prev.findIndex(p => p.id === targetPub.id);
+                  if (idx >= 0) return prev.map((p, i) => (i === idx ? targetPub : p));
+                  return [targetPub, ...prev];
+                });
+                if (openInReader) {
+                  setSelectedPubID(targetPub.id);
+                  setDest("all");
+                  if (pdfFile) setOpenPdfNonce(n => n + 1);
+                }
+              }}
+              onOpenExistingPublication={pubId => {
+                setSelectedPubID(pubId);
+                setDest("all");
+                setOpenPdfNonce(n => n + 1);
+              }}
+              onToast={notify}
+            />
+          )}
           {dest === "prisma" && (
             <PrismaStudio
               publications={publications}

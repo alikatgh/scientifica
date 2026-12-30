@@ -47,6 +47,7 @@ interface Props {
   onToggleCollectionMember: (collectionID: string, pubID: string) => void;
   onAddHighlight: (h: PDFHighlight) => void;
   onDeleteHighlight: (id: string) => void;
+  openPdfNonce?: number;
   onToast: (msg: string) => void;
 }
 
@@ -65,6 +66,7 @@ export function LibraryWorkspace({
   onToggleCollectionMember,
   onAddHighlight,
   onDeleteHighlight,
+  openPdfNonce,
   onToast,
 }: Props) {
   const [search, setSearch] = useState("");
@@ -98,6 +100,12 @@ export function LibraryWorkspace({
 
   const selected = publications.find(p => p.id === selectedID) ?? filtered[0] ?? null;
   const selectedHighlights = selected ? highlights.filter(h => h.publicationID === selected.id) : [];
+
+  useEffect(() => {
+    if (openPdfNonce && openPdfNonce > 0) {
+      setMode("pdf");
+    }
+  }, [openPdfNonce]);
 
   useEffect(() => {
     let cancelled = false;

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  handleOAPdfProxy,
+  isAllowedOAPdfUrl,
+  parseArxivAtomXml,
+} from "../src/oaProxy.js";
+import {
   filterBlindPrismaVotes,
   generateInviteCode,
   handleCollabRequest,
@@ -239,5 +244,61 @@ describe("scientifica-collab-worker", () => {
       backend
     );
     expect(badRes.status).toBe(403);
+  });
+
+  it("enforces strict OA PDF allowlist, SSRF/redirect guards, %PDF- magic bytes & arXiv XML parsing", async () => {
+    // Allowlisted legal OA hosts pass
+    expect(isAllowedOAPdfUrl("https://arxiv.org/pdf/1706.03762.pdf")).not.toBeNull();
+    expect(isAllowedOAPdfUrl("https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC8371605&blobtype=pdf")).not.toBeNull();
+    expect(isAllowedOAPdfUrl("https://www.nature.com/articles/s41586-021-03819-2.pdf")).not.toBeNull();
+
+    // Non-HTTPS, IP literals, metadata IPs, credentials, and unauthorized hosts are strictly rejected
+    expect(isAllowedOAPdfUrl("http://arxiv.org/pdf/1706.03762.pdf")).toBeNull();
+    expect(isAllowedOAPdfUrl("https://127.0.0.1/secret.pdf")).toBeNull();
+    expect(isAllowedOAPdfUrl("https://169.254.169.254/latest/meta-data")).toBeNull();
+    expect(isAllowedOAPdfUrl("https://user:pass@arxiv.org/pdf/1706.03762.pdf")).toBeNull();
+    expect(isAllowedOAPdfUrl("https://evil.example.com/arxiv.org/paper.pdf")).toBeNull();
+
+    // Redirect to non-allowlisted domain is blocked (403)
+    const redirectRes = await handleOAPdfProxy(
+      "https://arxiv.org/pdf/1706.03762.pdf",
+      {},
+      async () => new Response(null, { status: 302, headers: { Location: "https://evil.example.com/steal" } })
+    );
+    expect(redirectRes.status).toBe(403);
+
+    // HTML paywall/login response is rejected with 422 (never streamed as PDF)
+    const htmlRes = await handleOAPdfProxy(
+      "https://www.nature.com/articles/gated.pdf",
+      {},
+      async () => new Response("<html><body>Sign in to access</body></html>", { status: 200 })
+    );
+    expect(htmlRes.status).toBe(422);
+
+    // Valid %PDF- payload streams back cleanly as application/pdf
+    const okRes = await handleOAPdfProxy(
+      "https://arxiv.org/pdf/1706.03762.pdf",
+      { "Access-Control-Allow-Origin": "https://app.scientifica.aulenor.com" },
+      async () => new Response("%PDF-1.7\n%scientifica test\n", { status: 200 })
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("content-type")).toBe("application/pdf");
+
+    // arXiv Atom XML parser extracts clean structured DTOs
+    const xml = `<feed><entry>
+      <id>http://arxiv.org/abs/1706.03762v7</id>
+      <published>2017-06-12T17:57:34Z</published>
+      <title>Attention Is All You Need</title>
+      <summary>The dominant sequence transduction models...</summary>
+      <author><name>Ashish Vaswani</name></author>
+      <author><name>Noam Shazeer</name></author>
+      <arxiv:primary_category term="cs.CL" />
+    </entry></feed>`;
+    const parsed = parseArxivAtomXml(xml);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.arxivID).toBe("1706.03762");
+    expect(parsed[0]?.year).toBe(2017);
+    expect(parsed[0]?.pdfUrl).toBe("https://arxiv.org/pdf/1706.03762.pdf");
+    expect(parsed[0]?.authors).toBe("Ashish Vaswani, Noam Shazeer");
   });
 });

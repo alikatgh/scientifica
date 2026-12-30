@@ -32,7 +32,7 @@
     <div class="topbar-inner">
       <a class="brand-id" href="/">
         <span>Scientifica</span>
-        <span class="brand-ver">v2.7.0</span>
+        <span class="brand-ver">v2.8.0</span>
       </a>
       <nav class="topnav" aria-label="Primary">
         <a href="#downloads">Downloads</a>
@@ -58,9 +58,9 @@
           Scientifica is a clean-room, local-first scientific reference library, PDF reader, and quantitative workbench written in Rust and Swift. Libraries, highlights, PRISMA 2020 screening logs, SHA-256 lab notebooks, and referee rebuttals are stored locally in standard SQLite WAL/FTS5 databases and plain-text JSON/BibTeX files with zero telemetry and zero mandatory cloud accounts.
         </p>
         <ul class="doc-facts">
-          <li><strong>Release:</strong> 2.7.0 (2026-12-29)</li>
+          <li><strong>Release:</strong> 2.8.0 (2026-12-30)</li>
           <li><strong>License:</strong> Apache-2.0 (clean-room source)</li>
-          <li><strong>Verification:</strong> 104 tests / 6 runtimes</li>
+          <li><strong>Verification:</strong> 105 tests / 6 runtimes</li>
           <li><strong>Repo:</strong> <a href="https://github.com/alikatgh/scientifica">github.com/alikatgh/scientifica</a></li>
         </ul>
       </div>
@@ -251,6 +251,9 @@ $ scientifica units 1000 meV eV &amp;&amp; scientifica units 1 MeV eV
 1000 meV = 1.000000 eV
 1 MeV = 1000000.000000 eV
 
+# Global literature search &amp; 1-click legal Open-Access PDF download to local SQLite library
+$ scientifica search "Attention Is All You Need" --download
+
 # Peer-review &amp; pre-submission CI gates (exit 0 on clean, exit 2 on decision error / blockers)
 $ scientifica statcheck paper.tex
 L42   [DECISION_ERROR] t(20) = 1.10, p = 0.012 -&gt; recomputed p = 0.28440
@@ -427,10 +430,10 @@ void  scientifica_free_string(char *ptr);</code></pre>
               <td><code>statcheck</code>, <code>GRIMMER</code>, double-blind parity, 8-thread <code>ScientificaVault</code>, 118-element overflow</td>
             </tr>
             <tr>
-              <td><code>collab-worker</code> (Lab Rooms)</td>
+              <td><code>collab-worker</code> (Lab Rooms &amp; OA Relay)</td>
               <td class="col-mono">tsc --noEmit &amp;&amp; vitest run</td>
-              <td class="status-pass">8 / 8 PASS</td>
-              <td>UUID pre-validation, 512 KiB stream cap, PI role escalation block, comment ownership, 150 concurrent ops</td>
+              <td class="status-pass">9 / 9 PASS</td>
+              <td>UUID pre-validation, PI role guard, 150 concurrent ops, legal OA PDF allowlist/SSRF/%PDF- verification &amp; arXiv XML parser</td>
             </tr>
           </tbody>
         </table>
@@ -440,7 +443,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
 <pre id="bibtexBlock"><code>@software{aulenor2026scientifica,
   author  = {Aulenor LLC},
   title   = {Scientifica: Local-First Scientific Workbench and Reference Library},
-  version = {2.7.0},
+  version = {2.8.0},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/alikatgh/scientifica}
@@ -449,9 +452,9 @@ void  scientifica_free_string(char *ptr);</code></pre>
 
       <p class="note-line">
         <strong>Documentation &amp; Release Notes:</strong>
-        <a href="/changelog.html">Changelog (v1.0 &ndash; v2.7.0)</a> &middot;
+        <a href="/changelog.html">Changelog (v1.0 &ndash; v2.8.0)</a> &middot;
+        <a href="/blog/scientifica-2-8-literature-search-oa-pdf.html">v2.8 Literature Search &amp; Direct OA PDF</a> &middot;
         <a href="/blog/scientifica-2-7-pdf-audit-grimmer-blindcheck.html">v2.7 In-PDF Audit, GRIMMER &amp; Blind-Check</a> &middot;
-        <a href="/blog/scientifica-2-6-manuscript-flightcheck-statcheck.html">v2.6 statcheck &amp; Flight-Check</a> &middot;
         <a href="/roadmap.html">Architecture &amp; Roadmap</a> &middot;
         <a href="/privacy.html">Privacy Specification</a>
       </p>
@@ -459,7 +462,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v2.7.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v2.8.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>
       <a href="https://app.scientifica.aulenor.com">Web Workbench</a>

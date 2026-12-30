@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 2.8: Built-In Literature Search &amp; 1-Click Legal Open-Access PDF Download</title>
+  <meta name="description" content="Technical release notes for Scientifica 2.8: search OpenAlex, arXiv, and PubMed / Europe PMC directly inside Scientifica and download legal Open-Access PDFs straight into your local library.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.8.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Index</a>
+        <a href="/#downloads">Downloads</a>
+        <a href="/#methods">Methods</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 2.8: Built-In Literature Search &amp; 1-Click Open-Access PDF Download</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-30">December 30, 2026</time>
+        <strong>v2.8.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Leaving your research workbench to open another tab, search Google Scholar or arXiv, download a PDF to <code>~/Downloads</code>, and drag it back in breaks reading flow. Scientifica 2.8 brings multi-source global literature search and 1-click legal Open-Access PDF retrieval directly inside both the Browser Workbench and the Rust CLI.
+      </p>
+
+      <h2>1. Multi-Source Literature Search (OpenAlex + arXiv + PubMed / Europe PMC)</h2>
+      <p>
+        The new <strong>Find Papers</strong> studio inside <code>app.scientifica.aulenor.com</code> queries OpenAlex (250M+ works with reconstructed abstracts, citation counts, and retraction flags), arXiv, and Europe PMC in parallel, deduplicates results by DOI, arXiv ID, and normalized title, and surfaces direct Open-Access PDF availability immediately.
+      </p>
+
+      <h2>2. 1-Click Legal Open-Access PDF Download (Zero Paywall Bypass)</h2>
+      <p>
+        Because scholarly PDF hosts such as <code>arxiv.org</code>, <code>europepmc.org</code>, and <code>nature.com</code> omit browser CORS headers, <code>collab.scientifica.aulenor.com</code> now provides a strictly read-only, hardened <code>GET /api/oa-pdf</code> relay:
+      </p>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Domain Allowlist</dt>
+          <dd>Enforces HTTPS-only requests restricted to 45+ legal open-access repositories and publisher OA PDF hosts (arXiv, Europe PMC, NCBI PMC, bioRxiv, medRxiv, OpenReview, PMLR, ACL Anthology, NeurIPS, PLOS, eLife, Nature OA, Frontiers, MDPI, Zenodo, OSF, HAL, etc.).</dd>
+        </div>
+        <div class="def-row">
+          <dt>SSRF &amp; Redirect Guards</dt>
+          <dd>Rejects IP literals, private/local hosts, embedded credentials, non-443 ports, and re-validates every redirect hop against the allowlist before following.</dd>
+        </div>
+        <div class="def-row">
+          <dt>%PDF- Magic-Byte Gate</dt>
+          <dd>Enforces a 25 MiB byte ceiling and checks for the <code>%PDF-</code> signature before streaming bytes back to browser IndexedDB. Paywalled HTML pages are cleanly rejected with HTTP 422 so the reader falls back to the publisher DOI link.</dd>
+        </div>
+      </dl>
+
+      <h2>3. Terminal / HPC Search &amp; Download</h2>
+<pre><code>$ scientifica search "AlphaFold protein structure" --limit 5
+$ scientifica search "Attention Is All You Need" --download
+# Downloads the legal Open-Access PDF into ~/.scientifica/pdfs/ and attaches it to SQLite</code></pre>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v2.8.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/privacy.html">Privacy</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -8,7 +8,7 @@ use scientifica_core::biostats::{
 use scientifica_core::chemistry::formula_molar_mass;
 use scientifica_core::citations::{
     audit_bibtex, export_bibtex, export_ris, find_duplicates, format_citation, parse_bibtex,
-    parse_ris, CitationStyle,
+    parse_ris, CitationStyle, Publication,
 };
 use scientifica_core::genomics::dna_summary;
 use scientifica_core::integrity::{
@@ -54,6 +54,7 @@ fn print_usage() {
          USAGE:\n\
            scientifica --version                           Print version\n\
            scientifica eval <QUERY...>                     Instant ⌘K/Ctrl+K evaluator ('532nm to eV', 'MW CuSO4·5H2O', 'NaCl', 'buffer PBS')\n\
+           scientifica search <QUERY...> [--download] [--limit N] Search OpenAlex/arXiv literature & optionally download legal OA PDF into local library\n\
            scientifica lib list                            List publications in local SQLite WAL store\n\
            scientifica lib search <QUERY...>               Full-text FTS5 search across library\n\
            scientifica lib attach-pdf <PUB_ID> <FILE.pdf>  Attach a local PDF to a publication\n\
@@ -117,6 +118,169 @@ fn main() {
                     eprintln!("No scientific evaluation matched '{}'", query);
                     process::exit(1);
                 }
+            }
+        }
+        "search" if args.len() >= 2 => {
+            let mut download_first = false;
+            let mut limit: usize = 8;
+            let mut query_tokens: Vec<String> = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--download" || args[i] == "-d" {
+                    download_first = true;
+                    i += 1;
+                } else if args[i] == "--limit" && i + 1 < args.len() {
+                    limit = args[i + 1].parse::<usize>().unwrap_or(8).clamp(1, 25);
+                    i += 2;
+                } else {
+                    query_tokens.push(args[i].clone());
+                    i += 1;
+                }
+            }
+            let query = query_tokens.join(" ");
+            if query.trim().is_empty() {
+                eprintln!("Usage: scientifica search <QUERY...> [--download] [--limit N]");
+                process::exit(1);
+            }
+            let encoded: String = query
+                .bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+                    b' ' => "%20".to_string(),
+                    _ => format!("%{:02X}", b),
+                })
+                .collect();
+            let url = format!(
+                "https://api.openalex.org/works?search={}&per-page={}&mailto=support@aulenor.com",
+                encoded, limit
+            );
+            let out = process::Command::new("curl")
+                .args(["-fsSL", "--max-time", "20", "-A", "Scientifica-CLI/2.8", &url])
+                .output()
+                .unwrap_or_else(|e| {
+                    eprintln!("Failed to invoke curl for live literature search: {}", e);
+                    process::exit(1);
+                });
+            if !out.status.success() {
+                eprintln!("OpenAlex search failed: {}", String::from_utf8_lossy(&out.stderr));
+                process::exit(1);
+            }
+            let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+                eprintln!("Invalid JSON from OpenAlex: {}", e);
+                process::exit(1);
+            });
+            let results = json.get("results").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            if results.is_empty() {
+                println!("No matching scholarly works found for '{}'.", query);
+                return;
+            }
+            let mut downloaded = false;
+            for (idx, w) in results.iter().enumerate() {
+                let title = w.get("title").and_then(|v| v.as_str()).unwrap_or("(untitled)");
+                let year = w.get("publication_year").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                let cites = w.get("cited_by_count").and_then(|v| v.as_u64()).unwrap_or(0);
+                let doi = w
+                    .get("doi")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim_start_matches("https://doi.org/").to_string());
+                let venue = w
+                    .pointer("/primary_location/source/display_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let authors: Vec<String> = w
+                    .get("authorships")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .take(6)
+                            .filter_map(|a| a.pointer("/author/display_name").and_then(|n| n.as_str()).map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let pdf_url = w
+                    .pointer("/best_oa_location/pdf_url")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| w.pointer("/primary_location/pdf_url").and_then(|v| v.as_str()))
+                    .map(String::from);
+                let oa_tag = if pdf_url.is_some() { "[OA PDF]" } else { "[GATED] " };
+                println!(
+                    "{:>2}. {} ({}) [{} cites] {} — {}",
+                    idx + 1,
+                    oa_tag,
+                    year,
+                    cites,
+                    title,
+                    authors.join(", ")
+                );
+                if let Some(ref d) = doi {
+                    println!("       DOI: {}", d);
+                }
+                if let Some(ref u) = pdf_url {
+                    println!("       PDF: {}", u);
+                }
+
+                if download_first && !downloaded {
+                    if let Some(ref u) = pdf_url {
+                        let pdf_dir = default_db_path()
+                            .parent()
+                            .unwrap_or_else(|| Path::new("."))
+                            .join("pdfs");
+                        let _ = fs::create_dir_all(&pdf_dir);
+                        let first_author = authors
+                            .first()
+                            .and_then(|a| a.split_whitespace().last())
+                            .unwrap_or("paper")
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric())
+                            .collect::<String>()
+                            .to_lowercase();
+                        let citekey = format!("{}{}", if first_author.is_empty() { "paper" } else { &first_author }, year);
+                        let dest_pdf = pdf_dir.join(format!("{}.pdf", citekey));
+                        let dl = process::Command::new("curl")
+                            .args(["-fsSL", "--max-time", "45", "-A", "Scientifica-CLI/2.8", "-o", &dest_pdf.to_string_lossy(), u])
+                            .status();
+                        if dl.map(|s| s.success()).unwrap_or(false) {
+                            let bytes = fs::read(&dest_pdf).unwrap_or_default();
+                            if bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
+                                let store = open_store();
+                                let pub_rec = Publication {
+                                    id: format!("oa-{}", citekey),
+                                    citekey: citekey.clone(),
+                                    title: title.to_string(),
+                                    authors: if authors.is_empty() { vec!["Unknown".into()] } else { authors },
+                                    year,
+                                    venue,
+                                    doi: doi.unwrap_or_default(),
+                                    arxiv_id: String::new(),
+                                    volume: String::new(),
+                                    pages: String::new(),
+                                    abstract_text: String::new(),
+                                    notes: String::new(),
+                                    tags: vec!["openalex".into(), "oa-pdf".into()],
+                                    is_favorite: false,
+                                    in_reading_queue: true,
+                                    is_retracted: w.get("is_retracted").and_then(|v| v.as_bool()).unwrap_or(false),
+                                    pdf_path: Some(dest_pdf.to_string_lossy().into_owned()),
+                                    added_at: "2026-12-30T00:00:00Z".into(),
+                                };
+                                let _ = store.upsert_publication(&pub_rec);
+                                println!(
+                                    "Downloaded & attached OA PDF -> {} (library citekey: {})",
+                                    dest_pdf.display(),
+                                    citekey
+                                );
+                                downloaded = true;
+                            } else {
+                                let _ = fs::remove_file(&dest_pdf);
+                            }
+                        }
+                    }
+                }
+            }
+            if download_first && !downloaded {
+                eprintln!("No direct Open-Access PDF was downloadable from the top {} results.", limit);
+                process::exit(2);
             }
         }
         "lib" if args.len() >= 2 => {

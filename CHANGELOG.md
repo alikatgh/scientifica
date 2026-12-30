@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.8.0 — 2026-12-30
+
+Built-in global scientific literature search (OpenAlex 250M+ works, arXiv, PubMed / Europe PMC) and 1-click legal Open-Access PDF download directly into Scientifica's local library & PDF reader—no leaving the workbench to find or fetch papers.
+
+### Highlights
+- **Built-in Find & Download Papers Studio (`app.scientifica.aulenor.com`):** Search across OpenAlex, arXiv, and PubMed / Europe PMC simultaneously with deduplication by DOI/arXiv/title, reconstructed abstracts, citation counts, retraction alerts, year/OA/sort filters, and **1-click `Download & Read PDF`** straight into browser IndexedDB and `PDFStudioReader`.
+- **1-Click `Download Open-Access PDF` inside `PDFStudioReader`:** Any library paper without an attached PDF (by arXiv ID, DOI, or title) now resolves and downloads its legal Open-Access PDF directly inside the reader without leaving Scientifica.
+- **Hardened Edge Legal OA PDF Relay & arXiv Search Proxy (`collab.scientifica.aulenor.com`):** Added `GET /api/oa-pdf` (strict HTTPS-only 45-domain legal OA repository allowlist, IP/SSRF block, per-hop redirect re-validation, `25 MiB` cap, `%PDF-` magic-byte check rejecting HTML paywalls cleanly) and `GET /api/search/arxiv` (Atom XML → structured JSON with CORS; `9/9` tests passed).
+- **Terminal / HPC Literature Search (`scientifica-cli`):** Added `scientifica search <QUERY...> [--download] [--limit N]` to query OpenAlex from the terminal and optionally download verified legal OA PDFs straight into `~/.scientifica/pdfs/` and attach them to the local SQLite library (`23/23` Rust tests passed).
+
 ## 2.7.0 — 2026-12-29
 
 In-PDF live forensic audit, GRIMMER variance/SD granularity checking, double-blind submission leak auditing, and full 6-runtime native parity across Rust, Apple SwiftPM, Android Kotlin, and Browser TypeScript.

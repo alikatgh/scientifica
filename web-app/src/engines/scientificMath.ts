@@ -696,6 +696,7 @@ export interface OmniResult {
 export function searchOmniCatalog(rawQuery: string, publications: Publication[] = [], limit = 24): OmniResult[] {
   const q = rawQuery.trim();
   const launchers: OmniResult[] = [
+    { id: "nav:discover", title: "Find & Download Papers (OpenAlex, arXiv, PubMed)", subtitle: "Search 250M+ scholarly works and 1-click download legal Open-Access PDFs straight to local library", category: "Workspace", action: { type: "nav", dest: "discover" } },
     { id: "nav:library", title: "Research Library & Evidence Matrix", subtitle: "Browse papers, drag-and-drop local PDFs, cite in 8 styles & resolve DOIs", category: "Workspace", action: { type: "nav", dest: "library" } },
     { id: "nav:prisma", title: "PRISMA 2020 Systematic Review", subtitle: "Dual-reviewer screening, exclusion taxonomy, Cohen's κ & SVG flow export", category: "Research Studio", action: { type: "nav", dest: "prisma" } },
     { id: "nav:eln", title: "Electronic Lab Notebook (ELN)", subtitle: "Hypotheses, protocols, parameters & Web Crypto SHA-256 witness seals", category: "Research Studio", action: { type: "nav", dest: "eln" } },

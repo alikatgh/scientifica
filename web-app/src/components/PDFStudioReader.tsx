@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import type { Publication } from "../engines/types";
 import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
+import { downloadOpenAccessPDF } from "../services/network";
 import { loadPDFBlob } from "../services/storage";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -337,8 +338,9 @@ export function PDFStudioReader({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechRate, setSpeechRate] = useState<number>(1.1);
 
-  // Drag-and-drop PDF attachment
+  // Drag-and-drop PDF attachment & 1-click legal OA PDF retrieval
   const [isDragging, setIsDragging] = useState(false);
+  const [fetchingOA, setFetchingOA] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -914,10 +916,38 @@ export function PDFStudioReader({
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
+            {(cleanArxiv || cleanDoi || publication.title) && (
+              <button
+                type="button"
+                disabled={fetchingOA}
+                onClick={async () => {
+                  setFetchingOA(true);
+                  try {
+                    const { file } = await downloadOpenAccessPDF({
+                      title: publication.title,
+                      citekey: publication.citekey,
+                      arxivID: cleanArxiv,
+                      doi: cleanDoi,
+                    });
+                    await onAttachPDF(file);
+                    onToast(`Downloaded & attached Open-Access PDF (${file.name}).`);
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : "No legal Open-Access PDF found.");
+                  } finally {
+                    setFetchingOA(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                {fetchingOA ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                {fetchingOA ? "Downloading OA PDF…" : "Download Open-Access PDF"}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
             >
               <Upload className="h-3.5 w-3.5" />
               Attach Local PDF…

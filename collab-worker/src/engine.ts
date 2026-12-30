@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 // Scientifica Collaboration Engine — Pure HTTP Router, Auth & Blind PRISMA Logic.
 
+import { handleArxivSearchProxy, handleOAPdfProxy } from "./oaProxy.js";
+
 export const MAX_BODY_BYTES = 524_288; // 512 KiB strict cap per request
 export const MAX_SYNC_PUBLICATIONS = 200;
 const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Unambiguous charset (no 0/O/1/I)
@@ -282,12 +284,26 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       return respond({
         status: "ok",
         service: "scientifica-collab-worker",
-        version: "2.0.0",
+        version: "2.8.0",
         storage: "sqlite-durable-objects",
         blindScreeningSupported: true,
         browserCorsSupported: true,
+        openAccessPdfRelaySupported: true,
         timestamp: isoNowNoFractional(),
       });
+    }
+
+    if (method === "GET" && path === "/api/oa-pdf") {
+      return await handleOAPdfProxy(url.searchParams.get("url"), corsHeaders(origin));
+    }
+
+    if (method === "GET" && path === "/api/search/arxiv") {
+      return await handleArxivSearchProxy(
+        url.searchParams.get("q"),
+        url.searchParams.get("max"),
+        url.searchParams.get("sort"),
+        corsHeaders(origin)
+      );
     }
 
     if (method === "POST" && path === "/api/rooms") {

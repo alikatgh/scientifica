@@ -731,3 +731,479 @@ export async function askBYOKScientificAI(
   if (!text) throw new Error(`${config.provider} returned an empty response.`);
   return text;
 }
+
+// MARK: - Live Global Literature Search (OpenAlex + arXiv + Europe PMC) & Direct Legal OA PDF Download
+
+export type LiteratureSource = "all" | "openalex" | "arxiv" | "europepmc";
+export type LiteratureSort = "relevance" | "citations" | "newest";
+
+export interface LiteratureSearchResult {
+  id: string;
+  title: string;
+  authors: string;
+  year: number | null;
+  venue: string;
+  doi?: string;
+  arxivID?: string;
+  pmcid?: string;
+  abstractText: string;
+  citedByCount: number | null;
+  isOpenAccess: boolean;
+  isRetracted: boolean;
+  pdfUrl?: string;
+  landingUrl?: string;
+  sources: Array<"OpenAlex" | "arXiv" | "Europe PMC">;
+}
+
+export function reconstructOpenAlexAbstract(
+  inverted: Record<string, number[]> | null | undefined
+): string {
+  if (!inverted || typeof inverted !== "object") return "";
+  let maxPos = -1;
+  for (const positions of Object.values(inverted)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      if (typeof pos === "number" && pos > maxPos && pos < 10_000) maxPos = pos;
+    }
+  }
+  if (maxPos < 0) return "";
+  const words = new Array<string>(maxPos + 1).fill("");
+  for (const [word, positions] of Object.entries(inverted)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      if (typeof pos === "number" && pos >= 0 && pos <= maxPos) words[pos] = word;
+    }
+  }
+  return words.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
+function normalizeSearchDoi(doi?: string | null): string | undefined {
+  if (!doi) return undefined;
+  const cleaned = doi
+    .trim()
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+    .replace(/^doi:\s*/i, "")
+    .trim();
+  return cleaned.startsWith("10.") ? cleaned : undefined;
+}
+
+function extractArxivIdFromStrings(...candidates: Array<string | null | undefined>): string | undefined {
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const m = /arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(raw);
+    if (m?.[1]) return m[1].replace(/v\d+$/i, "");
+    const d = /10\.48550\/arxiv\.(\d{4}\.\d{4,5})/i.exec(raw);
+    if (d?.[1]) return d[1];
+  }
+  return undefined;
+}
+
+function normalizeTitleKey(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 90);
+}
+
+export function buildCitekeyFromMetadata(authors: string, year: number | null, title: string): string {
+  const firstAuthor = authors.split(/[;,]/)[0]?.trim() ?? "paper";
+  const lastToken = firstAuthor.split(/\s+/).pop() ?? "paper";
+  const cleanAuthor = lastToken.toLowerCase().replace(/[^a-z0-9]/g, "") || "paper";
+  const cleanWord =
+    title
+      .split(/\s+/)
+      .find(w => w.replace(/[^a-z0-9]/gi, "").length >= 4)
+      ?.toLowerCase()
+      .replace(/[^a-z0-9]/g, "") ?? "";
+  return `${cleanAuthor}${year ?? ""}${cleanWord}`;
+}
+
+export function searchResultToPublication(hit: LiteratureSearchResult): Publication {
+  return {
+    id: crypto.randomUUID(),
+    title: hit.title,
+    authors: hit.authors,
+    year: hit.year,
+    venue: hit.venue,
+    doi: hit.doi,
+    arxivID: hit.arxivID,
+    citekey: buildCitekeyFromMetadata(hit.authors, hit.year, hit.title),
+    abstractText: hit.abstractText,
+    tags: hit.sources.map(s => s.toLowerCase().replace(/\s+/g, "-")),
+    isFavorite: false,
+    inReadingQueue: true,
+    integrityStatus: hit.isRetracted ? "retracted" : "verified",
+    integrityNote: hit.isRetracted
+      ? "Retraction flag reported by OpenAlex."
+      : `Discovered via ${hit.sources.join(" + ")}.`,
+    evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+    notes: "",
+    createdAt: new Date().toISOString(),
+  };
+}
+
+async function searchOpenAlex(
+  query: string,
+  sort: LiteratureSort,
+  openAccessOnly: boolean,
+  yearFrom?: number,
+  signal?: AbortSignal
+): Promise<LiteratureSearchResult[]> {
+  const filters: string[] = [];
+  if (openAccessOnly) filters.push("is_oa:true");
+  if (yearFrom && yearFrom >= 1900) filters.push(`from_publication_date:${yearFrom}-01-01`);
+  const sortParam =
+    sort === "citations"
+      ? "&sort=cited_by_count:desc"
+      : sort === "newest"
+        ? "&sort=publication_date:desc"
+        : "";
+  const filterParam = filters.length > 0 ? `&filter=${encodeURIComponent(filters.join(","))}` : "";
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=15${filterParam}${sortParam}&mailto=support@aulenor.com`;
+
+  const res = await fetch(url, { signal });
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    results?: Array<{
+      id?: string;
+      title?: string;
+      publication_year?: number;
+      doi?: string;
+      cited_by_count?: number;
+      is_retracted?: boolean;
+      open_access?: { is_oa?: boolean; oa_url?: string };
+      best_oa_location?: { pdf_url?: string; landing_page_url?: string };
+      primary_location?: { pdf_url?: string; landing_page_url?: string; source?: { display_name?: string } };
+      locations?: Array<{ pdf_url?: string; landing_page_url?: string }>;
+      authorships?: Array<{ author?: { display_name?: string } }>;
+      abstract_inverted_index?: Record<string, number[]>;
+      ids?: { pmcid?: string };
+    }>;
+  };
+
+  return (data.results ?? [])
+    .filter(w => Boolean(w.title))
+    .map(w => {
+      const doi = normalizeSearchDoi(w.doi);
+      const locUrls = (w.locations ?? []).flatMap(l => [l.pdf_url, l.landing_page_url]);
+      const arxivID = extractArxivIdFromStrings(
+        doi,
+        w.best_oa_location?.pdf_url,
+        w.best_oa_location?.landing_page_url,
+        w.primary_location?.landing_page_url,
+        ...locUrls
+      );
+      const pmcidRaw = w.ids?.pmcid?.replace(/^https?:\/\/.*\/(PMC\d+)\/?$/i, "$1");
+      const pmcid = pmcidRaw && /^PMC\d+$/i.test(pmcidRaw) ? pmcidRaw.toUpperCase() : undefined;
+      const pdfUrl =
+        w.best_oa_location?.pdf_url ||
+        w.primary_location?.pdf_url ||
+        (w.locations ?? []).find(l => l.pdf_url)?.pdf_url ||
+        (arxivID ? `https://arxiv.org/pdf/${encodeURIComponent(arxivID)}.pdf` : undefined) ||
+        (pmcid ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmcid}&blobtype=pdf` : undefined);
+      const authors =
+        (w.authorships ?? [])
+          .slice(0, 8)
+          .map(a => a.author?.display_name)
+          .filter(Boolean)
+          .join(", ") || "Unknown Author";
+
+      return {
+        id: w.id ?? crypto.randomUUID(),
+        title: w.title!.replace(/\s+/g, " ").trim(),
+        authors,
+        year: w.publication_year ?? null,
+        venue: w.primary_location?.source?.display_name ?? (arxivID ? "arXiv" : ""),
+        doi,
+        arxivID,
+        pmcid,
+        abstractText: reconstructOpenAlexAbstract(w.abstract_inverted_index),
+        citedByCount: typeof w.cited_by_count === "number" ? w.cited_by_count : null,
+        isOpenAccess: Boolean(w.open_access?.is_oa || pdfUrl),
+        isRetracted: Boolean(w.is_retracted),
+        pdfUrl: pdfUrl || undefined,
+        landingUrl:
+          w.best_oa_location?.landing_page_url ||
+          w.primary_location?.landing_page_url ||
+          (doi ? `https://doi.org/${doi}` : undefined),
+        sources: ["OpenAlex"],
+      };
+    });
+}
+
+async function searchEuropePMC(
+  query: string,
+  sort: LiteratureSort,
+  openAccessOnly: boolean,
+  yearFrom?: number,
+  signal?: AbortSignal
+): Promise<LiteratureSearchResult[]> {
+  let q = query.trim();
+  if (openAccessOnly) q = `(${q}) AND OPEN_ACCESS:Y`;
+  if (yearFrom && yearFrom >= 1900) q = `(${q}) AND PUB_YEAR:[${yearFrom} TO 2030]`;
+  const sortParam =
+    sort === "citations" ? " CITED desc" : sort === "newest" ? " P_PDATE_D desc" : "";
+  const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(q + sortParam)}&resultType=core&pageSize=12&format=json`;
+
+  const res = await fetch(url, { signal });
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    resultList?: {
+      result?: Array<{
+        id?: string;
+        title?: string;
+        authorString?: string;
+        pubYear?: string;
+        journalTitle?: string;
+        doi?: string;
+        pmcid?: string;
+        abstractText?: string;
+        citedByCount?: number;
+        isOpenAccess?: string;
+        fullTextUrlList?: { fullTextUrl?: Array<{ documentStyle?: string; url?: string }> };
+      }>;
+    };
+  };
+
+  return (data.resultList?.result ?? [])
+    .filter(r => Boolean(r.title))
+    .map(r => {
+      const pmcid = r.pmcid && /^PMC\d+$/i.test(r.pmcid) ? r.pmcid.toUpperCase() : undefined;
+      const doi = normalizeSearchDoi(r.doi);
+      const pdfFromList = r.fullTextUrlList?.fullTextUrl?.find(
+        u => u.documentStyle?.toLowerCase() === "pdf" && u.url?.startsWith("https://")
+      )?.url;
+      const pdfUrl =
+        pdfFromList ||
+        (pmcid && r.isOpenAccess === "Y"
+          ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmcid}&blobtype=pdf`
+          : undefined);
+      return {
+        id: r.id ?? crypto.randomUUID(),
+        title: r.title!.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(),
+        authors: r.authorString?.replace(/\.$/, "") || "Unknown Author",
+        year: r.pubYear ? Number(r.pubYear) || null : null,
+        venue: r.journalTitle ?? "Europe PMC",
+        doi,
+        pmcid,
+        abstractText: (r.abstractText ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+        citedByCount: typeof r.citedByCount === "number" ? r.citedByCount : null,
+        isOpenAccess: r.isOpenAccess === "Y" || Boolean(pdfUrl),
+        isRetracted: false,
+        pdfUrl,
+        landingUrl: pmcid
+          ? `https://europepmc.org/article/PMC/${pmcid}`
+          : doi
+            ? `https://doi.org/${doi}`
+            : undefined,
+        sources: ["Europe PMC"],
+      };
+    });
+}
+
+async function searchArxivViaEdge(
+  query: string,
+  sort: LiteratureSort,
+  yearFrom?: number,
+  signal?: AbortSignal
+): Promise<LiteratureSearchResult[]> {
+  const url = `${DEFAULT_COLLAB_SERVER}/api/search/arxiv?q=${encodeURIComponent(query)}&max=12&sort=${encodeURIComponent(sort)}`;
+  const res = await fetch(url, { signal });
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    results?: Array<{
+      arxivID: string;
+      title: string;
+      authors: string;
+      year: number | null;
+      abstractText: string;
+      pdfUrl: string;
+      doi?: string;
+      venue: string;
+    }>;
+  };
+  return (data.results ?? [])
+    .filter(a => !yearFrom || !a.year || a.year >= yearFrom)
+    .map(a => ({
+      id: `arxiv:${a.arxivID}`,
+      title: a.title,
+      authors: a.authors,
+      year: a.year,
+      venue: a.venue,
+      doi: normalizeSearchDoi(a.doi),
+      arxivID: a.arxivID,
+      abstractText: a.abstractText,
+      citedByCount: null,
+      isOpenAccess: true,
+      isRetracted: false,
+      pdfUrl: a.pdfUrl,
+      landingUrl: `https://arxiv.org/abs/${encodeURIComponent(a.arxivID)}`,
+      sources: ["arXiv"],
+    }));
+}
+
+export async function searchScientificLiterature(opts: {
+  query: string;
+  source?: LiteratureSource;
+  sort?: LiteratureSort;
+  openAccessOnly?: boolean;
+  yearFrom?: number;
+  signal?: AbortSignal;
+}): Promise<LiteratureSearchResult[]> {
+  const q = opts.query.trim();
+  if (!q) return [];
+  const source = opts.source ?? "all";
+  const sort = opts.sort ?? "relevance";
+  const oaOnly = Boolean(opts.openAccessOnly);
+
+  const tasks: Array<Promise<LiteratureSearchResult[]>> = [];
+  if (source === "all" || source === "openalex") {
+    tasks.push(searchOpenAlex(q, sort, oaOnly, opts.yearFrom, opts.signal).catch(() => []));
+  }
+  if (source === "all" || source === "arxiv") {
+    tasks.push(searchArxivViaEdge(q, sort, opts.yearFrom, opts.signal).catch(() => []));
+  }
+  if (source === "all" || source === "europepmc") {
+    tasks.push(searchEuropePMC(q, sort, oaOnly, opts.yearFrom, opts.signal).catch(() => []));
+  }
+
+  const settled = await Promise.all(tasks);
+  const flat = settled.flat();
+
+  // Deduplicate across OpenAlex, arXiv, and Europe PMC while preserving richest OA PDF URL, abstract & citations
+  const merged = new Map<string, LiteratureSearchResult>();
+  for (const item of flat) {
+    const key = item.doi
+      ? `doi:${item.doi.toLowerCase()}`
+      : item.arxivID
+        ? `arxiv:${item.arxivID.toLowerCase()}`
+        : `title:${normalizeTitleKey(item.title)}`;
+
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, { ...item, sources: [...item.sources] });
+      continue;
+    }
+    for (const s of item.sources) {
+      if (!existing.sources.includes(s)) existing.sources.push(s);
+    }
+    if (!existing.pdfUrl && item.pdfUrl) existing.pdfUrl = item.pdfUrl;
+    if (item.arxivID && !existing.arxivID) {
+      existing.arxivID = item.arxivID;
+      if (!existing.pdfUrl) existing.pdfUrl = `https://arxiv.org/pdf/${encodeURIComponent(item.arxivID)}.pdf`;
+    }
+    if (!existing.doi && item.doi) existing.doi = item.doi;
+    if (!existing.pmcid && item.pmcid) existing.pmcid = item.pmcid;
+    if (item.abstractText.length > existing.abstractText.length) existing.abstractText = item.abstractText;
+    if ((item.citedByCount ?? -1) > (existing.citedByCount ?? -1)) existing.citedByCount = item.citedByCount;
+    existing.isOpenAccess = existing.isOpenAccess || item.isOpenAccess;
+    existing.isRetracted = existing.isRetracted || item.isRetracted;
+  }
+
+  let out = [...merged.values()];
+  if (oaOnly) out = out.filter(r => Boolean(r.pdfUrl));
+  if (sort === "citations") {
+    out.sort((a, b) => (b.citedByCount ?? -1) - (a.citedByCount ?? -1));
+  } else if (sort === "newest") {
+    out.sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+  }
+  return out;
+}
+
+/**
+ * Fetches a strictly legal Open-Access PDF via Scientifica's allowlisted edge CORS relay
+ * and verifies %PDF- magic bytes before returning a local File ready for IndexedDB storage.
+ */
+export async function downloadOpenAccessPDF(target: {
+  title: string;
+  citekey?: string;
+  pdfUrl?: string;
+  arxivID?: string;
+  doi?: string;
+  pmcid?: string;
+}): Promise<{ file: File; sourceUrl: string }> {
+  const candidates: string[] = [];
+  const pushUnique = (u?: string | null) => {
+    if (!u) return;
+    const trimmed = u.trim();
+    if (trimmed.startsWith("https://") && !candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  pushUnique(target.pdfUrl);
+  if (target.arxivID) {
+    const clean = target.arxivID.replace(/^arXiv:\s*/i, "").trim();
+    if (clean) pushUnique(`https://arxiv.org/pdf/${encodeURIComponent(clean)}.pdf`);
+  }
+  if (target.pmcid) {
+    pushUnique(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${encodeURIComponent(target.pmcid)}&blobtype=pdf`);
+  }
+
+  // If no direct OA PDF URL yet, query OpenAlex by DOI or title to discover legal OA PDF locations
+  if (candidates.length === 0 && (target.doi || target.title)) {
+    try {
+      const lookupUrl = target.doi
+        ? `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(target.doi)}?mailto=support@aulenor.com`
+        : `https://api.openalex.org/works?search=${encodeURIComponent(target.title)}&per-page=1&mailto=support@aulenor.com`;
+      const oaRes = await fetch(lookupUrl);
+      if (oaRes.ok) {
+        const raw = (await oaRes.json()) as {
+          results?: Array<{
+            best_oa_location?: { pdf_url?: string; landing_page_url?: string };
+            primary_location?: { pdf_url?: string };
+            locations?: Array<{ pdf_url?: string; landing_page_url?: string }>;
+            ids?: { pmcid?: string };
+          }>;
+          best_oa_location?: { pdf_url?: string; landing_page_url?: string };
+          primary_location?: { pdf_url?: string };
+          locations?: Array<{ pdf_url?: string; landing_page_url?: string }>;
+          ids?: { pmcid?: string };
+        };
+        const work = raw.results?.[0] ?? raw;
+        pushUnique(work.best_oa_location?.pdf_url);
+        pushUnique(work.primary_location?.pdf_url);
+        for (const loc of work.locations ?? []) {
+          pushUnique(loc.pdf_url);
+          const ax = extractArxivIdFromStrings(loc.landing_page_url, loc.pdf_url);
+          if (ax) pushUnique(`https://arxiv.org/pdf/${encodeURIComponent(ax)}.pdf`);
+        }
+        const pmc = work.ids?.pmcid?.replace(/^https?:\/\/.*\/(PMC\d+)\/?$/i, "$1");
+        if (pmc && /^PMC\d+$/i.test(pmc)) {
+          pushUnique(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmc.toUpperCase()}&blobtype=pdf`);
+        }
+      }
+    } catch {
+      // Ignore metadata lookup error and proceed to candidate check
+    }
+  }
+
+  if (candidates.length === 0) {
+    throw new Error("No legal Open-Access PDF found for this paper. Open the publisher DOI or drop a local PDF.");
+  }
+
+  let lastError = "Unable to retrieve Open-Access PDF.";
+  for (const candidate of candidates) {
+    try {
+      const proxyUrl = `${DEFAULT_COLLAB_SERVER}/api/oa-pdf?url=${encodeURIComponent(candidate)}`;
+      const res = await fetch(proxyUrl);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        lastError = body?.error ?? `HTTP ${res.status} from ${new URL(candidate).hostname}`;
+        continue;
+      }
+      const buf = await res.arrayBuffer();
+      const head = new TextDecoder("latin1").decode(new Uint8Array(buf.slice(0, 1024)));
+      if (!head.includes("%PDF-")) {
+        lastError = "Upstream returned non-PDF content.";
+        continue;
+      }
+      const safeName = `${(target.citekey || target.arxivID || "paper").replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
+      return {
+        file: new File([buf], safeName, { type: "application/pdf" }),
+        sourceUrl: candidate,
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  throw new Error(lastError);
+}

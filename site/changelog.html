@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.7.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.8.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Index</a>
         <a href="/#downloads">Downloads</a>
@@ -46,6 +46,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v2-8-0">v2.8.0</a> &middot;
         <a href="#v2-7-0">v2.7.0</a> &middot;
         <a href="#v2-6-0">v2.6.0</a> &middot;
         <a href="#v2-5-2">v2.5.2</a> &middot;
@@ -58,6 +59,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v2-8-0">
+          <div class="entry-meta">
+            <strong>v2.8.0</strong>
+            <time datetime="2026-12-30">2026-12-30</time>
+            <span>Built-In Global Literature Search &amp; 1-Click Legal Open-Access PDF Download</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>web-app</dt>
+              <dd>Added dedicated <strong>Find Papers</strong> studio searching OpenAlex (250M+ works), arXiv, and PubMed / Europe PMC simultaneously with deduplication, reconstructed abstracts, citation counts, retraction flags, year/OA/sort filters, and 1-click <strong>Download &amp; Read PDF</strong> straight into local IndexedDB; added 1-click <strong>Download Open-Access PDF</strong> directly inside <code>PDFStudioReader</code>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>collab-worker</dt>
+              <dd>Added strictly legal Open-Access PDF CORS relay (<code>GET /api/oa-pdf</code>: 45-domain scholarly allowlist, IP/SSRF block, per-hop redirect re-validation, 25 MiB cap, <code>%PDF-</code> magic-byte check) and arXiv Atom search JSON relay (<code>GET /api/search/arxiv</code>; 9/9 tests).</dd>
+            </div>
+            <div class="def-row">
+              <dt>scientifica-cli</dt>
+              <dd>Added <code>scientifica search &lt;QUERY...&gt; [--download] [--limit N]</code> to search OpenAlex from the terminal and download verified legal OA PDFs directly into <code>~/.scientifica/pdfs/</code> + SQLite library. See <a href="/blog/scientifica-2-8-literature-search-oa-pdf.html">v2.8 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v2-7-0">
           <div class="entry-meta">
             <strong>v2.7.0</strong>

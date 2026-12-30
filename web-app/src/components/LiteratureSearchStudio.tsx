@@ -1,0 +1,469 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Built-in Global Scientific Literature Search & 1-Click Legal Open-Access PDF Downloader.
+// Searches OpenAlex (250M+ works), arXiv, and Europe PMC / PubMed directly inside Scientifica.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  Download,
+  ExternalLink,
+  FileText,
+  Loader2,
+  Plus,
+  Search,
+} from "lucide-react";
+import type { Publication } from "../engines/types";
+import {
+  downloadOpenAccessPDF,
+  searchResultToPublication,
+  searchScientificLiterature,
+  type LiteratureSearchResult,
+  type LiteratureSort,
+  type LiteratureSource,
+} from "../services/network";
+
+interface LiteratureSearchStudioProps {
+  publications: Publication[];
+  initialQuery?: string;
+  onAddAndAttachPDF: (pub: Publication, pdfFile: File | null, openInReader: boolean) => Promise<void>;
+  onOpenExistingPublication: (pubId: string) => void;
+  onToast: (msg: string) => void;
+}
+
+const EXAMPLE_QUERIES = [
+  "Attention Is All You Need",
+  "AlphaFold protein structure prediction",
+  "CRISPR prime editing",
+  "DerSimonian Laird meta-analysis",
+  "statcheck Nuijten",
+];
+
+export function LiteratureSearchStudio({
+  publications,
+  initialQuery = "",
+  onAddAndAttachPDF,
+  onOpenExistingPublication,
+  onToast,
+}: LiteratureSearchStudioProps) {
+  const [query, setQuery] = useState(initialQuery);
+  const [source, setSource] = useState<LiteratureSource>("all");
+  const [sort, setSort] = useState<LiteratureSort>("relevance");
+  const [openAccessOnly, setOpenAccessOnly] = useState(false);
+  const [yearFrom, setYearFrom] = useState("");
+  const [results, setResults] = useState<LiteratureSearchResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    return () => abortRef.current?.abort();
+  }, []);
+
+  const findExistingMatch = (hit: LiteratureSearchResult): Publication | undefined => {
+    const hitDoi = hit.doi?.toLowerCase();
+    const hitArxiv = hit.arxivID?.toLowerCase();
+    const hitTitle = hit.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    return publications.find(p => {
+      if (hitDoi && p.doi?.toLowerCase() === hitDoi) return true;
+      if (hitArxiv && p.arxivID?.toLowerCase() === hitArxiv) return true;
+      const pTitle = p.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      return pTitle.length > 12 && pTitle === hitTitle;
+    });
+  };
+
+  const runSearch = async (overrideQuery?: string, overrideSource?: LiteratureSource, overrideSort?: LiteratureSort, overrideOA?: boolean) => {
+    const q = (overrideQuery ?? query).trim();
+    if (!q) return;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    setLoading(true);
+    setErrorMsg(null);
+    setHasSearched(true);
+    try {
+      const yNum = Number.parseInt(yearFrom, 10);
+      const hits = await searchScientificLiterature({
+        query: q,
+        source: overrideSource ?? source,
+        sort: overrideSort ?? sort,
+        openAccessOnly: overrideOA ?? openAccessOnly,
+        yearFrom: Number.isFinite(yNum) && yNum >= 1900 ? yNum : undefined,
+        signal: ctrl.signal,
+      });
+      if (!ctrl.signal.aborted) {
+        setResults(hits);
+      }
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        setErrorMsg(err instanceof Error ? err.message : "Search failed.");
+      }
+    } finally {
+      if (!ctrl.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  };
+
+  const handleDownloadAndRead = async (hit: LiteratureSearchResult, existing?: Publication) => {
+    setBusyId(hit.id);
+    try {
+      const targetPub = existing ?? searchResultToPublication(hit);
+      const { file } = await downloadOpenAccessPDF({
+        title: targetPub.title,
+        citekey: targetPub.citekey,
+        pdfUrl: hit.pdfUrl,
+        arxivID: targetPub.arxivID ?? hit.arxivID,
+        doi: targetPub.doi ?? hit.doi,
+        pmcid: hit.pmcid,
+      });
+      await onAddAndAttachPDF(targetPub, file, true);
+      onToast(`Downloaded & opened PDF: ${targetPub.title.slice(0, 60)}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Direct PDF unavailable.";
+      // Still save metadata if not already in library so the user keeps the reference
+      if (!existing) {
+        const fallbackPub = searchResultToPublication(hit);
+        await onAddAndAttachPDF(fallbackPub, null, false);
+        onToast(`Added metadata (PDF gated: ${msg})`);
+      } else {
+        onToast(`PDF download unavailable: ${msg}`);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAddMetadataOnly = async (hit: LiteratureSearchResult) => {
+    setBusyId(hit.id);
+    try {
+      const pub = searchResultToPublication(hit);
+      await onAddAndAttachPDF(pub, null, false);
+      onToast(`Added to library: ${pub.citekey}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const oaCount = useMemo(() => results.filter(r => Boolean(r.pdfUrl)).length, [results]);
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
+      {/* Search Bar & Controls */}
+      <div className="shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3.5">
+        <div className="mx-auto max-w-5xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-sm font-semibold text-[var(--ink)]">Find &amp; Download Papers</h1>
+              <p className="text-xs text-[var(--muted)]">
+                Search OpenAlex (250M+ works), arXiv, and PubMed / Europe PMC directly inside Scientifica — 1-click legal Open-Access PDF download to local IndexedDB.
+              </p>
+            </div>
+            {hasSearched && !loading && (
+              <div className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                {results.length} results · <span className="text-[var(--ok)]">{oaCount} direct PDF</span>
+              </div>
+            )}
+          </div>
+
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              runSearch();
+            }}
+            className="flex flex-wrap items-center gap-2"
+          >
+            <div className="relative min-w-[240px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+              <input
+                ref={inputRef}
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search title, topic, author, DOI (10.1038/…), or arXiv ID (1706.03762)…"
+                className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] pl-9 pr-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading || !query.trim()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+              <span>Search</span>
+            </button>
+          </form>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ["all", "All Sources"],
+                  ["openalex", "OpenAlex"],
+                  ["arxiv", "arXiv"],
+                  ["europepmc", "PubMed / Europe PMC"],
+                ] as Array<[LiteratureSource, string]>
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => {
+                    setSource(val);
+                    if (query.trim()) runSearch(query, val, sort, openAccessOnly);
+                  }}
+                  className={`h-7 rounded px-2.5 text-[11.5px] font-medium transition-colors ${
+                    source === val
+                      ? "bg-[var(--ink)] text-[var(--surface)]"
+                      : "border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[var(--ink)]">
+                <input
+                  type="checkbox"
+                  checked={openAccessOnly}
+                  onChange={e => {
+                    const next = e.target.checked;
+                    setOpenAccessOnly(next);
+                    if (query.trim()) runSearch(query, source, sort, next);
+                  }}
+                  className="rounded"
+                />
+                <span>Direct PDF only</span>
+              </label>
+
+              <input
+                type="number"
+                min={1900}
+                max={2030}
+                value={yearFrom}
+                onChange={e => setYearFrom(e.target.value)}
+                placeholder="Year ≥"
+                aria-label="Minimum publication year"
+                className="h-7 w-20 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+
+              <select
+                value={sort}
+                onChange={e => {
+                  const next = e.target.value as LiteratureSort;
+                  setSort(next);
+                  if (query.trim()) runSearch(query, source, next, openAccessOnly);
+                }}
+                aria-label="Sort results"
+                className="h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-[11.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              >
+                <option value="relevance">Sort: Relevance</option>
+                <option value="citations">Sort: Most Cited</option>
+                <option value="newest">Sort: Newest</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Results Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="mx-auto max-w-5xl">
+          {errorMsg && (
+            <div className="mb-4 rounded-md border border-[var(--danger)]/30 bg-[var(--danger-subtle)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+              {errorMsg}
+            </div>
+          )}
+
+          {!hasSearched ? (
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-6">
+              <div className="text-xs font-semibold text-[var(--ink)]">Quick Scientific Searches</div>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Try a landmark paper, clinical topic, DOI, or arXiv ID. Open-Access PDFs download straight into your local library and open immediately in the PDF Studio Reader.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {EXAMPLE_QUERIES.map(ex => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() => {
+                      setQuery(ex);
+                      runSearch(ex);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    <Search className="h-3 w-3 text-[var(--muted)]" />
+                    <span>{ex}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : loading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-xs text-[var(--muted)]">
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+              <span>Querying OpenAlex, arXiv &amp; Europe PMC…</span>
+            </div>
+          ) : results.length === 0 ? (
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-10 text-center text-xs text-[var(--muted)]">
+              No matching works found. Try broadening your query or unchecking &ldquo;Direct PDF only&rdquo;.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border)] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+              {results.map(hit => {
+                const existing = findExistingMatch(hit);
+                const isBusy = busyId === hit.id;
+                const isExpanded = expandedId === hit.id;
+                const canDirectDownload = Boolean(hit.pdfUrl || hit.arxivID || hit.pmcid);
+
+                return (
+                  <div key={hit.id} className="p-4 transition-colors hover:bg-[var(--surface-alt)]/40">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                          {hit.sources.map(src => (
+                            <span
+                              key={src}
+                              className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--muted)]"
+                            >
+                              {src}
+                            </span>
+                          ))}
+                          {canDirectDownload ? (
+                            <span className="rounded bg-[var(--ok-subtle)] px-1.5 py-0.5 font-semibold text-[var(--ok)]">
+                              Open-Access PDF
+                            </span>
+                          ) : (
+                            <span className="rounded bg-[var(--surface-alt)] px-1.5 py-0.5 text-[var(--muted)]">
+                              Publisher / Gated
+                            </span>
+                          )}
+                          {hit.isRetracted && (
+                            <span className="inline-flex items-center gap-1 rounded bg-[var(--danger-subtle)] px-1.5 py-0.5 font-semibold text-[var(--danger)]">
+                              <AlertTriangle className="h-3 w-3" />
+                              RETRACTED
+                            </span>
+                          )}
+                          {hit.citedByCount !== null && (
+                            <span className="tabular-nums text-[var(--muted)]">
+                              {hit.citedByCount.toLocaleString()} citations
+                            </span>
+                          )}
+                        </div>
+
+                        <h2 className="mt-1.5 text-[13.5px] font-semibold leading-snug text-[var(--ink)]">
+                          {hit.title}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-[var(--muted)]">
+                          {hit.authors}
+                          {hit.year ? ` (${hit.year})` : ""}
+                          {hit.venue ? ` · ${hit.venue}` : ""}
+                        </p>
+
+                        <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--muted)]">
+                          {hit.doi && <span>DOI: {hit.doi}</span>}
+                          {hit.arxivID && <span>arXiv: {hit.arxivID}</span>}
+                          {hit.pmcid && <span>{hit.pmcid}</span>}
+                        </div>
+
+                        {hit.abstractText && (
+                          <div className="mt-2">
+                            <p
+                              className={`text-xs leading-relaxed text-[var(--muted)] ${
+                                isExpanded ? "" : "line-clamp-2"
+                              }`}
+                            >
+                              {hit.abstractText}
+                            </p>
+                            {hit.abstractText.length > 220 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedId(isExpanded ? null : hit.id)}
+                                className="mt-0.5 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                              >
+                                {isExpanded ? "Collapse abstract" : "Show full abstract"}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Right Action Column */}
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:flex-col sm:items-end">
+                        {existing?.hasLocalPDF ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenExistingPublication(existing.id)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--ok)]/40 bg-[var(--ok-subtle)] px-3 text-xs font-medium text-[var(--ok)] hover:opacity-90"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Open Local PDF</span>
+                          </button>
+                        ) : canDirectDownload ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDownloadAndRead(hit, existing)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                            <span>{existing ? "Download & Open PDF" : "Download & Read PDF"}</span>
+                          </button>
+                        ) : null}
+
+                        {!existing ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleAddMetadataOnly(hit)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)] disabled:opacity-50"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Add Metadata</span>
+                          </button>
+                        ) : !existing.hasLocalPDF ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenExistingPublication(existing.id)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                          >
+                            <BookOpen className="h-3.5 w-3.5" />
+                            <span>In Library</span>
+                          </button>
+                        ) : null}
+
+                        {hit.landingUrl && (
+                          <a
+                            href={hit.landingUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-7 items-center gap-1 px-1.5 font-mono text-[11px] text-[var(--muted)] hover:text-[var(--accent)]"
+                          >
+                            <FileText className="h-3 w-3" />
+                            <span>Source</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
