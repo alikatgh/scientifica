@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v2.9.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.0.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v3-0-0">v3.0.0</a> &middot;
         <a href="#v2-9-0">v2.9.0</a> &middot;
         <a href="#v2-8-0">v2.8.0</a> &middot;
         <a href="#v2-7-0">v2.7.0</a> &middot;
@@ -59,6 +60,24 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v3-0-0">
+          <div class="entry-meta">
+            <strong>v3.0.0</strong>
+            <time datetime="2026-12-30">2026-12-30</time>
+            <span>Acrobat-Level On-Page PDF Markup, Binary Annotated PDF Export, Organize Pages &amp; Bookmarks</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>On-Page PDF Markup</dt>
+              <dd>Added persistent normalized <code>0..1</code> visual PDF markup rendered directly on every page in <code>PDFPageTile.tsx</code> &amp; <code>PDFStudioReader.tsx</code>: real <code>Range.getClientRects()</code> translucent <strong>Highlight</strong> (5 colors), <strong>Underline</strong>, and <strong>Strikethrough</strong>; <strong>Freehand Ink Pen (<code>P</code>)</strong> and <strong>Callout Box (<code>B</code>)</strong> with selectable stroke width; clickable inline-editable <strong>Sticky Note Pins (<code>N</code>)</strong>; <strong>Direct Text Callouts (<code>T</code>)</strong>; <strong>Eraser (<code>E</code>)</strong>; and <strong>Undo/Redo (<code>&#8984;Z</code>/<code>&#8984;&#8679;Z</code>)</strong>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Binary PDF Engine (<code>pdf-lib</code>)</dt>
+              <dd>Added local zero-upload binary PDF engineering (lazy-loaded so <code>0 KB</code> initial bundle impact): <strong>Export Annotated PDF</strong> permanently burns all 7 annotation types into a standalone <code>.pdf</code>; <strong>Organize Pages</strong> (<code>PDFOrganizeModal.tsx</code>) rotates individual pages, reorders, deletes, extracts selected subsets, merges additional PDFs, and saves back to local IndexedDB; upgraded left rail to <strong>Pages | TOC | Bookmarks</strong> (26/26 web tests; 109/109 across all 6 runtimes). See <a href="/blog/scientifica-3-0-acrobat-pdf-studio.html">v3.0 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v2-9-0">
           <div class="entry-meta">
             <strong>v2.9.0</strong>
@@ -247,7 +266,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v2.5.2 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v3.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

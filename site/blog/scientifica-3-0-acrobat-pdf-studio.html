@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 3.0: Local Acrobat-Level Scientific PDF Studio</title>
+  <meta name="description" content="Technical release notes for Scientifica 3.0: persistent on-page PDF markup (highlights, underlines, strikethroughs, ink, boxes, sticky notes, text callouts), burned-in annotated PDF export, visual Organize Pages (rotate, reorder, delete, extract, merge), and persistent Bookmarks.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.0.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 3.0: Local Acrobat-Level Scientific PDF Studio</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-30">December 30, 2026</time>
+        <strong>v3.0.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientists routinely juggle Adobe Acrobat Pro just to mark up a galley proof, rotate a sideways landscape figure table, extract three supplementary pages for a reviewer, or merge a cover letter with a revised manuscript—while still lacking scientific reference lookup, <code>statcheck</code>, or verbatim acronym indexes. Scientifica 3.0 brings full Acrobat-level on-page markup and binary PDF page engineering directly into the local browser workbench (<code>app.scientifica.aulenor.com</code>) with zero document uploads and zero initial bundle bloat.
+      </p>
+
+      <h2>What Shipped</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>On-Page Visual Markup</dt>
+          <dd>Every page renders a persistent normalized (<code>0..1</code>) SVG &amp; pin annotation overlay aligned directly over the PDF canvas and selectable <code>TextLayer</code>. Selecting text offers 5 semantic highlight colors, <strong>Underline</strong>, and <strong>Strikethrough</strong> captured from exact <code>Range.getClientRects()</code>. Toggling <strong>Annotate</strong> reveals <strong>Freehand Ink Pen (<code>P</code>)</strong>, <strong>Rectangle Callout Box (<code>B</code>)</strong>, clickable inline-editable <strong>Sticky Note Pins (<code>N</code>)</strong>, <strong>Direct Text Callouts (<code>T</code>)</strong>, <strong>Eraser (<code>E</code>)</strong>, stroke width controls, and <strong>Undo / Redo (<code>&#8984;Z</code> / <code>&#8984;&#8679;Z</code>)</strong>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Export Annotated PDF</dt>
+          <dd>Clicking <strong>Export Annotated PDF</strong> lazily loads <code>pdf-lib</code> on demand (<code>0 KB</code> initial page load) and burns every highlight, underline, strikethrough, ink stroke, rectangle box, text callout, and sticky-note badge permanently into a standard standalone <code>%PDF-</code> file readable in Preview, Acrobat, Evince, or any journal submission portal.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Organize Pages &amp; Merge</dt>
+          <dd><strong>Organize Pages</strong> opens a visual thumbnail grid of every page in the active PDF to rotate individual landscape figures/tables by 90&deg;, reorder pages, delete blank or stray pages, select &amp; extract a subset PDF, or append and merge additional local PDFs (e.g., cover letter + manuscript + SI). Export as a new file or replace the active PDF in browser IndexedDB in one click.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Persistent Bookmarks</dt>
+          <dd>The collapsible left rail now switches cleanly between <strong>Pages</strong> (lazy thumbnails), <strong>TOC</strong> (embedded PDF outline), and <strong>Bookmarks</strong> (persistent per-paper bookmarks with 1-click jump).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification</dt>
+          <dd>Verified with real binary <code>pdf-lib</code> unit tests in <code>web-app/src/engines/pdfExporter.test.ts</code> covering all 7 burned annotation kinds, page rotation/reordering/deletion, and multi-PDF merge (<code>26/26</code> web tests passing; <code>109/109</code> total across all 6 runtimes).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v3.0.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

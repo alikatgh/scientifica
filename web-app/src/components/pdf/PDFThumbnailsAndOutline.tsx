@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Left collapsible PDF navigation sidebar: lazy-rendered Page Thumbnails + PDF Outline (Table of Contents).
+// Left collapsible PDF navigation sidebar: Page Thumbnails, Embedded Outline (TOC) & Persistent Bookmarks.
 
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import { BookOpen, Grid2X2, ListTree, X } from "lucide-react";
+import { Bookmark, BookOpen, Grid2X2, ListTree, Plus, Trash2, X } from "lucide-react";
+import type { PdfBookmark } from "./pdfAnnotations";
 import type { OutlineNode } from "./pdfTypes";
 
 interface PDFThumbnailsAndOutlineProps {
@@ -11,8 +12,11 @@ interface PDFThumbnailsAndOutlineProps {
   numPages: number;
   currentPage: number;
   outline: OutlineNode[];
+  bookmarks: PdfBookmark[];
   rotation: number;
   onSelectPage: (page: number) => void;
+  onAddBookmark: (page: number, label: string) => void;
+  onDeleteBookmark: (id: string) => void;
   onClose: () => void;
 }
 
@@ -156,20 +160,26 @@ export function PDFThumbnailsAndOutline({
   numPages,
   currentPage,
   outline,
+  bookmarks,
   rotation,
   onSelectPage,
+  onAddBookmark,
+  onDeleteBookmark,
   onClose,
 }: PDFThumbnailsAndOutlineProps) {
-  const [tab, setTab] = useState<"thumbs" | "outline">(outline.length > 0 ? "outline" : "thumbs");
+  const [tab, setTab] = useState<"thumbs" | "outline" | "bookmarks">(
+    outline.length > 0 ? "outline" : "thumbs"
+  );
+  const [bmLabel, setBmLabel] = useState("");
 
   return (
-    <aside className="flex w-[204px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg)]">
-      <div className="flex items-center justify-between gap-1 border-b border-[var(--border)] bg-[var(--surface-alt)] px-2 py-1.5">
-        <div className="flex items-center gap-0.5 font-mono text-[10.5px]">
+    <aside className="flex w-[216px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg)]">
+      <div className="flex items-center justify-between gap-1 border-b border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-1.5">
+        <div className="flex items-center gap-0.5 font-mono text-[10px]">
           <button
             type="button"
             onClick={() => setTab("thumbs")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 font-medium ${
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
               tab === "thumbs"
                 ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
                 : "text-[var(--muted)] hover:text-[var(--ink)]"
@@ -181,7 +191,7 @@ export function PDFThumbnailsAndOutline({
           <button
             type="button"
             onClick={() => setTab("outline")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 font-medium ${
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
               tab === "outline"
                 ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
                 : "text-[var(--muted)] hover:text-[var(--ink)]"
@@ -189,6 +199,18 @@ export function PDFThumbnailsAndOutline({
           >
             <ListTree className="h-3 w-3" />
             <span>TOC</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("bookmarks")}
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
+              tab === "bookmarks"
+                ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
+                : "text-[var(--muted)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <Bookmark className="h-3 w-3" />
+            <span>{bookmarks.length}</span>
           </button>
         </div>
         <button
@@ -215,16 +237,75 @@ export function PDFThumbnailsAndOutline({
             />
           ))}
         </div>
-      ) : (
+      ) : tab === "outline" ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {outline.length === 0 ? (
             <div className="rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
               <BookOpen className="mx-auto mb-1.5 h-4 w-4 text-[var(--muted)]" />
-              No embedded outline in this PDF. Switch to <strong>Pages</strong> or open <strong>Panel &rarr; Audit</strong> for Figure/Table jumps.
+              No embedded outline in this PDF. Use <strong>Pages</strong>, <strong>Bookmarks</strong>, or{" "}
+              <strong>Panel &rarr; Audit</strong>.
             </div>
           ) : (
             <OutlineTree nodes={outline} depth={0} onSelectPage={onSelectPage} />
           )}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              onAddBookmark(currentPage, bmLabel.trim() || `Page ${currentPage}`);
+              setBmLabel("");
+            }}
+            className="space-y-1.5 border-b border-[var(--border)] p-2"
+          >
+            <input
+              value={bmLabel}
+              onChange={e => setBmLabel(e.target.value)}
+              placeholder={`Label for p. ${currentPage}…`}
+              className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="submit"
+              className="inline-flex h-7 w-full items-center justify-center gap-1 rounded bg-[var(--accent)] px-2 font-mono text-[10.5px] font-medium text-white hover:bg-[var(--accent-hover)]"
+            >
+              <Plus className="h-3 w-3" />
+              <span>Bookmark p. {currentPage}</span>
+            </button>
+          </form>
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+            {bookmarks.length === 0 ? (
+              <p className="p-3 text-center text-[11px] text-[var(--muted)]">
+                No page bookmarks yet.
+              </p>
+            ) : (
+              bookmarks.map(bm => (
+                <div
+                  key={bm.id}
+                  className="group flex items-center justify-between gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-1.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectPage(bm.page)}
+                    className="min-w-0 flex-1 truncate text-left text-[11.5px] text-[var(--ink)] hover:text-[var(--accent)]"
+                  >
+                    <span className="mr-1.5 font-mono text-[10.5px] font-semibold text-[var(--accent)]">
+                      p.{bm.page}
+                    </span>
+                    {bm.label}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteBookmark(bm.id)}
+                    aria-label="Delete bookmark"
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--danger)]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
     </aside>

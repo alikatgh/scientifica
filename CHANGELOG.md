@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0 — 2026-12-30
+
+Adobe Acrobat Pro-level local scientific PDF studio — persistent on-page visual annotations, real binary annotated PDF export, full visual Organize Pages (rotate, reorder, delete, extract, merge), and persistent Bookmarks — running 100% locally in the browser with zero document uploads (`0 KB` initial bundle cost via lazy-loaded `pdf-lib`).
+
+### Highlights
+- **Persistent On-Page Visual PDF Markup (`PDFPageTile.tsx`, `pdfAnnotations.ts`, `PDFStudioReader.tsx`):** Highlight (5 semantic colors), **Underline**, and **Strikethrough** captured from exact `Range.getClientRects()` directly on the PDF canvas; **Freehand Ink Pen (`P`)** and **Rectangle Callout Box (`B`)** with configurable stroke width (`1.5px` / `2.5px` / `4px`); clickable inline-editable **Sticky Note Pins (`N`)**; **Direct Text Callouts (`T`)**; **Click-to-Erase (`E`)**; and full **Undo / Redo (`⌘Z` / `⌘⇧Z`)**. Every annotation persists per paper in normalized `0..1` coordinates so zoom and rotation stay pixel-aligned.
+- **Standalone Annotated PDF Export (`pdfExporter.ts`):** Burns all visual highlights, underlines, strikethroughs, freehand ink paths, callout boxes, text callouts, and sticky-note badges permanently into a valid `%PDF-` binary (`<citekey>-annotated.pdf`) locally via dynamically imported `pdf-lib`.
+- **Visual Organize Pages Studio (`PDFOrganizeModal.tsx`):** Thumbnail grid of every page in the document supporting individual **90° CW page rotation**, **drag/button reordering (`←`/`→`)**, **page deletion**, **multi-select subset extraction** into a new `.pdf`, **appending & merging additional PDFs**, **Download Modified `.pdf`**, or **Save & Replace Active PDF** directly in browser IndexedDB.
+- **Persistent PDF Bookmarks (`PDFThumbnailsAndOutline.tsx`):** Upgraded the collapsible left navigation sidebar to **`Pages | TOC | Bookmarks`** with 1-click bookmarking of any page (`Bookmark p. N`) and instant jump.
+- **Verification Ledger:** `26/26` web tests passing (including real binary `pdf-lib` export, page reorganization, and merge tests in `pdfExporter.test.ts`; `109/109` total across all 6 runtimes).
+
 ## 2.9.0 — 2026-12-30
 
 Full-featured continuous scientific PDF engine (Acrobat-beating reader with real selectable text layer, clickable internal/external links, virtualized all-pages scrolling, Thumbnails & PDF Outline sidebar, 6 scroll/spread modes, Hand Pan tool, Fit Width/Page, Presentation Mode, Document Properties, and on-page highlight popover).

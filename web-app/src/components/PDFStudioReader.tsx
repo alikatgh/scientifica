@@ -10,6 +10,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowUpRight,
+  BookmarkPlus,
   BookOpen,
   ChevronFirst,
   ChevronLast,
@@ -18,30 +19,41 @@ import {
   Columns2,
   Copy,
   Download,
+  Eraser,
   File as FileIcon,
+  FileDown,
   FileText,
   Grid2X2,
   Hand,
   Info,
+  Layers,
   Loader2,
   Maximize2,
+  MessageSquare,
   Moon,
   MoreHorizontal,
   MousePointer2,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  PenTool,
   Pin,
   PinOff,
   Plus,
   Printer,
   Quote,
+  RectangleHorizontal,
+  Redo2,
   RotateCcw,
   RotateCw,
   Search,
   Square,
+  Strikethrough,
   Sun,
   Trash2,
+  Type,
+  Underline,
+  Undo2,
   Upload,
   Volume2,
   X,
@@ -52,6 +64,21 @@ import type { Publication } from "../engines/types";
 import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
 import { downloadOpenAccessPDF, formatByteSize, type PDFDownloadProgress } from "../services/network";
 import { loadPDFBlob } from "../services/storage";
+import {
+  MARKUP_COLORS,
+  MARKUP_COLOR_LIST,
+  loadPageAnnotations,
+  loadPdfBookmarks,
+  savePageAnnotations,
+  savePdfBookmarks,
+  type MarkupColor,
+  type MarkupTool,
+  type NormRect,
+  type PageAnnotation,
+  type PdfBookmark,
+} from "./pdf/pdfAnnotations";
+import { exportAnnotatedPdf } from "./pdf/pdfExporter";
+import { PDFOrganizeModal } from "./pdf/PDFOrganizeModal";
 import { PDFPageTile } from "./pdf/PDFPageTile";
 import { PDFThumbnailsAndOutline } from "./pdf/PDFThumbnailsAndOutline";
 import {
@@ -59,7 +86,6 @@ import {
   extractPdfOutline,
   extractPdfProperties,
   groupPagesForSpreads,
-  type InteractionTool,
   type OutlineNode,
   type PdfDocProperties,
   type ScrollMode,
@@ -105,8 +131,9 @@ export interface PDFStudioReaderProps {
 // Internal Types & Constants
 // ---------------------------------------------------------------------------
 
-type ReadingMode = "single" | "spread";
 type ReadingTheme = "paper" | "sepia" | "night";
+
+const EMPTY_PAGE_ANNOTATIONS: PageAnnotation[] = [];
 
 interface ExtractedPage {
   page: number;
@@ -333,13 +360,24 @@ export function PDFStudioReader({
   // View & Comfort settings (Continuous Vertical Scrolling of ALL pages by default!)
   const [scrollMode, setScrollMode] = useState<ScrollMode>("vertical");
   const [spreadMode, setSpreadMode] = useState<SpreadMode>("none");
-  const [tool, setTool] = useState<InteractionTool>("select");
+  const [tool, setTool] = useState<MarkupTool>("select");
   const [readingTheme, setReadingTheme] = useState<ReadingTheme>("paper");
   const [zoom, setZoom] = useState(1.25);
   const [rotation, setRotation] = useState(0);
   const [baseSizePt, setBaseSizePt] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
 
-  // Left Thumbnails / Outline Sidebar, View Menu & Document Properties Modal
+  // Adobe Acrobat Pro-Level On-Page Markup, Bookmarks, Undo/Redo & Organize Pages State
+  const [markupBarOpen, setMarkupBarOpen] = useState(false);
+  const [markupColor, setMarkupColor] = useState<MarkupColor>("amber");
+  const [strokeWidth, setStrokeWidth] = useState<number>(2);
+  const [annotations, setAnnotations] = useState<PageAnnotation[]>(() => loadPageAnnotations(publication.id));
+  const [undoStack, setUndoStack] = useState<PageAnnotation[][]>([]);
+  const [redoStack, setRedoStack] = useState<PageAnnotation[][]>([]);
+  const [bookmarks, setBookmarks] = useState<PdfBookmark[]>(() => loadPdfBookmarks(publication.id));
+  const [organizeOpen, setOrganizeOpen] = useState(false);
+  const [exportingAnnotated, setExportingAnnotated] = useState(false);
+
+  // Left Thumbnails / Outline / Bookmarks Sidebar, View Menu & Document Properties Modal
   const [leftRailOpen, setLeftRailOpen] = useState(false);
   const [outline, setOutline] = useState<OutlineNode[]>([]);
   const [docProps, setDocProps] = useState<PdfDocProperties | null>(null);
@@ -351,6 +389,7 @@ export function PDFStudioReader({
   const [selectionPopover, setSelectionPopover] = useState<{
     text: string;
     page: number;
+    rects: NormRect[];
     x: number;
     y: number;
   } | null>(null);
@@ -447,6 +486,12 @@ export function PDFStudioReader({
     setDocProps(null);
     setSelectionPopover(null);
     setVisiblePages(new Set([1, 2, 3]));
+    setAnnotations(loadPageAnnotations(publication.id));
+    setUndoStack([]);
+    setRedoStack([]);
+    setBookmarks(loadPdfBookmarks(publication.id));
+    setTool("select");
+    setOrganizeOpen(false);
   }, [publication.id, stopSpeech]);
 
   // Close View dropdown on outside click
@@ -798,6 +843,126 @@ export function PDFStudioReader({
     [currentPage, goToPage, spreadMode, scrollMode]
   );
 
+  // Persistent On-Page Annotation CRUD + Undo / Redo + Bookmarks + Export Annotated PDF
+  const commitAnnotations = useCallback(
+    (updater: (prev: PageAnnotation[]) => PageAnnotation[]) => {
+      setAnnotations(prev => {
+        const next = updater(prev);
+        setUndoStack(stack => [...stack.slice(-39), prev]);
+        setRedoStack([]);
+        savePageAnnotations(publication.id, next);
+        return next;
+      });
+    },
+    [publication.id]
+  );
+
+  const handleAddAnnotation = useCallback(
+    (ann: PageAnnotation) => {
+      commitAnnotations(prev => [...prev, ann]);
+    },
+    [commitAnnotations]
+  );
+
+  const handleUpdateAnnotation = useCallback(
+    (ann: PageAnnotation) => {
+      commitAnnotations(prev => prev.map(item => (item.id === ann.id ? ann : item)));
+    },
+    [commitAnnotations]
+  );
+
+  const handleDeleteAnnotation = useCallback(
+    (id: string) => {
+      commitAnnotations(prev => prev.filter(item => item.id !== id));
+    },
+    [commitAnnotations]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack(stack => {
+      if (stack.length === 0) return stack;
+      const previous = stack[stack.length - 1]!;
+      setAnnotations(curr => {
+        setRedoStack(r => [...r.slice(-39), curr]);
+        savePageAnnotations(publication.id, previous);
+        return previous;
+      });
+      return stack.slice(0, -1);
+    });
+  }, [publication.id]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack(stack => {
+      if (stack.length === 0) return stack;
+      const next = stack[stack.length - 1]!;
+      setAnnotations(curr => {
+        setUndoStack(u => [...u.slice(-39), curr]);
+        savePageAnnotations(publication.id, next);
+        return next;
+      });
+      return stack.slice(0, -1);
+    });
+  }, [publication.id]);
+
+  const handleAddBookmark = useCallback(
+    (page: number, label: string) => {
+      const cleanLabel = label.trim() || `Page ${page}`;
+      setBookmarks(prev => {
+        const next: PdfBookmark[] = [
+          ...prev,
+          {
+            id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            page,
+            label: cleanLabel,
+            createdAt: new Date().toISOString(),
+          },
+        ].sort((a, b) => a.page - b.page);
+        savePdfBookmarks(publication.id, next);
+        return next;
+      });
+      onToast(`Bookmarked p. ${page} (“${cleanLabel}”).`);
+    },
+    [publication.id, onToast]
+  );
+
+  const handleDeleteBookmark = useCallback(
+    (id: string) => {
+      setBookmarks(prev => {
+        const next = prev.filter(b => b.id !== id);
+        savePdfBookmarks(publication.id, next);
+        return next;
+      });
+    },
+    [publication.id]
+  );
+
+  const handleExportAnnotatedPdf = useCallback(async () => {
+    if (!pdfBlob) return;
+    setExportingAnnotated(true);
+    try {
+      const buf = await pdfBlob.arrayBuffer();
+      const outBytes = await exportAnnotatedPdf(new Uint8Array(buf), annotations);
+      const copy = new Uint8Array(outBytes.byteLength);
+      copy.set(outBytes);
+      const blob = new Blob([copy.buffer], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const base = (publication.localPDFName || publication.citekey || "paper").replace(/\.pdf$/i, "");
+      const filename = `${base}-annotated.pdf`;
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      onToast(`Exported ${filename} with ${annotations.length} burned annotation${annotations.length === 1 ? "" : "s"}.`);
+    } catch (err) {
+      onToast(`Annotated PDF export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExportingAnnotated(false);
+    }
+  }, [pdfBlob, annotations, publication.localPDFName, publication.citekey, onToast]);
+
   // Keyboard shortcuts bound on window while reader has a loaded PDF
   useEffect(() => {
     if (!pdfDoc) return;
@@ -811,6 +976,23 @@ export function PDFStudioReader({
         return;
       }
       if (isTyping) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (e.key === "Escape") {
+        setTool("select");
+        setSelectionPopover(null);
+        setViewMenuOpen(false);
+        return;
+      }
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         stepPage(-1);
@@ -836,15 +1018,30 @@ export function PDFStudioReader({
         setTool("hand");
       } else if (e.key.toLowerCase() === "v" && !e.metaKey && !e.ctrlKey) {
         setTool("select");
+      } else if (e.key.toLowerCase() === "p" && !e.metaKey && !e.ctrlKey) {
+        setMarkupBarOpen(true);
+        setTool("ink");
+      } else if (e.key.toLowerCase() === "b" && !e.metaKey && !e.ctrlKey) {
+        setMarkupBarOpen(true);
+        setTool("rect");
+      } else if (e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey) {
+        setMarkupBarOpen(true);
+        setTool("note");
+      } else if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) {
+        setMarkupBarOpen(true);
+        setTool("text");
+      } else if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey) {
+        setMarkupBarOpen(true);
+        setTool("eraser");
       } else if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey) {
         setRotation(r => (e.shiftKey ? (r + 270) % 360 : (r + 90) % 360));
       }
     };
     window.addEventListener("keydown", onWinKey);
     return () => window.removeEventListener("keydown", onWinKey);
-  }, [pdfDoc, stepPage, goToPage, numPages]);
+  }, [pdfDoc, stepPage, goToPage, numPages, handleUndo, handleRedo]);
 
-  // Selection Popover handler for direct on-PDF text highlighting
+  // Selection Popover handler capturing real Range.getClientRects() for visual on-page markup
   const handleStageMouseUp = useCallback(() => {
     if (tool !== "select") {
       setSelectionPopover(null);
@@ -856,7 +1053,7 @@ export function PDFStudioReader({
       return;
     }
     const text = sel.toString().replace(/\s+/g, " ").trim();
-    if (text.length < 3) {
+    if (text.length < 2) {
       setSelectionPopover(null);
       return;
     }
@@ -869,11 +1066,37 @@ export function PDFStudioReader({
     }
     const pageNum = Number(pageHost.dataset.pdfPage) || currentPage;
     try {
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      const pageBox = pageHost.querySelector<HTMLElement>("[data-pdf-page-box]");
+      const rects: NormRect[] = [];
+      if (pageBox) {
+        const pb = pageBox.getBoundingClientRect();
+        if (pb.width > 0 && pb.height > 0) {
+          for (const cr of Array.from(range.getClientRects())) {
+            if (cr.width < 1 || cr.height < 1) continue;
+            const x1 = Math.max(pb.left, cr.left);
+            const y1 = Math.max(pb.top, cr.top);
+            const x2 = Math.min(pb.right, cr.right);
+            const y2 = Math.min(pb.bottom, cr.bottom);
+            if (x2 <= x1 || y2 <= y1) continue;
+            const nr: NormRect = {
+              x: (x1 - pb.left) / pb.width,
+              y: (y1 - pb.top) / pb.height,
+              w: (x2 - x1) / pb.width,
+              h: (y2 - y1) / pb.height,
+            };
+            if (nr.w > 0.002 && nr.h > 0.004) {
+              rects.push(nr);
+            }
+          }
+        }
+      }
       setSelectionPopover({
         text: text.slice(0, 500),
         page: pageNum,
-        x: Math.max(120, Math.min(window.innerWidth - 160, rect.left + rect.width / 2)),
+        rects,
+        x: Math.max(150, Math.min(window.innerWidth - 180, rect.left + rect.width / 2)),
         y: Math.max(64, rect.top - 10),
       });
     } catch {
@@ -881,20 +1104,35 @@ export function PDFStudioReader({
     }
   }, [tool, currentPage]);
 
-  const saveQuickHighlight = (color: HighlightColor) => {
+  const saveQuickTextMarkup = (kind: "highlight" | "underline" | "strikethrough", color: MarkupColor) => {
     if (!selectionPopover) return;
-    onAddHighlight({
-      id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      publicationID: publication.id,
-      pageNumber: selectionPopover.page,
-      color,
-      quote: selectionPopover.text,
-      note: "",
-      createdAt: new Date().toISOString(),
-    });
+    const now = new Date().toISOString();
+    if (selectionPopover.rects.length > 0) {
+      handleAddAnnotation({
+        id: `ann-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        page: selectionPopover.page,
+        color,
+        rects: selectionPopover.rects,
+        quote: selectionPopover.text,
+        createdAt: now,
+      });
+    }
+    if (kind === "highlight") {
+      onAddHighlight({
+        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        publicationID: publication.id,
+        pageNumber: selectionPopover.page,
+        color,
+        quote: selectionPopover.text,
+        note: "",
+        createdAt: now,
+      });
+    }
     window.getSelection()?.removeAllRanges();
     setSelectionPopover(null);
-    onToast(`Saved ${HIGHLIGHT_META[color].label} highlight on p. ${selectionPopover.page}.`);
+    const label = kind === "highlight" ? `${HIGHLIGHT_META[color].label} highlight` : kind;
+    onToast(`Saved ${label} on p. ${selectionPopover.page}.`);
   };
 
   const handleDownloadLocalCopy = () => {
@@ -1185,6 +1423,16 @@ export function PDFStudioReader({
     }
     return map;
   }, [pubHighlights]);
+
+  const annotationsByPage = useMemo(() => {
+    const map = new Map<number, PageAnnotation[]>();
+    for (const a of annotations) {
+      const list = map.get(a.page);
+      if (list) list.push(a);
+      else map.set(a.page, [a]);
+    }
+    return map;
+  }, [annotations]);
 
   const comparePub = otherPublications.find(p => p.id === comparePubId) ?? null;
 
@@ -1622,6 +1870,25 @@ export function PDFStudioReader({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            onClick={() => setMarkupBarOpen(v => !v)}
+            disabled={!pdfDoc}
+            title="Toggle Acrobat Markup Bar (Highlight, Ink Pen, Box, Sticky Note, Text, Eraser, Export Annotated PDF)"
+            aria-label="Toggle PDF Markup Tools"
+            className={`inline-flex h-7 items-center gap-1 rounded border px-2 font-mono text-[11px] disabled:opacity-40 ${
+              markupBarOpen || (tool !== "select" && tool !== "hand")
+                ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--ink)] hover:border-[var(--border-strong)]"
+            }`}
+          >
+            <PenTool className="h-3 w-3" />
+            <span className="hidden lg:inline">Annotate</span>
+            {annotations.length > 0 && (
+              <span className="font-mono text-[10px] tabular-nums opacity-80">{annotations.length}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setSearchOpen(v => {
                 const next = !v;
@@ -1751,7 +2018,9 @@ export function PDFStudioReader({
                 </div>
 
                 <div className="space-y-0.5 pt-1.5">
-                  <MenuRow icon={<Download className="h-3.5 w-3.5" />} label="Download PDF Copy" onClick={() => { handleDownloadLocalCopy(); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Layers className="h-3.5 w-3.5" />} label="Organize Pages (Rotate / Merge)…" onClick={() => { setOrganizeOpen(true); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<FileDown className="h-3.5 w-3.5" />} label="Export Annotated PDF…" onClick={() => { handleExportAnnotatedPdf(); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Download className="h-3.5 w-3.5" />} label="Download Original PDF" onClick={() => { handleDownloadLocalCopy(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Printer className="h-3.5 w-3.5" />} label="Print PDF…" onClick={() => { handlePrintPdf(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Upload className="h-3.5 w-3.5" />} label="Replace Local PDF…" onClick={() => { fileInputRef.current?.click(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Info className="h-3.5 w-3.5" />} label="Document Properties…" onClick={() => { setPropsModalOpen(true); setViewMenuOpen(false); }} />
@@ -1778,6 +2047,137 @@ export function PDFStudioReader({
           </button>
         </div>
       </div>
+
+      {/* ================================================================= */}
+      {/* Collapsible Acrobat Markup & Page Engineering Strip (36px)        */}
+      {/* ================================================================= */}
+      {markupBarOpen && pdfDoc && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-2.5 py-1">
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: "select", label: "Select", key: "V", icon: <MousePointer2 className="h-3 w-3" /> },
+                { id: "hand", label: "Hand", key: "H", icon: <Hand className="h-3 w-3" /> },
+                { id: "ink", label: "Ink", key: "P", icon: <PenTool className="h-3 w-3" /> },
+                { id: "rect", label: "Box", key: "B", icon: <RectangleHorizontal className="h-3 w-3" /> },
+                { id: "note", label: "Note", key: "N", icon: <MessageSquare className="h-3 w-3" /> },
+                { id: "text", label: "Text", key: "T", icon: <Type className="h-3 w-3" /> },
+                { id: "eraser", label: "Erase", key: "E", icon: <Eraser className="h-3 w-3" /> },
+              ] as Array<{ id: MarkupTool; label: string; key: string; icon: ReactNode }>
+            ).map(t => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTool(t.id)}
+                title={`${t.label} (${t.key})`}
+                className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 font-mono text-[10.5px] ${
+                  tool === t.id
+                    ? "border-[var(--accent)] bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
+                    : "border-transparent text-[var(--muted)] hover:border-[var(--border)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {t.icon}
+                <span className="hidden sm:inline">{t.label}</span>
+              </button>
+            ))}
+
+            <span className="mx-1 h-4 w-px bg-[var(--border)]" />
+
+            {/* 5 Semantic Markup Ink Colors */}
+            <div className="flex items-center gap-1">
+              {MARKUP_COLOR_LIST.map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setMarkupColor(c)}
+                  title={`Markup color: ${MARKUP_COLORS[c].label}`}
+                  aria-label={`Markup color ${MARKUP_COLORS[c].label}`}
+                  className={`h-4 w-4 rounded-full border border-black/15 transition-transform ${
+                    markupColor === c
+                      ? "scale-115 ring-2 ring-[var(--ink)] ring-offset-1 ring-offset-[var(--surface)]"
+                      : "opacity-75 hover:opacity-100"
+                  }`}
+                  style={{ backgroundColor: MARKUP_COLORS[c].hex }}
+                />
+              ))}
+            </div>
+
+            {(tool === "ink" || tool === "rect") && (
+              <>
+                <span className="mx-1 h-4 w-px bg-[var(--border)]" />
+                <div className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--bg)] p-0.5 font-mono text-[10px]">
+                  {[1.5, 2.5, 4].map(sw => (
+                    <button
+                      key={sw}
+                      type="button"
+                      onClick={() => setStrokeWidth(sw)}
+                      className={`rounded px-1.5 py-0.5 ${
+                        strokeWidth === sw ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      {sw}px
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            <span className="mx-1 h-4 w-px bg-[var(--border)]" />
+
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title="Undo annotation (⌘Z)"
+              aria-label="Undo annotation"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--border-strong)] disabled:opacity-35"
+            >
+              <Undo2 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title="Redo annotation (⌘⇧Z)"
+              aria-label="Redo annotation"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--border-strong)] disabled:opacity-35"
+            >
+              <Redo2 className="h-3 w-3" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleAddBookmark(currentPage, `Page ${currentPage}`)}
+              title={`Bookmark p. ${currentPage}`}
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <BookmarkPlus className="h-3 w-3" />
+              <span className="hidden xl:inline">Bookmark p.{currentPage}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOrganizeOpen(true)}
+              title="Organize Pages: rotate, reorder, delete, extract & merge PDFs"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Layers className="h-3 w-3" />
+              <span>Organize Pages</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportAnnotatedPdf}
+              disabled={exportingAnnotated}
+              title="Burn all highlights, ink strokes, boxes, notes & callouts into a standalone .pdf"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent)] px-2 font-mono text-[10.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              {exportingAnnotated ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileDown className="h-3 w-3" />}
+              <span>Export Annotated PDF</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ================================================================= */}
       {/* Inline Full-Text In-PDF Search Bar                                */}
@@ -1942,8 +2342,11 @@ export function PDFStudioReader({
             numPages={numPages}
             currentPage={currentPage}
             outline={outline}
+            bookmarks={bookmarks}
             rotation={rotation}
             onSelectPage={goToPage}
+            onAddBookmark={handleAddBookmark}
+            onDeleteBookmark={handleDeleteBookmark}
             onClose={() => setLeftRailOpen(false)}
           />
         )}
@@ -2115,31 +2518,40 @@ export function PDFStudioReader({
                   key={`row-${rowIdx}-${row.join("-")}`}
                   className="flex items-start justify-center gap-4"
                 >
-                  {row.map(pageNum => (
-                    <PDFPageTile
-                      key={`${publication.id}-p-${pageNum}`}
-                      doc={pdfDoc}
-                      pageNumber={pageNum}
-                      scale={
-                        spreadMode !== "none"
-                          ? Math.min(zoom, 1.15)
-                          : scrollMode === "wrapped"
-                            ? Math.min(zoom, 0.85)
-                            : zoom
-                      }
-                      rotation={rotation}
-                      themeFilter={themeCanvasFilter(readingTheme)}
-                      tool={tool}
-                      baseWidthPt={baseSizePt.w}
-                      baseHeightPt={baseSizePt.h}
-                      isVisible={scrollMode === "page" || visiblePages.has(pageNum)}
-                      searchHighlightQuery={searchOpen ? searchQuery : ""}
-                      highlightCountOnPage={highlightCountByPage.get(pageNum) ?? 0}
-                      badge={`p. ${pageNum} / ${numPages}`}
-                      onJumpToPage={goToPage}
-                      registerPageElement={registerPageElement}
-                    />
-                  ))}
+                  {row.map(pageNum => {
+                    const pageAnnots = annotationsByPage.get(pageNum) ?? EMPTY_PAGE_ANNOTATIONS;
+                    return (
+                      <PDFPageTile
+                        key={`${publication.id}-p-${pageNum}`}
+                        doc={pdfDoc}
+                        pageNumber={pageNum}
+                        scale={
+                          spreadMode !== "none"
+                            ? Math.min(zoom, 1.15)
+                            : scrollMode === "wrapped"
+                              ? Math.min(zoom, 0.85)
+                              : zoom
+                        }
+                        rotation={rotation}
+                        themeFilter={themeCanvasFilter(readingTheme)}
+                        tool={tool}
+                        markupColor={markupColor}
+                        strokeWidth={strokeWidth}
+                        baseWidthPt={baseSizePt.w}
+                        baseHeightPt={baseSizePt.h}
+                        isVisible={scrollMode === "page" || visiblePages.has(pageNum)}
+                        searchHighlightQuery={searchOpen ? searchQuery : ""}
+                        highlightCountOnPage={(highlightCountByPage.get(pageNum) ?? 0) + pageAnnots.length}
+                        annotations={pageAnnots}
+                        badge={`p. ${pageNum} / ${numPages}`}
+                        onAddAnnotation={handleAddAnnotation}
+                        onUpdateAnnotation={handleUpdateAnnotation}
+                        onDeleteAnnotation={handleDeleteAnnotation}
+                        onJumpToPage={goToPage}
+                        registerPageElement={registerPageElement}
+                      />
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -2697,7 +3109,7 @@ export function PDFStudioReader({
         )}
       </div>
 
-      {/* Floating On-Page Text Selection Highlight Popover */}
+      {/* Floating On-Page Text Selection Markup Popover (Highlight, Underline, Strikethrough, Copy) */}
       {selectionPopover && (
         <div
           style={{
@@ -2715,11 +3127,30 @@ export function PDFStudioReader({
               type="button"
               title={`Highlight: ${HIGHLIGHT_META[c].label}`}
               aria-label={`Highlight ${HIGHLIGHT_META[c].label}`}
-              onClick={() => saveQuickHighlight(c)}
+              onClick={() => saveQuickTextMarkup("highlight", c)}
               className="h-4 w-4 rounded-full border border-black/15 transition-transform hover:scale-115"
               style={{ backgroundColor: HIGHLIGHT_META[c].dot }}
             />
           ))}
+          <span className="h-3.5 w-px bg-[var(--border)]" />
+          <button
+            type="button"
+            title="Underline selected text"
+            aria-label="Underline selected text"
+            onClick={() => saveQuickTextMarkup("underline", markupColor)}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--surface-alt)] hover:text-[var(--accent)]"
+          >
+            <Underline className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Strikethrough selected text"
+            aria-label="Strikethrough selected text"
+            onClick={() => saveQuickTextMarkup("strikethrough", "red")}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--surface-alt)] hover:text-[var(--danger)]"
+          >
+            <Strikethrough className="h-3 w-3" />
+          </button>
           <span className="h-3.5 w-px bg-[var(--border)]" />
           <button
             type="button"
@@ -2744,6 +3175,18 @@ export function PDFStudioReader({
             <X className="h-3 w-3" />
           </button>
         </div>
+      )}
+
+      {/* Adobe Acrobat Pro-Style Organize Pages Modal (Rotate, Reorder, Delete, Extract, Merge) */}
+      {organizeOpen && pdfDoc && pdfBlob && (
+        <PDFOrganizeModal
+          doc={pdfDoc}
+          pdfBlob={pdfBlob}
+          baseFilename={publication.localPDFName || `${publication.citekey || "paper"}.pdf`}
+          onReplaceActivePDF={onAttachPDF}
+          onClose={() => setOrganizeOpen(false)}
+          onToast={onToast}
+        />
       )}
 
       {/* Document Properties Modal */}
