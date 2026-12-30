@@ -9,33 +9,43 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   BookmarkPlus,
   BookOpen,
+  Camera,
+  Check,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  Circle,
   Columns2,
   Copy,
   Download,
   Eraser,
+  EyeOff,
   File as FileIcon,
   FileDown,
   FileText,
+  GitCompare,
   Grid2X2,
   Hand,
+  Highlighter,
   Info,
   Layers,
   Loader2,
+  Lock,
   Maximize2,
   MessageSquare,
+  Minus,
   Moon,
   MoreHorizontal,
   MousePointer2,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  PenLine,
   PenTool,
   Pin,
   PinOff,
@@ -46,10 +56,15 @@ import {
   Redo2,
   RotateCcw,
   RotateCw,
+  Ruler,
   Search,
+  ShieldAlert,
+  SlidersHorizontal,
   Square,
+  Stamp,
   Strikethrough,
   Sun,
+  Table2,
   Trash2,
   Type,
   Underline,
@@ -67,19 +82,44 @@ import { loadPDFBlob } from "../services/storage";
 import {
   MARKUP_COLORS,
   MARKUP_COLOR_LIST,
+  STAMP_PRESETS,
+  exportAnnotationsXfdf,
+  exportRefereeSummaryMarkdown,
   loadPageAnnotations,
   loadPdfBookmarks,
+  loadReaderViewState,
+  loadSavedSignatures,
   savePageAnnotations,
   savePdfBookmarks,
+  saveReaderViewState,
   type MarkupColor,
   type MarkupTool,
+  type NormPoint,
   type NormRect,
   type PageAnnotation,
   type PdfBookmark,
+  type SavedSignature,
+  type ScaleCalibration,
+  type StampPreset,
 } from "./pdf/pdfAnnotations";
-import { exportAnnotatedPdf } from "./pdf/pdfExporter";
+import { PDFDiffModal } from "./pdf/PDFDiffModal";
+import { PDFDocumentToolsModal, type DocumentToolTab } from "./pdf/PDFDocumentToolsModal";
+import {
+  applyForensicRedactionsToPdf,
+  exportAnnotatedPdf,
+  type PageOperation,
+} from "./pdf/pdfExporter";
+import {
+  canonicalToScreenRect,
+  mergeSelectionRects,
+  remapAnnotationsAfterOrganize,
+  remapBookmarksAfterOrganize,
+  screenToCanonicalRect,
+} from "./pdf/pdfGeometry";
 import { PDFOrganizeModal } from "./pdf/PDFOrganizeModal";
-import { PDFPageTile } from "./pdf/PDFPageTile";
+import { PDFPageTile, type SnippedFigurePayload } from "./pdf/PDFPageTile";
+import { PDFSignatureModal } from "./pdf/PDFSignatureModal";
+import type { ExtractedTable } from "./pdf/pdfTableExtractor";
 import { PDFThumbnailsAndOutline } from "./pdf/PDFThumbnailsAndOutline";
 import {
   computeFitScale,
@@ -116,6 +156,8 @@ export interface PDFStudioReaderProps {
   pdfBlob: Blob | null;
   highlights: StudioHighlight[];
   jumpToPage?: number | null;
+  isActive?: boolean;
+  researcherName?: string;
   onAttachPDF: (file: File) => Promise<void>;
   onAddHighlight: (h: StudioHighlight) => void;
   onDeleteHighlight: (id: string) => void;
@@ -259,7 +301,8 @@ function PDFPageCanvas({ doc, pageNumber, scale, rotation, theme, badge }: PDFPa
         if (!canvas) return;
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-        const viewport = page.getViewport({ scale, rotation });
+        // P0 FIX: Honor intrinsic page.rotate + view rotation
+        const viewport = page.getViewport({ scale, rotation: ((page.rotate || 0) + rotation) % 360 });
 
         const targetW = Math.max(1, Math.floor(viewport.width * dpr));
         const targetH = Math.max(1, Math.floor(viewport.height * dpr));
@@ -339,6 +382,8 @@ export function PDFStudioReader({
   pdfBlob,
   highlights,
   jumpToPage,
+  isActive = true,
+  researcherName = "Researcher",
   onAttachPDF,
   onAddHighlight,
   onDeleteHighlight,
@@ -349,33 +394,75 @@ export function PDFStudioReader({
   paperInspectorNode,
   onToast,
 }: PDFStudioReaderProps) {
+  // Restore persisted per-publication reader view state
+  const savedView = useMemo(() => loadReaderViewState(publication.id), [publication.id]);
+
   // Primary PDF Document state
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const [docVersion, setDocVersion] = useState(0);
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
+  const [passwordPrompt, setPasswordPrompt] = useState<{ reason: number; callback: (pw: string) => void } | null>(null);
+  const [passwordDraft, setPasswordDraft] = useState("");
   const [numPages, setNumPages] = useState(0);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageInput, setPageInput] = useState("1");
+  const [pageLabels, setPageLabels] = useState<string[] | null>(null);
+  const [currentPage, setCurrentPage] = useState(savedView?.page ?? 1);
+  const [pageInput, setPageInput] = useState(String(savedView?.page ?? 1));
+
+  // Back / Forward jump history stack (Alt+Left / Alt+Right)
+  const [navBackStack, setNavBackStack] = useState<number[]>([]);
+  const [navForwardStack, setNavForwardStack] = useState<number[]>([]);
 
   // View & Comfort settings (Continuous Vertical Scrolling of ALL pages by default!)
-  const [scrollMode, setScrollMode] = useState<ScrollMode>("vertical");
-  const [spreadMode, setSpreadMode] = useState<SpreadMode>("none");
+  const [scrollMode, setScrollMode] = useState<ScrollMode>(savedView?.scrollMode ?? "vertical");
+  const [spreadMode, setSpreadMode] = useState<SpreadMode>(savedView?.spreadMode ?? "none");
   const [tool, setTool] = useState<MarkupTool>("select");
-  const [readingTheme, setReadingTheme] = useState<ReadingTheme>("paper");
-  const [zoom, setZoom] = useState(1.25);
+  const [readingTheme, setReadingTheme] = useState<ReadingTheme>(savedView?.readingTheme ?? "paper");
+  const [zoom, setZoom] = useState(savedView?.zoom ?? 1.25);
   const [rotation, setRotation] = useState(0);
   const [baseSizePt, setBaseSizePt] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
+  const [pinZoom, setPinZoom] = useState(0.58);
+  const [compareRotation, setCompareRotation] = useState(0);
 
-  // Adobe Acrobat Pro-Level On-Page Markup, Bookmarks, Undo/Redo & Organize Pages State
+  // Adobe Acrobat Pro + Scientific PDF Pro State
   const [markupBarOpen, setMarkupBarOpen] = useState(false);
   const [markupColor, setMarkupColor] = useState<MarkupColor>("amber");
   const [strokeWidth, setStrokeWidth] = useState<number>(2);
+  const [stampPreset, setStampPreset] = useState<StampPreset>("DRAFT");
+  const [activeSignature, setActiveSignature] = useState<SavedSignature | null>(() => loadSavedSignatures()[0] ?? null);
+  const [scaleCalibration, setScaleCalibration] = useState<ScaleCalibration>({
+    unitsPerPt: 25.4 / 72, // default 1 pt -> mm
+    unit: "mm",
+    referenceLabel: "1:1 physical mm",
+  });
+  const [lastMeasureSegment, setLastMeasureSegment] = useState<{
+    pw: number;
+    ph: number;
+    start: NormPoint;
+    end: NormPoint;
+  } | null>(null);
+  const [calInputValue, setCalInputValue] = useState("100");
+  const [calInputUnit, setCalInputUnit] = useState("µm");
+
   const [annotations, setAnnotations] = useState<PageAnnotation[]>(() => loadPageAnnotations(publication.id));
   const [undoStack, setUndoStack] = useState<PageAnnotation[][]>([]);
   const [redoStack, setRedoStack] = useState<PageAnnotation[][]>([]);
   const [bookmarks, setBookmarks] = useState<PdfBookmark[]>(() => loadPdfBookmarks(publication.id));
   const [organizeOpen, setOrganizeOpen] = useState(false);
+  const [docToolsTab, setDocToolsTab] = useState<DocumentToolTab | null>(null);
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [snippedFigure, setSnippedFigure] = useState<SnippedFigurePayload | null>(null);
+  const [extractedTableModal, setExtractedTableModal] = useState<{ page: number; table: ExtractedTable } | null>(null);
   const [exportingAnnotated, setExportingAnnotated] = useState(false);
+  const [applyingRedactions, setApplyingRedactions] = useState(false);
+
+  // Search options (Case-Sensitive & Whole-Word)
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchWholeWord, setSearchWholeWord] = useState(false);
+
+  // Comments / Marks filter in Right Panel
+  const [marksFilter, setMarksFilter] = useState<"all" | "open" | "notes" | "redactions">("all");
 
   // Left Thumbnails / Outline / Bookmarks Sidebar, View Menu & Document Properties Modal
   const [leftRailOpen, setLeftRailOpen] = useState(false);
@@ -383,6 +470,10 @@ export function PDFStudioReader({
   const [docProps, setDocProps] = useState<PdfDocProperties | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [propsModalOpen, setPropsModalOpen] = useState(false);
+
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const programmaticScrollUntilRef = useRef(0);
 
   // Virtualized visible page tracking + Floating Selection Highlight Popover
   const [visiblePages, setVisiblePages] = useState<Set<number>>(() => new Set([1, 2, 3]));
@@ -432,7 +523,7 @@ export function PDFStudioReader({
 
   // Single Unified Collapsible Right Drawer (CLOSED by default for edge-to-edge PDF reading)
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<"highlights" | "glossary" | "audit" | "paper">("highlights");
+  const [drawerTab, setDrawerTab] = useState<"highlights" | "marks" | "glossary" | "audit" | "paper">("highlights");
   const [composerOpen, setComposerOpen] = useState(false);
   const [activeColor, setActiveColor] = useState<HighlightColor>("amber");
   const [filterColor, setFilterColor] = useState<HighlightColor | "all">("all");
@@ -470,11 +561,20 @@ export function PDFStudioReader({
     };
   }, []);
 
-  // Reset per-publication reader state when switching papers
+  // Restore & reset per-publication reader state when switching papers
   useEffect(() => {
     stopSpeech();
-    setCurrentPage(1);
-    setPageInput("1");
+    const restored = loadReaderViewState(publication.id);
+    const startPage = restored?.page ?? 1;
+    currentPageRef.current = startPage;
+    setCurrentPage(startPage);
+    setPageInput(String(startPage));
+    if (restored?.zoom) setZoom(restored.zoom);
+    if (restored?.scrollMode) setScrollMode(restored.scrollMode);
+    if (restored?.spreadMode) setSpreadMode(restored.spreadMode);
+    if (restored?.readingTheme) setReadingTheme(restored.readingTheme);
+    setNavBackStack([]);
+    setNavForwardStack([]);
     setPinnedPage(null);
     setPinCollapsed(false);
     setSearchQuery("");
@@ -483,16 +583,32 @@ export function PDFStudioReader({
     setDraftNote("");
     setExtractedPages([]);
     setOutline([]);
+    setPageLabels(null);
     setDocProps(null);
+    setPasswordPrompt(null);
+    setPasswordDraft("");
     setSelectionPopover(null);
-    setVisiblePages(new Set([1, 2, 3]));
+    setVisiblePages(new Set([startPage, startPage + 1, startPage + 2]));
     setAnnotations(loadPageAnnotations(publication.id));
     setUndoStack([]);
     setRedoStack([]);
     setBookmarks(loadPdfBookmarks(publication.id));
     setTool("select");
     setOrganizeOpen(false);
+    setDocToolsTab(null);
   }, [publication.id, stopSpeech]);
+
+  // Persist reading position & view preferences per publication
+  useEffect(() => {
+    if (!pdfDoc || numPages <= 0) return;
+    saveReaderViewState(publication.id, {
+      page: currentPage,
+      zoom,
+      scrollMode,
+      spreadMode,
+      readingTheme,
+    });
+  }, [publication.id, pdfDoc, numPages, currentPage, zoom, scrollMode, spreadMode, readingTheme]);
 
   // Close View dropdown on outside click
   useEffect(() => {
@@ -523,12 +639,25 @@ export function PDFStudioReader({
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     setLoadingDoc(true);
     setDocError(null);
+    setPasswordPrompt(null);
 
     (async () => {
       try {
         const buffer = await pdfBlob.arrayBuffer();
         if (cancelled) return;
         loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        loadingTask.onPassword = (updatePassword: (pw: string) => void, reason: number) => {
+          if (cancelled) return;
+          setLoadingDoc(false);
+          setPasswordPrompt({
+            reason,
+            callback: (pw: string) => {
+              setLoadingDoc(true);
+              setPasswordPrompt(null);
+              updatePassword(pw);
+            },
+          });
+        };
         const doc = await loadingTask.promise;
         if (cancelled) {
           loadingTask.destroy().catch(() => {});
@@ -538,7 +667,7 @@ export function PDFStudioReader({
         let h = 792;
         try {
           const p1 = await doc.getPage(1);
-          const vp1 = p1.getViewport({ scale: 1 });
+          const vp1 = p1.getViewport({ scale: 1, rotation: p1.rotate || 0 });
           w = vp1.width;
           h = vp1.height;
         } catch {
@@ -548,20 +677,30 @@ export function PDFStudioReader({
 
         setBaseSizePt({ w, h });
         setPdfDoc(doc);
+        setDocVersion(v => v + 1);
         setNumPages(doc.numPages);
-        setCurrentPage(prev => Math.max(1, Math.min(doc.numPages, prev)));
-        setVisiblePages(new Set([1, 2, 3, 4].filter(n => n <= doc.numPages)));
+        const clampedStart = Math.max(1, Math.min(doc.numPages, currentPageRef.current));
+        setCurrentPage(clampedStart);
+        setVisiblePages(
+          new Set(
+            [clampedStart - 1, clampedStart, clampedStart + 1, clampedStart + 2].filter(
+              n => n >= 1 && n <= doc.numPages
+            )
+          )
+        );
         setLoadingDoc(false);
 
-        // Background outline & document properties extraction (zero render blocking)
+        // Background outline, pageLabels & document properties extraction (zero render blocking)
         const fileName = publication.localPDFName || `${publication.citekey || "document"}.pdf`;
         Promise.all([
           extractPdfOutline(doc),
           extractPdfProperties(doc, fileName, pdfBlob.size, w, h),
-        ]).then(([ol, props]) => {
+          doc.getPageLabels().catch(() => null),
+        ]).then(([ol, props, labels]) => {
           if (cancelled) return;
           setOutline(ol);
           setDocProps(props);
+          setPageLabels(Array.isArray(labels) ? labels : null);
         });
       } catch (err) {
         if (cancelled) return;
@@ -636,15 +775,6 @@ export function PDFStudioReader({
       cancelled = true;
     };
   }, [pdfDoc]);
-
-  // Respect jumpToPage prop (from AI Chat [p. N] citations or external highlight jumps)
-  useEffect(() => {
-    if (jumpToPage == null || numPages <= 0) return;
-    const target = Math.max(1, Math.min(numPages, Math.floor(jumpToPage)));
-    setCurrentPage(target);
-    setPageInput(String(target));
-    canvasStageRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [jumpToPage, numPages]);
 
   // Keep pageInput synchronized with currentPage
   useEffect(() => {
@@ -724,7 +854,7 @@ export function PDFStudioReader({
     };
   }, [compareOpen, comparePubId]);
 
-  // Virtualized visibility + live currentPage tracking across ALL pages in continuous scroll modes
+  // P1 FIX: Virtualized visibility + active page tracking WITHOUT tearing down observers on every scroll!
   useEffect(() => {
     const stage = canvasStageRef.current;
     if (!stage || !pdfDoc || numPages <= 0 || scrollMode === "page") return;
@@ -742,7 +872,7 @@ export function PDFStudioReader({
                 next.add(p);
                 changed = true;
               }
-            } else if (next.size > 8 && Math.abs(p - currentPage) > 4) {
+            } else if (next.size > 6 && Math.abs(p - currentPageRef.current) > 3) {
               if (next.delete(p)) changed = true;
             }
           }
@@ -754,6 +884,7 @@ export function PDFStudioReader({
 
     const activeObserver = new IntersectionObserver(
       entries => {
+        if (Date.now() < programmaticScrollUntilRef.current) return;
         let bestPage = -1;
         let bestRatio = 0;
         for (const e of entries) {
@@ -774,11 +905,21 @@ export function PDFStudioReader({
       activeObserver.observe(el);
     }
 
+    // Dismiss floating selection popover cleanly on scroll
+    const onScrollDismiss = () => setSelectionPopover(null);
+    stage.addEventListener("scroll", onScrollDismiss, { passive: true });
+
     return () => {
+      stage.removeEventListener("scroll", onScrollDismiss);
       visObserver.disconnect();
       activeObserver.disconnect();
     };
-  }, [pdfDoc, numPages, scrollMode, spreadMode, zoom, rotation, currentPage]);
+  }, [pdfDoc, docVersion, numPages, scrollMode, spreadMode, zoom, rotation]);
+
+  // Dismiss floating selection popover on zoom or resize
+  useEffect(() => {
+    setSelectionPopover(null);
+  }, [zoom, rotation, scrollMode, spreadMode]);
 
   // Smooth Ctrl/⌘ + Wheel Zoom inside the PDF stage
   useEffect(() => {
@@ -808,11 +949,17 @@ export function PDFStudioReader({
     [baseSizePt, rotation, spreadMode, scrollMode]
   );
 
-  // Navigation helpers (scrolls smoothly to exact page in continuous modes!)
+  // Navigation helpers with Back/Forward history stack (crucial after clicking [14] / Fig. 3 links!)
   const goToPage = useCallback(
-    (page: number) => {
+    (page: number, recordHistory = true) => {
       if (numPages <= 0) return;
       const clamped = Math.max(1, Math.min(numPages, Math.floor(page)));
+      const prevPage = currentPageRef.current;
+      if (recordHistory && Math.abs(clamped - prevPage) > 1) {
+        setNavBackStack(stack => [...stack.slice(-24), prevPage]);
+        setNavForwardStack([]);
+      }
+      programmaticScrollUntilRef.current = Date.now() + 650;
       setCurrentPage(clamped);
       setVisiblePages(prev => {
         const next = new Set(prev);
@@ -835,10 +982,36 @@ export function PDFStudioReader({
     [numPages, scrollMode]
   );
 
+  const navigateBack = useCallback(() => {
+    setNavBackStack(stack => {
+      if (stack.length === 0) return stack;
+      const target = stack[stack.length - 1]!;
+      setNavForwardStack(f => [...f.slice(-24), currentPageRef.current]);
+      goToPage(target, false);
+      return stack.slice(0, -1);
+    });
+  }, [goToPage]);
+
+  const navigateForward = useCallback(() => {
+    setNavForwardStack(stack => {
+      if (stack.length === 0) return stack;
+      const target = stack[stack.length - 1]!;
+      setNavBackStack(b => [...b.slice(-24), currentPageRef.current]);
+      goToPage(target, false);
+      return stack.slice(0, -1);
+    });
+  }, [goToPage]);
+
+  // P1 FIX: Respect jumpToPage prop cleanly in continuous scroll mode via goToPage!
+  useEffect(() => {
+    if (jumpToPage == null || numPages <= 0) return;
+    goToPage(jumpToPage, true);
+  }, [jumpToPage, numPages, goToPage]);
+
   const stepPage = useCallback(
     (delta: number) => {
       const step = spreadMode !== "none" && scrollMode === "page" ? delta * 2 : delta;
-      goToPage(currentPage + step);
+      goToPage(currentPage + step, false);
     },
     [currentPage, goToPage, spreadMode, scrollMode]
   );
@@ -874,8 +1047,11 @@ export function PDFStudioReader({
   const handleDeleteAnnotation = useCallback(
     (id: string) => {
       commitAnnotations(prev => prev.filter(item => item.id !== id));
+      if (highlights.some(h => h.id === id)) {
+        onDeleteHighlight(id);
+      }
     },
-    [commitAnnotations]
+    [commitAnnotations, highlights, onDeleteHighlight]
   );
 
   const handleUndo = useCallback(() => {
@@ -963,19 +1139,142 @@ export function PDFStudioReader({
     }
   }, [pdfBlob, annotations, publication.localPDFName, publication.citekey, onToast]);
 
-  // Keyboard shortcuts bound on window while reader has a loaded PDF
+  const redactionAnnotations = useMemo(
+    () => annotations.filter(a => a.kind === "redaction"),
+    [annotations]
+  );
+
+  // True Irreversible Forensic Redaction: rasterizes every page containing redaction boxes at 200 DPI,
+  // paints opaque black directly into the pixels (destroying underlying text operators), strips Info/XMP metadata,
+  // and downloads a forensically redacted PDF.
+  const handleApplyForensicRedactions = useCallback(async () => {
+    if (!pdfDoc || !pdfBlob || redactionAnnotations.length === 0) return;
+    setApplyingRedactions(true);
+    try {
+      const byPage = new Map<number, Extract<PageAnnotation, { kind: "redaction" }>[]>();
+      for (const r of redactionAnnotations) {
+        if (r.kind !== "redaction") continue;
+        const list = byPage.get(r.page);
+        if (list) list.push(r);
+        else byPage.set(r.page, [r]);
+      }
+
+      const rasterized = new Map<number, Uint8Array>();
+      for (const [pageNum, boxes] of byPage.entries()) {
+        const page = await pdfDoc.getPage(pageNum);
+        const vp = page.getViewport({ scale: 200 / 72, rotation: page.rotate || 0 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        const ctx = canvas.getContext("2d", { alpha: false });
+        if (!ctx) continue;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+
+        // Permanently overwrite pixels in each redacted box
+        for (const box of boxes) {
+          const r = canonicalToScreenRect(box.rect, 0);
+          const rx = Math.floor(r.x * canvas.width);
+          const ry = Math.floor(r.y * canvas.height);
+          const rw = Math.max(4, Math.ceil(r.w * canvas.width));
+          const rh = Math.max(4, Math.ceil(r.h * canvas.height));
+          ctx.fillStyle = "#08090b";
+          ctx.fillRect(rx, ry, rw, rh);
+          if (box.overlayText) {
+            ctx.fillStyle = "#ffffff";
+            ctx.font = `bold ${Math.max(10, Math.min(22, Math.floor(rh * 0.55)))}px monospace`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(box.overlayText, rx + rw / 2, ry + rh / 2, rw - 6);
+          }
+        }
+
+        const pngBlob = await new Promise<Blob | null>(res => canvas.toBlob(res, "image/png"));
+        if (pngBlob) {
+          rasterized.set(pageNum, new Uint8Array(await pngBlob.arrayBuffer()));
+        }
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+
+      const srcBytes = new Uint8Array(await pdfBlob.arrayBuffer());
+      const outBytes = await applyForensicRedactionsToPdf(srcBytes, rasterized, true);
+      const copy = new Uint8Array(outBytes.byteLength);
+      copy.set(outBytes);
+      const blob = new Blob([copy.buffer], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const base = (publication.localPDFName || publication.citekey || "paper").replace(/\.pdf$/i, "");
+      const filename = `${base}-redacted-sanitized.pdf`;
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      onToast(
+        `Applied irreversible forensic redactions across ${byPage.size} page(s) & stripped PDF metadata (${filename}).`
+      );
+    } catch (err) {
+      onToast(`Forensic redaction failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setApplyingRedactions(false);
+    }
+  }, [pdfDoc, pdfBlob, redactionAnnotations, publication.localPDFName, publication.citekey, onToast]);
+
+  const handleOrganizeReplace = useCallback(
+    async (file: File, ops?: PageOperation[]) => {
+      if (ops && ops.length > 0) {
+        const remappedAnnots = remapAnnotationsAfterOrganize(annotations, ops);
+        setAnnotations(remappedAnnots);
+        savePageAnnotations(publication.id, remappedAnnots);
+        const remappedBms = remapBookmarksAfterOrganize(bookmarks, ops);
+        setBookmarks(remappedBms);
+        savePdfBookmarks(publication.id, remappedBms);
+        setUndoStack([]);
+        setRedoStack([]);
+      }
+      await onAttachPDF(file);
+    },
+    [annotations, bookmarks, publication.id, onAttachPDF]
+  );
+
+  // P0 FIX: Keyboard shortcuts ONLY active when PDFStudioReader is visible (`isActive`) & not typing/contentEditable
   useEffect(() => {
-    if (!pdfDoc) return;
+    if (!pdfDoc || !isActive) return;
     const onWinKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      const isTyping =
+        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(targetEl?.isContentEditable);
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g" && searchOpen) {
+        e.preventDefault();
+        jumpToSearchHit(e.shiftKey ? activeHitIdx - 1 : activeHitIdx + 1);
+        return;
+      }
       if (isTyping) return;
+
+      // Back / Forward jump history (Alt+ArrowLeft / Alt+ArrowRight or ⌘[ / ⌘])
+      if ((e.altKey && e.key === "ArrowLeft") || ((e.metaKey || e.ctrlKey) && e.key === "[")) {
+        e.preventDefault();
+        navigateBack();
+        return;
+      }
+      if ((e.altKey && e.key === "ArrowRight") || ((e.metaKey || e.ctrlKey) && e.key === "]")) {
+        e.preventDefault();
+        navigateForward();
+        return;
+      }
+      if (e.altKey) return;
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -993,10 +1292,16 @@ export function PDFStudioReader({
         setViewMenuOpen(false);
         return;
       }
-      if (e.key === "ArrowLeft") {
+      if (e.key === " " && scrollMode !== "page" && canvasStageRef.current) {
+        e.preventDefault();
+        const delta = Math.round(canvasStageRef.current.clientHeight * 0.85);
+        canvasStageRef.current.scrollBy({ top: e.shiftKey ? -delta : delta, behavior: "smooth" });
+        return;
+      }
+      if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
         stepPage(-1);
-      } else if (e.key === "ArrowRight") {
+      } else if (e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
         stepPage(1);
       } else if (e.key === "Home") {
@@ -1014,34 +1319,30 @@ export function PDFStudioReader({
       } else if (e.key === "0" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         setZoom(1.0);
-      } else if (e.key.toLowerCase() === "h" && !e.metaKey && !e.ctrlKey) {
-        setTool("hand");
-      } else if (e.key.toLowerCase() === "v" && !e.metaKey && !e.ctrlKey) {
-        setTool("select");
-      } else if (e.key.toLowerCase() === "p" && !e.metaKey && !e.ctrlKey) {
-        setMarkupBarOpen(true);
-        setTool("ink");
-      } else if (e.key.toLowerCase() === "b" && !e.metaKey && !e.ctrlKey) {
-        setMarkupBarOpen(true);
-        setTool("rect");
-      } else if (e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey) {
-        setMarkupBarOpen(true);
-        setTool("note");
-      } else if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) {
-        setMarkupBarOpen(true);
-        setTool("text");
-      } else if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey) {
-        setMarkupBarOpen(true);
-        setTool("eraser");
-      } else if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey) {
-        setRotation(r => (e.shiftKey ? (r + 270) % 360 : (r + 90) % 360));
+      } else if (!e.metaKey && !e.ctrlKey) {
+        const k = e.key.toLowerCase();
+        if (k === "h") setTool("hand");
+        else if (k === "v") setTool("select");
+        else if (k === "p") { setMarkupBarOpen(true); setTool("ink"); }
+        else if (k === "l") { setMarkupBarOpen(true); setTool("line"); }
+        else if (k === "a") { setMarkupBarOpen(true); setTool("arrow"); }
+        else if (k === "b") { setMarkupBarOpen(true); setTool("rect"); }
+        else if (k === "o") { setMarkupBarOpen(true); setTool("ellipse"); }
+        else if (k === "n") { setMarkupBarOpen(true); setTool("note"); }
+        else if (k === "t") { setMarkupBarOpen(true); setTool("text"); }
+        else if (k === "s") { setMarkupBarOpen(true); setTool("stamp"); }
+        else if (k === "x") { setMarkupBarOpen(true); setTool("redact"); }
+        else if (k === "m") { setMarkupBarOpen(true); setTool("measure"); }
+        else if (k === "e") { setMarkupBarOpen(true); setTool("eraser"); }
+        else if (k === "r") setRotation(r => (e.shiftKey ? (r + 270) % 360 : (r + 90) % 360));
       }
     };
     window.addEventListener("keydown", onWinKey);
     return () => window.removeEventListener("keydown", onWinKey);
-  }, [pdfDoc, stepPage, goToPage, numPages, handleUndo, handleRedo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pdfDoc, isActive, stepPage, goToPage, numPages, handleUndo, handleRedo, navigateBack, navigateForward, scrollMode, searchOpen, activeHitIdx]);
 
-  // Selection Popover handler capturing real Range.getClientRects() for visual on-page markup
+  // Selection Popover handler capturing merged & rotation-canonical Range.getClientRects()
   const handleStageMouseUp = useCallback(() => {
     if (tool !== "select") {
       setSelectionPopover(null);
@@ -1069,7 +1370,7 @@ export function PDFStudioReader({
       const range = sel.getRangeAt(0);
       const rect = range.getBoundingClientRect();
       const pageBox = pageHost.querySelector<HTMLElement>("[data-pdf-page-box]");
-      const rects: NormRect[] = [];
+      const rawScreenRects: NormRect[] = [];
       if (pageBox) {
         const pb = pageBox.getBoundingClientRect();
         if (pb.width > 0 && pb.height > 0) {
@@ -1087,40 +1388,49 @@ export function PDFStudioReader({
               h: (y2 - y1) / pb.height,
             };
             if (nr.w > 0.002 && nr.h > 0.004) {
-              rects.push(nr);
+              rawScreenRects.push(nr);
             }
           }
         }
       }
+      // P0/P1 FIX: Merge overlapping same-line rects AND convert to canonical unrotated space!
+      const mergedCanonical = mergeSelectionRects(rawScreenRects).map(r =>
+        screenToCanonicalRect(r, rotation)
+      );
       setSelectionPopover({
         text: text.slice(0, 500),
         page: pageNum,
-        rects,
-        x: Math.max(150, Math.min(window.innerWidth - 180, rect.left + rect.width / 2)),
+        rects: mergedCanonical,
+        x: Math.max(165, Math.min(window.innerWidth - 190, rect.left + rect.width / 2)),
         y: Math.max(64, rect.top - 10),
       });
     } catch {
       setSelectionPopover(null);
     }
-  }, [tool, currentPage]);
+  }, [tool, currentPage, rotation]);
 
-  const saveQuickTextMarkup = (kind: "highlight" | "underline" | "strikethrough", color: MarkupColor) => {
+  const saveQuickTextMarkup = (
+    kind: "highlight" | "underline" | "squiggly" | "strikethrough",
+    color: MarkupColor
+  ) => {
     if (!selectionPopover) return;
     const now = new Date().toISOString();
+    const sharedId = `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     if (selectionPopover.rects.length > 0) {
       handleAddAnnotation({
-        id: `ann-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: sharedId,
         kind,
         page: selectionPopover.page,
         color,
         rects: selectionPopover.rects,
         quote: selectionPopover.text,
+        author: researcherName,
         createdAt: now,
       });
     }
     if (kind === "highlight") {
       onAddHighlight({
-        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: sharedId,
         publicationID: publication.id,
         pageNumber: selectionPopover.page,
         color,
@@ -1148,20 +1458,43 @@ export function PDFStudioReader({
     onToast(`Downloaded ${a.download}`);
   };
 
-  const handlePrintPdf = () => {
+  // P2 FIX: Reliable hidden-iframe Print pipeline (burns annotations when present; avoids popup blockers!)
+  const handlePrintPdf = async () => {
     if (!pdfBlob) return;
-    const url = URL.createObjectURL(pdfBlob);
-    const w = window.open(url, "_blank");
-    if (w) {
-      w.addEventListener("load", () => {
+    try {
+      let printBlob: Blob = pdfBlob;
+      if (annotations.length > 0) {
+        const buf = new Uint8Array(await pdfBlob.arrayBuffer());
+        const burned = await exportAnnotatedPdf(buf, annotations);
+        const copy = new Uint8Array(burned.byteLength);
+        copy.set(burned);
+        printBlob = new Blob([copy.buffer], { type: "application/pdf" });
+      }
+      const url = URL.createObjectURL(printBlob);
+      const iframe = document.createElement("iframe");
+      iframe.style.position = "fixed";
+      iframe.style.right = "0";
+      iframe.style.bottom = "0";
+      iframe.style.width = "0";
+      iframe.style.height = "0";
+      iframe.style.border = "0";
+      iframe.src = url;
+      iframe.onload = () => {
         try {
-          w.print();
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
         } catch {
-          // user can press Cmd+P in opened tab
+          window.open(url, "_blank");
         }
-      });
+        setTimeout(() => {
+          iframe.remove();
+          URL.revokeObjectURL(url);
+        }, 60_000);
+      };
+      document.body.appendChild(iframe);
+    } catch {
+      onToast("Could not prepare PDF for printing.");
     }
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 
   const handlePresentationMode = () => {
@@ -1177,43 +1510,52 @@ export function PDFStudioReader({
     setViewMenuOpen(false);
   };
 
-  const handleKeyDown = (_e: React.KeyboardEvent<HTMLDivElement>) => {};
-
-  // Search computation across extracted pages
+  // Search computation across extracted pages (honors Case-Sensitive & Whole-Word toggles!)
   const searchHits = useMemo<SearchHit[]>(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q || extractedPages.length === 0) return [];
+    const rawQ = searchQuery.trim();
+    if (!rawQ || extractedPages.length === 0) return [];
+    const escaped = rawQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+    const pattern = searchWholeWord ? `\\b${escaped}\\b` : escaped;
+    let re: RegExp;
+    try {
+      re = new RegExp(pattern, searchCaseSensitive ? "g" : "gi");
+    } catch {
+      return [];
+    }
+
     const hits: SearchHit[] = [];
-
     for (const entry of extractedPages) {
-      const lower = entry.text.toLowerCase();
-      let idx = lower.indexOf(q);
-      if (idx === -1) continue;
+      re.lastIndex = 0;
+      const first = re.exec(entry.text);
+      if (!first) continue;
 
-      let count = 0;
-      let cursor = idx;
-      while (cursor !== -1) {
+      let count = 1;
+      while (re.exec(entry.text) !== null) {
         count++;
-        cursor = lower.indexOf(q, cursor + q.length);
+        if (count > 500) break;
       }
 
+      const idx = first.index;
+      const matchLen = first[0].length;
       const start = Math.max(0, idx - 46);
-      const end = Math.min(entry.text.length, idx + q.length + 74);
+      const end = Math.min(entry.text.length, idx + matchLen + 74);
       const prefix = start > 0 ? "…" : "";
       const suffix = end < entry.text.length ? "…" : "";
       const rawSnippet = entry.text.slice(start, end).replace(/\s+/g, " ");
-      const relativeMatch = rawSnippet.toLowerCase().indexOf(q);
+      const relativeMatch = searchCaseSensitive
+        ? rawSnippet.indexOf(first[0])
+        : rawSnippet.toLowerCase().indexOf(first[0].toLowerCase());
 
       hits.push({
         page: entry.page,
         snippet: `${prefix}${rawSnippet}${suffix}`,
         matchIndex: relativeMatch >= 0 ? relativeMatch + prefix.length : -1,
-        matchLength: q.length,
+        matchLength: matchLen,
         occurrencesOnPage: count,
       });
     }
     return hits;
-  }, [extractedPages, searchQuery]);
+  }, [extractedPages, searchQuery, searchCaseSensitive, searchWholeWord]);
 
   const totalSearchMatches = useMemo(
     () => searchHits.reduce((acc, h) => acc + h.occurrencesOnPage, 0),
@@ -1416,13 +1758,16 @@ export function PDFStudioReader({
     return allRows;
   }, [pdfDoc, numPages, spreadMode, scrollMode, currentPage]);
 
-  const highlightCountByPage = useMemo(() => {
+  const sidebarOnlyHighlightCountByPage = useMemo(() => {
+    const annotIds = new Set(annotations.map(a => a.id));
     const map = new Map<number, number>();
     for (const h of pubHighlights) {
-      map.set(h.pageNumber, (map.get(h.pageNumber) ?? 0) + 1);
+      if (!annotIds.has(h.id)) {
+        map.set(h.pageNumber, (map.get(h.pageNumber) ?? 0) + 1);
+      }
     }
     return map;
-  }, [pubHighlights]);
+  }, [pubHighlights, annotations]);
 
   const annotationsByPage = useMemo(() => {
     const map = new Map<number, PageAnnotation[]>();
@@ -1655,7 +2000,6 @@ export function PDFStudioReader({
     <div
       ref={rootContainerRef}
       tabIndex={-1}
-      onKeyDown={handleKeyDown}
       onDragOver={e => {
         e.preventDefault();
         setIsDragging(true);
@@ -1770,6 +2114,31 @@ export function PDFStudioReader({
             </button>
           </div>
 
+          {(navBackStack.length > 0 || navForwardStack.length > 0) && (
+            <div className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--surface-alt)] p-0.5">
+              <button
+                type="button"
+                onClick={navigateBack}
+                disabled={navBackStack.length === 0}
+                title="Jump Back (Alt+← / ⌘[)"
+                aria-label="Jump Back"
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--bg)] disabled:opacity-35"
+              >
+                <ArrowLeft className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={navigateForward}
+                disabled={navForwardStack.length === 0}
+                title="Jump Forward (Alt+→ / ⌘])"
+                aria-label="Jump Forward"
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--bg)] disabled:opacity-35"
+              >
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
           <div className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--surface-alt)] p-0.5">
             <button
               type="button"
@@ -1781,14 +2150,29 @@ export function PDFStudioReader({
             >
               <ZoomOut className="h-3 w-3" />
             </button>
-            <button
-              type="button"
-              onClick={() => applyFitZoom("fit-width")}
-              title="Fit Width (click to fit width)"
-              className="px-1.5 font-mono text-[11px] tabular-nums text-[var(--ink)] hover:text-[var(--accent)]"
+            <select
+              aria-label="Zoom Preset"
+              value={String(Math.round(zoom * 100))}
+              onChange={e => {
+                const v = e.target.value;
+                if (v === "fit-width" || v === "fit-page") applyFitZoom(v);
+                else setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(v) / 100)));
+              }}
+              className="h-6 border-0 bg-transparent px-1 pr-4 font-mono text-[11px] tabular-nums text-[var(--ink)] outline-none"
             >
-              {Math.round(zoom * 100)}%
-            </button>
+              {![50, 75, 100, 125, 150, 200, 300].includes(Math.round(zoom * 100)) && (
+                <option value={String(Math.round(zoom * 100))}>{Math.round(zoom * 100)}%</option>
+              )}
+              <option value="fit-width">Fit Width</option>
+              <option value="fit-page">Fit Page</option>
+              <option value="50">50%</option>
+              <option value="75">75%</option>
+              <option value="100">100%</option>
+              <option value="125">125%</option>
+              <option value="150">150%</option>
+              <option value="200">200%</option>
+              <option value="300">300%</option>
+            </select>
             <button
               type="button"
               onClick={() => setZoom(z => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
@@ -1800,16 +2184,6 @@ export function PDFStudioReader({
               <ZoomIn className="h-3 w-3" />
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => applyFitZoom("fit-width")}
-            disabled={!pdfDoc}
-            title="Fit Page Width"
-            className="hidden h-7 items-center rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[10.5px] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-40 xl:inline-flex"
-          >
-            Fit
-          </button>
 
           {/* Select Text vs Hand Pan Tool */}
           <div className="hidden items-center rounded border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 md:inline-flex">
@@ -2019,6 +2393,10 @@ export function PDFStudioReader({
 
                 <div className="space-y-0.5 pt-1.5">
                   <MenuRow icon={<Layers className="h-3.5 w-3.5" />} label="Organize Pages (Rotate / Merge)…" onClick={() => { setOrganizeOpen(true); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<SlidersHorizontal className="h-3.5 w-3.5" />} label="PDF Tools (Watermark / Bates / Crop / Forms)…" onClick={() => { setDocToolsTab("watermark"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<ShieldAlert className="h-3.5 w-3.5" />} label="Double-Blind Metadata Sanitizer…" onClick={() => { setDocToolsTab("metadata"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<GitCompare className="h-3.5 w-3.5" />} label="Compare Revisions (v1 vs v2 Diff)…" onClick={() => { setDiffModalOpen(true); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<PenLine className="h-3.5 w-3.5" />} label="Fill & Sign Signature…" onClick={() => { setSignatureModalOpen(true); setViewMenuOpen(false); }} />
                   <MenuRow icon={<FileDown className="h-3.5 w-3.5" />} label="Export Annotated PDF…" onClick={() => { handleExportAnnotatedPdf(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Download className="h-3.5 w-3.5" />} label="Download Original PDF" onClick={() => { handleDownloadLocalCopy(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Printer className="h-3.5 w-3.5" />} label="Print PDF…" onClick={() => { handlePrintPdf(); setViewMenuOpen(false); }} />
@@ -2049,39 +2427,54 @@ export function PDFStudioReader({
       </div>
 
       {/* ================================================================= */}
-      {/* Collapsible Acrobat Markup & Page Engineering Strip (36px)        */}
+      {/* Collapsible Acrobat Pro + Scientific Markup Strip                 */}
       {/* ================================================================= */}
       {markupBarOpen && pdfDoc && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-2.5 py-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5">
           <div className="flex flex-wrap items-center gap-1">
             {(
               [
                 { id: "select", label: "Select", key: "V", icon: <MousePointer2 className="h-3 w-3" /> },
                 { id: "hand", label: "Hand", key: "H", icon: <Hand className="h-3 w-3" /> },
+                { id: "areaHighlight", label: "Area", key: "", icon: <Highlighter className="h-3 w-3" /> },
                 { id: "ink", label: "Ink", key: "P", icon: <PenTool className="h-3 w-3" /> },
+                { id: "line", label: "Line", key: "L", icon: <Minus className="h-3 w-3" /> },
+                { id: "arrow", label: "Arrow", key: "A", icon: <ArrowUpRight className="h-3 w-3" /> },
                 { id: "rect", label: "Box", key: "B", icon: <RectangleHorizontal className="h-3 w-3" /> },
+                { id: "ellipse", label: "Oval", key: "O", icon: <Circle className="h-3 w-3" /> },
                 { id: "note", label: "Note", key: "N", icon: <MessageSquare className="h-3 w-3" /> },
                 { id: "text", label: "Text", key: "T", icon: <Type className="h-3 w-3" /> },
+                { id: "stamp", label: "Stamp", key: "S", icon: <Stamp className="h-3 w-3" /> },
+                { id: "redact", label: "Redact", key: "X", icon: <EyeOff className="h-3 w-3" /> },
+                { id: "sign", label: "Sign", key: "", icon: <PenLine className="h-3 w-3" /> },
+                { id: "measure", label: "Ruler", key: "M", icon: <Ruler className="h-3 w-3" /> },
+                { id: "snip", label: "Snip", key: "", icon: <Camera className="h-3 w-3" /> },
+                { id: "tableExtract", label: "Table", key: "", icon: <Table2 className="h-3 w-3" /> },
                 { id: "eraser", label: "Erase", key: "E", icon: <Eraser className="h-3 w-3" /> },
               ] as Array<{ id: MarkupTool; label: string; key: string; icon: ReactNode }>
             ).map(t => (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTool(t.id)}
-                title={`${t.label} (${t.key})`}
-                className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 font-mono text-[10.5px] ${
+                onClick={() => {
+                  if (t.id === "sign" && !activeSignature) {
+                    setSignatureModalOpen(true);
+                  }
+                  setTool(t.id);
+                }}
+                title={t.key ? `${t.label} (${t.key})` : t.label}
+                className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 font-mono text-[10px] ${
                   tool === t.id
                     ? "border-[var(--accent)] bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
                     : "border-transparent text-[var(--muted)] hover:border-[var(--border)] hover:text-[var(--ink)]"
                 }`}
               >
                 {t.icon}
-                <span className="hidden sm:inline">{t.label}</span>
+                <span className="hidden xl:inline">{t.label}</span>
               </button>
             ))}
 
-            <span className="mx-1 h-4 w-px bg-[var(--border)]" />
+            <span className="mx-0.5 h-4 w-px bg-[var(--border)]" />
 
             {/* 5 Semantic Markup Ink Colors */}
             <div className="flex items-center gap-1">
@@ -2092,7 +2485,7 @@ export function PDFStudioReader({
                   onClick={() => setMarkupColor(c)}
                   title={`Markup color: ${MARKUP_COLORS[c].label}`}
                   aria-label={`Markup color ${MARKUP_COLORS[c].label}`}
-                  className={`h-4 w-4 rounded-full border border-black/15 transition-transform ${
+                  className={`h-3.5 w-3.5 rounded-full border border-black/15 transition-transform ${
                     markupColor === c
                       ? "scale-115 ring-2 ring-[var(--ink)] ring-offset-1 ring-offset-[var(--surface)]"
                       : "opacity-75 hover:opacity-100"
@@ -2102,27 +2495,107 @@ export function PDFStudioReader({
               ))}
             </div>
 
-            {(tool === "ink" || tool === "rect") && (
-              <>
-                <span className="mx-1 h-4 w-px bg-[var(--border)]" />
-                <div className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--bg)] p-0.5 font-mono text-[10px]">
-                  {[1.5, 2.5, 4].map(sw => (
-                    <button
-                      key={sw}
-                      type="button"
-                      onClick={() => setStrokeWidth(sw)}
-                      className={`rounded px-1.5 py-0.5 ${
-                        strokeWidth === sw ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      {sw}px
-                    </button>
-                  ))}
-                </div>
-              </>
+            {tool === "stamp" && (
+              <select
+                aria-label="Stamp Preset"
+                value={stampPreset}
+                onChange={e => setStampPreset(e.target.value as StampPreset)}
+                className="h-6 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px]"
+              >
+                {STAMP_PRESETS.map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
             )}
 
-            <span className="mx-1 h-4 w-px bg-[var(--border)]" />
+            {tool === "sign" && (
+              <button
+                type="button"
+                onClick={() => setSignatureModalOpen(true)}
+                className="h-6 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                {activeSignature ? `Sig: ${activeSignature.name.slice(0, 14)}…` : "Create Signature…"}
+              </button>
+            )}
+
+            {tool === "measure" && (
+              <div className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="text-[var(--muted)]">Scale: {scaleCalibration.referenceLabel}</span>
+                {lastMeasureSegment && (
+                  <>
+                    <input
+                      value={calInputValue}
+                      onChange={e => setCalInputValue(e.target.value)}
+                      aria-label="Scale bar length"
+                      className="h-4 w-12 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-1 text-center text-[10px]"
+                    />
+                    <select
+                      value={calInputUnit}
+                      onChange={e => setCalInputUnit(e.target.value)}
+                      className="h-4 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-0.5 text-[10px]"
+                    >
+                      {["µm", "nm", "mm", "cm", "Å", "px"].map(u => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const known = Number.parseFloat(calInputValue);
+                        if (!Number.isFinite(known) || known <= 0 || !lastMeasureSegment) return;
+                        const dxPt = (lastMeasureSegment.end.x - lastMeasureSegment.start.x) * lastMeasureSegment.pw;
+                        const dyPt = (lastMeasureSegment.end.y - lastMeasureSegment.start.y) * lastMeasureSegment.ph;
+                        const lenPt = Math.hypot(dxPt, dyPt);
+                        if (lenPt <= 0.1) return;
+                        setScaleCalibration({
+                          unitsPerPt: known / lenPt,
+                          unit: calInputUnit,
+                          referenceLabel: `${known} ${calInputUnit} bar`,
+                        });
+                        // Update the most recent measure annotation to reflect the calibrated reference bar
+                        commitAnnotations(prev => {
+                          const idx = [...prev].reverse().findIndex(a => a.kind === "measure");
+                          if (idx === -1) return prev;
+                          const realIdx = prev.length - 1 - idx;
+                          const target = prev[realIdx];
+                          if (!target || target.kind !== "measure") return prev;
+                          const next = [...prev];
+                          next[realIdx] = {
+                            ...target,
+                            value: known,
+                            unit: calInputUnit,
+                            label: `${known} ${calInputUnit} (Scale Bar)`,
+                            isCalibration: true,
+                          };
+                          return next;
+                        });
+                        onToast(`Calibrated micrograph scale bar: ${known} ${calInputUnit}. Draw any line to measure.`);
+                      }}
+                      className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[9.5px] font-medium text-white"
+                    >
+                      Calibrate
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {(tool === "ink" || tool === "rect" || tool === "ellipse" || tool === "line" || tool === "arrow") && (
+              <div className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--bg)] p-0.5 font-mono text-[10px]">
+                {[1.5, 2.5, 4].map(sw => (
+                  <button
+                    key={sw}
+                    type="button"
+                    onClick={() => setStrokeWidth(sw)}
+                    className={`rounded px-1 py-0.5 ${
+                      strokeWidth === sw ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {sw}px
+                  </button>
+                ))}
+              </div>
+            )}
 
             <button
               type="button"
@@ -2146,34 +2619,63 @@ export function PDFStudioReader({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            {redactionAnnotations.length > 0 && (
+              <button
+                type="button"
+                onClick={handleApplyForensicRedactions}
+                disabled={applyingRedactions}
+                title="Forensically rasterize redacted pages at 200 DPI (destroying underlying text) and strip PDF metadata"
+                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--danger)] bg-[var(--danger)] px-2 font-mono text-[10px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {applyingRedactions ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldAlert className="h-3 w-3" />}
+                <span>Apply Redactions ({redactionAnnotations.length})</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleAddBookmark(currentPage, `Page ${currentPage}`)}
               title={`Bookmark p. ${currentPage}`}
-              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
             >
               <BookmarkPlus className="h-3 w-3" />
-              <span className="hidden xl:inline">Bookmark p.{currentPage}</span>
             </button>
             <button
               type="button"
               onClick={() => setOrganizeOpen(true)}
-              title="Organize Pages: rotate, reorder, delete, extract & merge PDFs"
-              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              title="Organize Pages: rotate, reorder, duplicate, insert blank, extract & merge PDFs"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
             >
               <Layers className="h-3 w-3" />
-              <span>Organize Pages</span>
+              <span>Organize</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDocToolsTab("watermark")}
+              title="PDF Document Tools: Watermark, Bates, Crop, Double-Blind Sanitizer, Fill Forms & 300-DPI Export"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>Tools</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDiffModalOpen(true)}
+              title="Compare against revised manuscript PDF (Visual Pixel Overlay + Word Diff)"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+            >
+              <GitCompare className="h-3 w-3" />
+              <span>Diff v2</span>
             </button>
             <button
               type="button"
               onClick={handleExportAnnotatedPdf}
               disabled={exportingAnnotated}
-              title="Burn all highlights, ink strokes, boxes, notes & callouts into a standalone .pdf"
-              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent)] px-2 font-mono text-[10.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              title="Burn all annotations into a standalone .pdf"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent)] px-2 font-mono text-[10px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               {exportingAnnotated ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileDown className="h-3 w-3" />}
-              <span>Export Annotated PDF</span>
+              <span>Export PDF</span>
             </button>
           </div>
         </div>
@@ -2213,6 +2715,30 @@ export function PDFStudioReader({
             </div>
 
             <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-[var(--muted)]">
+              <button
+                type="button"
+                onClick={() => setSearchCaseSensitive(v => !v)}
+                title="Match Case"
+                className={`h-6 rounded border px-1.5 text-[10.5px] ${
+                  searchCaseSensitive
+                    ? "border-[var(--accent)] bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
+                    : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                Aa
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchWholeWord(v => !v)}
+                title="Match Whole Word"
+                className={`h-6 rounded border px-1.5 text-[10.5px] ${
+                  searchWholeWord
+                    ? "border-[var(--accent)] bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
+                    : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                Word
+              </button>
               {extractingText ? (
                 <span className="inline-flex items-center gap-1.5">
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -2341,6 +2867,7 @@ export function PDFStudioReader({
             doc={pdfDoc}
             numPages={numPages}
             currentPage={currentPage}
+            pageLabels={pageLabels}
             outline={outline}
             bookmarks={bookmarks}
             rotation={rotation}
@@ -2429,10 +2956,15 @@ export function PDFStudioReader({
                   className="flex flex-1 flex-col items-center overflow-auto p-3"
                   style={{ backgroundColor: themeStageBg(readingTheme) }}
                 >
+                  <div className="mb-2 flex items-center gap-1 font-mono text-[10px]">
+                    <button type="button" onClick={() => setPinZoom(z => Math.max(0.35, Number((z - 0.1).toFixed(2))))} className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 hover:border-[var(--accent)]">−</button>
+                    <span className="px-1 text-[var(--muted)]">{Math.round(pinZoom * 100)}%</span>
+                    <button type="button" onClick={() => setPinZoom(z => Math.min(1.25, Number((z + 0.1).toFixed(2))))} className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 hover:border-[var(--accent)]">+</button>
+                  </div>
                   <PDFPageCanvas
                     doc={pdfDoc}
                     pageNumber={pinnedPage}
-                    scale={0.48}
+                    scale={pinZoom}
                     rotation={rotation}
                     theme={readingTheme}
                     badge={`Pinned p. ${pinnedPage}`}
@@ -2487,7 +3019,42 @@ export function PDFStudioReader({
             </div>
           )}
 
-          {!loadingDoc && docError && (
+          {!loadingDoc && passwordPrompt && (
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                passwordPrompt.callback(passwordDraft);
+                setPasswordDraft("");
+              }}
+              className="my-auto w-full max-w-sm rounded border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-left"
+            >
+              <div className="flex items-center gap-2 font-serif text-sm font-semibold text-[var(--ink)]">
+                <Lock className="h-4 w-4 text-[var(--accent)]" />
+                <span>Password-Protected PDF</span>
+              </div>
+              <p className="mt-1.5 text-xs text-[var(--muted)]">
+                {passwordPrompt.reason === 2
+                  ? "Incorrect password. Please try again."
+                  : "Enter the document password to decrypt locally in your browser."}
+              </p>
+              <input
+                type="password"
+                autoFocus
+                value={passwordDraft}
+                onChange={e => setPasswordDraft(e.target.value)}
+                placeholder="PDF password…"
+                className="mt-3 h-8 w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)]"
+              />
+              <button
+                type="submit"
+                className="mt-3 inline-flex h-8 w-full items-center justify-center rounded bg-[var(--accent)] px-3 font-mono text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+              >
+                Unlock PDF
+              </button>
+            </form>
+          )}
+
+          {!loadingDoc && !passwordPrompt && docError && (
             <div className="my-auto max-w-sm rounded border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
               <AlertCircle className="mx-auto h-6 w-6 text-[var(--danger)]" />
               <h4 className="mt-2 text-sm font-semibold text-[var(--ink)]">Unable to Render PDF</h4>
@@ -2520,33 +3087,49 @@ export function PDFStudioReader({
                 >
                   {row.map(pageNum => {
                     const pageAnnots = annotationsByPage.get(pageNum) ?? EMPTY_PAGE_ANNOTATIONS;
+                    const activeHitPage = searchHits[activeHitIdx]?.page ?? -1;
                     return (
                       <PDFPageTile
-                        key={`${publication.id}-p-${pageNum}`}
+                        key={`${publication.id}-v${docVersion}-p-${pageNum}`}
                         doc={pdfDoc}
                         pageNumber={pageNum}
-                        scale={
-                          spreadMode !== "none"
-                            ? Math.min(zoom, 1.15)
-                            : scrollMode === "wrapped"
-                              ? Math.min(zoom, 0.85)
-                              : zoom
-                        }
+                        pageLabel={pageLabels?.[pageNum - 1]}
+                        scale={zoom}
                         rotation={rotation}
                         themeFilter={themeCanvasFilter(readingTheme)}
                         tool={tool}
                         markupColor={markupColor}
                         strokeWidth={strokeWidth}
+                        stampPreset={stampPreset}
+                        activeSignature={activeSignature}
+                        scaleCalibration={scaleCalibration}
+                        researcherName={researcherName}
                         baseWidthPt={baseSizePt.w}
                         baseHeightPt={baseSizePt.h}
                         isVisible={scrollMode === "page" || visiblePages.has(pageNum)}
+                        isActiveSearchPage={searchOpen && activeHitPage === pageNum}
                         searchHighlightQuery={searchOpen ? searchQuery : ""}
-                        highlightCountOnPage={(highlightCountByPage.get(pageNum) ?? 0) + pageAnnots.length}
+                        searchCaseSensitive={searchCaseSensitive}
+                        searchWholeWord={searchWholeWord}
+                        sidebarHighlightCountOnPage={sidebarOnlyHighlightCountByPage.get(pageNum) ?? 0}
                         annotations={pageAnnots}
                         badge={`p. ${pageNum} / ${numPages}`}
                         onAddAnnotation={handleAddAnnotation}
                         onUpdateAnnotation={handleUpdateAnnotation}
                         onDeleteAnnotation={handleDeleteAnnotation}
+                        onCalibrateScale={(pw, ph, start, end) => setLastMeasureSegment({ pw, ph, start, end })}
+                        onFigureSnipped={payload => {
+                          setSnippedFigure(payload);
+                          setTool("select");
+                        }}
+                        onTableExtracted={(pg, table) => {
+                          if (table.rows.length === 0) {
+                            onToast("No tabular text detected inside that selection.");
+                          } else {
+                            setExtractedTableModal({ page: pg, table });
+                          }
+                          setTool("select");
+                        }}
                         onJumpToPage={goToPage}
                         registerPageElement={registerPageElement}
                       />
@@ -2584,6 +3167,14 @@ export function PDFStudioReader({
 
               {compareDoc && (
                 <div className="flex shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1 py-0.5 font-mono text-[10.5px] tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => setCompareRotation(r => (r + 90) % 360)}
+                    title="Rotate comparison PDF"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--surface-alt)]"
+                  >
+                    <RotateCw className="h-3 w-3" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => setComparePage(p => Math.max(1, p - 1))}
@@ -2646,8 +3237,8 @@ export function PDFStudioReader({
                 <PDFPageCanvas
                   doc={compareDoc}
                   pageNumber={comparePage}
-                  scale={Math.min(zoom, 0.95)}
-                  rotation={rotation}
+                  scale={Math.min(zoom, 1.15)}
+                  rotation={compareRotation}
                   theme={readingTheme}
                   badge={`${comparePub?.citekey ?? "Compare"} · p. ${comparePage}/${compareNumPages}`}
                 />
@@ -2665,7 +3256,7 @@ export function PDFStudioReader({
                 <button
                   type="button"
                   onClick={() => setDrawerTab("highlights")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-mono font-medium ${
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-mono font-medium ${
                     drawerTab === "highlights"
                       ? "bg-[var(--bg)] text-[var(--ink)] border border-[var(--border)]"
                       : "text-[var(--muted)] hover:text-[var(--ink)]"
@@ -2673,6 +3264,18 @@ export function PDFStudioReader({
                 >
                   <span>Notes</span>
                   <span className="text-[10px] tabular-nums text-[var(--muted)]">{pubHighlights.length}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab("marks")}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-mono font-medium ${
+                    drawerTab === "marks"
+                      ? "bg-[var(--bg)] text-[var(--ink)] border border-[var(--border)]"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <span>Marks</span>
+                  <span className="text-[10px] tabular-nums text-[var(--muted)]">{annotations.length}</span>
                 </button>
                 <button
                   type="button"
@@ -2734,6 +3337,143 @@ export function PDFStudioReader({
 
             {drawerTab === "paper" && paperInspectorNode ? (
               <div className="min-h-0 flex-1 overflow-hidden">{paperInspectorNode}</div>
+            ) : drawerTab === "marks" ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--border)] px-3 py-2 font-mono text-[10px]">
+                  <div className="flex items-center gap-1">
+                    {(["all", "open", "notes", "redactions"] as const).map(f => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setMarksFilter(f)}
+                        className={`rounded px-1.5 py-0.5 capitalize ${
+                          marksFilter === f
+                            ? "bg-[var(--ink)] text-[var(--bg)]"
+                            : "bg-[var(--surface-alt)] text-[var(--muted)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={annotations.length === 0}
+                      onClick={() => {
+                        const xml = exportAnnotationsXfdf(
+                          annotations,
+                          publication.localPDFName || `${publication.citekey}.pdf`
+                        );
+                        const blob = new Blob([xml], { type: "application/vnd.adobe.xfdf" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `${publication.citekey || "paper"}-annotations.xfdf`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        onToast("Exported Adobe Acrobat XFDF annotations.");
+                      }}
+                      title="Export Adobe Acrobat XFDF XML"
+                      className="rounded border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-0.5 text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      .xfdf
+                    </button>
+                    <button
+                      type="button"
+                      disabled={annotations.length === 0}
+                      onClick={() => {
+                        const md = exportRefereeSummaryMarkdown(publication.title, publication.citekey, annotations);
+                        const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `${publication.citekey || "paper"}-referee-summary.md`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        onToast("Exported Referee Markup Summary (.md).");
+                      }}
+                      title="Export Peer-Review Markdown Summary"
+                      className="rounded border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-0.5 text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      Review .md
+                    </button>
+                  </div>
+                </div>
+                <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3">
+                  {annotations
+                    .filter(a => {
+                      if (marksFilter === "open") return a.status !== "resolved";
+                      if (marksFilter === "notes") return a.kind === "note" || a.kind === "text";
+                      if (marksFilter === "redactions") return a.kind === "redaction";
+                      return true;
+                    })
+                    .sort((a, b) => a.page - b.page || b.createdAt.localeCompare(a.createdAt))
+                    .map(ann => (
+                      <div
+                        key={ann.id}
+                        onClick={() => goToPage(ann.page)}
+                        className="cursor-pointer rounded border border-[var(--border)] bg-[var(--surface-alt)] p-2 text-xs hover:border-[var(--accent)]"
+                        style={{ borderLeftWidth: 3, borderLeftColor: MARKUP_COLORS[ann.color].hex }}
+                      >
+                        <div className="flex items-center justify-between gap-1 font-mono text-[10px]">
+                          <span className="font-semibold uppercase text-[var(--ink)]">
+                            {ann.kind} · p.{ann.page}
+                          </span>
+                          <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateAnnotation({
+                                  ...ann,
+                                  status: ann.status === "resolved" ? "open" : "resolved",
+                                })
+                              }
+                              title={ann.status === "resolved" ? "Reopen" : "Mark resolved"}
+                              className={`rounded px-1 py-0.5 text-[9.5px] ${
+                                ann.status === "resolved"
+                                  ? "bg-[var(--ok-subtle)] text-[var(--ok)]"
+                                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+                              }`}
+                            >
+                              {ann.status === "resolved" ? "Resolved" : "Resolve"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAnnotation(ann.id)}
+                              aria-label="Delete annotation"
+                              className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--danger)]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                        <p className="mt-1 line-clamp-3 text-[11px] text-[var(--ink)]">
+                          {"quote" in ann
+                            ? `“${ann.quote}”`
+                            : "text" in ann
+                              ? ann.text
+                              : "label" in ann
+                                ? ann.label
+                                : ann.kind === "redaction"
+                                  ? ann.overlayText || "[REDACTED]"
+                                  : ann.kind === "signature"
+                                    ? ann.signerName || "Signature"
+                                    : `${MARKUP_COLORS[ann.color].label} markup`}
+                        </p>
+                      </div>
+                    ))}
+                  {annotations.length === 0 && (
+                    <div className="rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
+                      No on-page marks yet. Select text on any page or open <strong>Annotate</strong> to add ink, arrows, stamps, redactions, signatures, or calibrated measurements.
+                    </div>
+                  )}
+                </div>
+              </div>
             ) : drawerTab === "audit" ? (
               <div className="flex-1 space-y-4 overflow-y-auto p-3">
                 {extractingText ? (
@@ -3083,6 +3823,9 @@ export function PDFStudioReader({
                           onClick={e => {
                             e.stopPropagation();
                             onDeleteHighlight(h.id);
+                            if (annotations.some(a => a.id === h.id)) {
+                              commitAnnotations(prev => prev.filter(item => item.id !== h.id));
+                            }
                           }}
                           title="Delete highlight"
                           aria-label="Delete highlight"
@@ -3144,12 +3887,65 @@ export function PDFStudioReader({
           </button>
           <button
             type="button"
+            title="Squiggly copy-edit underline"
+            aria-label="Squiggly underline selected text"
+            onClick={() => saveQuickTextMarkup("squiggly", "red")}
+            className="inline-flex h-5 items-center justify-center rounded px-1 font-mono text-[10px] font-bold text-[var(--ink)] hover:bg-[var(--surface-alt)] hover:text-[var(--danger)]"
+          >
+            ~
+          </button>
+          <button
+            type="button"
             title="Strikethrough selected text"
             aria-label="Strikethrough selected text"
             onClick={() => saveQuickTextMarkup("strikethrough", "red")}
             className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--surface-alt)] hover:text-[var(--danger)]"
           >
             <Strikethrough className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Mark selected text for forensic redaction"
+            aria-label="Redact selected text"
+            onClick={() => {
+              if (!selectionPopover || selectionPopover.rects.length === 0) return;
+              const now = new Date().toISOString();
+              const newRedactions: PageAnnotation[] = selectionPopover.rects.map((r, i) => ({
+                id: `ann-redact-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+                kind: "redaction",
+                page: selectionPopover.page,
+                color: "red",
+                rect: r,
+                overlayText: "[REDACTED]",
+                author: researcherName,
+                createdAt: now,
+              }));
+              commitAnnotations(prev => [...prev, ...newRedactions]);
+              setMarkupBarOpen(true);
+              window.getSelection()?.removeAllRanges();
+              setSelectionPopover(null);
+              onToast(`Marked selection for forensic redaction on p. ${selectionPopover.page}. Click "Apply Redactions" to flatten.`);
+            }}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
+          >
+            <EyeOff className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Add scholarly note for selected passage"
+            aria-label="Add note for selected passage"
+            onClick={() => {
+              if (!selectionPopover) return;
+              setDraftQuote(selectionPopover.text);
+              setDrawerTab("highlights");
+              setDrawerOpen(true);
+              setComposerOpen(true);
+              setSelectionPopover(null);
+              window.getSelection()?.removeAllRanges();
+            }}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--surface-alt)] hover:text-[var(--accent)]"
+          >
+            <MessageSquare className="h-3 w-3" />
           </button>
           <span className="h-3.5 w-px bg-[var(--border)]" />
           <button
@@ -3177,16 +3973,209 @@ export function PDFStudioReader({
         </div>
       )}
 
-      {/* Adobe Acrobat Pro-Style Organize Pages Modal (Rotate, Reorder, Delete, Extract, Merge) */}
+      {/* Adobe Acrobat Pro-Style Organize Pages Modal (remaps annotations & bookmarks cleanly!) */}
       {organizeOpen && pdfDoc && pdfBlob && (
         <PDFOrganizeModal
           doc={pdfDoc}
           pdfBlob={pdfBlob}
           baseFilename={publication.localPDFName || `${publication.citekey || "paper"}.pdf`}
-          onReplaceActivePDF={onAttachPDF}
+          onReplaceActivePDF={handleOrganizeReplace}
           onClose={() => setOrganizeOpen(false)}
           onToast={onToast}
         />
+      )}
+
+      {/* Unified PDF Document Tools Modal (Watermark, Bates, Crop, Double-Blind Sanitizer, Forms, Export) */}
+      {docToolsTab && pdfDoc && pdfBlob && (
+        <PDFDocumentToolsModal
+          doc={pdfDoc}
+          pdfBlob={pdfBlob}
+          baseFilename={publication.localPDFName || `${publication.citekey || "paper"}.pdf`}
+          extractedPages={extractedPages}
+          initialTab={docToolsTab}
+          onReplaceActivePDF={onAttachPDF}
+          onClose={() => setDocToolsTab(null)}
+          onToast={onToast}
+        />
+      )}
+
+      {/* Fill & Sign Electronic Signature Modal */}
+      {signatureModalOpen && (
+        <PDFSignatureModal
+          defaultSignerName={researcherName}
+          onSelectSignature={sig => {
+            setActiveSignature(sig);
+            setMarkupBarOpen(true);
+            setTool("sign");
+            onToast(`Signature "${sig.name}" ready — click any page to place it.`);
+          }}
+          onClose={() => setSignatureModalOpen(false)}
+        />
+      )}
+
+      {/* Manuscript v1 vs v2 Visual Pixel Overlay & Semantic Word Diff Studio */}
+      {diffModalOpen && pdfDoc && (
+        <PDFDiffModal
+          baseDoc={pdfDoc}
+          baseName={publication.localPDFName || `${publication.citekey || "manuscript"}.pdf`}
+          baseExtractedPages={extractedPages}
+          onClose={() => setDiffModalOpen(false)}
+          onToast={onToast}
+        />
+      )}
+
+      {/* 300-DPI Publication Figure Snip Preview Modal */}
+      {snippedFigure && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          onClick={() => setSnippedFigure(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="300 DPI Figure Snip"
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[var(--border-strong)] bg-[var(--bg)] shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-alt)] px-4 py-2.5">
+              <div>
+                <h3 className="font-serif text-sm font-semibold text-[var(--ink)]">
+                  300-DPI Figure Snip · p.{snippedFigure.page}
+                </h3>
+                <p className="font-mono text-[10.5px] text-[var(--muted)]">
+                  {snippedFigure.widthPx} × {snippedFigure.heightPx} px · {publication.citekey}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(snippedFigure.dataUrl);
+                      const blob = await res.blob();
+                      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+                        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+                        onToast("Copied 300-DPI figure PNG to clipboard.");
+                        return;
+                      }
+                    } catch {
+                      // fallback
+                    }
+                    onToast("Clipboard image copy blocked by browser — use Download PNG.");
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>Copy PNG</span>
+                </button>
+                <a
+                  href={snippedFigure.dataUrl}
+                  download={`${publication.citekey || "figure"}-p${snippedFigure.page}-300dpi.png`}
+                  className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 font-mono text-[10.5px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Download PNG</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setSnippedFigure(null)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-[var(--surface-alt)] p-4">
+              <img
+                src={snippedFigure.dataUrl}
+                alt={`Figure snip from page ${snippedFigure.page}`}
+                className="max-h-[65vh] border border-[var(--border)] bg-white object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Scientific Table Extractor Preview Modal (CSV / Markdown / LaTeX booktabs) */}
+      {extractedTableModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          onClick={() => setExtractedTableModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Extracted PDF Table"
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded border border-[var(--border-strong)] bg-[var(--bg)] shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-4 py-2.5">
+              <div>
+                <h3 className="font-serif text-sm font-semibold text-[var(--ink)]">
+                  Extracted Table · p.{extractedTableModal.page}
+                </h3>
+                <p className="font-mono text-[10.5px] text-[var(--muted)]">
+                  {extractedTableModal.table.rows.length} rows × {extractedTableModal.table.rows[0]?.length ?? 0} columns
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(extractedTableModal.table.csv).catch(() => {});
+                    onToast("Copied table as CSV.");
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>Copy CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(extractedTableModal.table.markdown).catch(() => {});
+                    onToast("Copied table as Markdown.");
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-[var(--ink)] hover:border-[var(--accent)]"
+                >
+                  <span>Copy Markdown</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(extractedTableModal.table.latex).catch(() => {});
+                    onToast("Copied table as LaTeX booktabs.");
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  <span>Copy LaTeX</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExtractedTableModal(null)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-4">
+              <table className="w-full text-left font-mono text-[11px]">
+                <tbody>
+                  {extractedTableModal.table.rows.map((row, rIdx) => (
+                    <tr key={rIdx} className={rIdx === 0 ? "bg-[var(--surface-alt)] font-semibold" : ""}>
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} className="border border-[var(--border)] px-2 py-1 text-[var(--ink)]">
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Document Properties Modal */}

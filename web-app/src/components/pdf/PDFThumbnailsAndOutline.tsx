@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Left collapsible PDF navigation sidebar: Page Thumbnails, Embedded Outline (TOC) & Persistent Bookmarks.
+// Left collapsible PDF navigation sidebar: Page Thumbnails (GPU-memory safe + auto-scroll),
+// Collapsible Embedded Outline (TOC) & Persistent Bookmarks.
 
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import { Bookmark, BookOpen, Grid2X2, ListTree, Plus, Trash2, X } from "lucide-react";
+import { Bookmark, BookOpen, ChevronDown, ChevronRight, Grid2X2, ListTree, Plus, Trash2, X } from "lucide-react";
 import type { PdfBookmark } from "./pdfAnnotations";
 import type { OutlineNode } from "./pdfTypes";
 
@@ -11,6 +12,7 @@ interface PDFThumbnailsAndOutlineProps {
   doc: PDFDocumentProxy;
   numPages: number;
   currentPage: number;
+  pageLabels?: string[] | null;
   outline: OutlineNode[];
   bookmarks: PdfBookmark[];
   rotation: number;
@@ -23,12 +25,14 @@ interface PDFThumbnailsAndOutlineProps {
 function LazyThumbnail({
   doc,
   pageNumber,
+  pageLabel,
   active,
   rotation,
   onClick,
 }: {
   doc: PDFDocumentProxy;
   pageNumber: number;
+  pageLabel?: string | null;
   active: boolean;
   rotation: number;
   onClick: () => void;
@@ -39,32 +43,46 @@ function LazyThumbnail({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || inView) return;
+    if (!el) return;
     const obs = new IntersectionObserver(
       entries => {
-        if (entries.some(e => e.isIntersecting)) {
-          setInView(true);
-          obs.disconnect();
+        for (const e of entries) {
+          setInView(e.isIntersecting);
         }
       },
-      { rootMargin: "240px 0px" }
+      { rootMargin: "320px 0px" }
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [inView]);
+  }, []);
+
+  // Auto-scroll active thumbnail gently into view
+  useEffect(() => {
+    if (active && containerRef.current) {
+      containerRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [active]);
 
   useEffect(() => {
-    if (!inView) return;
+    const canvas = canvasRef.current;
+    if (!inView) {
+      if (canvas && (canvas.width > 0 || canvas.height > 0)) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      return;
+    }
     let cancelled = false;
     let task: RenderTask | null = null;
     (async () => {
       try {
         const page = await doc.getPage(pageNumber);
         if (cancelled) return;
-        const baseVp = page.getViewport({ scale: 1, rotation });
+        // P0 FIX: Honor intrinsic page.rotate + view rotation!
+        const totalRot = ((page.rotate || 0) + rotation) % 360;
+        const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
         const thumbScale = Math.min(136 / baseVp.width, 0.35);
-        const vp = page.getViewport({ scale: thumbScale, rotation });
-        const canvas = canvasRef.current;
+        const vp = page.getViewport({ scale: thumbScale, rotation: totalRot });
         if (!canvas) return;
         const ctx = canvas.getContext("2d", { alpha: false });
         if (!ctx) return;
@@ -113,44 +131,72 @@ function LazyThumbnail({
           active ? "font-semibold text-[var(--accent)]" : "text-[var(--muted)]"
         }`}
       >
-        {pageNumber}
+        {pageLabel && pageLabel !== String(pageNumber) ? `${pageLabel} (${pageNumber})` : pageNumber}
       </span>
     </button>
   );
 }
 
-function OutlineTree({
-  nodes,
+function OutlineItem({
+  node,
   depth,
+  currentPage,
   onSelectPage,
 }: {
-  nodes: OutlineNode[];
+  node: OutlineNode;
   depth: number;
+  currentPage: number;
   onSelectPage: (page: number) => void;
 }) {
+  const [expanded, setExpanded] = useState(depth < 1);
+  const hasChildren = node.children.length > 0;
+  const isCurrent = node.pageNumber === currentPage;
+
   return (
-    <div className="space-y-0.5">
-      {nodes.map(node => (
-        <div key={node.id}>
+    <div>
+      <div
+        style={{ paddingLeft: `${4 + depth * 12}px` }}
+        className={`flex items-start gap-1 rounded pr-1.5 ${
+          isCurrent ? "bg-[var(--accent-subtle)] text-[var(--accent)]" : "hover:bg-[var(--surface-alt)]"
+        }`}
+      >
+        {hasChildren ? (
           <button
             type="button"
-            disabled={node.pageNumber === null}
-            onClick={() => node.pageNumber && onSelectPage(node.pageNumber)}
-            style={{ paddingLeft: `${8 + depth * 12}px` }}
-            className="flex w-full items-start justify-between gap-2 rounded py-1.5 pr-2 text-left text-[11.5px] leading-snug text-[var(--ink)] hover:bg-[var(--surface-alt)] disabled:opacity-50"
+            onClick={() => setExpanded(v => !v)}
+            aria-label={expanded ? "Collapse section" : "Expand section"}
+            className="mt-1.5 inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
           >
-            <span className="line-clamp-2">{node.title}</span>
-            {node.pageNumber !== null && (
-              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
-                {node.pageNumber}
-              </span>
-            )}
+            {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
           </button>
-          {node.children.length > 0 && (
-            <OutlineTree nodes={node.children} depth={depth + 1} onSelectPage={onSelectPage} />
+        ) : (
+          <span className="w-4 shrink-0" />
+        )}
+        <button
+          type="button"
+          disabled={node.pageNumber === null}
+          onClick={() => node.pageNumber && onSelectPage(node.pageNumber)}
+          className="flex min-w-0 flex-1 items-start justify-between gap-2 py-1.5 text-left text-[11.5px] leading-snug disabled:opacity-50"
+        >
+          <span className={`line-clamp-2 ${isCurrent ? "font-semibold" : "text-[var(--ink)]"}`}>{node.title}</span>
+          {node.pageNumber !== null && (
+            <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">{node.pageNumber}</span>
           )}
+        </button>
+      </div>
+      {hasChildren && expanded && (
+        <div className="space-y-0.5">
+          {node.children.map(child => (
+            <OutlineItem
+              key={child.id}
+              node={child}
+              depth={depth + 1}
+              currentPage={currentPage}
+              onSelectPage={onSelectPage}
+            />
+          ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }
@@ -159,6 +205,7 @@ export function PDFThumbnailsAndOutline({
   doc,
   numPages,
   currentPage,
+  pageLabels,
   outline,
   bookmarks,
   rotation,
@@ -170,15 +217,28 @@ export function PDFThumbnailsAndOutline({
   const [tab, setTab] = useState<"thumbs" | "outline" | "bookmarks">(
     outline.length > 0 ? "outline" : "thumbs"
   );
+  const userPickedTabRef = useRef(false);
   const [bmLabel, setBmLabel] = useState("");
 
+  // Auto-select TOC when async outline resolves (unless user manually picked a tab)
+  useEffect(() => {
+    if (!userPickedTabRef.current && outline.length > 0) {
+      setTab("outline");
+    }
+  }, [outline]);
+
+  const chooseTab = (next: "thumbs" | "outline" | "bookmarks") => {
+    userPickedTabRef.current = true;
+    setTab(next);
+  };
+
   return (
-    <aside className="flex w-[216px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg)]">
+    <aside className="flex w-[220px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg)]">
       <div className="flex items-center justify-between gap-1 border-b border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-1.5">
         <div className="flex items-center gap-0.5 font-mono text-[10px]">
           <button
             type="button"
-            onClick={() => setTab("thumbs")}
+            onClick={() => chooseTab("thumbs")}
             className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
               tab === "thumbs"
                 ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
@@ -190,7 +250,7 @@ export function PDFThumbnailsAndOutline({
           </button>
           <button
             type="button"
-            onClick={() => setTab("outline")}
+            onClick={() => chooseTab("outline")}
             className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
               tab === "outline"
                 ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
@@ -202,7 +262,7 @@ export function PDFThumbnailsAndOutline({
           </button>
           <button
             type="button"
-            onClick={() => setTab("bookmarks")}
+            onClick={() => chooseTab("bookmarks")}
             className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
               tab === "bookmarks"
                 ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
@@ -231,6 +291,7 @@ export function PDFThumbnailsAndOutline({
               key={p}
               doc={doc}
               pageNumber={p}
+              pageLabel={pageLabels?.[p - 1]}
               active={p === currentPage}
               rotation={rotation}
               onClick={() => onSelectPage(p)}
@@ -246,7 +307,17 @@ export function PDFThumbnailsAndOutline({
               <strong>Panel &rarr; Audit</strong>.
             </div>
           ) : (
-            <OutlineTree nodes={outline} depth={0} onSelectPage={onSelectPage} />
+            <div className="space-y-0.5">
+              {outline.map(node => (
+                <OutlineItem
+                  key={node.id}
+                  node={node}
+                  depth={0}
+                  currentPage={currentPage}
+                  onSelectPage={onSelectPage}
+                />
+              ))}
+            </div>
           )}
         </div>
       ) : (

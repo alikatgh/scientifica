@@ -1,79 +1,129 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Acrobat-level normalized (0..1) on-page PDF annotations, bookmarks & local persistence.
+// Acrobat Pro + Scientific PDF Pro normalized (0..1) canonical on-page annotations,
+// stamps, redactions, signatures, scale-bar measurements, bookmarks & reader state persistence.
 
 export type MarkupColor = "amber" | "emerald" | "blue" | "red" | "slate";
 
 export type MarkupTool =
   | "select"
   | "hand"
+  | "areaHighlight"
   | "ink"
+  | "line"
+  | "arrow"
   | "rect"
+  | "ellipse"
   | "note"
   | "text"
+  | "stamp"
+  | "redact"
+  | "sign"
+  | "measure"
+  | "snip"
+  | "tableExtract"
   | "eraser";
 
+export type StampPreset =
+  | "DRAFT"
+  | "CONFIDENTIAL"
+  | "APPROVED"
+  | "REVISED"
+  | "PREPRINT"
+  | "PEER REVIEW"
+  | "ACCEPTED"
+  | "MAJOR REVISION";
+
 export interface NormRect {
-  x: number; // 0..1 from left
-  y: number; // 0..1 from top
+  x: number; // 0..1 canonical unrotated from left
+  y: number; // 0..1 canonical unrotated from top
   w: number; // 0..1 width
   h: number; // 0..1 height
 }
 
 export interface NormPoint {
-  x: number; // 0..1 from left
-  y: number; // 0..1 from top
+  x: number; // 0..1 canonical unrotated from left
+  y: number; // 0..1 canonical unrotated from top
+}
+
+export type AnnotationStatus = "open" | "resolved" | "accepted" | "rejected";
+
+interface BaseAnnotation {
+  id: string;
+  page: number;
+  color: MarkupColor;
+  author?: string;
+  status?: AnnotationStatus;
+  severity?: "major" | "minor" | "typo" | "question";
+  createdAt: string;
 }
 
 export type PageAnnotation =
-  | {
-      id: string;
-      kind: "highlight" | "underline" | "strikethrough";
-      page: number;
-      color: MarkupColor;
+  | (BaseAnnotation & {
+      kind: "highlight" | "underline" | "squiggly" | "strikethrough";
       rects: NormRect[];
       quote: string;
       note?: string;
-      createdAt: string;
-    }
-  | {
-      id: string;
+    })
+  | (BaseAnnotation & {
+      kind: "areaHighlight";
+      rect: NormRect;
+      note?: string;
+    })
+  | (BaseAnnotation & {
       kind: "ink";
-      page: number;
-      color: MarkupColor;
       points: NormPoint[];
-      strokeWidth: number; // px at 100% scale
-      createdAt: string;
-    }
-  | {
-      id: string;
-      kind: "rect";
-      page: number;
-      color: MarkupColor;
+      strokeWidth: number;
+    })
+  | (BaseAnnotation & {
+      kind: "line" | "arrow";
+      start: NormPoint;
+      end: NormPoint;
+      strokeWidth: number;
+    })
+  | (BaseAnnotation & {
+      kind: "rect" | "ellipse";
       rect: NormRect;
       strokeWidth: number;
-      createdAt: string;
-    }
-  | {
-      id: string;
+    })
+  | (BaseAnnotation & {
       kind: "note";
-      page: number;
-      color: MarkupColor;
       x: number;
       y: number;
       text: string;
-      createdAt: string;
-    }
-  | {
-      id: string;
+    })
+  | (BaseAnnotation & {
       kind: "text";
-      page: number;
-      color: MarkupColor;
       x: number;
       y: number;
       text: string;
-      fontSize: number; // pt
-      createdAt: string;
-    };
+      fontSize: number;
+    })
+  | (BaseAnnotation & {
+      kind: "stamp";
+      rect: NormRect;
+      label: string;
+      sublabel?: string;
+    })
+  | (BaseAnnotation & {
+      kind: "redaction";
+      rect: NormRect;
+      overlayText?: string;
+    })
+  | (BaseAnnotation & {
+      kind: "signature";
+      rect: NormRect;
+      dataUrl: string;
+      signerName?: string;
+    })
+  | (BaseAnnotation & {
+      kind: "measure";
+      start: NormPoint;
+      end: NormPoint;
+      label: string;
+      value: number;
+      unit: string;
+      isCalibration?: boolean;
+    });
 
 export interface PdfBookmark {
   id: string;
@@ -81,6 +131,39 @@ export interface PdfBookmark {
   label: string;
   createdAt: string;
 }
+
+export interface SavedSignature {
+  id: string;
+  name: string;
+  dataUrl: string;
+  createdAt: string;
+}
+
+export interface ScaleCalibration {
+  /** Physical units per PDF point (72 pt = 1 in) */
+  unitsPerPt: number;
+  unit: string;
+  referenceLabel: string;
+}
+
+export interface ReaderViewState {
+  page: number;
+  zoom: number;
+  scrollMode: "vertical" | "page" | "horizontal" | "wrapped";
+  spreadMode: "none" | "odd" | "even";
+  readingTheme: "paper" | "sepia" | "night";
+}
+
+export const STAMP_PRESETS: StampPreset[] = [
+  "DRAFT",
+  "CONFIDENTIAL",
+  "APPROVED",
+  "REVISED",
+  "PREPRINT",
+  "PEER REVIEW",
+  "ACCEPTED",
+  "MAJOR REVISION",
+];
 
 export const MARKUP_COLORS: Record<
   MarkupColor,
@@ -122,6 +205,8 @@ export const MARKUP_COLOR_LIST: MarkupColor[] = ["amber", "emerald", "blue", "re
 
 const ANNOT_STORAGE_PREFIX = "scientifica_pdf_annots_v1:";
 const BOOKMARK_STORAGE_PREFIX = "scientifica_pdf_bookmarks_v1:";
+const VIEW_STATE_STORAGE_PREFIX = "scientifica_pdf_view_v1:";
+const SIGNATURES_STORAGE_KEY = "scientifica_pdf_signatures_v1";
 
 export function loadPageAnnotations(publicationID: string): PageAnnotation[] {
   try {
@@ -159,4 +244,201 @@ export function savePdfBookmarks(publicationID: string, bookmarks: PdfBookmark[]
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function loadReaderViewState(publicationID: string): Partial<ReaderViewState> | null {
+  try {
+    const raw = localStorage.getItem(`${VIEW_STATE_STORAGE_PREFIX}${publicationID}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Partial<ReaderViewState>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveReaderViewState(publicationID: string, state: ReaderViewState): void {
+  try {
+    localStorage.setItem(`${VIEW_STATE_STORAGE_PREFIX}${publicationID}`, JSON.stringify(state));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSavedSignatures(): SavedSignature[] {
+  try {
+    const raw = localStorage.getItem(SIGNATURES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedSignature[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedSignatures(sigs: SavedSignature[]): void {
+  try {
+    localStorage.setItem(SIGNATURES_STORAGE_KEY, JSON.stringify(sigs));
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Cleans up all per-publication localStorage keys when a publication is deleted.
+ */
+export function purgePublicationReaderStorage(publicationID: string): void {
+  try {
+    localStorage.removeItem(`${ANNOT_STORAGE_PREFIX}${publicationID}`);
+    localStorage.removeItem(`${BOOKMARK_STORAGE_PREFIX}${publicationID}`);
+    localStorage.removeItem(`${VIEW_STATE_STORAGE_PREFIX}${publicationID}`);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Migrates per-publication annotations & bookmarks when two duplicate papers are merged.
+ */
+export function mergePublicationReaderStorage(keepID: string, dropID: string): void {
+  const keepAnnots = loadPageAnnotations(keepID);
+  const dropAnnots = loadPageAnnotations(dropID);
+  if (dropAnnots.length > 0) {
+    const existingIds = new Set(keepAnnots.map(a => a.id));
+    savePageAnnotations(keepID, [...keepAnnots, ...dropAnnots.filter(a => !existingIds.has(a.id))]);
+  }
+  const keepBms = loadPdfBookmarks(keepID);
+  const dropBms = loadPdfBookmarks(dropID);
+  if (dropBms.length > 0) {
+    const existingIds = new Set(keepBms.map(b => b.id));
+    savePdfBookmarks(keepID, [...keepBms, ...dropBms.filter(b => !existingIds.has(b.id))].sort((a, b) => a.page - b.page));
+  }
+  purgePublicationReaderStorage(dropID);
+}
+
+/**
+ * Exports all annotations to standard Adobe Acrobat XFDF XML (round-trippable with Acrobat/Zotero).
+ */
+export function exportAnnotationsXfdf(annotations: PageAnnotation[], fileName: string): string {
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const rows: string[] = [];
+  for (const ann of annotations) {
+    const page0 = Math.max(0, ann.page - 1);
+    const colorHex = MARKUP_COLORS[ann.color].hex;
+    const authorAttr = ann.author ? ` title="${esc(ann.author)}"` : "";
+    const dateAttr = ` creationdate="${esc(ann.createdAt)}"`;
+
+    if (ann.kind === "highlight" || ann.kind === "underline" || ann.kind === "squiggly" || ann.kind === "strikethrough") {
+      const tag =
+        ann.kind === "highlight"
+          ? "highlight"
+          : ann.kind === "underline"
+            ? "underline"
+            : ann.kind === "squiggly"
+              ? "squiggly"
+              : "strikeout";
+      const first = ann.rects[0] ?? { x: 0, y: 0, w: 0.1, h: 0.02 };
+      const rectAttr = `${(first.x * 612).toFixed(1)},${((1 - first.y - first.h) * 792).toFixed(1)},${((first.x + first.w) * 612).toFixed(1)},${((1 - first.y) * 792).toFixed(1)}`;
+      const body = [ann.quote, ann.note].filter(Boolean).join(" — ");
+      rows.push(
+        `    <${tag} page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}"${authorAttr}${dateAttr}><contents>${esc(body)}</contents></${tag}>`
+      );
+    } else if (ann.kind === "note") {
+      const rx = (ann.x * 612).toFixed(1);
+      const ry = ((1 - ann.y) * 792).toFixed(1);
+      rows.push(
+        `    <text page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rx},${ry},${(ann.x * 612 + 20).toFixed(1)},${((1 - ann.y) * 792 + 20).toFixed(1)}"${authorAttr}${dateAttr}><contents>${esc(ann.text)}</contents></text>`
+      );
+    } else if (ann.kind === "text") {
+      const rx = (ann.x * 612).toFixed(1);
+      const ry = ((1 - ann.y) * 792).toFixed(1);
+      rows.push(
+        `    <freetext page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rx},${ry},${(ann.x * 612 + 160).toFixed(1)},${((1 - ann.y) * 792 + 24).toFixed(1)}"${authorAttr}${dateAttr}><contents>${esc(ann.text)}</contents></freetext>`
+      );
+    } else if (ann.kind === "rect" || ann.kind === "areaHighlight" || ann.kind === "redaction") {
+      const r = ann.rect;
+      const rectAttr = `${(r.x * 612).toFixed(1)},${((1 - r.y - r.h) * 792).toFixed(1)},${((r.x + r.w) * 612).toFixed(1)},${((1 - r.y) * 792).toFixed(1)}`;
+      const content = ann.kind === "redaction" ? ann.overlayText ?? "[REDACTED]" : ann.kind === "areaHighlight" ? ann.note ?? "" : "";
+      rows.push(
+        `    <square page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}"${authorAttr}${dateAttr}>${content ? `<contents>${esc(content)}</contents>` : ""}</square>`
+      );
+    } else if (ann.kind === "stamp") {
+      const r = ann.rect;
+      const rectAttr = `${(r.x * 612).toFixed(1)},${((1 - r.y - r.h) * 792).toFixed(1)},${((r.x + r.w) * 612).toFixed(1)},${((1 - r.y) * 792).toFixed(1)}`;
+      rows.push(
+        `    <stamp page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}" icon="${esc(ann.label)}"${authorAttr}${dateAttr}><contents>${esc(ann.label + (ann.sublabel ? " · " + ann.sublabel : ""))}</contents></stamp>`
+      );
+    } else if (ann.kind === "measure") {
+      const rx = (ann.start.x * 612).toFixed(1);
+      const ry = ((1 - ann.start.y) * 792).toFixed(1);
+      rows.push(
+        `    <line page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rx},${ry},${(ann.end.x * 612).toFixed(1)},${((1 - ann.end.y) * 792).toFixed(1)}"${authorAttr}${dateAttr}><contents>${esc(ann.label)}</contents></line>`
+      );
+    }
+  }
+
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">`,
+    `  <f href="${esc(fileName)}" />`,
+    `  <annots>`,
+    ...rows,
+    `  </annots>`,
+    `</xfdf>`,
+  ].join("\n");
+}
+
+/**
+ * Generates a structured Referee / Peer-Review Markdown summary grouped by page & annotation kind.
+ */
+export function exportRefereeSummaryMarkdown(
+  title: string,
+  citekey: string,
+  annotations: PageAnnotation[]
+): string {
+  const sorted = [...annotations].sort((a, b) => a.page - b.page || a.createdAt.localeCompare(b.createdAt));
+  const lines = [
+    `# Peer-Review & PDF Markup Summary`,
+    ``,
+    `- **Manuscript:** ${title}`,
+    `- **Citekey:** \`${citekey}\``,
+    `- **Total Marks:** ${sorted.length}`,
+    `- **Generated:** ${new Date().toISOString().slice(0, 10)}`,
+    ``,
+  ];
+
+  let currentPage = -1;
+  for (const ann of sorted) {
+    if (ann.page !== currentPage) {
+      currentPage = ann.page;
+      lines.push(`## Page ${currentPage}`, ``);
+    }
+    const statusTag = ann.status && ann.status !== "open" ? ` [${ann.status.toUpperCase()}]` : "";
+    const sevTag = ann.severity ? ` **(${ann.severity.toUpperCase()})**` : "";
+    const cat = MARKUP_COLORS[ann.color].label;
+    if (ann.kind === "highlight" || ann.kind === "underline" || ann.kind === "squiggly" || ann.kind === "strikethrough") {
+      lines.push(`- **${ann.kind.toUpperCase()} (${cat})**${sevTag}${statusTag}: “${ann.quote}”${ann.note ? `\n  - *Comment:* ${ann.note}` : ""}`);
+    } else if (ann.kind === "note") {
+      lines.push(`- **STICKY NOTE (${cat})**${sevTag}${statusTag}: ${ann.text}`);
+    } else if (ann.kind === "text") {
+      lines.push(`- **TEXT CALLOUT (${cat})**${sevTag}${statusTag}: ${ann.text}`);
+    } else if (ann.kind === "stamp") {
+      lines.push(`- **STAMP**: \`${ann.label}\`${ann.sublabel ? ` (${ann.sublabel})` : ""}`);
+    } else if (ann.kind === "redaction") {
+      lines.push(`- **REDACTION**: ${ann.overlayText || "[REDACTED]"}`);
+    } else if (ann.kind === "measure") {
+      lines.push(`- **MEASUREMENT**: ${ann.label}`);
+    } else if (ann.kind === "signature") {
+      lines.push(`- **SIGNATURE**: ${ann.signerName || "Signed"}`);
+    } else {
+      lines.push(`- **${ann.kind.toUpperCase()} (${cat})**${sevTag}${statusTag}`);
+    }
+  }
+  return lines.join("\n");
 }

@@ -1242,10 +1242,17 @@ export async function downloadOpenAccessPDF(
     });
 
     const controller = new AbortController();
-    const timer = typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 25_000) : null;
+    let timer: number | null = null;
+    const resetStallTimer = () => {
+      if (typeof window === "undefined") return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => controller.abort(), 25_000);
+    };
+    resetStallTimer();
     try {
       const proxyUrl = `${DEFAULT_COLLAB_SERVER}/api/oa-pdf?url=${encodeURIComponent(candidate)}`;
       const res = await fetch(proxyUrl, { signal: controller.signal });
+      resetStallTimer();
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         lastError = body?.error ?? `HTTP ${res.status} from ${host}`;
@@ -1264,6 +1271,7 @@ export async function downloadOpenAccessPDF(
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          resetStallTimer();
           if (value) {
             chunks.push(value);
             received += value.byteLength;

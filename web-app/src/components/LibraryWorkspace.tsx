@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FileText,
   Star,
@@ -40,6 +40,8 @@ interface Props {
   highlights: PDFHighlight[];
   filter: "all" | "favorites" | "queue" | string;
   selectedID: string | null;
+  isActive?: boolean;
+  researcherName?: string;
   onSelect: (id: string | null) => void;
   onAddPub: (pub: Publication) => void;
   onUpdatePub: (pub: Publication) => void;
@@ -60,6 +62,8 @@ export function LibraryWorkspace({
   highlights,
   filter,
   selectedID,
+  isActive = true,
+  researcherName = "Researcher",
   onSelect,
   onAddPub,
   onUpdatePub,
@@ -81,6 +85,7 @@ export function LibraryWorkspace({
   const [citeStyle, setCiteStyle] = useState<CitationStyle>("APA 7th");
   const [showBibTeX, setShowBibTeX] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const justAttachedRef = useRef<{ id: string; blob: Blob } | null>(null);
 
   const activeCollection = filter.startsWith("col:")
     ? collections.find(c => c.id === filter.slice(4)) ?? null
@@ -116,6 +121,12 @@ export function LibraryWorkspace({
 
   useEffect(() => {
     let cancelled = false;
+    // P2 FIX: Avoid flash of empty state right after attachLocalPDF sets hasLocalPDF: true
+    if (selected && justAttachedRef.current?.id === selected.id) {
+      setPdfBlob(justAttachedRef.current.blob);
+      justAttachedRef.current = null;
+      return;
+    }
     setPdfBlob(null);
     setPageTexts([]);
     setJumpToPage(null);
@@ -135,6 +146,7 @@ export function LibraryWorkspace({
       return;
     }
     await savePDFBlob(pub.id, file);
+    justAttachedRef.current = { id: pub.id, blob: file };
     onUpdatePub({ ...pub, hasLocalPDF: true, localPDFName: file.name });
     setPdfBlob(file);
     setMode("pdf");
@@ -743,6 +755,8 @@ export function LibraryWorkspace({
                   pdfBlob={pdfBlob}
                   highlights={selectedHighlights}
                   jumpToPage={jumpToPage}
+                  isActive={isActive && mode === "pdf"}
+                  researcherName={researcherName}
                   onAttachPDF={file => attachLocalPDF(selected, file)}
                   onAddHighlight={onAddHighlight}
                   onDeleteHighlight={onDeleteHighlight}

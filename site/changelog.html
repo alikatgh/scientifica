@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.0.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.1.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v3-1-0">v3.1.0</a> &middot;
         <a href="#v3-0-0">v3.0.0</a> &middot;
         <a href="#v2-9-0">v2.9.0</a> &middot;
         <a href="#v2-8-0">v2.8.0</a> &middot;
@@ -60,6 +61,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v3-1-0">
+          <div class="entry-meta">
+            <strong>v3.1.0</strong>
+            <time datetime="2026-12-30">2026-12-30</time>
+            <span>Acrobat Pro &amp; Scientific PDF Pro Suite: Forensic Redaction, Fill &amp; Sign, AcroForms, Bates, v1/v2 Diff, Table Extractor &amp; 300-DPI Snip</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Canonical Geometry &amp; 13 Markup Tools</dt>
+              <dd>Added rotation-invariant canonical geometry (<code>pdfGeometry.ts</code>) honoring intrinsic PDF <code>/Rotate</code> (0&deg;/90&deg;/180&deg;/270&deg;) and non-zero <code>/CropBox</code> origins, same-line selection rect merging, and 13 burned-in annotation kinds (Highlight, Area Highlight, Underline, Squiggly, Strikethrough, Ink, Line, Arrow, Box, Ellipse, Sticky Notes with native ISO 32000 <code>/Annot /Subtype /Text</code> popups, Direct Text, Stamps, Redactions, Signatures &amp; Calibrated Ruler), plus Adobe <code>.xfdf</code> &amp; Referee <code>.md</code> exports and two-way Notes/On-Page deletion sync.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Acrobat Pro Document Engineering</dt>
+              <dd>Added <strong>Forensic Rasterized Redaction</strong> (200-DPI flattening destroying underlying text + Info/XMP metadata stripping), <strong>Fill &amp; Sign</strong> (<code>PDFSignatureModal.tsx</code>), <strong>PDF Document Tools</strong> (<code>PDFDocumentToolsModal.tsx</code>: diagonal/tiled Watermarks, Headers/Footers &amp; sequential Bates numbering, <code>/CropBox</code> margin trimming, Double-Blind Metadata Sanitizer, embedded <strong>AcroForm</strong> inspect/fill/flatten, 150/300-DPI PNG export &amp; Images&rarr;PDF), and upgraded <strong>Organize Pages</strong> (blank insert, duplicate, reverse, custom range select, and automatic annotation/bookmark remapping).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Scientific PDF Pro &amp; Hardening</dt>
+              <dd>Added <strong>Manuscript Visual &amp; Word Diff (v1 vs v2)</strong> (<code>PDFDiffModal.tsx</code>, <code>pdfDiffEngine.ts</code>) flagging modified statistics/<em>p</em>-values, <strong>300-DPI Figure Snip</strong>, <strong>Scientific Table Extractor</strong> (<code>pdfTableExtractor.ts</code> &rarr; CSV/Markdown/LaTeX <code>booktabs</code>), calibrated <strong>Micrograph Scale-Bar Ruler</strong>, password-protected PDF unlock, page labels, Back/Forward jump history, Case/Whole-Word multi-span search, off-screen GPU canvas release, and <code>pagehide</code> workspace flush (37/37 web tests; 120/120 across all 6 runtimes). See <a href="/blog/scientifica-3-1-acrobat-pro-scientific-pdf-suite.html">v3.1 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v3-0-0">
           <div class="entry-meta">
             <strong>v3.0.0</strong>
@@ -266,7 +289,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v3.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v3.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

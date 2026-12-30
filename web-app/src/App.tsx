@@ -44,6 +44,7 @@ import type {
 } from "./engines/types";
 import { fetchAulenorSession, logoutAulenor, resolveDOIorArxiv, securityHubURL, startAulenorOAuth } from "./services/network";
 import { copyPDFBlob, deletePDFBlob, loadWorkspace, savePDFBlob, saveWorkspace, STARTER_PUBLICATIONS } from "./services/storage";
+import { mergePublicationReaderStorage, purgePublicationReaderStorage } from "./components/pdf/pdfAnnotations";
 
 type NavDest =
   | "discover"
@@ -142,10 +143,7 @@ export default function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = window.setTimeout(() => {
+    const persistNow = () =>
       saveWorkspace({
         publications,
         collections,
@@ -156,13 +154,30 @@ export default function App() {
         labRooms,
         researcherName,
         researcherORCID,
-      }).then(res => {
+      });
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      persistNow().then(res => {
         if (!res.ok && res.error) {
           notify(`Local storage warning: ${res.error}`);
         }
       });
     }, 350);
+    const flushOnHide = () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+        persistNow().catch(() => {});
+      }
+    };
+    window.addEventListener("pagehide", flushOnHide);
+    window.addEventListener("beforeunload", flushOnHide);
     return () => {
+      window.removeEventListener("pagehide", flushOnHide);
+      window.removeEventListener("beforeunload", flushOnHide);
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
@@ -485,7 +500,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
-            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v3.0.0</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v3.1.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -671,6 +686,8 @@ export default function App() {
               highlights={highlights}
               filter={isLibraryView ? dest : "all"}
               selectedID={selectedPubID}
+              isActive={isLibraryView}
+              researcherName={researcherName}
               onSelect={setSelectedPubID}
               onAddPub={pub => {
                 setPublications(prev => [pub, ...prev]);
@@ -685,7 +702,8 @@ export default function App() {
                 );
                 setScreeningRecords(prev => prev.filter(r => r.publicationID !== id));
                 deletePDFBlob(id).catch(() => {});
-                notify("Removed publication, PDF blob, and linked records.");
+                purgePublicationReaderStorage(id);
+                notify("Removed publication, PDF blob, annotations, and linked records.");
               }}
               onToggleCollectionMember={(colID, pubID) => {
                 setCollections(prev =>
@@ -808,6 +826,10 @@ export default function App() {
                 setPublications(prev =>
                   prev.filter(p => !removedSet.has(p.id)).map(p => (p.id === merged.id ? merged : p))
                 );
+                // Migrate per-paper on-page annotations & bookmarks before deleting merged IDs
+                for (const rid of removedIDs) {
+                  mergePublicationReaderStorage(merged.id, rid);
+                }
                 // Reparent highlights, collections, and PRISMA records to merged primary ID
                 setHighlights(prev =>
                   prev.map(h => (removedSet.has(h.publicationID) ? { ...h, publicationID: merged.id } : h))

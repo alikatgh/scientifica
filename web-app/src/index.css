@@ -303,8 +303,29 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .scientifica-text-layer .pdf-search-hit {
-  background: rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.36);
   border-radius: 2px;
+}
+
+.scientifica-text-layer .pdf-search-hit-active {
+  background: rgba(28, 68, 124, 0.34);
+  outline: 1px solid rgba(28, 68, 124, 0.75);
+  border-radius: 2px;
+}
+
+/* Prevents erratic cross-column selection jumps in 2-column scientific papers (PDF.js official pattern) */
+.scientifica-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.scientifica-text-layer.selecting .endOfContent {
+  top: 0;
 }
 
 .scientifica-text-layer.hand-mode,

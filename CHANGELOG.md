@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.1.0 — 2026-12-30
+
+Full Adobe Acrobat Pro + Scientific PDF Pro suite — rotation-invariant canonical markup geometry across all 13 annotation kinds, true irreversible forensic redaction, Fill & Sign signatures, AcroForm filling/flattening, Watermarks/Headers/Footers/Bates/CropBox/Double-Blind Sanitizer, Manuscript v1 vs v2 Visual & Semantic Diff, 300-DPI Figure Snip, Scientific Table Extractor (CSV/Markdown/LaTeX), calibrated Micrograph Scale-Bar Ruler, XFDF/Referee exports, and P0/P1 coordinate, memory & sync hardening — 100% local in the browser (`0 KB` initial bundle impact via lazy `pdf-lib`).
+
+### Highlights
+- **Canonical Rotation-Invariant Geometry & ISO 32000 Binary PDF Engine (`pdfGeometry.ts`, `pdfExporter.ts`, `PDFPageTile.tsx`):** Unified `0..1` canonical coordinate transforms (`screenToCanonical*` / `canonicalToScreen*` / `canonicalToPdfUser*`) honoring intrinsic `/Rotate` (0°/90°/180°/270°) and non-zero `/CropBox` origins; merges overlapping same-line `Range.getClientRects()`; burns all **13 annotation kinds** (Highlight, Area Highlight, Underline, Squiggly, Strikethrough, Ink, Line, Arrow, Box, Ellipse, Sticky Note with native ISO 32000 `/Annot /Subtype /Text` comment popups, Direct Text Callouts, Stamps, Redactions, Signatures, and Calibrated Measurements); remaps annotations & bookmarks automatically after Organize Pages; and releases off-screen GPU canvas memory cleanly.
+- **Forensic Redaction & Double-Blind PDF Sanitizer (`PDFDocumentToolsModal.tsx`, `PDFStudioReader.tsx`):** Mark redaction regions directly on the page or from selected text, then click **Apply Redactions** to rasterize affected pages at 200 DPI (destroying underlying text operators) and strip PDF Info, XMP XML, and `/OpenAction` metadata. Includes a dedicated **Metadata & Blind** tab pairing editable PDF Info fields with live double-blind identity-leak scanning.
+- **Acrobat Pro Document Engineering (`PDFDocumentToolsModal.tsx`, `PDFOrganizeModal.tsx`, `PDFSignatureModal.tsx`):**
+  - **Fill & Sign:** Draw (Hi-DPI canvas), Type, or Upload PNG signatures stored offline locally and place on any page.
+  - **AcroForm Inspection, Filling & Flattening:** Detect embedded PDF text/checkbox/dropdown/radio fields, edit values, and optionally flatten into permanent static PDFs.
+  - **Watermarks, Headers/Footers & Bates Numbering:** Diagonal or tiled watermarks, dynamic tokens (`{page}`, `{total}`, `{date}`, `{title}`), sequential Bates stamps (`STUDY-0001`), and cover-page skipping.
+  - **Crop Margins & Export Tools:** `/CropBox` margin presets for dense 2-column journal proofs, 150/300-DPI PNG page exports, `.txt`/`.md` text exports, and local **Images → PDF** compiler.
+  - **Upgraded Organize Pages:** Adds blank page insertion, page duplication, reverse order, batch selection (`All` / `None` / `Odd` / `Even` / `Invert` / custom `1-3, 5` range), batch rotation, and automatic annotation/bookmark remapping.
+- **Scientific PDF Pro Workflows (`PDFDiffModal.tsx`, `pdfDiffEngine.ts`, `pdfTableExtractor.ts`):**
+  - **Manuscript Visual & Word Diff (v1 vs v2):** Pixel-overlay comparison (crimson = removed, cobalt = added) + word-level LCS diff highlighting modified numbers and *p*-values + Markdown diff export.
+  - **300-DPI Publication Figure Snip:** Marquee any figure to render a crisp 300-DPI PNG for copy or download.
+  - **Scientific Table Extractor:** Drag over any table to cluster rows/columns into escaped **CSV**, **Markdown**, and **LaTeX `booktabs`**.
+  - **Calibrated Micrograph Scale-Bar Ruler (`M`):** Draw over a figure's scale bar (`µm`, `nm`, `mm`, `cm`, `Å`, `px`), calibrate once, and measure structures directly on the page.
+- **Reader Ergonomics, Navigation & P0/P1 Reliability:** Password-protected PDF unlock prompt, PDF page labels (`iv`, `S3`), Back/Forward jump history (`Alt+←`/`Alt+→`, `⌘[`/`⌘]`), persisted per-paper reading view state, Case-Sensitive (`Aa`) and Whole-Word (`Word`) multi-span search highlighting, **Marks** review panel with Resolve/Open filters plus Adobe **`.xfdf`** and **Referee `.md`** exports, two-way Notes↔On-Page highlight deletion sync, hidden-iframe annotated Print, stall-resetting OA PDF downloads, and `pagehide`/`beforeunload` workspace persistence flush.
+- **Verification Ledger:** `37/37` web tests passing (including 13 real binary `pdf-lib`, geometry, table extraction & diff tests in `pdfExporter.test.ts`; `120/120` total across all 6 runtimes).
+
 ## 3.0.0 — 2026-12-30
 
 Adobe Acrobat Pro-level local scientific PDF studio — persistent on-page visual annotations, real binary annotated PDF export, full visual Organize Pages (rotate, reorder, delete, extract, merge), and persistent Bookmarks — running 100% locally in the browser with zero document uploads (`0 KB` initial bundle cost via lazy-loaded `pdf-lib`).

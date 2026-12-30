@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 3.1: Acrobat Pro &amp; Scientific PDF Pro Suite (100% Local)</title>
+  <meta name="description" content="Technical release notes for Scientifica 3.1: rotation-invariant canonical PDF markup across 13 annotation kinds, forensic rasterized redaction, Fill &amp; Sign, AcroForm fill/flatten, Watermarks/Bates/CropBox/Double-Blind Sanitizer, Manuscript v1 vs v2 Diff, 300-DPI Figure Snip, Table Extractor, and calibrated Micrograph Scale-Bar Ruler.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.1.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 3.1: Acrobat Pro &amp; Scientific PDF Pro Suite</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-30">December 30, 2026</time>
+        <strong>v3.1.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 3.0 shipped core on-page PDF markup and page organization. Scientifica 3.1 closes the remaining gap with Adobe Acrobat Pro and adds capabilities Acrobat never built for researchers—forensic double-blind redaction, manuscript v1-vs-v2 statistical &amp; visual diffing, 300-DPI figure snipping, LaTeX <code>booktabs</code> table extraction, and calibrated micrograph scale-bar measurement—while fixing subtle coordinate, rotation, GPU memory, and state-sync edge cases. Every byte remains 100% local in browser memory and IndexedDB with <code>0 KB</code> initial bundle cost for <code>pdf-lib</code>.
+      </p>
+
+      <h2>What Shipped</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Canonical Rotation &amp; CropBox Engine</dt>
+          <dd>Introduced <code>pdfGeometry.ts</code> so every on-page annotation stores normalized canonical coordinates invariant under view rotation (0&deg;/90&deg;/180&deg;/270&deg;) and burns accurately onto PDFs with intrinsic <code>/Rotate</code> or non-zero <code>/CropBox</code> origins. Overlapping same-line <code>Range.getClientRects()</code> rectangles merge automatically, sticky notes attach native ISO 32000 <code>/Annot /Subtype /Text</code> comment objects alongside visual callouts, and <strong>Organize Pages</strong> automatically remaps annotations and bookmarks across reorder, rotation, duplication, blank-page insertion, and deletion.</dd>
+        </div>
+        <div class="def-row">
+          <dt>13 Markup Tools + XFDF &amp; Referee Export</dt>
+          <dd>Expanded the collapsible <strong>Annotate</strong> strip to Highlight, Area Highlight, Underline, Squiggly, Strikethrough, Ink (<code>P</code>), Line (<code>L</code>), Arrow (<code>A</code>), Box (<code>B</code>), Oval (<code>O</code>), Sticky Note (<code>N</code>), Direct Text (<code>T</code>), Stamps (<code>S</code>), Redact (<code>X</code>), Fill &amp; Sign, Calibrated Ruler (<code>M</code>), 300-DPI Snip, Table Extractor, and Eraser (<code>E</code>). Added a dedicated <strong>Marks</strong> review tab with Open/Resolved status filters, two-way Notes/On-Page deletion sync, standard Adobe <code>.xfdf</code> export, and structured Peer-Review Markdown summaries.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Forensic Redaction &amp; Double-Blind Sanitizer</dt>
+          <dd>Mark sensitive text or bounding boxes directly on the page (or from the text-selection popover) and click <strong>Apply Redactions</strong> to rasterize affected pages at 200 DPI—destroying underlying text operators irreversibly—while stripping PDF Info, XMP XML, and <code>/OpenAction</code> metadata. Inside <strong>Tools &rarr; Metadata &amp; Blind</strong>, edit PDF Info fields or run a 1-click double-blind leak scan and metadata purge before journal submission.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Fill &amp; Sign, AcroForms, Watermarks, Bates &amp; Crop</dt>
+          <dd>Added <strong>Fill &amp; Sign</strong> (<code>PDFSignatureModal.tsx</code>: Hi-DPI draw, editorial script type, or PNG upload saved offline locally) and unified <strong>PDF Document Tools</strong> (<code>PDFDocumentToolsModal.tsx</code>): diagonal/tiled Watermarks, Headers/Footers with tokens (<code>{page}</code>, <code>{total}</code>, <code>{date}</code>, <code>{title}</code>) and sequential Bates stamps (<code>STUDY-0001</code>), <code>/CropBox</code> margin presets for dense journal proofs, embedded <strong>AcroForm</strong> inspect/fill/flatten for IRB/COI/copyright forms, 150/300-DPI PNG page export, plain-text/Markdown dump, and local <strong>Images &rarr; PDF</strong> compilation.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Scientific PDF Pro Workflows</dt>
+          <dd>Added <strong>Manuscript Visual &amp; Word Diff (v1 vs v2)</strong> (<code>PDFDiffModal.tsx</code>, <code>pdfDiffEngine.ts</code>) combining crimson/cobalt pixel-overlay comparison with word-level LCS diffing that isolates changed numbers and <em>p</em>-values; <strong>300-DPI Publication Figure Snip</strong>; <strong>Scientific Table Extractor</strong> (<code>pdfTableExtractor.ts</code>) converting marquee-selected tables into escaped CSV, Markdown, and LaTeX <code>booktabs</code>; and a calibrated <strong>Micrograph Scale-Bar Ruler</strong> (<code>&mu;m</code>, <code>nm</code>, <code>mm</code>, <code>cm</code>, <code>&Aring;</code>, <code>px</code>).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Reader Ergonomics &amp; Verification</dt>
+          <dd>Added password-protected PDF decryption prompt, PDF page labels (<code>iv</code>, <code>S3</code>), Back/Forward jump history (<code>Alt+&larr;</code>/<code>Alt+&rarr;</code>, <code>&#8984;[</code>/<code>&#8984;]</code>), per-paper persisted reader view state, Case-Sensitive (<code>Aa</code>) &amp; Whole-Word multi-span search highlighting, off-screen GPU canvas release, hidden-iframe annotated printing, and <code>pagehide</code> workspace flush. Verified with <code>37/37</code> web tests (13 real binary <code>pdf-lib</code>, geometry, table &amp; diff tests in <code>pdfExporter.test.ts</code>; <code>120/120</code> passing across all 6 runtimes).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v3.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

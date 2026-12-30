@@ -1,14 +1,18 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 // Adobe Acrobat Pro-style Organize Pages Studio:
-// Rotate individual pages, reorder, delete, extract selected pages, and merge additional PDFs locally.
+// Rotate (individual/batch), reorder, delete, duplicate, insert blank pages, reverse order,
+// select all/odd/even/invert, extract selected subsets, merge PDFs & remap annotations cleanly.
 
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   Check,
+  CopyPlus,
   Download,
+  FilePlus,
   FilePlus2,
   Loader2,
   RotateCw,
@@ -17,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { mergePdfDocuments, organizePdfPages, type PageOperation } from "./pdfExporter";
+import { parsePageRange } from "./pdfGeometry";
 
 interface PageCardState extends PageOperation {
   uid: string;
@@ -35,15 +40,18 @@ function OrganizerPageThumb({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
+    if (sourcePage <= 0) return;
     let cancelled = false;
     let task: RenderTask | null = null;
     (async () => {
       try {
         const page = await doc.getPage(sourcePage);
         if (cancelled) return;
-        const base = page.getViewport({ scale: 1, rotation: rotateDelta });
+        // P0 FIX: Honor intrinsic page.rotate + rotateDelta so preview matches saved PDF!
+        const totalRot = ((page.rotate || 0) + rotateDelta) % 360;
+        const base = page.getViewport({ scale: 1, rotation: totalRot });
         const sc = Math.min(140 / base.width, 180 / base.height, 0.35);
-        const vp = page.getViewport({ scale: sc, rotation: rotateDelta });
+        const vp = page.getViewport({ scale: sc, rotation: totalRot });
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ctx = canvas.getContext("2d", { alpha: false });
@@ -74,6 +82,14 @@ function OrganizerPageThumb({
     };
   }, [doc, sourcePage, rotateDelta]);
 
+  if (sourcePage <= 0) {
+    return (
+      <div className="flex h-[170px] items-center justify-center border border-dashed border-[var(--border-strong)] bg-white font-mono text-[10.5px] text-[var(--muted)]">
+        Blank Page
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-[170px] items-center justify-center overflow-hidden border border-[var(--border)] bg-white">
       <canvas ref={canvasRef} className="block" />
@@ -85,7 +101,7 @@ interface PDFOrganizeModalProps {
   doc: PDFDocumentProxy;
   pdfBlob: Blob;
   baseFilename: string;
-  onReplaceActivePDF: (file: File) => Promise<void>;
+  onReplaceActivePDF: (file: File, operations?: PageOperation[]) => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
 }
@@ -107,6 +123,7 @@ export function PDFOrganizeModal({
     }))
   );
   const [busy, setBusy] = useState<string | null>(null);
+  const [rangeInput, setRangeInput] = useState("");
   const mergeInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedCount = cards.filter(c => c.selected).length;
@@ -128,12 +145,50 @@ export function PDFOrganizeModal({
     );
   };
 
+  const duplicateCard = (index: number) => {
+    setCards(prev => {
+      const src = prev[index]!;
+      const next = [...prev];
+      next.splice(index + 1, 0, {
+        ...src,
+        uid: `dup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        selected: false,
+      });
+      return next;
+    });
+  };
+
+  const insertBlankPage = (atIndex?: number) => {
+    const blank: PageCardState = {
+      uid: `blank-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sourcePage: 0,
+      rotateDelta: 0,
+      selected: false,
+    };
+    setCards(prev => {
+      const next = [...prev];
+      if (atIndex !== undefined && atIndex >= 0 && atIndex <= next.length) {
+        next.splice(atIndex, 0, blank);
+      } else {
+        next.push(blank);
+      }
+      return next;
+    });
+  };
+
   const deleteCard = (index: number) => {
     if (cards.length <= 1) {
       onToast("Cannot delete the last remaining page.");
       return;
     }
     setCards(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const batchRotateSelected = () => {
+    if (selectedCount === 0) return;
+    setCards(prev =>
+      prev.map(c => (c.selected ? { ...c, rotateDelta: (c.rotateDelta + 90) % 360 } : c))
+    );
   };
 
   const triggerDownload = (bytes: Uint8Array, name: string) => {
@@ -151,7 +206,7 @@ export function PDFOrganizeModal({
   };
 
   const handleBuild = async (mode: "replace" | "download" | "extract") => {
-    const ops = (mode === "extract" ? cards.filter(c => c.selected) : cards).map(c => ({
+    const ops: PageOperation[] = (mode === "extract" ? cards.filter(c => c.selected) : cards).map(c => ({
       sourcePage: c.sourcePage,
       rotateDelta: c.rotateDelta,
     }));
@@ -174,8 +229,8 @@ export function PDFOrganizeModal({
         const copy = new Uint8Array(outBytes.byteLength);
         copy.set(outBytes);
         const file = new File([copy.buffer], baseFilename, { type: "application/pdf" });
-        await onReplaceActivePDF(file);
-        onToast(`Saved organized PDF (${ops.length} pages) to local vault.`);
+        await onReplaceActivePDF(file, ops);
+        onToast(`Saved organized PDF (${ops.length} pages) and remapped annotations.`);
         onClose();
       }
     } catch (err) {
@@ -189,17 +244,15 @@ export function PDFOrganizeModal({
     if (!file) return;
     setBusy("merge");
     try {
+      const ops: PageOperation[] = cards.map(c => ({ sourcePage: c.sourcePage, rotateDelta: c.rotateDelta }));
       const baseBytes = new Uint8Array(await pdfBlob.arrayBuffer());
-      const organized = await organizePdfPages(
-        baseBytes,
-        cards.map(c => ({ sourcePage: c.sourcePage, rotateDelta: c.rotateDelta }))
-      );
+      const organized = await organizePdfPages(baseBytes, ops);
       const extraBytes = new Uint8Array(await file.arrayBuffer());
       const merged = await mergePdfDocuments([organized, extraBytes]);
       const copy = new Uint8Array(merged.byteLength);
       copy.set(merged);
       const outFile = new File([copy.buffer], baseFilename, { type: "application/pdf" });
-      await onReplaceActivePDF(outFile);
+      await onReplaceActivePDF(outFile, ops);
       onToast(`Merged "${file.name}" into local PDF.`);
       onClose();
     } catch (err) {
@@ -230,22 +283,31 @@ export function PDFOrganizeModal({
           onChange={e => handleMergeExtraPDF(e.target.files?.[0])}
         />
 
-        {/* Header & Actions */}
+        {/* Header & Primary Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-4 py-2.5">
           <div>
             <h2 className="font-serif text-sm font-semibold text-[var(--ink)]">
               Organize Pages · {cards.length} {cards.length === 1 ? "page" : "pages"}
             </h2>
             <p className="text-[11px] text-[var(--muted)]">
-              Rotate individual pages, reorder, delete, extract subsets, or merge Supplementary Information PDFs locally.
+              Rotate, reorder, duplicate, insert blank pages, extract subsets, or merge PDFs locally (annotations remap automatically).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={busy !== null}
+              onClick={() => insertBlankPage()}
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+            >
+              <FilePlus className="h-3 w-3" />
+              <span>Blank Page</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
               onClick={() => mergeInputRef.current?.click()}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
             >
               {busy === "merge" ? <Loader2 className="h-3 w-3 animate-spin" /> : <FilePlus2 className="h-3 w-3" />}
               <span>Append PDF…</span>
@@ -254,7 +316,7 @@ export function PDFOrganizeModal({
               type="button"
               disabled={busy !== null || selectedCount === 0}
               onClick={() => handleBuild("extract")}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
             >
               <Scissors className="h-3 w-3" />
               <span>Extract ({selectedCount})</span>
@@ -263,16 +325,16 @@ export function PDFOrganizeModal({
               type="button"
               disabled={busy !== null}
               onClick={() => handleBuild("download")}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
             >
               <Download className="h-3 w-3" />
-              <span>Download .pdf</span>
+              <span>Download</span>
             </button>
             <button
               type="button"
               disabled={busy !== null}
               onClick={() => handleBuild("replace")}
-              className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-3 font-mono text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
+              className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-3 font-mono text-[10.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
             >
               {busy === "replace" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
               <span>Save to Library</span>
@@ -284,6 +346,64 @@ export function PDFOrganizeModal({
               className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
             >
               <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Batch Selection & Quick Order Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-1.5 font-mono text-[10.5px]">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-[var(--muted)]">Select:</span>
+            <button type="button" onClick={() => setCards(p => p.map(c => ({ ...c, selected: true })))} className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 hover:border-[var(--accent)]">All</button>
+            <button type="button" onClick={() => setCards(p => p.map(c => ({ ...c, selected: false })))} className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 hover:border-[var(--accent)]">None</button>
+            <button type="button" onClick={() => setCards(p => p.map((c, i) => ({ ...c, selected: i % 2 === 0 })))} className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 hover:border-[var(--accent)]">Odd</button>
+            <button type="button" onClick={() => setCards(p => p.map((c, i) => ({ ...c, selected: i % 2 === 1 })))} className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 hover:border-[var(--accent)]">Even</button>
+            <button type="button" onClick={() => setCards(p => p.map(c => ({ ...c, selected: !c.selected })))} className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 hover:border-[var(--accent)]">Invert</button>
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                const picked = new Set(parsePageRange(rangeInput, cards.length));
+                if (picked.size === 0) {
+                  onToast("Enter a valid page range (e.g. 1-3, 5).");
+                  return;
+                }
+                setCards(p => p.map((c, i) => ({ ...c, selected: picked.has(i + 1) })));
+              }}
+              className="ml-1 inline-flex items-center gap-1"
+            >
+              <input
+                value={rangeInput}
+                onChange={e => setRangeInput(e.target.value)}
+                placeholder="Range e.g. 1-3, 5"
+                aria-label="Select page range"
+                className="h-6 w-28 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="submit"
+                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                Pick
+              </button>
+            </form>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                onClick={batchRotateSelected}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <RotateCw className="h-3 w-3" />
+                <span>Rotate Selected ({selectedCount})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCards(p => [...p].reverse())}
+              className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)] hover:border-[var(--accent)]"
+            >
+              <ArrowLeftRight className="h-3 w-3" />
+              <span>Reverse Order</span>
             </button>
           </div>
         </div>
@@ -313,9 +433,11 @@ export function PDFOrganizeModal({
                     />
                     <span>
                       #{idx + 1}
-                      {card.sourcePage !== idx + 1 && (
+                      {card.sourcePage === 0 ? (
+                        <span className="text-[var(--accent)]"> (blank)</span>
+                      ) : card.sourcePage !== idx + 1 ? (
                         <span className="text-[var(--muted)]"> (orig {card.sourcePage})</span>
-                      )}
+                      ) : null}
                     </span>
                   </label>
                   {card.rotateDelta !== 0 && (
@@ -351,6 +473,14 @@ export function PDFOrganizeModal({
                     </button>
                   </div>
                   <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => duplicateCard(idx)}
+                      title="Duplicate page"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--accent)]"
+                    >
+                      <CopyPlus className="h-3 w-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => rotateCard(idx)}
