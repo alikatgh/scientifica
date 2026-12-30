@@ -76,8 +76,20 @@ public struct Attachment: Codable, Identifiable, Hashable, Sendable {
 public enum AnnotationKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case highlight
     case underline
+    case squiggly
     case strikethrough
+    case areaHighlight
+    case ink
+    case line
+    case arrow
+    case rect
+    case ellipse
     case note
+    case text
+    case stamp
+    case redaction
+    case signature
+    case measure
     case areaCrop
 
     public var id: String { rawValue }
@@ -86,8 +98,20 @@ public enum AnnotationKind: String, Codable, CaseIterable, Identifiable, Sendabl
         switch self {
         case .highlight: return "Highlight"
         case .underline: return "Underline"
+        case .squiggly: return "Squiggly"
         case .strikethrough: return "Strikethrough"
+        case .areaHighlight: return "Area Highlight"
+        case .ink: return "Ink Pen"
+        case .line: return "Line"
+        case .arrow: return "Arrow"
+        case .rect: return "Callout Box"
+        case .ellipse: return "Ellipse"
         case .note: return "Sticky Note"
+        case .text: return "Text Callout"
+        case .stamp: return "Stamp"
+        case .redaction: return "Redaction"
+        case .signature: return "Signature"
+        case .measure: return "Scale Ruler"
         case .areaCrop: return "Figure / Area"
         }
     }
@@ -96,8 +120,20 @@ public enum AnnotationKind: String, Codable, CaseIterable, Identifiable, Sendabl
         switch self {
         case .highlight: return "highlighter"
         case .underline: return "underline"
+        case .squiggly: return "waveform.path"
         case .strikethrough: return "strikethrough"
+        case .areaHighlight: return "rectangle.dashed"
+        case .ink: return "pencil.tip"
+        case .line: return "line.diagonal"
+        case .arrow: return "arrow.up.right"
+        case .rect: return "rectangle"
+        case .ellipse: return "circle"
         case .note: return "note.text"
+        case .text: return "character.textbox"
+        case .stamp: return "seal"
+        case .redaction: return "eye.slash"
+        case .signature: return "signature"
+        case .measure: return "ruler"
         case .areaCrop: return "crop"
         }
     }

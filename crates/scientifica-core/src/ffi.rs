@@ -8,6 +8,10 @@ use crate::genomics::dna_summary;
 use crate::integrity::grim_test;
 use crate::manuscript::{audit_double_blind, grimmer_test, statcheck_text};
 use crate::omni::evaluate_omni_query;
+use crate::pdf_pro::{
+    diff_page_text, export_annotations_xfdf, extract_table_from_text_boxes,
+    strip_pdf_metadata_double_blind, NormRect, PdfProAnnotation, RawTextGlyphBox,
+};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
@@ -213,6 +217,116 @@ pub unsafe extern "C" fn scientifica_blind_audit_json(text_utf8: *const c_char) 
     })
     .unwrap_or_else(|_| "[]".into());
     to_c_string(json)
+}
+
+/// Diff two manuscript page text strings and return JSON (`PageTextDiffResult` with numeric edits).
+///
+/// # Safety
+/// `payload_utf8` must be a valid NUL-terminated JSON string `{"v1":"...","v2":"...","page":1}`.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_diff_text_json(payload_utf8: *const c_char) -> *mut c_char {
+    if payload_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Req {
+        v1: String,
+        v2: String,
+        #[serde(default = "default_page")]
+        page: usize,
+    }
+    fn default_page() -> usize { 1 }
+    let raw = CStr::from_ptr(payload_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let Ok(req) = serde_json::from_str::<Req>(&raw) else {
+            return "null".into();
+        };
+        let res = diff_page_text(&req.v1, &req.v2, req.page);
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Extract a scientific table (CSV/Markdown/LaTeX) from JSON `{"boxes":[...],"region":{x,y,w,h}}`.
+///
+/// # Safety
+/// `payload_utf8` must be a valid NUL-terminated UTF-8 JSON C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_extract_table_json(payload_utf8: *const c_char) -> *mut c_char {
+    if payload_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Req {
+        boxes: Vec<RawTextGlyphBox>,
+        region: NormRect,
+    }
+    let raw = CStr::from_ptr(payload_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let Ok(req) = serde_json::from_str::<Req>(&raw) else {
+            return "null".into();
+        };
+        let res = extract_table_from_text_boxes(&req.boxes, req.region);
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Export a JSON array of `PdfProAnnotation` into Adobe Acrobat XFDF XML.
+///
+/// # Safety
+/// `annots_json` and `file_name_utf8` must be valid NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_export_xfdf(
+    annots_json: *const c_char,
+    file_name_utf8: *const c_char,
+) -> *mut c_char {
+    if annots_json.is_null() {
+        return to_c_string(String::new());
+    }
+    let raw = CStr::from_ptr(annots_json).to_string_lossy().into_owned();
+    let fname = if file_name_utf8.is_null() {
+        "document.pdf".to_string()
+    } else {
+        CStr::from_ptr(file_name_utf8).to_string_lossy().into_owned()
+    };
+    let xml = std::panic::catch_unwind(|| {
+        let annots = serde_json::from_str::<Vec<PdfProAnnotation>>(&raw).unwrap_or_default();
+        export_annotations_xfdf(&annots, &fname)
+    })
+    .unwrap_or_default();
+    to_c_string(xml)
+}
+
+/// Strip Info & XMP metadata from an input PDF file and write a double-blind sanitized PDF to `out_path_utf8`.
+/// Returns JSON `{"ok":true,"bytes":N}` or `{"ok":false,"error":"..."}`.
+///
+/// # Safety
+/// Both paths must be valid NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_blind_sanitize_file(
+    in_path_utf8: *const c_char,
+    out_path_utf8: *const c_char,
+) -> *mut c_char {
+    if in_path_utf8.is_null() || out_path_utf8.is_null() {
+        return to_c_string(r#"{"ok":false,"error":"null path"}"#.into());
+    }
+    let in_p = CStr::from_ptr(in_path_utf8).to_string_lossy().into_owned();
+    let out_p = CStr::from_ptr(out_path_utf8).to_string_lossy().into_owned();
+    let res = std::panic::catch_unwind(|| match std::fs::read(&in_p) {
+        Ok(bytes) => match strip_pdf_metadata_double_blind(&bytes) {
+            Ok(out) => match std::fs::write(&out_p, &out) {
+                Ok(()) => serde_json::json!({"ok": true, "bytes": out.len()}).to_string(),
+                Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+            },
+            Err(e) => serde_json::json!({"ok": false, "error": e}).to_string(),
+        },
+        Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+    })
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"panic"}"#.into());
+    to_c_string(res)
 }
 
 #[cfg(test)]

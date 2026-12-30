@@ -1,0 +1,2019 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Clean-room Pure-Rust Acrobat Pro & Scientific PDF Pro Engine (Apache-2.0, zero GPL/AGPL deps):
+// - Canonical rotation-invariant 0..1 geometry, CropBox mapping & Organize Pages remapping
+// - 13 Acrobat/Scientific annotation kinds + Adobe XFDF XML & Referee Markdown export
+// - Scientific Table Extractor (CSV, Markdown, LaTeX booktabs)
+// - Manuscript v1 vs v2 Word-Level LCS Diff (numeric/p-value alerts) & RGBA Visual Pixel Diff
+// - Pure-Rust ISO 32000 binary PDF manipulation: Burn Annotations, Double-Blind Metadata Sanitizer,
+//   Diagonal Watermarks, Sequential Bates Numbering, CropBox Margin Trim, Page Rotation & PDF Merge.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+// ---------------------------------------------------------------------------
+// 1. Canonical PDF Coordinate Geometry (1:1 parity with Web & Swift/Kotlin)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NormPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NormRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PdfBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageRemapOp {
+    /// 1-indexed original page number, or 0 for a newly inserted blank page
+    pub source_page: usize,
+    /// Additional clockwise rotation in degrees (0, 90, 180, 270)
+    pub rotate_delta: i32,
+}
+
+pub fn normalize_angle(deg: i32) -> i32 {
+    let snapped = ((deg as f64 / 90.0).round() as i32 * 90).rem_euclid(360);
+    match snapped {
+        90 | 180 | 270 => snapped,
+        _ => 0,
+    }
+}
+
+pub fn screen_to_canonical_point(pt: NormPoint, view_rotation: i32) -> NormPoint {
+    let r = normalize_angle(view_rotation);
+    let x = pt.x.clamp(0.0, 1.0);
+    let y = pt.y.clamp(0.0, 1.0);
+    match r {
+        90 => NormPoint { x: y, y: 1.0 - x },
+        180 => NormPoint { x: 1.0 - x, y: 1.0 - y },
+        270 => NormPoint { x: 1.0 - y, y: x },
+        _ => NormPoint { x, y },
+    }
+}
+
+pub fn canonical_to_screen_point(pt: NormPoint, view_rotation: i32) -> NormPoint {
+    let r = normalize_angle(view_rotation);
+    let x = pt.x.clamp(0.0, 1.0);
+    let y = pt.y.clamp(0.0, 1.0);
+    match r {
+        90 => NormPoint { x: 1.0 - y, y: x },
+        180 => NormPoint { x: 1.0 - x, y: 1.0 - y },
+        270 => NormPoint { x: y, y: 1.0 - x },
+        _ => NormPoint { x, y },
+    }
+}
+
+pub fn screen_to_canonical_rect(rect: NormRect, view_rotation: i32) -> NormRect {
+    let p1 = screen_to_canonical_point(NormPoint { x: rect.x, y: rect.y }, view_rotation);
+    let p2 = screen_to_canonical_point(
+        NormPoint { x: rect.x + rect.w, y: rect.y + rect.h },
+        view_rotation,
+    );
+    let x = p1.x.min(p2.x);
+    let y = p1.y.min(p2.y);
+    NormRect {
+        x,
+        y,
+        w: (p1.x.max(p2.x) - x).max(0.0),
+        h: (p1.y.max(p2.y) - y).max(0.0),
+    }
+}
+
+pub fn canonical_to_screen_rect(rect: NormRect, view_rotation: i32) -> NormRect {
+    let p1 = canonical_to_screen_point(NormPoint { x: rect.x, y: rect.y }, view_rotation);
+    let p2 = canonical_to_screen_point(
+        NormPoint { x: rect.x + rect.w, y: rect.y + rect.h },
+        view_rotation,
+    );
+    let x = p1.x.min(p2.x);
+    let y = p1.y.min(p2.y);
+    NormRect {
+        x,
+        y,
+        w: (p1.x.max(p2.x) - x).max(0.0),
+        h: (p1.y.max(p2.y) - y).max(0.0),
+    }
+}
+
+pub fn canonical_to_pdf_user_point(
+    pt: NormPoint,
+    crop_box: PdfBox,
+    intrinsic_rotate: i32,
+) -> (f64, f64) {
+    let raw_tl = screen_to_canonical_point(pt, intrinsic_rotate);
+    (
+        crop_box.x + raw_tl.x * crop_box.width,
+        crop_box.y + (1.0 - raw_tl.y) * crop_box.height,
+    )
+}
+
+pub fn canonical_to_pdf_user_rect(
+    rect: NormRect,
+    crop_box: PdfBox,
+    intrinsic_rotate: i32,
+) -> PdfBox {
+    let (x1, y1) = canonical_to_pdf_user_point(
+        NormPoint { x: rect.x, y: rect.y },
+        crop_box,
+        intrinsic_rotate,
+    );
+    let (x2, y2) = canonical_to_pdf_user_point(
+        NormPoint { x: rect.x + rect.w, y: rect.y + rect.h },
+        crop_box,
+        intrinsic_rotate,
+    );
+    let x = x1.min(x2);
+    let y = y1.min(y2);
+    PdfBox {
+        x,
+        y,
+        width: (x1.max(x2) - x).max(1.0),
+        height: (y1.max(y2) - y).max(1.0),
+    }
+}
+
+pub fn merge_selection_rects(rects: &[NormRect]) -> Vec<NormRect> {
+    let mut valid: Vec<NormRect> = rects
+        .iter()
+        .copied()
+        .filter(|r| r.w > 0.002 && r.h > 0.003)
+        .collect();
+    if valid.len() <= 1 {
+        return valid;
+    }
+    valid.sort_by(|a, b| {
+        if (a.y - b.y).abs() > 0.008 {
+            a.y.total_cmp(&b.y)
+        } else {
+            a.x.total_cmp(&b.x)
+        }
+    });
+    let mut merged: Vec<NormRect> = Vec::with_capacity(valid.len());
+    for r in valid {
+        if let Some(prev) = merged.last_mut() {
+            let prev_mid = prev.y + prev.h * 0.5;
+            let r_mid = r.y + r.h * 0.5;
+            let same_line = (prev_mid - r_mid).abs() <= prev.h.max(r.h) * 0.55;
+            let horiz_close = r.x <= prev.x + prev.w + 0.012 && r.x + r.w >= prev.x - 0.006;
+            if same_line && horiz_close {
+                let x1 = prev.x.min(r.x);
+                let y1 = prev.y.min(r.y);
+                let x2 = (prev.x + prev.w).max(r.x + r.w);
+                let y2 = (prev.y + prev.h).max(r.y + r.h);
+                prev.x = x1;
+                prev.y = y1;
+                prev.w = x2 - x1;
+                prev.h = y2 - y1;
+                continue;
+            }
+        }
+        merged.push(r);
+    }
+    merged
+}
+
+pub fn parse_page_range(input: &str, max_pages: usize) -> Vec<usize> {
+    if max_pages == 0 {
+        return vec![];
+    }
+    let trimmed = input.trim().to_lowercase();
+    if trimmed.is_empty() || trimmed == "all" {
+        return (1..=max_pages).collect();
+    }
+    let mut set = BTreeSet::new();
+    for part in trimmed.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        if part.is_empty() {
+            continue;
+        }
+        if let Some((a_s, b_s)) = part.split_once('-') {
+            if let (Ok(a), Ok(b)) = (a_s.trim().parse::<usize>(), b_s.trim().parse::<usize>()) {
+                let ca = a.clamp(1, max_pages);
+                let cb = b.clamp(1, max_pages);
+                for p in ca.min(cb)..=ca.max(cb) {
+                    set.insert(p);
+                }
+            }
+        } else if let Ok(p) = part.parse::<usize>() {
+            if (1..=max_pages).contains(&p) {
+                set.insert(p);
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
+pub fn compute_calibrated_distance(
+    start: NormPoint,
+    end: NormPoint,
+    page_width_pt: f64,
+    page_height_pt: f64,
+    units_per_pt: f64,
+) -> f64 {
+    let dx = (end.x - start.x) * page_width_pt;
+    let dy = (end.y - start.y) * page_height_pt;
+    dx.hypot(dy) * units_per_pt
+}
+
+// ---------------------------------------------------------------------------
+// 2. Acrobat Pro + Scientific PDF Pro Annotations (13 kinds + XFDF + Referee .md)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkupColor {
+    Amber,
+    Emerald,
+    Blue,
+    Red,
+    Slate,
+}
+
+impl MarkupColor {
+    pub fn hex(self) -> &'static str {
+        match self {
+            Self::Amber => "#d97706",
+            Self::Emerald => "#059669",
+            Self::Blue => "#1c447c",
+            Self::Red => "#b91c1c",
+            Self::Slate => "#475569",
+        }
+    }
+
+    pub fn rgb(self) -> (f64, f64, f64) {
+        match self {
+            Self::Amber => (0.96, 0.62, 0.04),
+            Self::Emerald => (0.06, 0.72, 0.51),
+            Self::Blue => (0.11, 0.27, 0.49),
+            Self::Red => (0.86, 0.15, 0.15),
+            Self::Slate => (0.39, 0.45, 0.55),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Amber => "Key Finding",
+            Self::Emerald => "Method",
+            Self::Blue => "Equation",
+            Self::Red => "Critique",
+            Self::Slate => "Follow-up",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnnotationKind {
+    Highlight,
+    Underline,
+    Squiggly,
+    Strikethrough,
+    AreaHighlight,
+    Ink,
+    Line,
+    Arrow,
+    Rect,
+    Ellipse,
+    Note,
+    Text,
+    Stamp,
+    Redaction,
+    Signature,
+    Measure,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfProAnnotation {
+    pub id: String,
+    pub kind: AnnotationKind,
+    pub page: usize,
+    pub color: MarkupColor,
+    #[serde(default)]
+    pub rects: Vec<NormRect>,
+    #[serde(default)]
+    pub rect: Option<NormRect>,
+    #[serde(default)]
+    pub points: Vec<NormPoint>,
+    #[serde(default)]
+    pub start: Option<NormPoint>,
+    #[serde(default)]
+    pub end: Option<NormPoint>,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub quote: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub stroke_width: f64,
+    #[serde(default)]
+    pub font_size: f64,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+pub fn rotate_annotation_canonical(ann: &PdfProAnnotation, delta: i32) -> PdfProAnnotation {
+    let r = normalize_angle(delta);
+    let mut out = ann.clone();
+    if r == 0 {
+        return out;
+    }
+    out.rects = ann
+        .rects
+        .iter()
+        .map(|b| canonical_to_screen_rect(*b, r))
+        .collect();
+    out.rect = ann.rect.map(|b| canonical_to_screen_rect(b, r));
+    out.points = ann
+        .points
+        .iter()
+        .map(|p| canonical_to_screen_point(*p, r))
+        .collect();
+    out.start = ann.start.map(|p| canonical_to_screen_point(p, r));
+    out.end = ann.end.map(|p| canonical_to_screen_point(p, r));
+    if let (Some(x), Some(y)) = (ann.x, ann.y) {
+        let p = canonical_to_screen_point(NormPoint { x, y }, r);
+        out.x = Some(p.x);
+        out.y = Some(p.y);
+    }
+    out
+}
+
+pub fn remap_annotations_after_organize(
+    annotations: &[PdfProAnnotation],
+    operations: &[PageRemapOp],
+) -> Vec<PdfProAnnotation> {
+    let mut by_source: HashMap<usize, Vec<&PdfProAnnotation>> = HashMap::new();
+    for a in annotations {
+        by_source.entry(a.page).or_default().push(a);
+    }
+    let mut out = Vec::new();
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    for (idx, op) in operations.iter().enumerate() {
+        if op.source_page == 0 {
+            continue;
+        }
+        let new_page = idx + 1;
+        let Some(orig_list) = by_source.get(&op.source_page) else {
+            continue;
+        };
+        let dup_idx = *seen.get(&op.source_page).unwrap_or(&0);
+        seen.insert(op.source_page, dup_idx + 1);
+        for ann in orig_list {
+            let mut rotated = rotate_annotation_canonical(ann, op.rotate_delta);
+            if dup_idx > 0 {
+                rotated.id = format!("{}-dup{}", rotated.id, dup_idx);
+            }
+            rotated.page = new_page;
+            out.push(rotated);
+        }
+    }
+    out
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+pub fn export_annotations_xfdf(annotations: &[PdfProAnnotation], file_name: &str) -> String {
+    let mut rows = Vec::new();
+    for ann in annotations {
+        let page0 = ann.page.saturating_sub(1);
+        let hex = ann.color.hex();
+        let author_attr = if ann.author.is_empty() {
+            String::new()
+        } else {
+            format!(" title=\"{}\"", xml_escape(&ann.author))
+        };
+        let date_attr = format!(" creationdate=\"{}\"", xml_escape(&ann.created_at));
+        let tag = match ann.kind {
+            AnnotationKind::Highlight => "highlight",
+            AnnotationKind::Underline => "underline",
+            AnnotationKind::Squiggly => "squiggly",
+            AnnotationKind::Strikethrough => "strikeout",
+            AnnotationKind::Note => "text",
+            AnnotationKind::Text => "freetext",
+            AnnotationKind::Stamp => "stamp",
+            AnnotationKind::Line | AnnotationKind::Arrow | AnnotationKind::Measure => "line",
+            AnnotationKind::Ellipse => "circle",
+            AnnotationKind::Ink => "ink",
+            _ => "square",
+        };
+        let r = ann
+            .rect
+            .or_else(|| ann.rects.first().copied())
+            .unwrap_or(NormRect {
+                x: ann.x.unwrap_or(0.1),
+                y: ann.y.unwrap_or(0.1),
+                w: 0.12,
+                h: 0.03,
+            });
+        let rect_attr = format!(
+            "{:.1},{:.1},{:.1},{:.1}",
+            r.x * 612.0,
+            (1.0 - r.y - r.h) * 792.0,
+            (r.x + r.w) * 612.0,
+            (1.0 - r.y) * 792.0
+        );
+        let body = if !ann.quote.is_empty() && !ann.text.is_empty() {
+            format!("{} — {}", ann.quote, ann.text)
+        } else if !ann.quote.is_empty() {
+            ann.quote.clone()
+        } else if !ann.text.is_empty() {
+            ann.text.clone()
+        } else {
+            ann.label.clone()
+        };
+        rows.push(format!(
+            "    <{tag} page=\"{page0}\" color=\"{hex}\" name=\"{}\" rect=\"{rect_attr}\"{author_attr}{date_attr}><contents>{}</contents></{tag}>",
+            xml_escape(&ann.id),
+            xml_escape(&body)
+        ));
+    }
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xml:space=\"preserve\">\n  <f href=\"{}\" />\n  <annots>\n{}\n  </annots>\n</xfdf>",
+        xml_escape(file_name),
+        rows.join("\n")
+    )
+}
+
+pub fn export_referee_summary_markdown(
+    title: &str,
+    citekey: &str,
+    annotations: &[PdfProAnnotation],
+) -> String {
+    let mut sorted = annotations.to_vec();
+    sorted.sort_by(|a, b| a.page.cmp(&b.page).then_with(|| a.created_at.cmp(&b.created_at)));
+    let mut lines = vec![
+        "# Peer-Review & PDF Markup Summary".to_string(),
+        String::new(),
+        format!("- **Manuscript:** {title}"),
+        format!("- **Citekey:** `{citekey}`"),
+        format!("- **Total Marks:** {}", sorted.len()),
+        String::new(),
+    ];
+    let mut cur_page = 0usize;
+    for ann in &sorted {
+        if ann.page != cur_page {
+            cur_page = ann.page;
+            lines.push(format!("## Page {cur_page}"));
+            lines.push(String::new());
+        }
+        let body = if !ann.quote.is_empty() {
+            format!("“{}”", ann.quote)
+        } else if !ann.text.is_empty() {
+            ann.text.clone()
+        } else if !ann.label.is_empty() {
+            ann.label.clone()
+        } else {
+            ann.color.label().to_string()
+        };
+        lines.push(format!(
+            "- **{:?} ({})**: {}",
+            ann.kind,
+            ann.color.label(),
+            body
+        ));
+    }
+    lines.join("\n")
+}
+
+// ---------------------------------------------------------------------------
+// 3. Scientific Table Extractor (CSV, Markdown, LaTeX booktabs)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawTextGlyphBox {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractedTable {
+    pub rows: Vec<Vec<String>>,
+    pub csv: String,
+    pub markdown: String,
+    pub latex: String,
+}
+
+fn escape_csv_cell(cell: &str) -> String {
+    if cell.contains(',') || cell.contains('"') || cell.contains('\n') || cell.contains('\r') {
+        format!("\"{}\"", cell.replace('"', "\"\""))
+    } else {
+        cell.to_string()
+    }
+}
+
+fn escape_latex_cell(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len() + 8);
+    for ch in cell.chars() {
+        match ch {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '&' | '%' | '$' | '#' | '_' | '{' | '}' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '~' => out.push_str("\\textasciitilde{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub fn extract_table_from_text_boxes(
+    boxes: &[RawTextGlyphBox],
+    region: NormRect,
+) -> ExtractedTable {
+    let rx2 = region.x + region.w;
+    let ry2 = region.y + region.h;
+    let mut inside: Vec<&RawTextGlyphBox> = boxes
+        .iter()
+        .filter(|b| {
+            if b.text.trim().is_empty() {
+                return false;
+            }
+            let cx = b.x + b.w * 0.5;
+            let cy = b.y + b.h * 0.5;
+            cx >= region.x && cx <= rx2 && cy >= region.y && cy <= ry2
+        })
+        .collect();
+
+    if inside.is_empty() {
+        return ExtractedTable {
+            rows: vec![],
+            csv: String::new(),
+            markdown: String::new(),
+            latex: String::new(),
+        };
+    }
+
+    inside.sort_by(|a, b| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x)));
+    let median_h = inside[inside.len() / 2].h.max(0.008);
+    let row_tol = (median_h * 0.65).max(0.006);
+
+    let mut row_groups: Vec<Vec<&RawTextGlyphBox>> = Vec::new();
+    for item in inside {
+        let mid = item.y + item.h * 0.5;
+        if let Some(last) = row_groups.last_mut() {
+            let last_mid = last.iter().map(|x| x.y + x.h * 0.5).sum::<f64>() / last.len() as f64;
+            if (mid - last_mid).abs() <= row_tol {
+                last.push(item);
+                continue;
+            }
+        }
+        row_groups.push(vec![item]);
+    }
+
+    struct Span {
+        text: String,
+        x1: f64,
+        x2: f64,
+    }
+    let word_gap_tol = (median_h * 1.15).max(0.012);
+    let row_spans: Vec<Vec<Span>> = row_groups
+        .into_iter()
+        .map(|mut row| {
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let mut spans: Vec<Span> = Vec::new();
+            for item in row {
+                let t = item.text.trim();
+                if let Some(prev) = spans.last_mut() {
+                    if item.x - prev.x2 <= word_gap_tol {
+                        prev.text = format!("{} {}", prev.text, t);
+                        prev.x2 = prev.x2.max(item.x + item.w);
+                        continue;
+                    }
+                }
+                spans.push(Span {
+                    text: t.to_string(),
+                    x1: item.x,
+                    x2: item.x + item.w,
+                });
+            }
+            spans
+        })
+        .collect();
+
+    let mut all_lefts: Vec<f64> = row_spans
+        .iter()
+        .flat_map(|r| r.iter().map(|s| s.x1))
+        .collect();
+    all_lefts.sort_by(|a, b| a.total_cmp(b));
+    let col_tol = (region.w * 0.045).max(0.025);
+    let mut anchors: Vec<f64> = Vec::new();
+    for lx in all_lefts {
+        if !anchors.iter().any(|c| (c - lx).abs() <= col_tol) {
+            anchors.push(lx);
+        }
+    }
+    anchors.sort_by(|a, b| a.total_cmp(b));
+
+    let ncols = anchors.len().max(1);
+    let grid: Vec<Vec<String>> = row_spans
+        .into_iter()
+        .map(|spans| {
+            let mut row = vec![String::new(); ncols];
+            for sp in spans {
+                let mut best_c = 0;
+                let mut best_d = f64::INFINITY;
+                for (c, &ax) in anchors.iter().enumerate() {
+                    let d = (sp.x1 - ax).abs();
+                    if d < best_d {
+                        best_d = d;
+                        best_c = c;
+                    }
+                }
+                if row[best_c].is_empty() {
+                    row[best_c] = sp.text;
+                } else {
+                    row[best_c] = format!("{} {}", row[best_c], sp.text);
+                }
+            }
+            row
+        })
+        .collect();
+
+    let active_cols: Vec<usize> = (0..ncols)
+        .filter(|&c| grid.iter().any(|r| !r[c].trim().is_empty()))
+        .collect();
+    let rows: Vec<Vec<String>> = grid
+        .into_iter()
+        .map(|r| active_cols.iter().map(|&c| r[c].clone()).collect())
+        .collect();
+
+    let csv = rows
+        .iter()
+        .map(|r| r.iter().map(|c| escape_csv_cell(c)).collect::<Vec<_>>().join(","))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let header = rows.first().cloned().unwrap_or_default();
+    let mut md_lines = Vec::new();
+    if !rows.is_empty() {
+        md_lines.push(format!(
+            "| {} |",
+            header
+                .iter()
+                .map(|c| c.replace('|', "\\|"))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ));
+        md_lines.push(format!(
+            "| {} |",
+            header.iter().map(|_| "---").collect::<Vec<_>>().join(" | ")
+        ));
+        for r in rows.iter().skip(1) {
+            md_lines.push(format!(
+                "| {} |",
+                r.iter()
+                    .map(|c| c.replace('|', "\\|"))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            ));
+        }
+    }
+    let markdown = md_lines.join("\n");
+
+    let col_spec: String = (0..header.len())
+        .map(|i| if i == 0 { 'l' } else { 'r' })
+        .collect();
+    let mut latex_lines = Vec::new();
+    if !rows.is_empty() {
+        latex_lines.push(format!("\\begin{{tabular}}{{{col_spec}}}"));
+        latex_lines.push("\\toprule".to_string());
+        latex_lines.push(format!(
+            "{} \\\\",
+            header
+                .iter()
+                .map(|c| escape_latex_cell(c))
+                .collect::<Vec<_>>()
+                .join(" & ")
+        ));
+        latex_lines.push("\\midrule".to_string());
+        for r in rows.iter().skip(1) {
+            latex_lines.push(format!(
+                "{} \\\\",
+                r.iter()
+                    .map(|c| escape_latex_cell(c))
+                    .collect::<Vec<_>>()
+                    .join(" & ")
+            ));
+        }
+        latex_lines.push("\\bottomrule".to_string());
+        latex_lines.push("\\end{tabular}".to_string());
+    }
+    let latex = latex_lines.join("\n");
+
+    ExtractedTable {
+        rows,
+        csv,
+        markdown,
+        latex,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Manuscript Revision Diff Engine (Word LCS + Numeric Alerts + Pixel Diff)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiffOp {
+    Equal,
+    Insert,
+    Delete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiffToken {
+    pub op: DiffOp,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangedNumber {
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageTextDiffResult {
+    pub page: usize,
+    pub tokens: Vec<DiffToken>,
+    pub insertions: usize,
+    pub deletions: usize,
+    pub changed_numbers: Vec<ChangedNumber>,
+}
+
+fn lcs_diff_words<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<DiffToken> {
+    let m = a.len();
+    let n = b.len();
+    if m == 0 {
+        return b
+            .iter()
+            .map(|w| DiffToken { op: DiffOp::Insert, text: (*w).to_string() })
+            .collect();
+    }
+    if n == 0 {
+        return a
+            .iter()
+            .map(|w| DiffToken { op: DiffOp::Delete, text: (*w).to_string() })
+            .collect();
+    }
+    let stride = n + 1;
+    let mut dp = vec![0u32; (m + 1) * stride];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            if a[i] == b[j] {
+                dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
+            } else {
+                dp[i * stride + j] = dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)]);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < m && j < n {
+        if a[i] == b[j] {
+            out.push(DiffToken { op: DiffOp::Equal, text: a[i].to_string() });
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
+            out.push(DiffToken { op: DiffOp::Delete, text: a[i].to_string() });
+            i += 1;
+        } else {
+            out.push(DiffToken { op: DiffOp::Insert, text: b[j].to_string() });
+            j += 1;
+        }
+    }
+    while i < m {
+        out.push(DiffToken { op: DiffOp::Delete, text: a[i].to_string() });
+        i += 1;
+    }
+    while j < n {
+        out.push(DiffToken { op: DiffOp::Insert, text: b[j].to_string() });
+        j += 1;
+    }
+    out
+}
+
+fn extract_numbers(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_digit() || (ch == '.' && !cur.is_empty()) || (ch == '%' && !cur.is_empty()) {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            if cur.chars().any(|c| c.is_ascii_digit()) {
+                out.push(cur.clone());
+            }
+            cur.clear();
+        }
+    }
+    if cur.chars().any(|c| c.is_ascii_digit()) {
+        out.push(cur);
+    }
+    out
+}
+
+pub fn diff_page_text(text_a: &str, text_b: &str, page: usize) -> PageTextDiffResult {
+    let tok_a: Vec<&str> = text_a.split_whitespace().collect();
+    let tok_b: Vec<&str> = text_b.split_whitespace().collect();
+    let mut raw = Vec::new();
+    if tok_a.len() <= 450 && tok_b.len() <= 450 {
+        raw.extend(lcs_diff_words(&tok_a, &tok_b));
+    } else {
+        let max_len = tok_a.len().max(tok_b.len());
+        let mut idx = 0;
+        while idx < max_len {
+            let slice_a = &tok_a[idx.min(tok_a.len())..(idx + 300).min(tok_a.len())];
+            let slice_b = &tok_b[idx.min(tok_b.len())..(idx + 300).min(tok_b.len())];
+            raw.extend(lcs_diff_words(slice_a, slice_b));
+            idx += 300;
+        }
+    }
+
+    let mut tokens: Vec<DiffToken> = Vec::new();
+    let mut insertions = 0usize;
+    let mut deletions = 0usize;
+    for t in raw {
+        match t.op {
+            DiffOp::Insert => insertions += 1,
+            DiffOp::Delete => deletions += 1,
+            DiffOp::Equal => {}
+        }
+        if let Some(prev) = tokens.last_mut() {
+            if prev.op == t.op {
+                prev.text.push(' ');
+                prev.text.push_str(&t.text);
+                continue;
+            }
+        }
+        tokens.push(t);
+    }
+
+    let mut changed_numbers = Vec::new();
+    for pair in tokens.windows(2) {
+        if pair[0].op == DiffOp::Delete && pair[1].op == DiffOp::Insert {
+            let na = extract_numbers(&pair[0].text);
+            let nb = extract_numbers(&pair[1].text);
+            if !na.is_empty() && !nb.is_empty() && na != nb {
+                changed_numbers.push(ChangedNumber {
+                    before: pair[0].text.chars().take(60).collect(),
+                    after: pair[1].text.chars().take(60).collect(),
+                });
+            }
+        }
+    }
+
+    PageTextDiffResult {
+        page,
+        tokens,
+        insertions,
+        deletions,
+        changed_numbers,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct VisualDiffStats {
+    pub changed_pixels: usize,
+    pub total_pixels: usize,
+    pub change_percent: f64,
+}
+
+pub fn compute_visual_pixel_diff(
+    img_a: &[u8],
+    img_b: &[u8],
+    out_buf: &mut [u8],
+    threshold: u16,
+) -> VisualDiffStats {
+    let len = img_a.len().min(img_b.len()).min(out_buf.len()) & !3;
+    let total_pixels = len / 4;
+    let mut changed_pixels = 0usize;
+    let mut i = 0usize;
+    while i < len {
+        let (ra, ga, ba) = (img_a[i] as u16, img_a[i + 1] as u16, img_a[i + 2] as u16);
+        let (rb, gb, bb) = (img_b[i] as u16, img_b[i + 1] as u16, img_b[i + 2] as u16);
+        let diff = ra.abs_diff(rb) + ga.abs_diff(gb) + ba.abs_diff(bb);
+        if diff > threshold {
+            changed_pixels += 1;
+            if rb + gb + bb < ra + ga + ba {
+                out_buf[i] = 28;
+                out_buf[i + 1] = 68;
+                out_buf[i + 2] = 172;
+                out_buf[i + 3] = 255;
+            } else {
+                out_buf[i] = 198;
+                out_buf[i + 1] = 40;
+                out_buf[i + 2] = 40;
+                out_buf[i + 3] = 255;
+            }
+        } else {
+            let luma = (rb as f64) * 0.299 + (gb as f64) * 0.587 + (bb as f64) * 0.114;
+            let gray = (255.0 - (255.0 - luma) * 0.35).round().clamp(0.0, 255.0) as u8;
+            out_buf[i] = gray;
+            out_buf[i + 1] = gray;
+            out_buf[i + 2] = gray;
+            out_buf[i + 3] = 255;
+        }
+        i += 4;
+    }
+    VisualDiffStats {
+        changed_pixels,
+        total_pixels,
+        change_percent: if total_pixels > 0 {
+            (changed_pixels as f64 / total_pixels as f64) * 100.0
+        } else {
+            0.0
+        },
+    }
+}
+
+pub fn export_diff_summary_markdown(
+    name_a: &str,
+    name_b: &str,
+    diffs: &[PageTextDiffResult],
+) -> String {
+    let changed: Vec<&PageTextDiffResult> = diffs
+        .iter()
+        .filter(|d| d.insertions > 0 || d.deletions > 0)
+        .collect();
+    let mut lines = vec![
+        "# Manuscript Revision Diff Summary".to_string(),
+        String::new(),
+        format!("- **Baseline (v1):** {name_a}"),
+        format!("- **Revised (v2):** {name_b}"),
+        format!("- **Pages with text edits:** {} / {}", changed.len(), diffs.len()),
+        String::new(),
+    ];
+    for d in changed {
+        lines.push(format!(
+            "## Page {} (+{} / -{} words)",
+            d.page, d.insertions, d.deletions
+        ));
+        lines.push(String::new());
+        if !d.changed_numbers.is_empty() {
+            lines.push("**Numeric / Statistical Edits:**".to_string());
+            for n in d.changed_numbers.iter().take(12) {
+                lines.push(format!("- `{}` → `{}`", n.before, n.after));
+            }
+            lines.push(String::new());
+        }
+    }
+    lines.join("\n")
+}
+
+// ---------------------------------------------------------------------------
+// 5. Clean-Room Pure-Rust ISO 32000 Binary PDF Engineering Engine
+//    (Zero GPL/AGPL deps; real incremental-update & object-rewriting binary PDFs)
+// ---------------------------------------------------------------------------
+
+fn pdf_escape_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    for ch in s.chars() {
+        let mapped = match ch {
+            '“' | '”' => '"',
+            '‘' | '’' => '\'',
+            '—' | '–' => '-',
+            'µ' | 'μ' => 'u',
+            '×' => 'x',
+            '°' => ' ',
+            c if c.is_ascii() && (c as u32) >= 0x20 && (c as u32) <= 0x7E => c,
+            _ => '?',
+        };
+        match mapped {
+            '\\' => out.push_str("\\\\"),
+            '(' => out.push_str("\\("),
+            ')' => out.push_str("\\)"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Generates a clean, spec-compliant `%PDF-1.4` document with selectable Helvetica text
+/// and optional `/Info` metadata (useful for standalone reports and binary PDF round-trip tests).
+pub fn create_minimal_pdf(title: &str, author: &str, page_texts: &[&str]) -> Vec<u8> {
+    let pages_slice: Vec<&str> = if page_texts.is_empty() {
+        vec![""]
+    } else {
+        page_texts.to_vec()
+    };
+    let n_pages = pages_slice.len();
+    // Object layout:
+    // 1: Catalog, 2: Pages, 3: Helvetica Font, 4: Info,
+    // For page i (0..n): Page = 5 + 2*i, Content = 6 + 2*i
+    let mut objs: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let kids: Vec<String> = (0..n_pages).map(|i| format!("{} 0 R", 5 + 2 * i)).collect();
+    objs.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objs.insert(
+        2,
+        format!(
+            "<< /Type /Pages /Kids [ {} ] /Count {} >>",
+            kids.join(" "),
+            n_pages
+        )
+        .into_bytes(),
+    );
+    objs.insert(
+        3,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    );
+    objs.insert(
+        4,
+        format!(
+            "<< /Title ({}) /Author ({}) /Creator (Scientifica) >>",
+            pdf_escape_literal(title),
+            pdf_escape_literal(author)
+        )
+        .into_bytes(),
+    );
+
+    for (i, text) in pages_slice.iter().enumerate() {
+        let page_id = 5 + 2 * i;
+        let stream_id = 6 + 2 * i;
+        let mut stream = String::from("BT /F1 11 Tf 54 740 Td ");
+        for (li, line) in text.lines().enumerate() {
+            if li > 0 {
+                stream.push_str("0 -15 Td ");
+            }
+            stream.push_str(&format!("({}) Tj ", pdf_escape_literal(line)));
+        }
+        stream.push_str("ET");
+        let stream_bytes = stream.as_bytes();
+        objs.insert(
+            page_id,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {stream_id} 0 R >>"
+            )
+            .into_bytes(),
+        );
+        let mut s_obj = format!("<< /Length {} >>\nstream\n", stream_bytes.len()).into_bytes();
+        s_obj.extend_from_slice(stream_bytes);
+        s_obj.extend_from_slice(b"\nendstream");
+        objs.insert(stream_id, s_obj);
+    }
+
+    serialize_pdf_objects(&objs, 1, Some(4))
+}
+
+fn serialize_pdf_objects(
+    objs: &BTreeMap<usize, Vec<u8>>,
+    root_id: usize,
+    info_id: Option<usize>,
+) -> Vec<u8> {
+    let max_id = objs.keys().copied().max().unwrap_or(0);
+    let mut out = Vec::new();
+    out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    let mut offsets: BTreeMap<usize, usize> = BTreeMap::new();
+    for (&id, body) in objs {
+        offsets.insert(id, out.len());
+        out.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_offset = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", max_id + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for id in 1..=max_id {
+        if let Some(&off) = offsets.get(&id) {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        } else {
+            out.extend_from_slice(b"0000000000 65535 f \n");
+        }
+    }
+    let info_part = info_id
+        .map(|i| format!(" /Info {i} 0 R"))
+        .unwrap_or_default();
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root {root_id} 0 R{info_part} >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            max_id + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+fn parse_indirect_objects(bytes: &[u8]) -> Result<BTreeMap<usize, Vec<u8>>, String> {
+    if !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
+        return Err("Input is not a valid PDF binary (missing %PDF- header).".into());
+    }
+    let mut objs = BTreeMap::new();
+    let b = bytes;
+    let n = b.len();
+    let mut i = 0usize;
+    while i < n {
+        // Look for "<digits> <digits> obj" at start of line/token
+        if b[i].is_ascii_digit() && (i == 0 || matches!(b[i - 1], b'\n' | b'\r' | b' ' | b'\t')) {
+            let start_num = i;
+            while i < n && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            let obj_num_str = std::str::from_utf8(&b[start_num..i]).unwrap_or("");
+            if i < n && b[i] == b' ' {
+                i += 1;
+                let gen_start = i;
+                while i < n && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i > gen_start
+                    && i + 4 <= n
+                    && &b[i..i + 4] == b" obj"
+                    && matches!(b.get(i + 4), Some(b'\n' | b'\r' | b' ' | b'\t' | b'<' | b'['))
+                {
+                    if let Ok(id) = obj_num_str.parse::<usize>() {
+                        let mut body_start = i + 4;
+                        while body_start < n && matches!(b[body_start], b' ' | b'\t' | b'\r' | b'\n') {
+                            body_start += 1;
+                        }
+                        if let Some(rel_end) = find_subsequence(&b[body_start..], b"endobj") {
+                            let mut body_end = body_start + rel_end;
+                            while body_end > body_start
+                                && matches!(b[body_end - 1], b' ' | b'\t' | b'\r' | b'\n')
+                            {
+                                body_end -= 1;
+                            }
+                            objs.insert(id, b[body_start..body_end].to_vec());
+                            i = body_start + rel_end + 6;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    if objs.is_empty() {
+        return Err("No readable indirect PDF objects found (compressed object streams require PDFium/PDFKit).".into());
+    }
+    Ok(objs)
+}
+
+fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn find_page_object_ids(objs: &BTreeMap<usize, Vec<u8>>) -> Vec<usize> {
+    let mut pages = Vec::new();
+    for (&id, body) in objs {
+        if find_subsequence(body, b"/Type").is_some() {
+            let s = String::from_utf8_lossy(body);
+            // Match /Type /Page (not /Pages)
+            if let Some(pos) = s.find("/Type") {
+                let after = s[pos + 5..].trim_start();
+                if let Some(rest) = after.strip_prefix("/Page") {
+                    let next = rest.chars().next();
+                    if !matches!(next, Some('A'..='Z' | 'a'..='z' | '0'..='9')) {
+                        pages.push(id);
+                    }
+                }
+            }
+        }
+    }
+    pages
+}
+
+fn find_catalog_id(objs: &BTreeMap<usize, Vec<u8>>) -> Option<usize> {
+    for (&id, body) in objs {
+        let s = String::from_utf8_lossy(body);
+        if s.contains("/Catalog") {
+            return Some(id);
+        }
+    }
+    objs.keys().next().copied()
+}
+
+fn find_startxref_offset(bytes: &[u8]) -> Option<usize> {
+    let tail_start = bytes.len().saturating_sub(2048);
+    let tail = String::from_utf8_lossy(&bytes[tail_start..]);
+    let pos = tail.rfind("startxref")?;
+    let after = tail[pos + 9..].trim_start();
+    let num_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+    num_str.parse::<usize>().ok()
+}
+
+fn parse_mediabox(body: &[u8]) -> PdfBox {
+    let s = String::from_utf8_lossy(body);
+    for key in ["/CropBox", "/MediaBox"] {
+        if let Some(pos) = s.find(key) {
+            if let Some(lb) = s[pos..].find('[') {
+                if let Some(rb) = s[pos + lb..].find(']') {
+                    let inner = &s[pos + lb + 1..pos + lb + rb];
+                    let nums: Vec<f64> = inner
+                        .split_whitespace()
+                        .filter_map(|t| t.parse::<f64>().ok())
+                        .collect();
+                    if nums.len() == 4 {
+                        let x = nums[0].min(nums[2]);
+                        let y = nums[1].min(nums[3]);
+                        let w = (nums[2] - nums[0]).abs();
+                        let h = (nums[3] - nums[1]).abs();
+                        if w > 10.0 && h > 10.0 {
+                            return PdfBox { x, y, width: w, height: h };
+                        }
+                    }
+                }
+            }
+        }
+    }
+    PdfBox { x: 0.0, y: 0.0, width: 612.0, height: 792.0 }
+}
+
+fn parse_page_rotate(body: &[u8]) -> i32 {
+    let s = String::from_utf8_lossy(body);
+    if let Some(pos) = s.find("/Rotate") {
+        let after = s[pos + 7..].trim_start();
+        let num: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '-')
+            .collect();
+        if let Ok(deg) = num.parse::<i32>() {
+            return normalize_angle(deg);
+        }
+    }
+    0
+}
+
+fn append_incremental_update(
+    original: &[u8],
+    updated_objs: &BTreeMap<usize, Vec<u8>>,
+    root_id: usize,
+    info_id: Option<usize>,
+    new_size: usize,
+) -> Vec<u8> {
+    let prev_xref = find_startxref_offset(original);
+    let mut out = original.to_vec();
+    if !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    let mut offsets: Vec<(usize, usize)> = Vec::new();
+    for (&id, body) in updated_objs {
+        let off = out.len();
+        offsets.push((id, off));
+        out.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_off = out.len();
+    out.extend_from_slice(b"xref\n");
+    for (id, off) in offsets {
+        out.extend_from_slice(format!("{id} 1\n{off:010} 00000 n \n").as_bytes());
+    }
+    let prev_part = prev_xref.map(|p| format!(" /Prev {p}")).unwrap_or_default();
+    let info_part = info_id.map(|i| format!(" /Info {i} 0 R")).unwrap_or_default();
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {new_size} /Root {root_id} 0 R{info_part}{prev_part} >>\nstartxref\n{xref_off}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+fn inject_dict_entry(dict_bytes: &[u8], key: &str, value_snippet: &str) -> Vec<u8> {
+    let s = String::from_utf8_lossy(dict_bytes).into_owned();
+    let Some(end_pos) = s.rfind(">>") else {
+        return dict_bytes.to_vec();
+    };
+    let mut cleaned = s;
+    // Remove existing simple entry if present
+    if let Some(pos) = cleaned.find(key) {
+        let after = &cleaned[pos + key.len()..];
+        let trimmed_ws = after.len() - after.trim_start().len();
+        let val_start = pos + key.len() + trimmed_ws;
+        if val_start < cleaned.len() {
+            let mut val_end = val_start;
+            let bytes = cleaned.as_bytes();
+            if bytes[val_start] == b'[' {
+                if let Some(rb) = cleaned[val_start..].find(']') {
+                    val_end = val_start + rb + 1;
+                }
+            } else {
+                // Read until next '/' or '>>'
+                let rest = &cleaned[val_start..];
+                let stop = rest
+                    .find('/')
+                    .into_iter()
+                    .chain(rest.find(">>"))
+                    .min()
+                    .unwrap_or(rest.len());
+                val_end = val_start + stop;
+            }
+            if val_end > pos && val_end <= end_pos {
+                cleaned.replace_range(pos..val_end, " ");
+            }
+        }
+    }
+    if let Some(new_end) = cleaned.rfind(">>") {
+        cleaned.insert_str(new_end, &format!(" {key} {value_snippet} "));
+    }
+    cleaned.into_bytes()
+}
+
+fn attach_overlay_stream_to_page(
+    page_dict: &[u8],
+    overlay_stream_id: usize,
+    font_obj_id: usize,
+) -> Vec<u8> {
+    let mut s = String::from_utf8_lossy(page_dict).into_owned();
+    // 1. Wire /Contents to [orig overlay_stream_id 0 R]
+    if let Some(pos) = s.find("/Contents") {
+        let after = &s[pos + 9..];
+        let ws = after.len() - after.trim_start().len();
+        let val_start = pos + 9 + ws;
+        if s.as_bytes().get(val_start) == Some(&b'[') {
+            if let Some(rb) = s[val_start..].find(']') {
+                s.insert_str(val_start + rb, &format!(" {overlay_stream_id} 0 R "));
+            }
+        } else {
+            // Single indirect reference `N 0 R`
+            let rest = &s[val_start..];
+            if let Some(r_pos) = rest.find(" R") {
+                let single_ref = rest[..r_pos + 2].to_string();
+                s.replace_range(
+                    val_start..val_start + r_pos + 2,
+                    &format!("[ {single_ref} {overlay_stream_id} 0 R ]"),
+                );
+            }
+        }
+    } else if let Some(end_pos) = s.rfind(">>") {
+        s.insert_str(end_pos, &format!(" /Contents {overlay_stream_id} 0 R "));
+    }
+
+    // 2. Ensure /Font << /FSciFont font_obj_id 0 R >> is present inside /Resources
+    if let Some(fpos) = s.find("/Font") {
+        if let Some(open_rel) = s[fpos..].find("<<") {
+            let insert_at = fpos + open_rel + 2;
+            s.insert_str(insert_at, &format!(" /FSciFont {font_obj_id} 0 R "));
+        }
+    } else if let Some(rpos) = s.find("/Resources") {
+        if let Some(open_rel) = s[rpos..].find("<<") {
+            let insert_at = rpos + open_rel + 2;
+            s.insert_str(
+                insert_at,
+                &format!(" /Font << /FSciFont {font_obj_id} 0 R >> "),
+            );
+        }
+    } else if let Some(end_pos) = s.rfind(">>") {
+        s.insert_str(
+            end_pos,
+            &format!(" /Resources << /Font << /FSciFont {font_obj_id} 0 R >> >> "),
+        );
+    }
+
+    s.into_bytes()
+}
+
+/// 1-click Double-Blind PDF Sanitizer:
+/// - Wipes embedded XMP `<x:xmpmeta...>` packet bytes in-place (preserving original offsets)
+/// - Appends an ISO 32000 incremental update stripping `/Info` fields (`/Author`, `/Title`,
+///   `/Creator`, `/Producer`, `/Subject`, `/Keywords`) and removing `/Metadata` & `/OpenAction`.
+pub fn strip_pdf_metadata_double_blind(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or("Could not locate PDF /Catalog")?;
+    let max_id = objs.keys().copied().max().unwrap_or(1);
+
+    // Wipe any raw XMP metadata XML packet in place with spaces so byte offsets remain intact
+    let mut cleaned_base = bytes.to_vec();
+    if let Some(xmp_start) = find_subsequence(&cleaned_base, b"<x:xmpmeta") {
+        if let Some(xmp_end_rel) = find_subsequence(&cleaned_base[xmp_start..], b"</x:xmpmeta>") {
+            let xmp_end = xmp_start + xmp_end_rel + b"</x:xmpmeta>".len();
+            for byte in &mut cleaned_base[xmp_start..xmp_end] {
+                *byte = b' ';
+            }
+        }
+    }
+
+    let mut updates = BTreeMap::new();
+    let new_info_id = max_id + 1;
+    updates.insert(
+        new_info_id,
+        b"<< /Title () /Author () /Subject () /Keywords () /Creator () /Producer () >>".to_vec(),
+    );
+
+    if let Some(cat_body) = objs.get(&root_id) {
+        let mut cat = String::from_utf8_lossy(cat_body).into_owned();
+        for key in ["/Metadata", "/OpenAction"] {
+            if let Some(pos) = cat.find(key) {
+                let rest = &cat[pos + key.len()..];
+                let stop = rest
+                    .find('/')
+                    .into_iter()
+                    .chain(rest.find(">>"))
+                    .min()
+                    .unwrap_or(rest.len());
+                cat.replace_range(pos..pos + key.len() + stop, " ");
+            }
+        }
+        updates.insert(root_id, cat.into_bytes());
+    }
+
+    Ok(append_incremental_update(
+        &cleaned_base,
+        &updates,
+        root_id,
+        Some(new_info_id),
+        new_info_id + 1,
+    ))
+}
+
+/// Applies a diagonal text watermark onto selected pages via ISO 32000 PDF content stream overlay.
+pub fn apply_watermark_pdf(
+    bytes: &[u8],
+    text: &str,
+    angle_deg: f64,
+    font_size: f64,
+    page_range: &str,
+) -> Result<Vec<u8>, String> {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Err("Watermark text cannot be empty.".into());
+    }
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or("Could not locate PDF /Catalog")?;
+    let page_ids = find_page_object_ids(&objs);
+    let targets: BTreeSet<usize> = parse_page_range(page_range, page_ids.len())
+        .into_iter()
+        .collect();
+
+    let mut next_id = objs.keys().copied().max().unwrap_or(1) + 1;
+    let font_id = next_id;
+    next_id += 1;
+
+    let mut updates = BTreeMap::new();
+    updates.insert(
+        font_id,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec(),
+    );
+
+    let rad = angle_deg.to_radians();
+    let (sin_a, cos_a) = (rad.sin(), rad.cos());
+    let esc = pdf_escape_literal(clean);
+    let fsize = font_size.clamp(14.0, 96.0);
+
+    for (idx, &pid) in page_ids.iter().enumerate() {
+        if !targets.contains(&(idx + 1)) {
+            continue;
+        }
+        let body = &objs[&pid];
+        let cb = parse_mediabox(body);
+        let cx = cb.x + cb.width * 0.5;
+        let cy = cb.y + cb.height * 0.5;
+        let est_w = (clean.len() as f64) * fsize * 0.52;
+        let tx = cx - (est_w * 0.5) * cos_a;
+        let ty = cy - (est_w * 0.5) * sin_a;
+        let stream = format!(
+            "q 0.78 0.78 0.78 rg BT /FSciFont {fsize:.1} Tf {cos_a:.4} {sin_a:.4} {:.4} {cos_a:.4} {tx:.2} {ty:.2} Tm ({esc}) Tj ET Q",
+            -sin_a
+        );
+        let sid = next_id;
+        next_id += 1;
+        let mut s_obj = format!("<< /Length {} >>\nstream\n", stream.len()).into_bytes();
+        s_obj.extend_from_slice(stream.as_bytes());
+        s_obj.extend_from_slice(b"\nendstream");
+        updates.insert(sid, s_obj);
+        updates.insert(pid, attach_overlay_stream_to_page(body, sid, font_id));
+    }
+
+    Ok(append_incremental_update(bytes, &updates, root_id, None, next_id))
+}
+
+/// Stamps sequential Bates numbers (`STUDY-0001`) and optional footer onto selected pages.
+pub fn apply_bates_and_footer_pdf(
+    bytes: &[u8],
+    prefix: &str,
+    start: usize,
+    digits: usize,
+    footer_center: &str,
+    skip_first: bool,
+    page_range: &str,
+) -> Result<Vec<u8>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or("Could not locate PDF /Catalog")?;
+    let page_ids = find_page_object_ids(&objs);
+    let total = page_ids.len();
+    let targets: BTreeSet<usize> = parse_page_range(page_range, total).into_iter().collect();
+
+    let mut next_id = objs.keys().copied().max().unwrap_or(1) + 1;
+    let font_id = next_id;
+    next_id += 1;
+
+    let mut updates = BTreeMap::new();
+    updates.insert(
+        font_id,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    );
+
+    let mut counter = start;
+    let pad = digits.clamp(1, 10);
+    for (idx, &pid) in page_ids.iter().enumerate() {
+        let pnum = idx + 1;
+        if !targets.contains(&pnum) || (skip_first && pnum == 1) {
+            continue;
+        }
+        let body = &objs[&pid];
+        let cb = parse_mediabox(body);
+        let bates = format!("{prefix}{counter:0pad$}");
+        counter += 1;
+
+        let mut ops = String::from("q 0.22 0.25 0.30 rg ");
+        let bx = cb.x + cb.width - 32.0 - (bates.len() as f64) * 5.0;
+        let by = cb.y + 14.0;
+        ops.push_str(&format!(
+            "BT /FSciFont 9 Tf {bx:.2} {by:.2} Td ({}) Tj ET ",
+            pdf_escape_literal(&bates)
+        ));
+        if !footer_center.trim().is_empty() {
+            let expanded = footer_center
+                .replace("{page}", &pnum.to_string())
+                .replace("{total}", &total.to_string());
+            let fx = cb.x + (cb.width - (expanded.len() as f64) * 4.6) * 0.5;
+            ops.push_str(&format!(
+                "BT /FSciFont 9 Tf {fx:.2} {by:.2} Td ({}) Tj ET ",
+                pdf_escape_literal(&expanded)
+            ));
+        }
+        ops.push('Q');
+
+        let sid = next_id;
+        next_id += 1;
+        let mut s_obj = format!("<< /Length {} >>\nstream\n", ops.len()).into_bytes();
+        s_obj.extend_from_slice(ops.as_bytes());
+        s_obj.extend_from_slice(b"\nendstream");
+        updates.insert(sid, s_obj);
+        updates.insert(pid, attach_overlay_stream_to_page(body, sid, font_id));
+    }
+
+    Ok(append_incremental_update(bytes, &updates, root_id, None, next_id))
+}
+
+/// Trims PDF page margins by writing standard ISO 32000 `/CropBox` arrays on selected pages.
+pub fn crop_pdf_margins(
+    bytes: &[u8],
+    top_pct: f64,
+    right_pct: f64,
+    bottom_pct: f64,
+    left_pct: f64,
+    page_range: &str,
+) -> Result<Vec<u8>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or("Could not locate PDF /Catalog")?;
+    let page_ids = find_page_object_ids(&objs);
+    let targets: BTreeSet<usize> = parse_page_range(page_range, page_ids.len())
+        .into_iter()
+        .collect();
+    let max_id = objs.keys().copied().max().unwrap_or(1);
+
+    let tf = top_pct.clamp(0.0, 35.0) / 100.0;
+    let rf = right_pct.clamp(0.0, 35.0) / 100.0;
+    let bf = bottom_pct.clamp(0.0, 35.0) / 100.0;
+    let lf = left_pct.clamp(0.0, 35.0) / 100.0;
+
+    let mut updates = BTreeMap::new();
+    for (idx, &pid) in page_ids.iter().enumerate() {
+        if !targets.contains(&(idx + 1)) {
+            continue;
+        }
+        let body = &objs[&pid];
+        let cb = parse_mediabox(body);
+        let nx = cb.x + cb.width * lf;
+        let ny = cb.y + cb.height * bf;
+        let nw = (cb.width * (1.0 - lf - rf)).max(72.0);
+        let nh = (cb.height * (1.0 - tf - bf)).max(72.0);
+        let val = format!("[ {:.2} {:.2} {:.2} {:.2} ]", nx, ny, nx + nw, ny + nh);
+        updates.insert(pid, inject_dict_entry(body, "/CropBox", &val));
+    }
+
+    Ok(append_incremental_update(bytes, &updates, root_id, None, max_id + 1))
+}
+
+/// Rotates selected PDF pages clockwise by `rotate_delta` degrees via `/Rotate`.
+pub fn rotate_pdf_pages(
+    bytes: &[u8],
+    page_range: &str,
+    rotate_delta: i32,
+) -> Result<Vec<u8>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or("Could not locate PDF /Catalog")?;
+    let page_ids = find_page_object_ids(&objs);
+    let targets: BTreeSet<usize> = parse_page_range(page_range, page_ids.len())
+        .into_iter()
+        .collect();
+    let max_id = objs.keys().copied().max().unwrap_or(1);
+
+    let mut updates = BTreeMap::new();
+    for (idx, &pid) in page_ids.iter().enumerate() {
+        if !targets.contains(&(idx + 1)) {
+            continue;
+        }
+        let body = &objs[&pid];
+        let existing = parse_page_rotate(body);
+        let next_rot = normalize_angle(existing + rotate_delta);
+        updates.insert(pid, inject_dict_entry(body, "/Rotate", &next_rot.to_string()));
+    }
+
+    Ok(append_incremental_update(bytes, &updates, root_id, None, max_id + 1))
+}
+
+/// Burns canonical Acrobat/Scientific annotations directly into PDF page content streams.
+pub fn burn_annotations_pdf(
+    bytes: &[u8],
+    annotations: &[PdfProAnnotation],
+) -> Result<Vec<u8>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or("Could not locate PDF /Catalog")?;
+    let page_ids = find_page_object_ids(&objs);
+
+    let mut by_page: BTreeMap<usize, Vec<&PdfProAnnotation>> = BTreeMap::new();
+    for a in annotations {
+        by_page.entry(a.page).or_default().push(a);
+    }
+
+    let mut next_id = objs.keys().copied().max().unwrap_or(1) + 1;
+    let font_id = next_id;
+    next_id += 1;
+
+    let mut updates = BTreeMap::new();
+    updates.insert(
+        font_id,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec(),
+    );
+
+    for (page_num, annots) in by_page {
+        let Some(&pid) = page_ids.get(page_num.saturating_sub(1)) else {
+            continue;
+        };
+        let body = &objs[&pid];
+        let cb = parse_mediabox(body);
+        let rot = parse_page_rotate(body);
+        let mut ops = String::from("q ");
+        for ann in annots {
+            let (r, g, b) = ann.color.rgb();
+            match ann.kind {
+                AnnotationKind::Highlight | AnnotationKind::AreaHighlight => {
+                    let boxes: Vec<NormRect> = if !ann.rects.is_empty() {
+                        ann.rects.clone()
+                    } else {
+                        ann.rect.into_iter().collect()
+                    };
+                    for bx in boxes {
+                        let u = canonical_to_pdf_user_rect(bx, cb, rot);
+                        ops.push_str(&format!(
+                            "{r:.2} {g:.2} {b:.2} RG 0.8 w {:.2} {:.2} {:.2} {:.2} re S ",
+                            u.x, u.y, u.width, u.height
+                        ));
+                    }
+                }
+                AnnotationKind::Underline | AnnotationKind::Squiggly | AnnotationKind::Strikethrough => {
+                    let y_frac = if ann.kind == AnnotationKind::Strikethrough { 0.5 } else { 1.0 };
+                    for bx in &ann.rects {
+                        let p1 = canonical_to_pdf_user_point(NormPoint { x: bx.x, y: bx.y + bx.h * y_frac }, cb, rot);
+                        let p2 = canonical_to_pdf_user_point(NormPoint { x: bx.x + bx.w, y: bx.y + bx.h * y_frac }, cb, rot);
+                        ops.push_str(&format!(
+                            "{r:.2} {g:.2} {b:.2} RG 1.4 w {:.2} {:.2} m {:.2} {:.2} l S ",
+                            p1.0, p1.1, p2.0, p2.1
+                        ));
+                    }
+                }
+                AnnotationKind::Ink => {
+                    if ann.points.len() >= 2 {
+                        let w = ann.stroke_width.clamp(1.0, 6.0);
+                        let p0 = canonical_to_pdf_user_point(ann.points[0], cb, rot);
+                        ops.push_str(&format!("{r:.2} {g:.2} {b:.2} RG {w:.2} w {:.2} {:.2} m ", p0.0, p0.1));
+                        for &pt in &ann.points[1..] {
+                            let p = canonical_to_pdf_user_point(pt, cb, rot);
+                            ops.push_str(&format!("{:.2} {:.2} l ", p.0, p.1));
+                        }
+                        ops.push_str("S ");
+                    }
+                }
+                AnnotationKind::Line | AnnotationKind::Arrow | AnnotationKind::Measure => {
+                    if let (Some(st), Some(en)) = (ann.start, ann.end) {
+                        let p1 = canonical_to_pdf_user_point(st, cb, rot);
+                        let p2 = canonical_to_pdf_user_point(en, cb, rot);
+                        ops.push_str(&format!(
+                            "{r:.2} {g:.2} {b:.2} RG 1.6 w {:.2} {:.2} m {:.2} {:.2} l S ",
+                            p1.0, p1.1, p2.0, p2.1
+                        ));
+                        if !ann.label.is_empty() {
+                            let mx = (p1.0 + p2.0) * 0.5;
+                            let my = (p1.1 + p2.1) * 0.5 + 4.0;
+                            ops.push_str(&format!(
+                                "{r:.2} {g:.2} {b:.2} rg BT /FSciFont 8 Tf {mx:.2} {my:.2} Td ({}) Tj ET ",
+                                pdf_escape_literal(&ann.label)
+                            ));
+                        }
+                    }
+                }
+                AnnotationKind::Rect | AnnotationKind::Ellipse | AnnotationKind::Stamp => {
+                    if let Some(bx) = ann.rect {
+                        let u = canonical_to_pdf_user_rect(bx, cb, rot);
+                        ops.push_str(&format!(
+                            "{r:.2} {g:.2} {b:.2} RG 1.8 w {:.2} {:.2} {:.2} {:.2} re S ",
+                            u.x, u.y, u.width, u.height
+                        ));
+                        if !ann.label.is_empty() {
+                            ops.push_str(&format!(
+                                "{r:.2} {g:.2} {b:.2} rg BT /FSciFont 10 Tf {:.2} {:.2} Td ({}) Tj ET ",
+                                u.x + 5.0,
+                                u.y + u.height * 0.4,
+                                pdf_escape_literal(&ann.label)
+                            ));
+                        }
+                    }
+                }
+                AnnotationKind::Redaction => {
+                    if let Some(bx) = ann.rect {
+                        let u = canonical_to_pdf_user_rect(bx, cb, rot);
+                        ops.push_str(&format!(
+                            "0.04 0.04 0.05 rg {:.2} {:.2} {:.2} {:.2} re f ",
+                            u.x, u.y, u.width, u.height
+                        ));
+                        if !ann.label.is_empty() {
+                            ops.push_str(&format!(
+                                "1 1 1 rg BT /FSciFont 8 Tf {:.2} {:.2} Td ({}) Tj ET ",
+                                u.x + 3.0,
+                                u.y + u.height * 0.35,
+                                pdf_escape_literal(&ann.label)
+                            ));
+                        }
+                    }
+                }
+                AnnotationKind::Note | AnnotationKind::Text | AnnotationKind::Signature => {
+                    let pt = canonical_to_pdf_user_point(
+                        NormPoint { x: ann.x.unwrap_or(0.1), y: ann.y.unwrap_or(0.1) },
+                        cb,
+                        rot,
+                    );
+                    let txt = if !ann.text.is_empty() { &ann.text } else { &ann.label };
+                    let sz = if ann.font_size > 6.0 { ann.font_size.min(28.0) } else { 9.5 };
+                    ops.push_str(&format!(
+                        "{r:.2} {g:.2} {b:.2} rg BT /FSciFont {sz:.1} Tf {:.2} {:.2} Td ({}) Tj ET ",
+                        pt.0,
+                        pt.1,
+                        pdf_escape_literal(txt)
+                    ));
+                }
+            }
+        }
+        ops.push('Q');
+
+        let sid = next_id;
+        next_id += 1;
+        let mut s_obj = format!("<< /Length {} >>\nstream\n", ops.len()).into_bytes();
+        s_obj.extend_from_slice(ops.as_bytes());
+        s_obj.extend_from_slice(b"\nendstream");
+        updates.insert(sid, s_obj);
+        updates.insert(pid, attach_overlay_stream_to_page(body, sid, font_id));
+    }
+
+    Ok(append_incremental_update(bytes, &updates, root_id, None, next_id))
+}
+
+fn shift_indirect_refs(body: &[u8], offset: usize) -> Vec<u8> {
+    // Shift `N 0 R` references outside stream payloads
+    let stream_pos = find_subsequence(body, b"stream");
+    let head = match stream_pos {
+        Some(p) => &body[..p],
+        None => body,
+    };
+    let tail = match stream_pos {
+        Some(p) => &body[p..],
+        None => &[],
+    };
+    let bytes = head;
+    let n = bytes.len();
+    let mut out = Vec::with_capacity(n + 32);
+    let mut i = 0usize;
+    while i < n {
+        if bytes[i].is_ascii_digit()
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+        {
+            let num_start = i;
+            while i < n && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i + 4 <= n
+                && &bytes[i..i + 4] == b" 0 R"
+                && !matches!(bytes.get(i + 4), Some(b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'))
+            {
+                if let Ok(old_id) = std::str::from_utf8(&bytes[num_start..i])
+                    .unwrap_or("")
+                    .parse::<usize>()
+                {
+                    out.extend_from_slice(format!("{} 0 R", old_id + offset).as_bytes());
+                    i += 4;
+                    continue;
+                }
+            }
+            out.extend_from_slice(&bytes[num_start..i]);
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out.extend_from_slice(tail);
+    out
+}
+
+/// Merges two or more standalone PDF binaries into a unified valid `%PDF-1.4` document.
+pub fn merge_pdfs(docs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    if docs.is_empty() {
+        return Err("Provide at least one PDF document to merge.".into());
+    }
+    // 1 = Root Catalog, 2 = Root Pages
+    let mut merged: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let mut all_page_ids: Vec<usize> = Vec::new();
+    let mut next_offset = 2usize;
+
+    for doc_bytes in docs {
+        let objs = parse_indirect_objects(doc_bytes)?;
+        let page_ids = find_page_object_ids(&objs);
+        let page_set: BTreeSet<usize> = page_ids.iter().copied().collect();
+        let max_doc_id = objs.keys().copied().max().unwrap_or(0);
+
+        for (&old_id, body) in &objs {
+            let new_id = old_id + next_offset;
+            let mut shifted = shift_indirect_refs(body, next_offset);
+            if page_set.contains(&old_id) {
+                shifted = inject_dict_entry(&shifted, "/Parent", "2 0 R");
+                all_page_ids.push(new_id);
+            }
+            merged.insert(new_id, shifted);
+        }
+        next_offset += max_doc_id;
+    }
+
+    if all_page_ids.is_empty() {
+        return Err("No readable /Page objects found across input PDFs.".into());
+    }
+
+    let kids: Vec<String> = all_page_ids.iter().map(|id| format!("{id} 0 R")).collect();
+    merged.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    merged.insert(
+        2,
+        format!(
+            "<< /Type /Pages /Kids [ {} ] /Count {} >>",
+            kids.join(" "),
+            all_page_ids.len()
+        )
+        .into_bytes(),
+    );
+
+    Ok(serialize_pdf_objects(&merged, 1, None))
+}
+
+// ---------------------------------------------------------------------------
+// Unit Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_geometry_round_trips_all_rotations_and_cropbox() {
+        let pt = NormPoint { x: 0.22, y: 0.68 };
+        let rect = NormRect { x: 0.1, y: 0.2, w: 0.35, h: 0.15 };
+        for rot in [0, 90, 180, 270] {
+            let sp = canonical_to_screen_point(pt, rot);
+            let bp = screen_to_canonical_point(sp, rot);
+            assert!((bp.x - pt.x).abs() < 1e-6);
+            assert!((bp.y - pt.y).abs() < 1e-6);
+
+            let sr = canonical_to_screen_rect(rect, rot);
+            let br = screen_to_canonical_rect(sr, rot);
+            assert!((br.x - rect.x).abs() < 1e-6);
+            assert!((br.w - rect.w).abs() < 1e-6);
+        }
+
+        let cb = PdfBox { x: 50.0, y: 40.0, width: 500.0, height: 700.0 };
+        let (ux, uy) = canonical_to_pdf_user_point(NormPoint { x: 0.1, y: 0.2 }, cb, 90);
+        assert!((ux - 150.0).abs() < 1e-4);
+        assert!((uy - 110.0).abs() < 1e-4);
+        assert_eq!(parse_page_range("1-3, 5, 8-7", 10), vec![1, 2, 3, 5, 7, 8]);
+        let d = compute_calibrated_distance(
+            NormPoint { x: 0.1, y: 0.5 },
+            NormPoint { x: 0.1 + 72.0 / 612.0, y: 0.5 },
+            612.0,
+            792.0,
+            100.0 / 72.0,
+        );
+        assert!((d - 100.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn table_extractor_and_revision_diff_match_web_parity() {
+        let boxes = vec![
+            RawTextGlyphBox { text: "Model".into(), x: 0.1, y: 0.2, w: 0.08, h: 0.015 },
+            RawTextGlyphBox { text: "F1".into(), x: 0.35, y: 0.2, w: 0.05, h: 0.015 },
+            RawTextGlyphBox { text: "A & B".into(), x: 0.1, y: 0.25, w: 0.08, h: 0.015 },
+            RawTextGlyphBox { text: "92.4%".into(), x: 0.35, y: 0.25, w: 0.06, h: 0.015 },
+        ];
+        let tbl = extract_table_from_text_boxes(&boxes, NormRect { x: 0.0, y: 0.1, w: 0.8, h: 0.3 });
+        assert_eq!(tbl.rows.len(), 2);
+        assert!(tbl.csv.contains("A & B,92.4%"));
+        assert!(tbl.latex.contains("A \\& B"));
+        assert!(tbl.latex.contains("92.4\\%"));
+
+        let diff = diff_page_text("Cohort n = 48 p = 0.042", "Cohort n = 64 p = 0.008", 1);
+        assert!(diff.insertions > 0 && diff.deletions > 0);
+        assert!(!diff.changed_numbers.is_empty());
+
+        let img_a = [255u8, 255, 255, 255, 255, 255, 255, 255];
+        let img_b = [255u8, 255, 255, 255, 0, 0, 0, 255];
+        let mut out = [0u8; 8];
+        let stats = compute_visual_pixel_diff(&img_a, &img_b, &mut out, 28);
+        assert_eq!(stats.changed_pixels, 1);
+        assert!((stats.change_percent - 50.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn binary_pdf_pro_watermark_bates_crop_rotate_sanitize_burn_and_merge() {
+        let pdf1 = create_minimal_pdf("Secret Study", "Dr. Jane Doe", &["Page 1 text", "Page 2 text"]);
+        assert!(pdf1.starts_with(b"%PDF-1.4"));
+
+        let blinded = strip_pdf_metadata_double_blind(&pdf1).unwrap();
+        let blinded_str = String::from_utf8_lossy(&blinded);
+        assert!(blinded_str.contains("/Author ()"));
+
+        let wm = apply_watermark_pdf(&blinded, "CONFIDENTIAL", 45.0, 42.0, "all").unwrap();
+        assert!(String::from_utf8_lossy(&wm).contains("CONFIDENTIAL"));
+
+        let bates = apply_bates_and_footer_pdf(&wm, "STUDY-", 1, 4, "Page {page} of {total}", false, "all").unwrap();
+        assert!(String::from_utf8_lossy(&bates).contains("STUDY-0001"));
+        assert!(String::from_utf8_lossy(&bates).contains("STUDY-0002"));
+
+        let cropped = crop_pdf_margins(&bates, 6.0, 6.0, 6.0, 6.0, "1").unwrap();
+        assert!(String::from_utf8_lossy(&cropped).contains("/CropBox"));
+
+        let rotated = rotate_pdf_pages(&cropped, "2", 90).unwrap();
+        assert!(String::from_utf8_lossy(&rotated).contains("/Rotate 90"));
+
+        let annots = vec![PdfProAnnotation {
+            id: "a1".into(),
+            kind: AnnotationKind::Redaction,
+            page: 1,
+            color: MarkupColor::Red,
+            rects: vec![],
+            rect: Some(NormRect { x: 0.1, y: 0.2, w: 0.3, h: 0.05 }),
+            points: vec![],
+            start: None,
+            end: None,
+            x: None,
+            y: None,
+            quote: String::new(),
+            text: String::new(),
+            label: "[REDACTED]".into(),
+            author: "Reviewer 1".into(),
+            status: "open".into(),
+            stroke_width: 2.0,
+            font_size: 10.0,
+            created_at: "2026-12-30T00:00:00Z".into(),
+        }];
+        let burned = burn_annotations_pdf(&rotated, &annots).unwrap();
+        assert!(String::from_utf8_lossy(&burned).contains("[REDACTED]"));
+
+        let xfdf = export_annotations_xfdf(&annots, "paper.pdf");
+        assert!(xfdf.contains("<xfdf xmlns=\"http://ns.adobe.com/xfdf/\""));
+        let md = export_referee_summary_markdown("Test", "doe2026", &annots);
+        assert!(md.contains("[REDACTED]"));
+
+        let pdf2 = create_minimal_pdf("Supplement", "Author", &["SI Page 1"]);
+        let merged = merge_pdfs(&[&pdf1, &pdf2]).unwrap();
+        assert!(String::from_utf8_lossy(&merged).contains("/Count 3"));
+    }
+}

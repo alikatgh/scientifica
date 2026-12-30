@@ -95,7 +95,7 @@ struct MobilePublicationDetailView: View {
                 if let att = state.attachments.first(where: { $0.publicationID == publication.id && $0.kind.isPDF }),
                    let url = state.vault.resolveURL(for: att) {
                     NavigationLink {
-                        MobilePDFKitView(url: url)
+                        MobilePDFStudioView(url: url, title: publication.title, citekey: publication.citekey)
                             .navigationTitle(publication.citekey)
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
@@ -129,16 +129,186 @@ struct MobilePublicationDetailView: View {
     }
 }
 
-struct MobilePDFKitView: UIViewRepresentable {
+struct MobilePDFStudioView: View {
     let url: URL
+    let title: String
+    let citekey: String
+
+    @State private var documentData: Data? = nil
+    @State private var annotations: [PDFAnnotationRecord] = []
+    @State private var showToolsSheet = false
+    @State private var statusBanner: String? = nil
+    @State private var currentPageIndex: Int = 0
+    @State private var exportedURL: URL? = nil
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let status = statusBanner {
+                HStack {
+                    Text(status).font(.caption).lineLimit(2)
+                    Spacer()
+                    if let exp = exportedURL {
+                        ShareLink(item: exp) {
+                            Label("Share", systemImage: "square.and.arrow.up").font(.caption.weight(.semibold))
+                        }
+                    }
+                    Button { statusBanner = nil } label: { Image(systemName: "xmark") }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.12))
+            }
+
+            MobilePDFKitView(data: documentData, fallbackURL: url, currentPageIndex: $currentPageIndex)
+        }
+        .onAppear {
+            if documentData == nil {
+                documentData = try? Data(contentsOf: url)
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    let rec = PDFAnnotationRecord(
+                        attachmentID: UUID(),
+                        publicationID: UUID(),
+                        pageIndex: currentPageIndex,
+                        kind: .note,
+                        color: .amber,
+                        rects: [NormalizedRect(x: 0.7, y: 0.1, width: 0.22, height: 0.05)],
+                        quotedText: "Mobile study note on p.\(currentPageIndex + 1)"
+                    )
+                    annotations.append(rec)
+                    statusBanner = "Pinned note on p.\(currentPageIndex + 1) (\(annotations.count) total)."
+                } label: {
+                    Image(systemName: "note.text.badge.plus")
+                }
+
+                Button { showToolsSheet = true } label: {
+                    Image(systemName: "wand.and.stars")
+                }
+            }
+        }
+        .sheet(isPresented: $showToolsSheet) {
+            NavigationStack {
+                List {
+                    Section("Acrobat Pro Document Engineering (100% Local)") {
+                        Button("Rotate Current Page 90° CW") { applyTool("rotate") }
+                        Button("Watermark (CONFIDENTIAL — DRAFT)") { applyTool("watermark") }
+                        Button("Stamp Headers & Bates (STUDY-0001)") { applyTool("bates") }
+                        Button("Crop Journal Margins (6%)") { applyTool("crop") }
+                        Button("Double-Blind Metadata Sanitizer") { applyTool("blind") }
+                    }
+                    Section("Export & Share") {
+                        Button("Burn \(annotations.count) Marks into Annotated PDF") { applyTool("annotated") }
+                        Button("Export Current Page as 300-DPI PNG") { applyTool("snip300") }
+                        Button("Copy Adobe XFDF (.xfdf)") {
+                            let xml = PDFProEngine.exportAnnotationsXFDF(annotations: annotations, fileName: "\(citekey).pdf")
+                            UIPasteboard.general.string = xml
+                            statusBanner = "Copied XFDF XML (\(annotations.count) marks)."
+                            showToolsSheet = false
+                        }
+                        Button("Copy Referee Summary (.md)") {
+                            let md = PDFProEngine.exportRefereeSummaryMarkdown(title: title, citekey: citekey, annotations: annotations)
+                            UIPasteboard.general.string = md
+                            statusBanner = "Copied Referee Summary Markdown."
+                            showToolsSheet = false
+                        }
+                    }
+                }
+                .navigationTitle("PDF Pro Tools")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { showToolsSheet = false } }
+                }
+            }
+        }
+    }
+
+    private func applyTool(_ mode: String) {
+        guard let src = documentData ?? (try? Data(contentsOf: url)) else { return }
+        do {
+            let out: Data
+            let filename: String
+            switch mode {
+            case "rotate":
+                let count = PDFDocument(data: src)?.pageCount ?? 1
+                let ops = (1...max(1, count)).map { p in PDFPageOperation(sourcePage: p, rotateDelta: p == currentPageIndex + 1 ? 90 : 0) }
+                out = try PDFProEngine.organizePages(data: src, operations: ops)
+                documentData = out
+                filename = "\(citekey)-rotated.pdf"
+            case "watermark":
+                out = try PDFProEngine.applyWatermark(data: src, options: PDFWatermarkOptions(text: "CONFIDENTIAL — DRAFT"))
+                documentData = out
+                filename = "\(citekey)-watermarked.pdf"
+            case "bates":
+                out = try PDFProEngine.applyHeaderFooterAndBates(data: src, options: PDFHeaderFooterBatesOptions(batesPrefix: "STUDY-", batesStart: 1))
+                documentData = out
+                filename = "\(citekey)-bates.pdf"
+            case "crop":
+                out = try PDFProEngine.cropMargins(data: src, margins: PDFCropMarginsPct(top: 6, right: 6, bottom: 6, left: 6))
+                documentData = out
+                filename = "\(citekey)-cropped.pdf"
+            case "blind":
+                out = try PDFProEngine.updateMetadata(data: src, fields: PDFMetadataFields(), sanitizeForDoubleBlind: true)
+                filename = "\(citekey)-blinded.pdf"
+            case "annotated":
+                out = try PDFProEngine.exportAnnotatedPDF(data: src, annotations: annotations)
+                filename = "\(citekey)-annotated.pdf"
+            case "snip300":
+                out = try PDFProEngine.renderHighDPISnipPNG(data: src, pageIndex: currentPageIndex, dpi: 300)
+                filename = "\(citekey)-p\(currentPageIndex + 1)-300dpi.png"
+            default:
+                return
+            }
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            try out.write(to: tmp, options: .atomic)
+            exportedURL = tmp
+            statusBanner = "Ready: \(filename) (\(out.count / 1024) KB)"
+            showToolsSheet = false
+        } catch {
+            statusBanner = "PDF Pro error: \(error.localizedDescription)"
+            showToolsSheet = false
+        }
+    }
+}
+
+struct MobilePDFKitView: UIViewRepresentable {
+    let data: Data?
+    let fallbackURL: URL
+    @Binding var currentPageIndex: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(currentPageIndex: $currentPageIndex) }
+
     func makeUIView(context: Context) -> PDFView {
         let v = PDFView()
         v.autoScales = true
         v.displayMode = .singlePageContinuous
-        v.document = PDFDocument(url: url)
+        v.document = data.flatMap { PDFDocument(data: $0) } ?? PDFDocument(url: fallbackURL)
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.pageChanged(_:)),
+            name: .PDFViewPageChanged,
+            object: v
+        )
         return v
     }
-    func updateUIView(_ uiView: PDFView, context: Context) {}
+
+    func updateUIView(_ uiView: PDFView, context: Context) {
+        if let data, context.coordinator.lastByteCount != data.count {
+            context.coordinator.lastByteCount = data.count
+            uiView.document = PDFDocument(data: data)
+        }
+    }
+
+    final class Coordinator: NSObject {
+        @Binding var currentPageIndex: Int
+        var lastByteCount: Int = 0
+        init(currentPageIndex: Binding<Int>) { _currentPageIndex = currentPageIndex }
+        @objc func pageChanged(_ note: Notification) {
+            guard let v = note.object as? PDFView, let page = v.currentPage, let doc = v.document else { return }
+            currentPageIndex = doc.index(for: page)
+        }
+    }
 }
 
 struct MobilePrismaTab: View {

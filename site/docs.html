@@ -28,7 +28,7 @@
     <div class="topbar-inner">
       <a class="brand-id" href="/">
         <span>Scientifica</span>
-        <span class="brand-ver">v3.1.0</span>
+        <span class="brand-ver">v3.2.0</span>
       </a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
@@ -174,6 +174,15 @@ $ scientifica stats welch "12.1,13.4,11.8,12.9" "9.4,10.1,9.8,10.5"
 $ scientifica stats fdr "0.001,0.02,0.04,0.50"
 $ scientifica stats meta "TrialA:0.45:0.12;TrialB:0.62:0.15;TrialC:0.30:0.10"
 
+# Local PDF Pro binary engineering (100% offline, zero GPL/AGPL deps)
+$ scientifica pdf blind-sanitize submission.pdf submission-blinded.pdf
+$ scientifica pdf watermark draft.pdf draft-wm.pdf "CONFIDENTIAL"
+$ scientifica pdf bates trial.pdf trial-bates.pdf --prefix STUDY- --start 1
+$ scientifica pdf crop proof.pdf proof-trimmed.pdf --margin 6
+$ scientifica pdf rotate figs.pdf figs-rot.pdf --pages 2 --angle 90
+$ scientifica pdf merge packet.pdf cover.pdf manuscript.pdf supplement.pdf
+$ scientifica pdf diff draft_v1.txt draft_v2.txt
+
 # Local SQLite library, BibTeX/RIS interchange &amp; SHA-256 research packs
 $ scientifica bib import cohort.bib
 $ scientifica lib search "Cryo-EM"
@@ -235,6 +244,10 @@ char *scientifica_fdr_json(const char *pvals_json);
 char *scientifica_audit_bibtex_json(const char *bibtex_utf8);
 char *scientifica_statcheck_json(const char *text_utf8);
 char *scientifica_blind_audit_json(const char *text_utf8);
+char *scientifica_diff_text_json(const char *payload_utf8);
+char *scientifica_extract_table_json(const char *payload_utf8);
+char *scientifica_export_xfdf(const char *annots_json, const char *file_name_utf8);
+char *scientifica_pdf_blind_sanitize_file(const char *in_path_utf8, const char *out_path_utf8);
 void  scientifica_free_string(char *ptr);</code></pre>
     </section>
 
@@ -258,17 +271,17 @@ void  scientifica_free_string(char *ptr);</code></pre>
             </tr>
             <tr>
               <td>macOS / iOS / iPadOS</td>
-              <td>SwiftUI + AppKit + PDFKit (<code>ScientificaCore</code>)</td>
+              <td>SwiftUI + AppKit/UIKit + PDFKit &amp; CoreGraphics <code>PDFProEngine</code> (forensic redaction, Bates, watermarks, crop, AcroForm, organize/merge, v1/v2 diff, 300-DPI snip, XFDF)</td>
               <td>SQLite WAL + FTS5</td>
             </tr>
             <tr>
               <td>Linux / Windows Desktop</td>
-              <td>Rust + Zed GPUI 0.3 + PDFium</td>
+              <td>Rust + Zed GPUI 0.3 + PDFium + pure-Rust <code>pdf_pro</code> (rotate, watermark, Bates, crop, blind-sanitize, XFDF/Referee)</td>
               <td>SQLite WAL + FTS5 (<code>scientifica-core</code>)</td>
             </tr>
             <tr>
               <td>Android</td>
-              <td>Kotlin + Jetpack Compose + native <code>PdfRenderer</code></td>
+              <td>Kotlin + Jetpack Compose + native <code>PdfRenderer</code> + pure-Kotlin <code>PdfBinaryProEngine</code> (rotate, watermark, Bates, crop, blind-sanitize, merge, XFDF/Referee)</td>
               <td>Atomic RFC-8259 JSON <code>ScientificaVault</code></td>
             </tr>
             <tr>
@@ -327,19 +340,19 @@ void  scientifica_free_string(char *ptr);</code></pre>
             <tr>
               <th>Component</th>
               <th>Test Command</th>
-              <th>Passing (v3.1.0)</th>
+              <th>Passing (v3.2.0)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><code>scientifica-core</code> &amp; CLI</td>
               <td class="col-mono">cargo test -p scientifica-core -p scientifica-cli</td>
-              <td class="status-pass">23 / 23</td>
+              <td class="status-pass">26 / 26</td>
             </tr>
             <tr>
               <td><code>ScientificaCore</code> (SwiftPM)</td>
               <td class="col-mono">swift test (Packages/ScientificaCore)</td>
-              <td class="status-pass">28 / 28</td>
+              <td class="status-pass">30 / 30</td>
             </tr>
             <tr>
               <td><code>web-app</code> (Browser PWA)</td>
@@ -349,7 +362,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
             <tr>
               <td><code>android</code> (Kotlin)</td>
               <td class="col-mono">gradle testDebugUnitTest</td>
-              <td class="status-pass">12 / 12</td>
+              <td class="status-pass">14 / 14</td>
             </tr>
             <tr>
               <td><code>gateway-worker</code> (DLP)</td>
@@ -369,7 +382,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
 <pre id="bibtexBlock"><code>@software{aulenor2026scientifica,
   author  = {Aulenor LLC},
   title   = {Scientifica: Local-First PDF Reader and Scientific Workbench},
-  version = {3.1.0},
+  version = {3.2.0},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/alikatgh/scientifica}
@@ -379,7 +392,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v3.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v3.2.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Home</a>
       <a href="https://app.scientifica.aulenor.com">PDF Workbench</a>

@@ -59,7 +59,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aulenor.scientifica.core.PdfAnnotationColor
 import com.aulenor.scientifica.core.PdfAnnotationLedger
+import com.aulenor.scientifica.core.PdfBinaryProEngine
+import com.aulenor.scientifica.core.PdfMarkupKind
 import com.aulenor.scientifica.core.PdfPageAnnotation
+import com.aulenor.scientifica.core.PdfProExporters
+import com.aulenor.scientifica.core.PdfProMarkup
 import com.aulenor.scientifica.core.PdfReadingMode
 import com.aulenor.scientifica.core.PdfViewportMath
 import kotlinx.coroutines.CancellationException
@@ -483,9 +487,12 @@ fun NativePdfReaderScreen(
     val scope = rememberCoroutineScope()
 
     var showNotesSheet by remember { mutableStateOf(false) }
+    var showProToolsSheet by remember { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
     var showReadingModeMenu by remember { mutableStateOf(false) }
     var notesFilterPageOnly by remember { mutableStateOf(false) }
+    var pendingSaveBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var proBanner by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(state, manageLifecycle) {
         onDispose {
@@ -501,6 +508,83 @@ fun NativePdfReaderScreen(
         if (uri != null) {
             state.openDocument(context, uri, scope)
         }
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        val payload = pendingSaveBytes
+        pendingSaveBytes = null
+        if (uri != null && payload != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(payload) }
+                }.onSuccess {
+                    withContext(Dispatchers.Main) {
+                        proBanner = "Saved PDF (${payload.size / 1024} KB) locally."
+                    }
+                }.onFailure { err ->
+                    withContext(Dispatchers.Main) {
+                        proBanner = "Save failed: ${err.message}"
+                    }
+                }
+            }
+        }
+    }
+
+    fun runAndroidPdfProAction(action: String) {
+        val srcUri = state.activeUri ?: return
+        val stem = state.documentTitle.removeSuffix(".pdf").ifBlank { "paper" }
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val srcBytes = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() }
+                    ?: error("Could not read active PDF bytes.")
+                when (action) {
+                    "rotate" -> "${stem}-rotated.pdf" to PdfBinaryProEngine.rotatePages(srcBytes, "${state.currentPageIndex + 1}", 90)
+                    "watermark" -> "${stem}-watermarked.pdf" to PdfBinaryProEngine.applyWatermark(srcBytes, "CONFIDENTIAL - DRAFT")
+                    "bates" -> "${stem}-bates.pdf" to PdfBinaryProEngine.applyBates(srcBytes, prefix = "STUDY-", start = 1, digits = 4)
+                    "crop" -> "${stem}-cropped.pdf" to PdfBinaryProEngine.cropMargins(srcBytes, 6.0, 6.0, 6.0, 6.0, "all")
+                    "blind" -> "${stem}-blinded.pdf" to PdfBinaryProEngine.stripMetadataDoubleBlind(srcBytes)
+                    else -> error("Unknown action")
+                }
+            }.onSuccess { (suggestedName, outBytes) ->
+                withContext(Dispatchers.Main) {
+                    showProToolsSheet = false
+                    pendingSaveBytes = outBytes
+                    savePdfLauncher.launch(suggestedName)
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    showProToolsSheet = false
+                    proBanner = "PDF Pro error: ${err.message}"
+                }
+            }
+        }
+    }
+
+    fun shareXfdfOrReferee(isXfdf: Boolean) {
+        val marks = state.ledger.sortedAnnotations().map { a ->
+            PdfProMarkup(
+                id = a.id,
+                kind = PdfMarkupKind.NOTE,
+                page = a.pageNumber,
+                color = a.color,
+                quote = a.excerpt,
+                text = a.note
+            )
+        }
+        val content = if (isXfdf) {
+            PdfProExporters.exportXfdf(marks, state.documentTitle.ifBlank { "paper.pdf" })
+        } else {
+            PdfProExporters.exportRefereeSummaryMarkdown(state.documentTitle, "scientifica", marks)
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = if (isXfdf) "application/xml" else "text/markdown"
+            putExtra(Intent.EXTRA_SUBJECT, if (isXfdf) "Scientifica XFDF — ${state.documentTitle}" else "Referee Summary — ${state.documentTitle}")
+            putExtra(Intent.EXTRA_TEXT, content)
+        }
+        showProToolsSheet = false
+        context.startActivity(Intent.createChooser(sendIntent, if (isXfdf) "Export Adobe XFDF" else "Export Referee Summary"))
     }
 
     fun launchPicker() {
@@ -558,12 +642,28 @@ fun NativePdfReaderScreen(
                     showReadingModeMenu = false
                 },
                 onOpenAnotherPdf = ::launchPicker,
+                onOpenProTools = { showProToolsSheet = true },
                 onTogglePin = { state.togglePinCurrentPage(scope) },
                 onOpenNotes = {
                     notesFilterPageOnly = false
                     showNotesSheet = true
                 }
             )
+
+            if (!proBanner.isNullOrBlank()) {
+                Surface(color = ReaderTeal.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(proBanner ?: "", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { proBanner = null }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss status", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
 
             HorizontalDivider()
 
@@ -657,6 +757,47 @@ fun NativePdfReaderScreen(
             },
             onExportMarkdown = ::shareMarkdownNotes
         )
+    }
+
+    if (showProToolsSheet && state.hasOpenDocument) {
+        ModalBottomSheet(onDismissRequest = { showProToolsSheet = false }) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("PDF Pro Document Engineering (100% Local)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Pure-Kotlin ISO 32000 binary PDF transforms — zero cloud uploads.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider()
+                listOf(
+                    "rotate" to "Rotate Page ${state.currentPageIndex + 1} (90° CW)",
+                    "watermark" to "Apply Diagonal Watermark (CONFIDENTIAL - DRAFT)",
+                    "bates" to "Stamp Sequential Bates Numbers (STUDY-0001)",
+                    "crop" to "Crop Journal Margins (6% /CropBox Trim)",
+                    "blind" to "Double-Blind Metadata Sanitizer (Strip Info & XMP)"
+                ).forEach { (key, label) ->
+                    OutlinedButton(
+                        onClick = { runAndroidPdfProAction(key) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(label, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                HorizontalDivider()
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { shareXfdfOrReferee(true) }, modifier = Modifier.weight(1f)) {
+                        Text("Export .xfdf")
+                    }
+                    Button(onClick = { shareXfdfOrReferee(false) }, modifier = Modifier.weight(1f)) {
+                        Text("Referee .md")
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
     }
 }
 
@@ -802,6 +943,7 @@ private fun ReaderHeaderStrip(
     onToggleReadingModeMenu: (Boolean) -> Unit,
     onSelectReadingMode: (PdfReadingMode) -> Unit,
     onOpenAnotherPdf: () -> Unit,
+    onOpenProTools: () -> Unit,
     onTogglePin: () -> Unit,
     onOpenNotes: () -> Unit
 ) {
@@ -842,6 +984,14 @@ private fun ReaderHeaderStrip(
                 Icon(
                     imageVector = Icons.Default.FolderOpen,
                     contentDescription = "Open another PDF"
+                )
+            }
+
+            IconButton(onClick = onOpenProTools) {
+                Icon(
+                    imageVector = Icons.Default.AutoFixHigh,
+                    contentDescription = "PDF Pro Document Tools",
+                    tint = ReaderTeal
                 )
             }
 

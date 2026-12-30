@@ -5,6 +5,7 @@ import AppKit
 import PDFKit
 import ScientificaCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum ReaderDrawerTab: String, CaseIterable, Identifiable {
     case annotations = "Annotations"
@@ -35,6 +36,10 @@ struct PDFReaderView: View {
     @State private var pdfDocument: PDFDocument? = nil
     @State private var pdfViewRef = PDFViewBox()
     @State private var pinnedPageIndex: Int? = nil
+    @State private var proStatusBanner: String? = nil
+    @State private var diffResults: [PDFPageTextDiff] = []
+    @State private var diffRevisedName: String = ""
+    @State private var showDiffSheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,6 +51,22 @@ struct PDFReaderView: View {
             if speechActive {
                 Divider()
                 speechBar
+            }
+            if let status = proStatusBanner {
+                Divider()
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(ScientificaTheme.accent)
+                    Text(status)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Spacer()
+                    Button { proStatusBanner = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(ScientificaTheme.accentSoft)
             }
             if let pinned = pinnedPageIndex, let page = pdfDocument?.page(at: pinned) {
                 Divider()
@@ -120,6 +141,40 @@ struct PDFReaderView: View {
         .onAppear { loadDocument() }
         .onChange(of: attachment.id) { _, _ in loadDocument() }
         .onDisappear { synthesizer.stopSpeaking(at: .immediate) }
+        .sheet(isPresented: $showDiffSheet) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Manuscript Diff: \(attachment.filename) → \(diffRevisedName)")
+                        .font(.headline)
+                    Spacer()
+                    Button("Copy Markdown") {
+                        let md = PDFDiffEngine.exportSummaryMarkdown(nameA: attachment.filename, nameB: diffRevisedName, diffs: diffResults)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(md, forType: .string)
+                        proStatusBanner = "Copied Revision Diff Markdown to clipboard."
+                    }
+                    .buttonStyle(.bordered)
+                    Button("Done") { showDiffSheet = false }
+                        .buttonStyle(.borderedProminent)
+                }
+                Divider()
+                List(diffResults.filter { $0.insertions > 0 || $0.deletions > 0 }, id: \.page) { d in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Page \(d.page) · +\(d.insertions) / -\(d.deletions) words")
+                            .font(.caption.weight(.semibold))
+                        if !d.changedNumbers.isEmpty {
+                            ForEach(Array(d.changedNumbers.prefix(6).enumerated()), id: \.offset) { _, cn in
+                                Text("Numeric edit: \(cn.before) → \(cn.after)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding()
+            .frame(minWidth: 520, minHeight: 400)
+        }
     }
 
     private func loadDocument() {
@@ -212,6 +267,16 @@ struct PDFReaderView: View {
                 .help("Underline Selected Text")
 
                 Button {
+                    createAnnotation(kind: .strikethrough)
+                } label: {
+                    Image(systemName: "strikethrough")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(selectedText.isEmpty)
+                .help("Strikethrough Selected Text")
+
+                Button {
                     captureCurrentPageFigureForChat()
                 } label: {
                     Image(systemName: "camera.viewfinder")
@@ -219,6 +284,37 @@ struct PDFReaderView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .help("Capture Current Page Snapshot for Vision AI Chat")
+
+                Menu {
+                    Section("On-Page Markup") {
+                        Button("Add Sticky Note on p.\(currentPage)") { addQuickPageMark(kind: .note, text: "Referee note on p.\(currentPage)") }
+                        Button("Place PEER REVIEW Stamp") { addQuickPageMark(kind: .stamp, text: "PEER REVIEW") }
+                        Button("Mark Selected Text for Redaction") { createAnnotation(kind: .redaction) }
+                            .disabled(selectedText.isEmpty)
+                    }
+                    Section("Acrobat Pro Document Engineering") {
+                        Button("Rotate Current Page 90° CW") { runPDFProTransform("rotate") }
+                        Button("Watermark (CONFIDENTIAL — DRAFT)…") { runPDFProTransform("watermark") }
+                        Button("Bates Numbering (STUDY-0001)…") { runPDFProTransform("bates") }
+                        Button("Crop Journal Margins (6%)…") { runPDFProTransform("crop") }
+                        Button("Double-Blind Metadata Sanitizer…") { runPDFProTransform("blind") }
+                        Button("Apply Irreversible Forensic Redactions (200 DPI)…") { runPDFProTransform("redact") }
+                        Button("Append & Merge Another PDF…") { runMergeAnotherPDF() }
+                    }
+                    Section("Scientific PDF Pro & Export") {
+                        Button("Compare Against Revised PDF (v1 vs v2 Diff)…") { runCompareRevisedPDF() }
+                        Button("Export 300-DPI Page PNG…") { runExport300DPISnip() }
+                        Button("Export Burned-In Annotated PDF…") { runPDFProTransform("exportAnnotated") }
+                        Button("Copy Adobe Acrobat XFDF (.xfdf)") { copyXFDFOrReferee(xfdf: true) }
+                        Button("Copy Peer-Review Summary (.md)") { copyXFDFOrReferee(xfdf: false) }
+                    }
+                } label: {
+                    Label("PDF Pro", systemImage: "wand.and.stars")
+                        .font(.caption.weight(.medium))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Acrobat Pro & Scientific PDF Pro Tools (100% Local)")
             }
 
             if !selectedText.isEmpty {
@@ -474,9 +570,14 @@ struct PDFReaderView: View {
         let bounds = selection.bounds(for: page)
         let pageBounds = page.bounds(for: .cropBox)
 
-        let subtype: PDFAnnotationSubtype = (kind == .underline) ? .underline : (kind == .strikethrough ? .strikeOut : .highlight)
+        let subtype: PDFAnnotationSubtype = switch kind {
+        case .underline, .squiggly: .underline
+        case .strikethrough: .strikeOut
+        case .redaction: PDFAnnotationSubtype(rawValue: "Redact")
+        default: .highlight
+        }
         let pdfAnn = PDFAnnotation(bounds: bounds, forType: subtype, withProperties: nil)
-        pdfAnn.color = ScientificaTheme.nsColor(for: activeColor)
+        pdfAnn.color = kind == .redaction ? NSColor.black : ScientificaTheme.nsColor(for: activeColor)
         page.addAnnotation(pdfAnn)
 
         let norm = NormalizedRect(
@@ -506,6 +607,155 @@ struct PDFReaderView: View {
               let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:]) else { return }
         state.stageFigureCrop(pngData: png, pageNumber: currentPage, attachment: attachment)
+    }
+
+    private func addQuickPageMark(kind: AnnotationKind, text: String) {
+        guard let doc = pdfDocument, let page = doc.page(at: max(0, currentPage - 1)) else { return }
+        let norm = NormalizedRect(x: 0.62, y: 0.08, width: 0.28, height: 0.06)
+        let bounds = PDFGeometry.canonicalToPDFUserRect(norm, cropBox: page.bounds(for: .cropBox), intrinsicRotate: page.rotation)
+        let ann = PDFAnnotation(bounds: bounds, forType: kind == .stamp ? .stamp : .text, withProperties: nil)
+        ann.color = ScientificaTheme.nsColor(for: activeColor)
+        ann.contents = text
+        page.addAnnotation(ann)
+        let record = PDFAnnotationRecord(
+            attachmentID: attachment.id,
+            publicationID: attachment.publicationID,
+            pageIndex: max(0, currentPage - 1),
+            kind: kind,
+            color: activeColor,
+            rects: [norm],
+            quotedText: text,
+            comment: text
+        )
+        state.saveAnnotation(record)
+        proStatusBanner = "Added \(kind.displayName) on p.\(currentPage)."
+    }
+
+    private func currentPDFData() -> Data? {
+        if let url = state.vault.resolveURL(for: attachment), let data = try? Data(contentsOf: url) {
+            return data
+        }
+        return pdfDocument?.dataRepresentation()
+    }
+
+    private func saveExportedData(_ data: Data, defaultName: String, contentType: UTType, successMessage: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = defaultName
+        panel.allowedContentTypes = [contentType]
+        if panel.runModal() == .OK, let dest = panel.url {
+            do {
+                try data.write(to: dest, options: .atomic)
+                proStatusBanner = "\(successMessage) → \(dest.lastPathComponent)"
+            } catch {
+                proStatusBanner = "Save failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func runPDFProTransform(_ mode: String) {
+        guard let src = currentPDFData() else { return }
+        let stem = (attachment.filename as NSString).deletingPathExtension
+        do {
+            let out: Data
+            let suffix: String
+            let label: String
+            switch mode {
+            case "rotate":
+                let ops = (1...max(1, totalPages)).map { p in
+                    PDFPageOperation(sourcePage: p, rotateDelta: p == currentPage ? 90 : 0)
+                }
+                out = try PDFProEngine.organizePages(data: src, operations: ops)
+                if let reloaded = PDFDocument(data: out) { pdfDocument = reloaded }
+                suffix = "rotated"
+                label = "Rotated p.\(currentPage) by 90° CW"
+            case "watermark":
+                out = try PDFProEngine.applyWatermark(data: src, options: PDFWatermarkOptions(text: "CONFIDENTIAL — DRAFT"))
+                suffix = "watermarked"
+                label = "Applied diagonal watermark"
+            case "bates":
+                out = try PDFProEngine.applyHeaderFooterAndBates(data: src, options: PDFHeaderFooterBatesOptions(batesPrefix: "STUDY-", batesStart: 1))
+                suffix = "bates"
+                label = "Stamped headers, footers & Bates numbers"
+            case "crop":
+                out = try PDFProEngine.cropMargins(data: src, margins: PDFCropMarginsPct(top: 6, right: 6, bottom: 6, left: 6))
+                suffix = "cropped"
+                label = "Cropped journal margins (6%)"
+            case "blind":
+                out = try PDFProEngine.updateMetadata(data: src, fields: PDFMetadataFields(), sanitizeForDoubleBlind: true)
+                suffix = "blinded-sanitized"
+                label = "Stripped Info metadata for double-blind submission"
+            case "redact":
+                let anns = state.annotationsFor(attachment.id).filter { $0.kind == .redaction }
+                var byPage: [Int: [NormalizedRect]] = [:]
+                for a in anns { byPage[a.pageIndex + 1, default: []].append(contentsOf: a.rects) }
+                guard !byPage.isEmpty else {
+                    proStatusBanner = "Select text and choose 'Mark Selected Text for Redaction' first."
+                    return
+                }
+                out = try PDFProEngine.applyForensicRedactions(data: src, redactionsByPage: byPage, dpi: 200, stripMetadata: true)
+                suffix = "redacted-sanitized"
+                label = "Applied 200-DPI irreversible forensic redactions"
+            case "exportAnnotated":
+                let anns = state.annotationsFor(attachment.id)
+                out = try PDFProEngine.exportAnnotatedPDF(data: src, annotations: anns)
+                suffix = "annotated"
+                label = "Burned \(anns.count) annotations into standalone PDF"
+            default:
+                return
+            }
+            saveExportedData(out, defaultName: "\(stem)-\(suffix).pdf", contentType: .pdf, successMessage: label)
+        } catch {
+            proStatusBanner = "PDF Pro error: \(error.localizedDescription)"
+        }
+    }
+
+    private func runMergeAnotherPDF() {
+        guard let src = currentPDFData() else { return }
+        let openPanel = NSOpenPanel()
+        openPanel.allowedContentTypes = [.pdf]
+        openPanel.allowsMultipleSelection = false
+        if openPanel.runModal() == .OK, let url = openPanel.url, let extra = try? Data(contentsOf: url) {
+            do {
+                let merged = try PDFProEngine.mergePDFs([src, extra])
+                let stem = (attachment.filename as NSString).deletingPathExtension
+                saveExportedData(merged, defaultName: "\(stem)-merged.pdf", contentType: .pdf, successMessage: "Merged \(url.lastPathComponent)")
+            } catch {
+                proStatusBanner = "Merge failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func runCompareRevisedPDF() {
+        guard let src = currentPDFData() else { return }
+        let openPanel = NSOpenPanel()
+        openPanel.allowedContentTypes = [.pdf]
+        openPanel.allowsMultipleSelection = false
+        if openPanel.runModal() == .OK, let url = openPanel.url, let v2 = try? Data(contentsOf: url) {
+            diffResults = PDFDiffEngine.diffDocuments(v1Data: src, v2Data: v2)
+            diffRevisedName = url.lastPathComponent
+            showDiffSheet = true
+        }
+    }
+
+    private func runExport300DPISnip() {
+        guard let src = currentPDFData() else { return }
+        do {
+            let png = try PDFProEngine.renderHighDPISnipPNG(data: src, pageIndex: max(0, currentPage - 1), dpi: 300)
+            let stem = (attachment.filename as NSString).deletingPathExtension
+            saveExportedData(png, defaultName: "\(stem)-p\(currentPage)-300dpi.png", contentType: .png, successMessage: "Exported 300-DPI PNG")
+        } catch {
+            proStatusBanner = "300-DPI PNG export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func copyXFDFOrReferee(xfdf: Bool) {
+        let anns = state.annotationsFor(attachment.id)
+        let text = xfdf
+            ? PDFProEngine.exportAnnotationsXFDF(annotations: anns, fileName: attachment.filename)
+            : PDFProEngine.exportRefereeSummaryMarkdown(title: attachment.title, citekey: attachment.filename, annotations: anns)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        proStatusBanner = xfdf ? "Copied Adobe XFDF XML (\(anns.count) marks)." : "Copied Referee Markdown summary (\(anns.count) marks)."
     }
 
     private func runFind() {

@@ -24,6 +24,10 @@ char *scientifica_audit_bibtex_json(const char *bibtex_utf8);
 char *scientifica_statcheck_json(const char *text_utf8);
 char *scientifica_grimmer_json(double mean, double sd, size_t n, uint32_t mean_decimals, uint32_t sd_decimals);
 char *scientifica_blind_audit_json(const char *text_utf8);
+char *scientifica_diff_text_json(const char *payload_utf8);
+char *scientifica_extract_table_json(const char *payload_utf8);
+char *scientifica_export_xfdf(const char *annots_json, const char *file_name_utf8);
+char *scientifica_pdf_blind_sanitize_file(const char *in_path_utf8, const char *out_path_utf8);
 
 #ifdef __cplusplus
 }

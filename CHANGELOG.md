@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.2.0 — 2026-12-30
+
+Full cross-platform native PDF Pro parity — bringing the Scientifica 3.1 Acrobat Pro & Scientific PDF Pro suite natively to **macOS**, **iOS/iPadOS**, **Linux/Windows GPUI Desktop**, **Rust Core / C-ABI / CLI**, and **Android (Kotlin + Jetpack Compose)** with zero GPL/AGPL dependencies and 100% local execution.
+
+### Highlights
+- **Rust Shared Core, C-ABI & CLI (`crates/scientifica-core/src/pdf_pro.rs`, `ffi.rs`, `scientifica_core.h`, `scientifica-cli`):**
+  - Clean-room pure-Rust ISO 32000 binary PDF engine (`strip_pdf_metadata_double_blind`, `apply_watermark_pdf`, `apply_bates_and_footer_pdf`, `crop_pdf_margins`, `rotate_pdf_pages`, `burn_annotations_pdf`, `merge_pdfs`), canonical rotation-invariant geometry, all 13 annotation kinds + Adobe `.xfdf` & Referee `.md` export, Scientific Table Extractor (CSV/Markdown/LaTeX `booktabs`), and Manuscript v1 vs v2 Word LCS + RGBA Pixel Diff engine.
+  - Exported 4 new C-ABI symbols (`scientifica_diff_text_json`, `scientifica_extract_table_json`, `scientifica_export_xfdf`, `scientifica_pdf_blind_sanitize_file`).
+  - Added 8 native CLI subcommands: `scientifica pdf inspect|blind-sanitize|watermark|bates|crop|rotate|merge|diff` (`26/26` Rust tests passing, 0 warnings).
+- **Linux / Windows Native GPUI Desktop (`crates/scientifica-desktop/src/app.rs`):** Added native **PDF Pro** action bar inside `InspectorTab::PdfStudio` (`Rotate p.90°`, `Watermark`, `Bates`, `Crop 6%`, `Blind Sanitize`, `Copy .xfdf`, `Copy Review .md`) powered directly by `scientifica_core::pdf_pro` (`cargo check -p scientifica-desktop` passing with 0 warnings).
+- **Apple Native — macOS & iOS/iPadOS (`Packages/ScientificaCore/Sources/ScientificaCore/Services/PDFProEngine.swift`, `PDFReaderView.swift`, `MobileScreens.swift`):**
+  - Built native `PDFKit` + `CoreGraphics` + `CoreText` + `ImageIO` `PDFProEngine` & `PDFDiffEngine` & `PDFTableExtractor` supporting all 13 annotation kinds, 200-DPI irreversible forensic rasterized redaction (verified zero surviving text on redacted pages), diagonal/tiled Watermarks, Headers/Footers/Bates, `/CropBox` trimming, AcroForm inspect/fill/flatten, Double-Blind Metadata Sanitizer, Organize Pages (rotate/reorder/duplicate/blank), PDF Merge, 300-DPI PNG figure snip, and XFDF/Referee export (`30/30` SwiftPM tests passing).
+  - Wired **PDF Pro** menu & Manuscript v1 vs v2 Diff sheet into macOS `PDFReaderView` and upgraded iOS/iPadOS into `MobilePDFStudioView` with native ShareLink export.
+- **Android Native (`android/.../core/PdfProEngine.kt`, `ui/NativePdfReaderScreen.kt`):**
+  - Built clean-room pure-Kotlin `PdfGeometry`, `PdfProExporters` (`.xfdf` + Referee `.md`), `PdfTableExtractor`, `PdfDiffEngine`, and `PdfBinaryProEngine` (Double-Blind Sanitizer, Watermark, Bates, CropBox, Rotate, Merge), wired into a Material 3 **PDF Pro** bottom sheet in `NativePdfReaderScreen` with SAF `CreateDocument` local export (`14/14` Android Kotlin tests passing).
+- **Verification Ledger:** **127 / 127 PASS** across all 6 runtimes (`26` Rust, `30` SwiftPM, `37` Web, `14` Android, `11` Gateway DLP, `9` Collab Worker).
+
 ## 3.1.0 — 2026-12-30
 
 Full Adobe Acrobat Pro + Scientific PDF Pro suite — rotation-invariant canonical markup geometry across all 13 annotation kinds, true irreversible forensic redaction, Fill & Sign signatures, AcroForm filling/flattening, Watermarks/Headers/Footers/Bates/CropBox/Double-Blind Sanitizer, Manuscript v1 vs v2 Visual & Semantic Diff, 300-DPI Figure Snip, Scientific Table Extractor (CSV/Markdown/LaTeX), calibrated Micrograph Scale-Bar Ruler, XFDF/Referee exports, and P0/P1 coordinate, memory & sync hardening — 100% local in the browser (`0 KB` initial bundle impact via lazy `pdf-lib`).

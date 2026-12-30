@@ -19,6 +19,11 @@ use scientifica_core::manuscript::{
     audit_double_blind, audit_manuscript, grimmer_test, statcheck_text, StatCheckStatus,
 };
 use scientifica_core::omni::evaluate_omni_query;
+use scientifica_core::pdf_engine::PdfEngine;
+use scientifica_core::pdf_pro::{
+    apply_bates_and_footer_pdf, apply_watermark_pdf, crop_pdf_margins, diff_page_text,
+    export_diff_summary_markdown, merge_pdfs, rotate_pdf_pages, strip_pdf_metadata_double_blind,
+};
 use scientifica_core::physics::convert_units;
 use scientifica_core::storage::ScientificaStore;
 use std::env;
@@ -75,6 +80,14 @@ fn print_usage() {
            scientifica statcheck <FILE>                    Audit reported t/F/r/chi2/z p-values in manuscript (exits 2 on decision error)\n\
            scientifica manuscript check <FILE> [--journal K] Pre-submission flight-check (words, refs, TODOs, compliance, statcheck)\n\
            scientifica manuscript blind-check <FILE> [--deny A,B] Double-blind anonymization leak audit (exits 2 on leaks)\n\
+           scientifica pdf inspect <FILE.pdf>              Inspect PDF page count, size & backend\n\
+           scientifica pdf blind-sanitize <IN.pdf> <OUT.pdf> Strip Info/XMP metadata & OpenAction for double-blind submission\n\
+           scientifica pdf watermark <IN.pdf> <OUT.pdf> <TEXT> [--pages all] Stamp diagonal watermark onto PDF\n\
+           scientifica pdf bates <IN.pdf> <OUT.pdf> [--prefix STUDY-] [--start 1] [--digits 4] Stamp sequential Bates numbers\n\
+           scientifica pdf crop <IN.pdf> <OUT.pdf> [--margin 6] [--pages all] Trim PDF /CropBox margins (%)\n\
+           scientifica pdf rotate <IN.pdf> <OUT.pdf> --angle 90 [--pages all] Rotate selected PDF pages CW\n\
+           scientifica pdf merge <OUT.pdf> <A.pdf> <B.pdf>... Merge multiple PDFs into one standalone PDF\n\
+           scientifica pdf diff <V1.txt> <V2.txt>          Word-level revision diff with numeric/p-value alerts\n\
            scientifica stats desc <CSV>                    Descriptive stats (mean, SD, median, IQR, Student-t 95% CI)\n\
            scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
            scientifica stats fdr <P_CSV>                   Benjamini-Hochberg FDR adjusted q-values\n\
@@ -676,6 +689,185 @@ fn main() {
                 }
                 println!("Double-blind audit FAIL: {} potential anonymization leak(s).", leaks.len());
                 process::exit(2);
+            }
+        }
+        "pdf" if args.len() >= 3 => {
+            match args[1].as_str() {
+                "inspect" => {
+                    let eng = PdfEngine::new();
+                    match eng.inspect(Path::new(&args[2])) {
+                        Ok(m) => println!(
+                            "{} | {} pages | {} bytes | backend: {}",
+                            m.path, m.page_count, m.file_bytes, m.backend
+                        ),
+                        Err(e) => {
+                            eprintln!("PDF inspect error: {}", e);
+                            process::exit(1);
+                        }
+                    }
+                }
+                "blind-sanitize" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let out = strip_pdf_metadata_double_blind(&bytes).unwrap_or_else(|e| {
+                        eprintln!("Sanitize error: {}", e);
+                        process::exit(1);
+                    });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Wrote double-blind sanitized PDF -> {} ({} bytes)", args[3], out.len());
+                }
+                "watermark" if args.len() >= 5 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let pages = args
+                        .windows(2)
+                        .find(|w| w[0] == "--pages")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or("all");
+                    let out = apply_watermark_pdf(&bytes, &args[4], 45.0, 44.0, pages)
+                        .unwrap_or_else(|e| {
+                            eprintln!("Watermark error: {}", e);
+                            process::exit(1);
+                        });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Wrote watermarked PDF -> {} ({} bytes)", args[3], out.len());
+                }
+                "bates" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let prefix = args
+                        .windows(2)
+                        .find(|w| w[0] == "--prefix")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or("STUDY-");
+                    let start: usize = args
+                        .windows(2)
+                        .find(|w| w[0] == "--start")
+                        .and_then(|w| w[1].parse().ok())
+                        .unwrap_or(1);
+                    let digits: usize = args
+                        .windows(2)
+                        .find(|w| w[0] == "--digits")
+                        .and_then(|w| w[1].parse().ok())
+                        .unwrap_or(4);
+                    let skip_first = args.iter().any(|a| a == "--skip-first");
+                    let out = apply_bates_and_footer_pdf(
+                        &bytes,
+                        prefix,
+                        start,
+                        digits,
+                        "Page {page} of {total}",
+                        skip_first,
+                        "all",
+                    )
+                    .unwrap_or_else(|e| {
+                        eprintln!("Bates error: {}", e);
+                        process::exit(1);
+                    });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Wrote Bates-numbered PDF -> {} ({} bytes)", args[3], out.len());
+                }
+                "crop" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let margin: f64 = args
+                        .windows(2)
+                        .find(|w| w[0] == "--margin")
+                        .and_then(|w| w[1].parse().ok())
+                        .unwrap_or(6.0);
+                    let pages = args
+                        .windows(2)
+                        .find(|w| w[0] == "--pages")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or("all");
+                    let out = crop_pdf_margins(&bytes, margin, margin, margin, margin, pages)
+                        .unwrap_or_else(|e| {
+                            eprintln!("Crop error: {}", e);
+                            process::exit(1);
+                        });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Wrote cropped PDF ({margin:.1}% margins) -> {} ({} bytes)", args[3], out.len());
+                }
+                "rotate" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let angle: i32 = args
+                        .windows(2)
+                        .find(|w| w[0] == "--angle")
+                        .and_then(|w| w[1].parse().ok())
+                        .unwrap_or(90);
+                    let pages = args
+                        .windows(2)
+                        .find(|w| w[0] == "--pages")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or("all");
+                    let out = rotate_pdf_pages(&bytes, pages, angle).unwrap_or_else(|e| {
+                        eprintln!("Rotate error: {}", e);
+                        process::exit(1);
+                    });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Rotated pages ({pages}) by {angle}° -> {} ({} bytes)", args[3], out.len());
+                }
+                "merge" if args.len() >= 5 => {
+                    let mut buffers: Vec<Vec<u8>> = Vec::new();
+                    for p in &args[3..] {
+                        buffers.push(fs::read(p).unwrap_or_else(|e| {
+                            eprintln!("Read error {}: {}", p, e);
+                            process::exit(1);
+                        }));
+                    }
+                    let slices: Vec<&[u8]> = buffers.iter().map(|b| b.as_slice()).collect();
+                    let out = merge_pdfs(&slices).unwrap_or_else(|e| {
+                        eprintln!("Merge error: {}", e);
+                        process::exit(1);
+                    });
+                    fs::write(&args[2], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Merged {} PDFs -> {} ({} bytes)", slices.len(), args[2], out.len());
+                }
+                "diff" if args.len() >= 4 => {
+                    let a = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error {}: {}", args[2], e);
+                        process::exit(1);
+                    });
+                    let b = fs::read_to_string(&args[3]).unwrap_or_else(|e| {
+                        eprintln!("Read error {}: {}", args[3], e);
+                        process::exit(1);
+                    });
+                    let res = diff_page_text(&a, &b, 1);
+                    println!("{}", export_diff_summary_markdown(&args[2], &args[3], &[res]));
+                }
+                _ => {
+                    print_usage();
+                    process::exit(1);
+                }
             }
         }
         "sha256" if args.len() >= 2 => {

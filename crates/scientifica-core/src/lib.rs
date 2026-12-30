@@ -10,6 +10,7 @@ pub mod integrity;
 pub mod manuscript;
 pub mod omni;
 pub mod pdf_engine;
+pub mod pdf_pro;
 pub mod physics;
 pub mod storage;
 

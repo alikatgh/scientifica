@@ -20,6 +20,11 @@ use scientifica_core::citations::{
 };
 use scientifica_core::integrity::{LabEntry, PrismaDecision, RebuttalItem, ScreeningRecord};
 use scientifica_core::omni::evaluate_omni_query;
+use scientifica_core::pdf_pro::{
+    apply_bates_and_footer_pdf, apply_watermark_pdf, crop_pdf_margins, export_annotations_xfdf,
+    export_referee_summary_markdown, rotate_pdf_pages, strip_pdf_metadata_double_blind,
+    AnnotationKind, MarkupColor, PdfProAnnotation,
+};
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -243,6 +248,114 @@ impl ScientificaWorkbench {
                 self.pdf_cache.backend_label()
             );
         }
+    }
+
+    fn run_pdf_pro_transform(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pub_rec) = self.selected_pub().cloned() else {
+            self.toast = Some("Select a publication first.".into());
+            cx.notify();
+            return;
+        };
+        if action == "xfdf" || action == "referee_md" {
+            let annots: Vec<PdfProAnnotation> = self
+                .highlights
+                .iter()
+                .map(|h| PdfProAnnotation {
+                    id: h.id.clone(),
+                    kind: AnnotationKind::Highlight,
+                    page: h.page_index + 1,
+                    color: match h.color.as_str() {
+                        "sage" => MarkupColor::Emerald,
+                        "slate" => MarkupColor::Blue,
+                        "rose" => MarkupColor::Red,
+                        "ochre" => MarkupColor::Slate,
+                        _ => MarkupColor::Amber,
+                    },
+                    rects: vec![],
+                    rect: None,
+                    points: vec![],
+                    start: None,
+                    end: None,
+                    x: None,
+                    y: None,
+                    quote: h.quote.clone(),
+                    text: h.note.clone(),
+                    label: String::new(),
+                    author: "Researcher".into(),
+                    status: "open".into(),
+                    stroke_width: 2.0,
+                    font_size: 11.0,
+                    created_at: h.created_at.clone(),
+                })
+                .collect();
+            let text = if action == "xfdf" {
+                export_annotations_xfdf(&annots, &format!("{}.pdf", pub_rec.citekey))
+            } else {
+                export_referee_summary_markdown(&pub_rec.title, &pub_rec.citekey, &annots)
+            };
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.toast = Some(if action == "xfdf" {
+                format!("Copied Adobe XFDF XML ({} marks) to clipboard.", annots.len())
+            } else {
+                format!("Copied Referee Markdown Summary ({} marks) to clipboard.", annots.len())
+            });
+            cx.notify();
+            return;
+        }
+
+        let Some(pdf_path_str) = pub_rec.pdf_path.clone() else {
+            self.toast = Some("Attach a local PDF first to run PDF Pro document tools.".into());
+            cx.notify();
+            return;
+        };
+        let src_path = PathBuf::from(&pdf_path_str);
+        let bytes = match std::fs::read(&src_path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.toast = Some(format!("Read PDF failed: {}", e));
+                cx.notify();
+                return;
+            }
+        };
+        let page_str = (self.pdf_page_index + 1).to_string();
+        let (suffix, result) = match action {
+            "rotate" => ("rotated", rotate_pdf_pages(&bytes, &page_str, 90)),
+            "watermark" => ("watermarked", apply_watermark_pdf(&bytes, "CONFIDENTIAL - DRAFT", 45.0, 44.0, "all")),
+            "bates" => ("bates", apply_bates_and_footer_pdf(&bytes, "STUDY-", 1, 4, "Page {page} of {total}", false, "all")),
+            "crop" => ("cropped", crop_pdf_margins(&bytes, 6.0, 6.0, 6.0, 6.0, "all")),
+            "blind" => ("blinded", strip_pdf_metadata_double_blind(&bytes)),
+            _ => return,
+        };
+        match result {
+            Ok(out_bytes) => {
+                let stem = src_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("paper");
+                let out_path = src_path.with_file_name(format!("{stem}-{suffix}.pdf"));
+                match std::fs::write(&out_path, &out_bytes) {
+                    Ok(()) => {
+                        if action == "rotate" || action == "crop" {
+                            let _ = self.store.attach_pdf(&pub_rec.id, &out_path.to_string_lossy());
+                            self.reload_publications();
+                            self.refresh_pdf_tile(Some(window));
+                        }
+                        self.toast = Some(format!(
+                            "Saved {} ({:.1} KB).",
+                            out_path.file_name().and_then(|s| s.to_str()).unwrap_or("output.pdf"),
+                            out_bytes.len() as f64 / 1024.0
+                        ));
+                    }
+                    Err(e) => {
+                        self.toast = Some(format!("Failed writing output PDF: {}", e));
+                    }
+                }
+            }
+            Err(e) => {
+                self.toast = Some(format!("PDF Pro tool failed: {}", e));
+            }
+        }
+        cx.notify();
     }
 
     fn prompt_attach_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1105,6 +1218,27 @@ impl ScientificaWorkbench {
                                     .child(tool_btn("hl-ochre", "Ochre", theme, cx.listener(|this, _, _, cx| this.add_quick_highlight("ochre", cx))))
                                     .child(tool_btn("hl-rose", "Rose", theme, cx.listener(|this, _, _, cx| this.add_quick_highlight("rose", cx)))),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_sm()
+                            .bg(theme.void)
+                            .border_1()
+                            .border_color(theme.smoke)
+                            .child(div().text_xs().text_color(theme.stone).child("PDF PRO:"))
+                            .child(tool_btn("pro-rot", "Rotate p.90°", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("rotate", window, cx))))
+                            .child(tool_btn("pro-wm", "Watermark", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("watermark", window, cx))))
+                            .child(tool_btn("pro-bates", "Bates", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("bates", window, cx))))
+                            .child(tool_btn("pro-crop", "Crop 6%", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("crop", window, cx))))
+                            .child(tool_btn("pro-blind", "Blind Sanitize", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("blind", window, cx))))
+                            .child(tool_btn("pro-xfdf", "Copy .xfdf", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("xfdf", window, cx))))
+                            .child(tool_btn("pro-refmd", "Copy Review .md", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("referee_md", window, cx)))),
                     );
 
                 if let Some(tile) = &self.current_pdf_tile {

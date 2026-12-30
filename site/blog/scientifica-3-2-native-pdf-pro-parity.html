@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 3.2: Cross-Platform Native PDF Pro Parity (macOS, iOS, Linux, Windows, Android &amp; CLI)</title>
+  <meta name="description" content="Technical release notes for Scientifica 3.2: bringing Acrobat Pro &amp; Scientific PDF Pro natively to macOS, iOS/iPadOS (PDFKit + CoreGraphics), Linux/Windows GPUI Desktop, Rust Core/C-ABI/CLI, and Android (Kotlin + Jetpack Compose) — 127/127 verified tests across all 6 runtimes.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.2.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 3.2: Cross-Platform Native PDF Pro Parity</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-30">December 30, 2026</time>
+        <strong>v3.2.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 3.1 delivered a full local Acrobat Pro &amp; Scientific PDF Pro suite inside the Browser PWA (<code>app.scientifica.aulenor.com</code>). Scientifica 3.2 ports those binary PDF engineering and scientific analysis capabilities natively to every remaining runtime in the repository—<strong>macOS</strong>, <strong>iOS/iPadOS</strong>, <strong>Linux/Windows GPUI Desktop</strong>, <strong>Android</strong>, and the <strong>Rust Core / C-ABI / CLI</strong>—with zero third-party GPL/AGPL dependencies and zero cloud document uploads.
+      </p>
+
+      <h2>What Shipped Across Every Platform</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Rust Core, C-ABI &amp; CLI</dt>
+          <dd>Added clean-room pure-Rust <code>crates/scientifica-core/src/pdf_pro.rs</code> implementing canonical rotation-invariant geometry, all 13 annotation kinds with Adobe <code>.xfdf</code> &amp; Referee <code>.md</code> exports, Scientific Table Extraction (CSV/Markdown/LaTeX <code>booktabs</code>), Word-level LCS &amp; RGBA Pixel Diffing, and ISO 32000 binary PDF operations (Double-Blind Metadata Sanitizer, diagonal Watermarks, sequential Bates numbering, <code>/CropBox</code> margin trimming, page rotation, burned annotations &amp; PDF merge). Wired 4 new C-ABI exports into <code>scientifica_core.h</code> and 8 terminal commands into <code>scientifica-cli</code> (<code>scientifica pdf inspect|blind-sanitize|watermark|bates|crop|rotate|merge|diff</code>).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Linux / Windows GPUI Desktop</dt>
+          <dd>Added a native <strong>PDF Pro</strong> action bar inside <code>InspectorTab::PdfStudio</code> (<code>crates/scientifica-desktop/src/app.rs</code>) for 1-click Rotate 90&deg;, Watermark, Bates numbering, 6% Journal Crop, Double-Blind Sanitize, Copy <code>.xfdf</code>, and Copy Referee <code>.md</code> directly on local PDFs.</dd>
+        </div>
+        <div class="def-row">
+          <dt>macOS &amp; iOS/iPadOS (Apple Native)</dt>
+          <dd>Built shared <code>PDFProEngine.swift</code> in <code>ScientificaCore</code> on Apple's native <code>PDFKit</code> + <code>CoreGraphics</code> + <code>CoreText</code> + <code>ImageIO</code>: 200-DPI irreversible forensic rasterized redaction (destroying underlying text operators), diagonal/tiled Watermarks, Headers/Footers &amp; sequential Bates stamps, <code>/CropBox</code> margin trimming, AcroForm inspect/fill/flatten, Double-Blind Metadata Sanitizer, Organize Pages (rotate, reorder, duplicate, blank insert), PDF merge, 300-DPI PNG figure snipping, Table Extraction, v1 vs v2 Manuscript Diff, and XFDF/Referee exports. Wired directly into macOS <code>PDFReaderView</code> (menu + revision diff sheet) and iOS/iPadOS <code>MobilePDFStudioView</code> (bottom sheet + native <code>ShareLink</code>).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Android Native (Kotlin + Compose)</dt>
+          <dd>Built clean-room pure-Kotlin <code>PdfProEngine.kt</code> (canonical geometry, Table Extractor, v1/v2 Diff, XFDF/Referee export &amp; ISO 32000 binary Double-Blind Sanitizer, Watermark, Bates, CropBox, Rotate &amp; Merge) and wired a Material 3 <strong>PDF Pro</strong> bottom sheet with SAF <code>CreateDocument</code> export directly into <code>NativePdfReaderScreen.kt</code>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification Ledger</dt>
+          <dd><strong>127 / 127 automated tests passing</strong> across all 6 runtimes: Rust Core &amp; CLI (<code>26/26</code>, plus <code>cargo check -p scientifica-desktop</code> 0 warnings), Apple SwiftPM <code>ScientificaCore</code> (<code>30/30</code>), Browser PWA (<code>37/37</code>), Android Kotlin JUnit (<code>14/14</code>), Cloudflare Gateway DLP (<code>11/11</code>), and Cloudflare Lab Rooms &amp; OA Relay (<code>9/9</code>).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v3.2.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

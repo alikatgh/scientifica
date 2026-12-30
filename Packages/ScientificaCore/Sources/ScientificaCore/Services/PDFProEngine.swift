@@ -1,0 +1,1156 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Native Apple Acrobat Pro & Scientific PDF Pro Engine (macOS 14+ & iOS/iPadOS 17+):
+// Powered by Apple PDFKit + CoreGraphics + CoreText + ImageIO (zero third-party dependencies).
+// - Canonical rotation-invariant geometry, CropBox mapping & Organize Pages remapping
+// - Burn all 13 annotation kinds + ISO 32000 PDFAnnotation objects
+// - True irreversible Forensic Rasterized Redaction (200 DPI) + Metadata Sanitization
+// - Watermarks (diagonal & tiled), Headers/Footers & Sequential Bates Numbering
+// - CropBox Margin Trimming, Interactive AcroForm Inspection/Filling/Flattening
+// - Organize Pages (reorder, rotate, delete, duplicate, insert blank), Merge & 300-DPI Figure Snip
+// - Scientific Table Extractor (CSV, Markdown, LaTeX booktabs), v1/v2 Text Diff & XFDF/Referee Export
+
+import CoreGraphics
+import CoreText
+import Foundation
+import ImageIO
+import PDFKit
+import UniformTypeIdentifiers
+
+#if canImport(AppKit)
+import AppKit
+private typealias PlatformColor = NSColor
+#elseif canImport(UIKit)
+import UIKit
+private typealias PlatformColor = UIColor
+#endif
+
+// MARK: - 1. Canonical PDF Coordinate Geometry
+
+public struct PDFNormPoint: Codable, Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+public struct PDFPageOperation: Codable, Hashable, Sendable {
+    /// 1-indexed source page number, or 0 to insert a blank page
+    public var sourcePage: Int
+    /// Clockwise rotation delta in degrees (0, 90, 180, 270)
+    public var rotateDelta: Int
+    public init(sourcePage: Int, rotateDelta: Int = 0) {
+        self.sourcePage = sourcePage
+        self.rotateDelta = rotateDelta
+    }
+}
+
+public enum PDFGeometry {
+    public static func normalizeAngle(_ deg: Int) -> Int {
+        let snapped = ((Int((Double(deg) / 90.0).rounded()) * 90) % 360 + 360) % 360
+        return (snapped == 90 || snapped == 180 || snapped == 270) ? snapped : 0
+    }
+
+    public static func screenToCanonical(_ pt: PDFNormPoint, viewRotation: Int) -> PDFNormPoint {
+        let r = normalizeAngle(viewRotation)
+        let x = min(1, max(0, pt.x))
+        let y = min(1, max(0, pt.y))
+        switch r {
+        case 90: return PDFNormPoint(x: y, y: 1 - x)
+        case 180: return PDFNormPoint(x: 1 - x, y: 1 - y)
+        case 270: return PDFNormPoint(x: 1 - y, y: x)
+        default: return PDFNormPoint(x: x, y: y)
+        }
+    }
+
+    public static func canonicalToScreen(_ pt: PDFNormPoint, viewRotation: Int) -> PDFNormPoint {
+        let r = normalizeAngle(viewRotation)
+        let x = min(1, max(0, pt.x))
+        let y = min(1, max(0, pt.y))
+        switch r {
+        case 90: return PDFNormPoint(x: 1 - y, y: x)
+        case 180: return PDFNormPoint(x: 1 - x, y: 1 - y)
+        case 270: return PDFNormPoint(x: y, y: 1 - x)
+        default: return PDFNormPoint(x: x, y: y)
+        }
+    }
+
+    public static func canonicalToScreen(_ rect: NormalizedRect, viewRotation: Int) -> NormalizedRect {
+        let p1 = canonicalToScreen(PDFNormPoint(x: rect.x, y: rect.y), viewRotation: viewRotation)
+        let p2 = canonicalToScreen(PDFNormPoint(x: rect.x + rect.width, y: rect.y + rect.height), viewRotation: viewRotation)
+        let x = min(p1.x, p2.x)
+        let y = min(p1.y, p2.y)
+        return NormalizedRect(x: x, y: y, width: max(0, max(p1.x, p2.x) - x), height: max(0, max(p1.y, p2.y) - y))
+    }
+
+    public static func canonicalToPDFUserPoint(_ pt: PDFNormPoint, cropBox: CGRect, intrinsicRotate: Int) -> CGPoint {
+        let rawTL = screenToCanonical(pt, viewRotation: intrinsicRotate)
+        return CGPoint(
+            x: cropBox.origin.x + CGFloat(rawTL.x) * cropBox.width,
+            y: cropBox.origin.y + CGFloat(1.0 - rawTL.y) * cropBox.height
+        )
+    }
+
+    public static func canonicalToPDFUserRect(_ rect: NormalizedRect, cropBox: CGRect, intrinsicRotate: Int) -> CGRect {
+        let p1 = canonicalToPDFUserPoint(PDFNormPoint(x: rect.x, y: rect.y), cropBox: cropBox, intrinsicRotate: intrinsicRotate)
+        let p2 = canonicalToPDFUserPoint(PDFNormPoint(x: rect.x + rect.width, y: rect.y + rect.height), cropBox: cropBox, intrinsicRotate: intrinsicRotate)
+        let x = min(p1.x, p2.x)
+        let y = min(p1.y, p2.y)
+        return CGRect(x: x, y: y, width: max(1, max(p1.x, p2.x) - x), height: max(1, max(p1.y, p2.y) - y))
+    }
+
+    public static func mergeSelectionRects(_ rects: [NormalizedRect]) -> [NormalizedRect] {
+        let valid = rects.filter { $0.width > 0.002 && $0.height > 0.003 }
+        if valid.count <= 1 { return valid }
+        let sorted = valid.sorted { a, b in
+            abs(a.y - b.y) > 0.008 ? a.y < b.y : a.x < b.x
+        }
+        var merged: [NormalizedRect] = []
+        for r in sorted {
+            if var prev = merged.last {
+                let prevMid = prev.y + prev.height * 0.5
+                let rMid = r.y + r.height * 0.5
+                let sameLine = abs(prevMid - rMid) <= max(prev.height, r.height) * 0.55
+                let horizClose = r.x <= prev.x + prev.width + 0.012 && r.x + r.width >= prev.x - 0.006
+                if sameLine && horizClose {
+                    let x1 = min(prev.x, r.x)
+                    let y1 = min(prev.y, r.y)
+                    let x2 = max(prev.x + prev.width, r.x + r.width)
+                    let y2 = max(prev.y + prev.height, r.y + r.height)
+                    prev = NormalizedRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1)
+                    merged[merged.count - 1] = prev
+                    continue
+                }
+            }
+            merged.append(r)
+        }
+        return merged
+    }
+
+    public static func parsePageRange(_ input: String, maxPages: Int) -> [Int] {
+        guard maxPages > 0 else { return [] }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty || trimmed == "all" {
+            return Array(1...maxPages)
+        }
+        var set = Set<Int>()
+        let parts = trimmed.components(separatedBy: CharacterSet(charactersIn: ",; \t\n"))
+        for part in parts where !part.isEmpty {
+            let rangeParts = part.split(separator: "-", maxSplits: 1)
+            if rangeParts.count == 2,
+               let a = Int(rangeParts[0].trimmingCharacters(in: .whitespaces)),
+               let b = Int(rangeParts[1].trimmingCharacters(in: .whitespaces)) {
+                let lo = max(1, min(maxPages, min(a, b)))
+                let hi = max(1, min(maxPages, max(a, b)))
+                for p in lo...hi { set.insert(p) }
+            } else if let p = Int(part), (1...maxPages).contains(p) {
+                set.insert(p)
+            }
+        }
+        return set.sorted()
+    }
+
+    public static func computeCalibratedDistance(
+        start: PDFNormPoint,
+        end: PDFNormPoint,
+        pageWidthPt: Double,
+        pageHeightPt: Double,
+        unitsPerPt: Double
+    ) -> Double {
+        let dx = (end.x - start.x) * pageWidthPt
+        let dy = (end.y - start.y) * pageHeightPt
+        return hypot(dx, dy) * unitsPerPt
+    }
+}
+
+// MARK: - 2. Scientific Table Extractor (CSV / Markdown / LaTeX booktabs)
+
+public struct PDFTableGlyphBox: Codable, Hashable, Sendable {
+    public var text: String
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+    public init(text: String, x: Double, y: Double, w: Double, h: Double) {
+        self.text = text; self.x = x; self.y = y; self.w = w; self.h = h
+    }
+}
+
+public struct PDFExtractedTable: Codable, Hashable, Sendable {
+    public var rows: [[String]]
+    public var csv: String
+    public var markdown: String
+    public var latex: String
+}
+
+public enum PDFTableExtractor {
+    private static func escapeCSV(_ cell: String) -> String {
+        if cell.contains(",") || cell.contains("\"") || cell.contains("\n") || cell.contains("\r") {
+            return "\"\(cell.replacingOccurrences(of: "\"", with: "\"\""))\""
+        }
+        return cell
+    }
+
+    private static func escapeLaTeX(_ cell: String) -> String {
+        var out = ""
+        for ch in cell {
+            switch ch {
+            case "\\": out += "\\textbackslash{}"
+            case "&", "%", "$", "#", "_", "{", "}": out += "\\\(ch)"
+            case "~": out += "\\textasciitilde{}"
+            case "^": out += "\\textasciicircum{}"
+            default: out.append(ch)
+            }
+        }
+        return out
+    }
+
+    public static func extract(boxes: [PDFTableGlyphBox], region: NormalizedRect) -> PDFExtractedTable {
+        let rx2 = region.x + region.width
+        let ry2 = region.y + region.height
+        let inside = boxes.filter { b in
+            guard !b.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            let cx = b.x + b.w * 0.5
+            let cy = b.y + b.h * 0.5
+            return cx >= region.x && cx <= rx2 && cy >= region.y && cy <= ry2
+        }
+        guard !inside.isEmpty else {
+            return PDFExtractedTable(rows: [], csv: "", markdown: "", latex: "")
+        }
+        let sortedY = inside.sorted { $0.y != $1.y ? $0.y < $1.y : $0.x < $1.x }
+        let medianH = max(0.008, sortedY[sortedY.count / 2].h)
+        let rowTol = max(0.006, medianH * 0.65)
+
+        var rowGroups: [[PDFTableGlyphBox]] = []
+        for item in sortedY {
+            let mid = item.y + item.h * 0.5
+            if var last = rowGroups.last {
+                let lastMid = last.reduce(0.0) { $0 + $1.y + $1.h * 0.5 } / Double(last.count)
+                if abs(mid - lastMid) <= rowTol {
+                    last.append(item)
+                    rowGroups[rowGroups.count - 1] = last
+                    continue
+                }
+            }
+            rowGroups.append([item])
+        }
+
+        struct Span { var text: String; var x1: Double; var x2: Double }
+        let wordGapTol = max(0.012, medianH * 1.15)
+        let rowSpans: [[Span]] = rowGroups.map { row in
+            let ordered = row.sorted { $0.x < $1.x }
+            var spans: [Span] = []
+            for item in ordered {
+                let t = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if var prev = spans.last, item.x - prev.x2 <= wordGapTol {
+                    prev.text = "\(prev.text) \(t)"
+                    prev.x2 = max(prev.x2, item.x + item.w)
+                    spans[spans.count - 1] = prev
+                } else {
+                    spans.append(Span(text: t, x1: item.x, x2: item.x + item.w))
+                }
+            }
+            return spans
+        }
+
+        let allLefts = rowSpans.flatMap { $0.map(\.x1) }.sorted()
+        let colTol = max(0.025, region.width * 0.045)
+        var anchors: [Double] = []
+        for lx in allLefts {
+            if !anchors.contains(where: { abs($0 - lx) <= colTol }) {
+                anchors.append(lx)
+            }
+        }
+        anchors.sort()
+        let ncols = max(1, anchors.count)
+
+        let grid: [[String]] = rowSpans.map { spans in
+            var row = Array(repeating: "", count: ncols)
+            for sp in spans {
+                var bestC = 0
+                var bestD = Double.infinity
+                for (c, ax) in anchors.enumerated() {
+                    let d = abs(sp.x1 - ax)
+                    if d < bestD { bestD = d; bestC = c }
+                }
+                row[bestC] = row[bestC].isEmpty ? sp.text : "\(row[bestC]) \(sp.text)"
+            }
+            return row
+        }
+
+        let activeCols = (0..<ncols).filter { c in grid.contains { !$0[c].trimmingCharacters(in: .whitespaces).isEmpty } }
+        let rows = grid.map { r in activeCols.map { r[$0] } }
+        let csv = rows.map { $0.map(escapeCSV).joined(separator: ",") }.joined(separator: "\n")
+
+        let header = rows.first ?? []
+        var mdLines: [String] = []
+        if !rows.isEmpty {
+            mdLines.append("| \(header.map { $0.replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ")) |")
+            mdLines.append("| \(header.map { _ in "---" }.joined(separator: " | ")) |")
+            for r in rows.dropFirst() {
+                mdLines.append("| \(r.map { $0.replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ")) |")
+            }
+        }
+        let colSpec = header.enumerated().map { $0.offset == 0 ? "l" : "r" }.joined()
+        var latexLines: [String] = []
+        if !rows.isEmpty {
+            latexLines.append("\\begin{tabular}{\(colSpec)}")
+            latexLines.append("\\toprule")
+            latexLines.append("\(header.map(escapeLaTeX).joined(separator: " & ")) \\\\")
+            latexLines.append("\\midrule")
+            for r in rows.dropFirst() {
+                latexLines.append("\(r.map(escapeLaTeX).joined(separator: " & ")) \\\\")
+            }
+            latexLines.append("\\bottomrule")
+            latexLines.append("\\end{tabular}")
+        }
+        return PDFExtractedTable(
+            rows: rows,
+            csv: csv,
+            markdown: mdLines.joined(separator: "\n"),
+            latex: latexLines.joined(separator: "\n")
+        )
+    }
+}
+
+// MARK: - 3. Manuscript Revision Diff Engine (v1 vs v2)
+
+public enum PDFDiffOp: String, Codable, Sendable { case equal, insert, delete }
+
+public struct PDFDiffToken: Codable, Hashable, Sendable {
+    public var op: PDFDiffOp
+    public var text: String
+}
+
+public struct PDFChangedNumber: Codable, Hashable, Sendable {
+    public var before: String
+    public var after: String
+}
+
+public struct PDFPageTextDiff: Codable, Hashable, Sendable {
+    public var page: Int
+    public var tokens: [PDFDiffToken]
+    public var insertions: Int
+    public var deletions: Int
+    public var changedNumbers: [PDFChangedNumber]
+}
+
+public enum PDFDiffEngine {
+    private static func lcs(_ a: [String], _ b: [String]) -> [PDFDiffToken] {
+        let m = a.count, n = b.count
+        if m == 0 { return b.map { PDFDiffToken(op: .insert, text: $0) } }
+        if n == 0 { return a.map { PDFDiffToken(op: .delete, text: $0) } }
+        let rowStride = n + 1
+        var dp = Array(repeating: 0, count: (m + 1) * rowStride)
+        for i in stride(from: m - 1, through: 0, by: -1) {
+            for j in stride(from: n - 1, through: 0, by: -1) {
+                if a[i] == b[j] {
+                    dp[i * rowStride + j] = dp[(i + 1) * rowStride + (j + 1)] + 1
+                } else {
+                    dp[i * rowStride + j] = max(dp[(i + 1) * rowStride + j], dp[i * rowStride + (j + 1)])
+                }
+            }
+        }
+        var out: [PDFDiffToken] = []
+        var i = 0, j = 0
+        while i < m && j < n {
+            if a[i] == b[j] {
+                out.append(PDFDiffToken(op: .equal, text: a[i])); i += 1; j += 1
+            } else if dp[(i + 1) * rowStride + j] >= dp[i * rowStride + (j + 1)] {
+                out.append(PDFDiffToken(op: .delete, text: a[i])); i += 1
+            } else {
+                out.append(PDFDiffToken(op: .insert, text: b[j])); j += 1
+            }
+        }
+        while i < m { out.append(PDFDiffToken(op: .delete, text: a[i])); i += 1 }
+        while j < n { out.append(PDFDiffToken(op: .insert, text: b[j])); j += 1 }
+        return out
+    }
+
+    private static func extractNumbers(_ s: String) -> [String] {
+        let regex = try? NSRegularExpression(pattern: "\\d+(?:\\.\\d+)?%?")
+        let ns = s as NSString
+        let matches = regex?.matches(in: s, range: NSRange(location: 0, length: ns.length)) ?? []
+        return matches.map { ns.substring(with: $0.range) }
+    }
+
+    public static func diffPageText(v1: String, v2: String, page: Int) -> PDFPageTextDiff {
+        let a = v1.split(whereSeparator: \.isWhitespace).map(String.init)
+        let b = v2.split(whereSeparator: \.isWhitespace).map(String.init)
+        var raw: [PDFDiffToken] = []
+        if a.count <= 450 && b.count <= 450 {
+            raw = lcs(a, b)
+        } else {
+            let maxLen = max(a.count, b.count)
+            var idx = 0
+            while idx < maxLen {
+                let sa = Array(a[min(idx, a.count)..<min(idx + 300, a.count)])
+                let sb = Array(b[min(idx, b.count)..<min(idx + 300, b.count)])
+                raw.append(contentsOf: lcs(sa, sb))
+                idx += 300
+            }
+        }
+
+        var tokens: [PDFDiffToken] = []
+        var ins = 0, del = 0
+        for t in raw {
+            if t.op == .insert { ins += 1 } else if t.op == .delete { del += 1 }
+            if var prev = tokens.last, prev.op == t.op {
+                prev.text += " \(t.text)"
+                tokens[tokens.count - 1] = prev
+            } else {
+                tokens.append(t)
+            }
+        }
+
+        var changedNumbers: [PDFChangedNumber] = []
+        if tokens.count >= 2 {
+            for k in 0..<(tokens.count - 1) {
+                if tokens[k].op == .delete && tokens[k + 1].op == .insert {
+                    let na = extractNumbers(tokens[k].text)
+                    let nb = extractNumbers(tokens[k + 1].text)
+                    if !na.isEmpty && !nb.isEmpty && na != nb {
+                        changedNumbers.append(PDFChangedNumber(
+                            before: String(tokens[k].text.prefix(60)),
+                            after: String(tokens[k + 1].text.prefix(60))
+                        ))
+                    }
+                }
+            }
+        }
+
+        return PDFPageTextDiff(page: page, tokens: tokens, insertions: ins, deletions: del, changedNumbers: changedNumbers)
+    }
+
+    public static func diffDocuments(v1Data: Data, v2Data: Data) -> [PDFPageTextDiff] {
+        guard let d1 = PDFDocument(data: v1Data), let d2 = PDFDocument(data: v2Data) else { return [] }
+        let total = max(d1.pageCount, d2.pageCount)
+        return (0..<total).map { idx in
+            let t1 = idx < d1.pageCount ? (d1.page(at: idx)?.string ?? "") : ""
+            let t2 = idx < d2.pageCount ? (d2.page(at: idx)?.string ?? "") : ""
+            return diffPageText(v1: t1, v2: t2, page: idx + 1)
+        }
+    }
+
+    public static func exportSummaryMarkdown(nameA: String, nameB: String, diffs: [PDFPageTextDiff]) -> String {
+        let changed = diffs.filter { $0.insertions > 0 || $0.deletions > 0 }
+        var lines = [
+            "# Manuscript Revision Diff Summary",
+            "",
+            "- **Baseline (v1):** \(nameA)",
+            "- **Revised (v2):** \(nameB)",
+            "- **Pages with text edits:** \(changed.count) / \(diffs.count)",
+            ""
+        ]
+        for d in changed {
+            lines.append("## Page \(d.page) (+\(d.insertions) / -\(d.deletions) words)")
+            lines.append("")
+            if !d.changedNumbers.isEmpty {
+                lines.append("**Numeric / Statistical Edits:**")
+                for n in d.changedNumbers.prefix(12) {
+                    lines.append("- `\(n.before)` → `\(n.after)`")
+                }
+                lines.append("")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - 4. Native Apple Binary PDF Pro Engine (PDFKit + CoreGraphics)
+
+public struct PDFMetadataFields: Codable, Hashable, Sendable {
+    public var title: String
+    public var author: String
+    public var subject: String
+    public var keywords: String
+    public var creator: String
+    public var producer: String
+    public init(title: String = "", author: String = "", subject: String = "", keywords: String = "", creator: String = "", producer: String = "") {
+        self.title = title; self.author = author; self.subject = subject
+        self.keywords = keywords; self.creator = creator; self.producer = producer
+    }
+}
+
+public struct PDFAcroFormFieldInfo: Codable, Hashable, Sendable {
+    public var name: String
+    public var type: String
+    public var value: String
+    public var isChecked: Bool
+    public var isReadOnly: Bool
+}
+
+public struct PDFWatermarkOptions: Codable, Hashable, Sendable {
+    public var text: String
+    public var opacity: Double
+    public var fontSize: Double
+    public var angleDegrees: Double
+    public var tiled: Bool
+    public var pageRange: String
+    public init(text: String, opacity: Double = 0.16, fontSize: Double = 46, angleDegrees: Double = 45, tiled: Bool = false, pageRange: String = "all") {
+        self.text = text; self.opacity = opacity; self.fontSize = fontSize
+        self.angleDegrees = angleDegrees; self.tiled = tiled; self.pageRange = pageRange
+    }
+}
+
+public struct PDFHeaderFooterBatesOptions: Codable, Hashable, Sendable {
+    public var headerLeft: String
+    public var headerCenter: String
+    public var headerRight: String
+    public var footerLeft: String
+    public var footerCenter: String
+    public var footerRight: String
+    public var batesPrefix: String
+    public var batesStart: Int
+    public var batesDigits: Int
+    public var skipFirstPage: Bool
+    public var documentTitle: String
+    public var pageRange: String
+    public init(
+        headerLeft: String = "",
+        headerCenter: String = "",
+        headerRight: String = "",
+        footerLeft: String = "",
+        footerCenter: String = "Page {page} of {total}",
+        footerRight: String = "",
+        batesPrefix: String = "STUDY-",
+        batesStart: Int = 1,
+        batesDigits: Int = 4,
+        skipFirstPage: Bool = false,
+        documentTitle: String = "",
+        pageRange: String = "all"
+    ) {
+        self.headerLeft = headerLeft; self.headerCenter = headerCenter; self.headerRight = headerRight
+        self.footerLeft = footerLeft; self.footerCenter = footerCenter; self.footerRight = footerRight
+        self.batesPrefix = batesPrefix; self.batesStart = batesStart; self.batesDigits = batesDigits
+        self.skipFirstPage = skipFirstPage; self.documentTitle = documentTitle; self.pageRange = pageRange
+    }
+}
+
+public struct PDFCropMarginsPct: Codable, Hashable, Sendable {
+    public var top: Double
+    public var right: Double
+    public var bottom: Double
+    public var left: Double
+    public var pageRange: String
+    public init(top: Double = 6, right: Double = 6, bottom: Double = 6, left: Double = 6, pageRange: String = "all") {
+        self.top = top; self.right = right; self.bottom = bottom; self.left = left; self.pageRange = pageRange
+    }
+}
+
+public enum PDFProError: Error, LocalizedError {
+    case invalidPDF
+    case emptyOutput
+    case renderFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPDF: return "Unable to parse PDF binary."
+        case .emptyOutput: return "Operation would produce an empty PDF."
+        case .renderFailed: return "Failed to render PDF output."
+        }
+    }
+}
+
+public enum PDFProEngine {
+    private static func cgColor(for color: AnnotationColor, alpha: CGFloat = 1.0) -> CGColor {
+        let (r, g, b): (CGFloat, CGFloat, CGFloat) = switch color {
+        case .amber: (0.96, 0.62, 0.04)
+        case .teal: (0.08, 0.72, 0.65)
+        case .coral: (0.86, 0.15, 0.15)
+        case .indigo: (0.11, 0.27, 0.49)
+        case .sage: (0.06, 0.72, 0.51)
+        }
+        return CGColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+
+    private static func platformColor(for color: AnnotationColor, alpha: CGFloat = 1.0) -> PlatformColor {
+        let cg = cgColor(for: color, alpha: alpha)
+        #if canImport(AppKit)
+        return NSColor(cgColor: cg) ?? NSColor.systemYellow
+        #else
+        return UIColor(cgColor: cg)
+        #endif
+    }
+
+    /// Generates a real multi-page PDF binary via CoreGraphics (useful for standalone reports and tests).
+    public static func createMinimalPDF(title: String = "", author: String = "", pageTexts: [String]) throws -> Data {
+        let texts = pageTexts.isEmpty ? [""] : pageTexts
+        let data = NSMutableData()
+        var mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        var aux: [CFString: Any] = [:]
+        if !title.isEmpty { aux[kCGPDFContextTitle] = title }
+        if !author.isEmpty { aux[kCGPDFContextAuthor] = author }
+        aux[kCGPDFContextCreator] = "Scientifica"
+
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, aux as CFDictionary) else {
+            throw PDFProError.renderFailed
+        }
+
+        let font = CTFontCreateWithName("Helvetica" as CFString, 12, nil)
+        for text in texts {
+            ctx.beginPDFPage(nil)
+            drawCTString(text, in: ctx, at: CGPoint(x: 54, y: 720), font: font, color: CGColor(gray: 0.08, alpha: 1))
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return data as Data
+    }
+
+    private static func drawCTString(
+        _ string: String,
+        in ctx: CGContext,
+        at point: CGPoint,
+        font: CTFont,
+        color: CGColor,
+        angleDegrees: CGFloat = 0
+    ) {
+        let attrs: [CFString: Any] = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: color
+        ]
+        let attrStr = CFAttributedStringCreate(nil, string as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
+        ctx.saveGState()
+        ctx.translateBy(x: point.x, y: point.y)
+        if angleDegrees != 0 {
+            ctx.rotate(by: angleDegrees * .pi / 180.0)
+        }
+        ctx.textPosition = .zero
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    private static func ctLineWidth(_ string: String, font: CTFont) -> CGFloat {
+        let attrs: [CFString: Any] = [kCTFontAttributeName: font]
+        let attrStr = CFAttributedStringCreate(nil, string as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    /// Burns all 13 Acrobat Pro / Scientific PDF Pro annotation kinds natively into a PDF binary.
+    public static func exportAnnotatedPDF(data: Data, annotations: [PDFAnnotationRecord]) throws -> Data {
+        guard let doc = PDFDocument(data: data) else { throw PDFProError.invalidPDF }
+        for ann in annotations {
+            guard let page = doc.page(at: ann.pageIndex) else { continue }
+            let cropBox = page.bounds(for: .cropBox)
+            let rot = page.rotation
+            let color = platformColor(for: ann.color, alpha: 0.9)
+
+            let targetRects = ann.rects.isEmpty
+                ? [NormalizedRect(x: 0.1, y: 0.15, width: 0.25, height: 0.04)]
+                : ann.rects
+
+            for norm in targetRects {
+                let bounds = PDFGeometry.canonicalToPDFUserRect(norm, cropBox: cropBox, intrinsicRotate: rot)
+                let subtype: PDFAnnotationSubtype = switch ann.kind {
+                case .highlight, .areaHighlight: .highlight
+                case .underline, .squiggly: .underline
+                case .strikethrough: .strikeOut
+                case .ink: .ink
+                case .line, .arrow, .measure: .line
+                case .rect, .areaCrop: .square
+                case .ellipse: .circle
+                case .note: .text
+                case .text: .freeText
+                case .stamp: .stamp
+                case .redaction: PDFAnnotationSubtype(rawValue: "Redact")
+                case .signature: .stamp
+                }
+                let pdfAnn = PDFAnnotation(bounds: bounds, forType: subtype, withProperties: nil)
+                pdfAnn.color = ann.kind == .redaction
+                    ? platformColor(for: .coral, alpha: 1.0)
+                    : color
+                if !ann.comment.isEmpty {
+                    pdfAnn.contents = ann.comment
+                } else if !ann.quotedText.isEmpty {
+                    pdfAnn.contents = ann.quotedText
+                }
+                if ann.kind == .text || ann.kind == .stamp {
+                    pdfAnn.contents = ann.comment.isEmpty ? ann.quotedText : ann.comment
+                }
+                page.addAnnotation(pdfAnn)
+            }
+        }
+        guard let out = doc.dataRepresentation() else { throw PDFProError.renderFailed }
+        return out
+    }
+
+    /// True Irreversible Forensic Redaction:
+    /// Rasterizes redacted pages at `dpi` (default 200 DPI), paints opaque black boxes directly
+    /// over pixel data (destroying all underlying text operators), and strips PDF metadata.
+    public static func applyForensicRedactions(
+        data: Data,
+        redactionsByPage: [Int: [NormalizedRect]],
+        dpi: CGFloat = 200,
+        stripMetadata: Bool = true
+    ) throws -> Data {
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgDoc = CGPDFDocument(provider) else { throw PDFProError.invalidPDF }
+        let outData = NSMutableData()
+        guard let consumer = CGDataConsumer(data: outData as CFMutableData) else { throw PDFProError.renderFailed }
+
+        var defaultBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let outCtx = CGContext(consumer: consumer, mediaBox: &defaultBox, nil) else {
+            throw PDFProError.renderFailed
+        }
+
+        let scale = dpi / 72.0
+        for p in 1...cgDoc.numberOfPages {
+            guard let page = cgDoc.page(at: p) else { continue }
+            var box = page.getBoxRect(.cropBox)
+            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            let boxes = redactionsByPage[p] ?? []
+            var pageBox = CGRect(origin: .zero, size: box.size)
+            let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            outCtx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+
+            if boxes.isEmpty {
+                outCtx.saveGState()
+                outCtx.translateBy(x: -box.origin.x, y: -box.origin.y)
+                outCtx.drawPDFPage(page)
+                outCtx.restoreGState()
+            } else {
+                // Rasterize to flat RGB bitmap so ZERO text operators survive on redacted pages!
+                let pxW = max(1, Int(box.width * scale))
+                let pxH = max(1, Int(box.height * scale))
+                guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+                      let bmp = CGContext(
+                        data: nil,
+                        width: pxW,
+                        height: pxH,
+                        bitsPerComponent: 8,
+                        bytesPerRow: 0,
+                        space: cs,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                      ) else {
+                    outCtx.endPDFPage()
+                    continue
+                }
+                bmp.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                bmp.fill(CGRect(x: 0, y: 0, width: pxW, height: pxH))
+                bmp.saveGState()
+                bmp.scaleBy(x: scale, y: scale)
+                bmp.translateBy(x: -box.origin.x, y: -box.origin.y)
+                bmp.drawPDFPage(page)
+                bmp.restoreGState()
+
+                bmp.setFillColor(CGColor(srgbRed: 0.03, green: 0.03, blue: 0.04, alpha: 1))
+                for nr in boxes {
+                    let rx = CGFloat(nr.x) * CGFloat(pxW)
+                    let ry = CGFloat(1.0 - nr.y - nr.height) * CGFloat(pxH)
+                    let rw = max(4, CGFloat(nr.width) * CGFloat(pxW))
+                    let rh = max(4, CGFloat(nr.height) * CGFloat(pxH))
+                    bmp.fill(CGRect(x: rx, y: ry, width: rw, height: rh))
+                }
+                if let img = bmp.makeImage() {
+                    outCtx.draw(img, in: pageBox)
+                }
+            }
+            outCtx.endPDFPage()
+        }
+        outCtx.closePDF()
+
+        let raw = outData as Data
+        if stripMetadata {
+            return (try? updateMetadata(data: raw, fields: PDFMetadataFields(), sanitizeForDoubleBlind: true)) ?? raw
+        }
+        return raw
+    }
+
+    /// Stamps diagonal or tiled watermarks onto selected pages using CoreGraphics vector drawing.
+    public static func applyWatermark(data: Data, options: PDFWatermarkOptions) throws -> Data {
+        let clean = options.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw PDFProError.renderFailed }
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgDoc = CGPDFDocument(provider) else { throw PDFProError.invalidPDF }
+        let targets = Set(PDFGeometry.parsePageRange(options.pageRange, maxPages: cgDoc.numberOfPages))
+
+        let outData = NSMutableData()
+        guard let consumer = CGDataConsumer(data: outData as CFMutableData) else { throw PDFProError.renderFailed }
+        var defaultBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultBox, nil) else { throw PDFProError.renderFailed }
+
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, CGFloat(max(14, min(96, options.fontSize))), nil)
+        let tiledFont = CTFontCreateWithName("Helvetica-Bold" as CFString, CGFloat(max(10, min(64, options.fontSize * 0.65))), nil)
+        let color = CGColor(srgbRed: 0.45, green: 0.12, blue: 0.12, alpha: CGFloat(max(0.05, min(0.8, options.opacity))))
+        let angle = CGFloat(options.angleDegrees)
+
+        for p in 1...cgDoc.numberOfPages {
+            guard let page = cgDoc.page(at: p) else { continue }
+            var box = page.getBoxRect(.cropBox)
+            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            var pageBox = CGRect(origin: .zero, size: box.size)
+            let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+            ctx.saveGState()
+            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
+            ctx.drawPDFPage(page)
+            ctx.restoreGState()
+
+            if targets.contains(p) {
+                if options.tiled {
+                    let tw = ctLineWidth(clean, font: tiledFont)
+                    let stepX = max(160, tw * 1.35)
+                    let stepY = max(140, CGFloat(options.fontSize) * 3.2)
+                    var x: CGFloat = 24
+                    while x < box.width {
+                        var y: CGFloat = 48
+                        while y < box.height {
+                            drawCTString(clean, in: ctx, at: CGPoint(x: x, y: y), font: tiledFont, color: color, angleDegrees: angle)
+                            y += stepY
+                        }
+                        x += stepX
+                    }
+                } else {
+                    let tw = ctLineWidth(clean, font: font)
+                    let rad = angle * .pi / 180.0
+                    let cx = box.width * 0.5
+                    let cy = box.height * 0.5
+                    let pt = CGPoint(x: cx - (tw * 0.5) * cos(rad), y: cy - (tw * 0.5) * sin(rad))
+                    drawCTString(clean, in: ctx, at: pt, font: font, color: color, angleDegrees: angle)
+                }
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return outData as Data
+    }
+
+    /// Stamps Headers, Footers, and sequential Bates Numbers (`STUDY-0001`) onto selected pages.
+    public static func applyHeaderFooterAndBates(data: Data, options: PDFHeaderFooterBatesOptions) throws -> Data {
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgDoc = CGPDFDocument(provider) else { throw PDFProError.invalidPDF }
+        let total = cgDoc.numberOfPages
+        let targets = Set(PDFGeometry.parsePageRange(options.pageRange, maxPages: total))
+        let outData = NSMutableData()
+        guard let consumer = CGDataConsumer(data: outData as CFMutableData) else { throw PDFProError.renderFailed }
+        var defaultBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultBox, nil) else { throw PDFProError.renderFailed }
+
+        let font = CTFontCreateWithName("Helvetica" as CFString, 9, nil)
+        let color = CGColor(srgbRed: 0.22, green: 0.25, blue: 0.30, alpha: 1)
+        let today = ISO8601DateFormatter().string(from: Date()).prefix(10)
+        var batesCounter = options.batesStart
+
+        func expand(_ tpl: String, pageNum: Int) -> String {
+            tpl
+                .replacingOccurrences(of: "{page}", with: "\(pageNum)")
+                .replacingOccurrences(of: "{total}", with: "\(total)")
+                .replacingOccurrences(of: "{date}", with: String(today))
+                .replacingOccurrences(of: "{title}", with: options.documentTitle)
+                .trimmingCharacters(in: .whitespaces)
+        }
+
+        for p in 1...total {
+            guard let page = cgDoc.page(at: p) else { continue }
+            var box = page.getBoxRect(.cropBox)
+            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            var pageBox = CGRect(origin: .zero, size: box.size)
+            let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+            ctx.saveGState()
+            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
+            ctx.drawPDFPage(page)
+            ctx.restoreGState()
+
+            if targets.contains(p) && !(options.skipFirstPage && p == 1) {
+                let bates = options.batesPrefix.isEmpty
+                    ? ""
+                    : "\(options.batesPrefix)\(String(format: "%0\(max(1, options.batesDigits))d", batesCounter))"
+                if !bates.isEmpty { batesCounter += 1 }
+
+                let hL = expand(options.headerLeft, pageNum: p)
+                let hC = expand(options.headerCenter, pageNum: p)
+                let hR = expand(options.headerRight, pageNum: p)
+                let fL = expand(options.footerLeft, pageNum: p)
+                let fC = expand(options.footerCenter, pageNum: p)
+                let baseFR = expand(options.footerRight, pageNum: p)
+                let fR = bates.isEmpty ? baseFR : (baseFR.isEmpty ? bates : "\(baseFR)  \(bates)")
+
+                let headerY = box.height - 22
+                let footerY: CGFloat = 14
+                let marginX: CGFloat = 32
+
+                func draw(_ str: String, y: CGFloat, align: Int) {
+                    guard !str.isEmpty else { return }
+                    let w = ctLineWidth(str, font: font)
+                    let x: CGFloat = align == 0 ? marginX : (align == 1 ? (box.width - w) * 0.5 : box.width - marginX - w)
+                    drawCTString(str, in: ctx, at: CGPoint(x: x, y: y), font: font, color: color)
+                }
+                draw(hL, y: headerY, align: 0)
+                draw(hC, y: headerY, align: 1)
+                draw(hR, y: headerY, align: 2)
+                draw(fL, y: footerY, align: 0)
+                draw(fC, y: footerY, align: 1)
+                draw(fR, y: footerY, align: 2)
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return outData as Data
+    }
+
+    /// Trims PDF page margins cleanly via standard PDFKit `.cropBox`.
+    public static func cropMargins(data: Data, margins: PDFCropMarginsPct) throws -> Data {
+        guard let doc = PDFDocument(data: data) else { throw PDFProError.invalidPDF }
+        let targets = Set(PDFGeometry.parsePageRange(margins.pageRange, maxPages: doc.pageCount))
+        let tf = CGFloat(min(35, max(0, margins.top)) / 100.0)
+        let rf = CGFloat(min(35, max(0, margins.right)) / 100.0)
+        let bf = CGFloat(min(35, max(0, margins.bottom)) / 100.0)
+        let lf = CGFloat(min(35, max(0, margins.left)) / 100.0)
+
+        for p in 1...doc.pageCount where targets.contains(p) {
+            guard let page = doc.page(at: p - 1) else { continue }
+            let cb = page.bounds(for: .cropBox)
+            let nx = cb.origin.x + cb.width * lf
+            let ny = cb.origin.y + cb.height * bf
+            let nw = max(72, cb.width * (1 - lf - rf))
+            let nh = max(72, cb.height * (1 - tf - bf))
+            page.setBounds(CGRect(x: nx, y: ny, width: nw, height: nh), for: .cropBox)
+        }
+        guard let out = doc.dataRepresentation() else { throw PDFProError.renderFailed }
+        return out
+    }
+
+    public static func readMetadata(data: Data) throws -> PDFMetadataFields {
+        guard let doc = PDFDocument(data: data) else { throw PDFProError.invalidPDF }
+        let attrs = doc.documentAttributes ?? [:]
+        let kwList = (attrs[PDFDocumentAttribute.keywordsAttribute] as? [String])?.joined(separator: ", ")
+            ?? (attrs[PDFDocumentAttribute.keywordsAttribute] as? String) ?? ""
+        return PDFMetadataFields(
+            title: (attrs[PDFDocumentAttribute.titleAttribute] as? String) ?? "",
+            author: (attrs[PDFDocumentAttribute.authorAttribute] as? String) ?? "",
+            subject: (attrs[PDFDocumentAttribute.subjectAttribute] as? String) ?? "",
+            keywords: kwList,
+            creator: (attrs[PDFDocumentAttribute.creatorAttribute] as? String) ?? "",
+            producer: (attrs[PDFDocumentAttribute.producerAttribute] as? String) ?? ""
+        )
+    }
+
+    public static func updateMetadata(
+        data: Data,
+        fields: PDFMetadataFields,
+        sanitizeForDoubleBlind: Bool = false
+    ) throws -> Data {
+        guard let doc = PDFDocument(data: data) else { throw PDFProError.invalidPDF }
+        if sanitizeForDoubleBlind {
+            doc.documentAttributes = [
+                PDFDocumentAttribute.titleAttribute: "",
+                PDFDocumentAttribute.authorAttribute: "",
+                PDFDocumentAttribute.subjectAttribute: "",
+                PDFDocumentAttribute.keywordsAttribute: [String](),
+                PDFDocumentAttribute.creatorAttribute: "",
+                PDFDocumentAttribute.producerAttribute: ""
+            ]
+        } else {
+            let kws = fields.keywords.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            doc.documentAttributes = [
+                PDFDocumentAttribute.titleAttribute: fields.title,
+                PDFDocumentAttribute.authorAttribute: fields.author,
+                PDFDocumentAttribute.subjectAttribute: fields.subject,
+                PDFDocumentAttribute.keywordsAttribute: kws,
+                PDFDocumentAttribute.creatorAttribute: fields.creator,
+                PDFDocumentAttribute.producerAttribute: fields.producer
+            ]
+        }
+        guard let out = doc.dataRepresentation() else { throw PDFProError.renderFailed }
+        return out
+    }
+
+    public static func inspectAcroFormFields(data: Data) throws -> [PDFAcroFormFieldInfo] {
+        guard let doc = PDFDocument(data: data) else { throw PDFProError.invalidPDF }
+        var fields: [PDFAcroFormFieldInfo] = []
+        for idx in 0..<doc.pageCount {
+            guard let page = doc.page(at: idx) else { continue }
+            for ann in page.annotations where ann.type == "Widget" {
+                guard let name = ann.fieldName, !name.isEmpty else { continue }
+                let subtype = ann.widgetFieldType
+                let typeStr = subtype == .button ? "checkbox" : (subtype == .choice ? "dropdown" : "text")
+                fields.append(PDFAcroFormFieldInfo(
+                    name: name,
+                    type: typeStr,
+                    value: ann.widgetStringValue ?? "",
+                    isChecked: ann.buttonWidgetState == .onState,
+                    isReadOnly: ann.isReadOnly
+                ))
+            }
+        }
+        return fields
+    }
+
+    public static func fillAcroForm(data: Data, values: [String: String], checked: [String: Bool] = [:], flatten: Bool = false) throws -> Data {
+        guard let doc = PDFDocument(data: data) else { throw PDFProError.invalidPDF }
+        for idx in 0..<doc.pageCount {
+            guard let page = doc.page(at: idx) else { continue }
+            for ann in page.annotations where ann.type == "Widget" && !ann.isReadOnly {
+                guard let name = ann.fieldName else { continue }
+                if let val = values[name] {
+                    ann.widgetStringValue = val
+                }
+                if let chk = checked[name] {
+                    ann.buttonWidgetState = chk ? .onState : .offState
+                }
+                if flatten {
+                    ann.isReadOnly = true
+                }
+            }
+        }
+        guard let out = doc.dataRepresentation() else { throw PDFProError.renderFailed }
+        return out
+    }
+
+    /// Reorders, rotates, deletes, duplicates, or inserts blank pages (`sourcePage == 0`).
+    public static func organizePages(data: Data, operations: [PDFPageOperation]) throws -> Data {
+        guard !operations.isEmpty else { throw PDFProError.emptyOutput }
+        guard let src = PDFDocument(data: data) else { throw PDFProError.invalidPDF }
+        let out = PDFDocument()
+        let blankPDFData = try createMinimalPDF(pageTexts: [""])
+        let blankDoc = PDFDocument(data: blankPDFData)
+
+        for op in operations {
+            if op.sourcePage == 0 {
+                if let blankPage = blankDoc?.page(at: 0)?.copy() as? PDFPage {
+                    blankPage.rotation = PDFGeometry.normalizeAngle(op.rotateDelta)
+                    out.insert(blankPage, at: out.pageCount)
+                }
+                continue
+            }
+            let idx = op.sourcePage - 1
+            guard idx >= 0 && idx < src.pageCount,
+                  let copied = src.page(at: idx)?.copy() as? PDFPage else { continue }
+            let delta = PDFGeometry.normalizeAngle(op.rotateDelta)
+            if delta != 0 {
+                copied.rotation = PDFGeometry.normalizeAngle(copied.rotation + delta)
+            }
+            out.insert(copied, at: out.pageCount)
+        }
+        guard out.pageCount > 0, let result = out.dataRepresentation() else { throw PDFProError.renderFailed }
+        return result
+    }
+
+    public static func mergePDFs(_ buffers: [Data]) throws -> Data {
+        guard !buffers.isEmpty else { throw PDFProError.emptyOutput }
+        let out = PDFDocument()
+        for buf in buffers {
+            guard let doc = PDFDocument(data: buf) else { throw PDFProError.invalidPDF }
+            for i in 0..<doc.pageCount {
+                if let page = doc.page(at: i)?.copy() as? PDFPage {
+                    out.insert(page, at: out.pageCount)
+                }
+            }
+        }
+        guard out.pageCount > 0, let result = out.dataRepresentation() else { throw PDFProError.renderFailed }
+        return result
+    }
+
+    /// Renders a cropped figure region from a PDF page at 300 DPI PNG via CoreGraphics + ImageIO.
+    public static func renderHighDPISnipPNG(
+        data: Data,
+        pageIndex: Int,
+        normalizedRect: NormalizedRect = NormalizedRect(x: 0, y: 0, width: 1, height: 1),
+        dpi: CGFloat = 300
+    ) throws -> Data {
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgDoc = CGPDFDocument(provider),
+              let page = cgDoc.page(at: pageIndex + 1) else { throw PDFProError.invalidPDF }
+        var box = page.getBoxRect(.cropBox)
+        if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+        let scale = dpi / 72.0
+        let cropX = CGFloat(normalizedRect.x) * box.width
+        let cropY = CGFloat(1.0 - normalizedRect.y - normalizedRect.height) * box.height
+        let cropW = max(8, CGFloat(normalizedRect.width) * box.width)
+        let cropH = max(8, CGFloat(normalizedRect.height) * box.height)
+        let pxW = max(1, Int(cropW * scale))
+        let pxH = max(1, Int(cropH * scale))
+
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: 0,
+                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { throw PDFProError.renderFailed }
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: pxW, height: pxH))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -(box.origin.x + cropX), y: -(box.origin.y + cropY))
+        ctx.drawPDFPage(page)
+
+        guard let img = ctx.makeImage() else { throw PDFProError.renderFailed }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+            throw PDFProError.renderFailed
+        }
+        CGImageDestinationAddImage(dest, img, nil)
+        guard CGImageDestinationFinalize(dest) else { throw PDFProError.renderFailed }
+        return out as Data
+    }
+
+    /// Exports annotations as standard Adobe Acrobat XFDF XML.
+    public static func exportAnnotationsXFDF(annotations: [PDFAnnotationRecord], fileName: String) -> String {
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+        }
+        let iso = ISO8601DateFormatter()
+        var rows: [String] = []
+        for ann in annotations {
+            let tag: String = switch ann.kind {
+            case .highlight: "highlight"
+            case .underline: "underline"
+            case .squiggly: "squiggly"
+            case .strikethrough: "strikeout"
+            case .note: "text"
+            case .text: "freetext"
+            case .stamp, .signature: "stamp"
+            case .line, .arrow, .measure: "line"
+            case .ellipse: "circle"
+            case .ink: "ink"
+            default: "square"
+            }
+            let r = ann.rects.first ?? NormalizedRect(x: 0.1, y: 0.1, width: 0.15, height: 0.03)
+            let rectStr = String(
+                format: "%.1f,%.1f,%.1f,%.1f",
+                r.x * 612, (1 - r.y - r.height) * 792, (r.x + r.width) * 612, (1 - r.y) * 792
+            )
+            let body = [ann.quotedText, ann.comment].filter { !$0.isEmpty }.joined(separator: " — ")
+            rows.append("    <\(tag) page=\"\(ann.pageIndex)\" color=\"\(ann.color.rawValue)\" name=\"\(ann.id.uuidString)\" rect=\"\(rectStr)\" creationdate=\"\(esc(iso.string(from: ann.createdAt)))\"><contents>\(esc(body))</contents></\(tag)>")
+        }
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+          <f href="\(esc(fileName))" />
+          <annots>
+        \(rows.joined(separator: "\n"))
+          </annots>
+        </xfdf>
+        """
+    }
+
+    /// Exports a structured Peer-Review Markdown summary grouped by page.
+    public static func exportRefereeSummaryMarkdown(title: String, citekey: String, annotations: [PDFAnnotationRecord]) -> String {
+        let sorted = annotations.sorted { $0.pageIndex != $1.pageIndex ? $0.pageIndex < $1.pageIndex : $0.createdAt < $1.createdAt }
+        var lines = [
+            "# Peer-Review & PDF Markup Summary",
+            "",
+            "- **Manuscript:** \(title)",
+            "- **Citekey:** `\(citekey)`",
+            "- **Total Marks:** \(sorted.count)",
+            ""
+        ]
+        var curPage = -1
+        for ann in sorted {
+            if ann.pageIndex != curPage {
+                curPage = ann.pageIndex
+                lines.append("## Page \(curPage + 1)")
+                lines.append("")
+            }
+            let body = !ann.quotedText.isEmpty ? "“\(ann.quotedText)”" : ann.comment
+            lines.append("- **\(ann.kind.displayName.uppercased()) (\(ann.color.displayName))**: \(body)\(!ann.quotedText.isEmpty && !ann.comment.isEmpty ? "\n  - *Comment:* \(ann.comment)" : "")")
+        }
+        return lines.joined(separator: "\n")
+    }
+}

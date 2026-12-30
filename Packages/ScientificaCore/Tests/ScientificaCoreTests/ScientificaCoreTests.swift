@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
 import Foundation
+import PDFKit
 import SQLite3
 import XCTest
 @testable import ScientificaCore
@@ -728,5 +729,111 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertFalse(OmniCommandCatalog.search(query: "MW H2SO4").isEmpty)
         XCTAssertFalse(OmniCommandCatalog.search(query: "grim 3.45 18").isEmpty)
         XCTAssertFalse(OmniCommandCatalog.search(query: "37 C to K").isEmpty)
+    }
+
+    // MARK: - Native Apple PDF Pro Suite (v3.2.0 Parity)
+
+    func testPDFProGeometryTableExtractorAndRevisionDiff() {
+        let pt = PDFNormPoint(x: 0.22, y: 0.68)
+        for rot in [0, 90, 180, 270] {
+            let screen = PDFGeometry.canonicalToScreen(pt, viewRotation: rot)
+            let back = PDFGeometry.screenToCanonical(screen, viewRotation: rot)
+            XCTAssertEqual(back.x, pt.x, accuracy: 1e-6)
+            XCTAssertEqual(back.y, pt.y, accuracy: 1e-6)
+        }
+        XCTAssertEqual(PDFGeometry.parsePageRange("1-3, 5, 8-7", maxPages: 10), [1, 2, 3, 5, 7, 8])
+        let dist = PDFGeometry.computeCalibratedDistance(
+            start: PDFNormPoint(x: 0.1, y: 0.5),
+            end: PDFNormPoint(x: 0.1 + 72.0 / 612.0, y: 0.5),
+            pageWidthPt: 612,
+            pageHeightPt: 792,
+            unitsPerPt: 100.0 / 72.0
+        )
+        XCTAssertEqual(dist, 100.0, accuracy: 1e-3)
+
+        let boxes = [
+            PDFTableGlyphBox(text: "Model", x: 0.1, y: 0.2, w: 0.08, h: 0.015),
+            PDFTableGlyphBox(text: "F1", x: 0.35, y: 0.2, w: 0.04, h: 0.015),
+            PDFTableGlyphBox(text: "A & B", x: 0.1, y: 0.25, w: 0.08, h: 0.015),
+            PDFTableGlyphBox(text: "93.1%", x: 0.35, y: 0.25, w: 0.06, h: 0.015)
+        ]
+        let tbl = PDFTableExtractor.extract(boxes: boxes, region: NormalizedRect(x: 0, y: 0.1, width: 0.8, height: 0.3))
+        XCTAssertEqual(tbl.rows.count, 2)
+        XCTAssertTrue(tbl.latex.contains("A \\& B"))
+        XCTAssertTrue(tbl.latex.contains("93.1\\%"))
+
+        let diff = PDFDiffEngine.diffPageText(v1: "Cohort n = 48 p = 0.042", v2: "Cohort n = 64 p = 0.008", page: 1)
+        XCTAssertGreaterThan(diff.insertions, 0)
+        XCTAssertGreaterThan(diff.deletions, 0)
+        XCTAssertFalse(diff.changedNumbers.isEmpty)
+    }
+
+    func testPDFProBinaryWatermarkBatesCropRedactionSanitizeOrganizeMergeAndSnip() throws {
+        let base = try PDFProEngine.createMinimalPDF(
+            title: "Confidential Study",
+            author: "Dr. Jane Doe",
+            pageTexts: ["Page 1 secret finding n = 48", "Page 2 methods"]
+        )
+        let meta = try PDFProEngine.readMetadata(data: base)
+        XCTAssertEqual(meta.author, "Dr. Jane Doe")
+
+        let sanitized = try PDFProEngine.updateMetadata(data: base, fields: meta, sanitizeForDoubleBlind: true)
+        let cleanMeta = try PDFProEngine.readMetadata(data: sanitized)
+        XCTAssertTrue(cleanMeta.author.isEmpty)
+        XCTAssertTrue(cleanMeta.title.isEmpty)
+
+        let wm = try PDFProEngine.applyWatermark(data: sanitized, options: PDFWatermarkOptions(text: "CONFIDENTIAL", tiled: true))
+        XCTAssertEqual(PDFDocument(data: wm)?.pageCount, 2)
+
+        let bates = try PDFProEngine.applyHeaderFooterAndBates(data: wm, options: PDFHeaderFooterBatesOptions(batesPrefix: "IRB-", batesStart: 1))
+        XCTAssertEqual(PDFDocument(data: bates)?.pageCount, 2)
+
+        let cropped = try PDFProEngine.cropMargins(data: bates, margins: PDFCropMarginsPct(top: 10, right: 10, bottom: 10, left: 10, pageRange: "1"))
+        let croppedDoc = try XCTUnwrap(PDFDocument(data: cropped))
+        XCTAssertEqual(croppedDoc.page(at: 0)?.bounds(for: .cropBox).width ?? 0, 612 * 0.8, accuracy: 2.0)
+
+        let ann = PDFAnnotationRecord(
+            attachmentID: UUID(),
+            publicationID: UUID(),
+            pageIndex: 0,
+            kind: .stamp,
+            color: .coral,
+            rects: [NormalizedRect(x: 0.1, y: 0.1, width: 0.3, height: 0.08)],
+            quotedText: "PEER REVIEW"
+        )
+        let burned = try PDFProEngine.exportAnnotatedPDF(data: cropped, annotations: [ann])
+        XCTAssertGreaterThan(PDFDocument(data: burned)?.page(at: 0)?.annotations.count ?? 0, 0)
+
+        let xfdf = PDFProEngine.exportAnnotationsXFDF(annotations: [ann], fileName: "study.pdf")
+        XCTAssertTrue(xfdf.contains("<xfdf xmlns=\"http://ns.adobe.com/xfdf/\""))
+        let refMd = PDFProEngine.exportRefereeSummaryMarkdown(title: "Study", citekey: "doe2026", annotations: [ann])
+        XCTAssertTrue(refMd.contains("PEER REVIEW"))
+
+        let redacted = try PDFProEngine.applyForensicRedactions(
+            data: base,
+            redactionsByPage: [1: [NormalizedRect(x: 0.05, y: 0.05, width: 0.8, height: 0.15)]],
+            dpi: 150,
+            stripMetadata: true
+        )
+        let redactedDoc = try XCTUnwrap(PDFDocument(data: redacted))
+        XCTAssertEqual(redactedDoc.pageCount, 2)
+        // Page 1 was rasterized to flat pixels so zero underlying text survives!
+        XCTAssertTrue((redactedDoc.page(at: 0)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        let organized = try PDFProEngine.organizePages(data: base, operations: [
+            PDFPageOperation(sourcePage: 0, rotateDelta: 0),
+            PDFPageOperation(sourcePage: 2, rotateDelta: 90),
+            PDFPageOperation(sourcePage: 1, rotateDelta: 0)
+        ])
+        let orgDoc = try XCTUnwrap(PDFDocument(data: organized))
+        XCTAssertEqual(orgDoc.pageCount, 3)
+        XCTAssertEqual(orgDoc.page(at: 1)?.rotation, 90)
+
+        let merged = try PDFProEngine.mergePDFs([organized, base])
+        XCTAssertEqual(PDFDocument(data: merged)?.pageCount, 5)
+
+        let snipPng = try PDFProEngine.renderHighDPISnipPNG(data: base, pageIndex: 0, normalizedRect: NormalizedRect(x: 0.1, y: 0.1, width: 0.4, height: 0.3), dpi: 150)
+        // Verify valid PNG magic header (\x89PNG)
+        XCTAssertEqual(Array(snipPng.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
 }

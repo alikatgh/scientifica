@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.1.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.2.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v3-2-0">v3.2.0</a> &middot;
         <a href="#v3-1-0">v3.1.0</a> &middot;
         <a href="#v3-0-0">v3.0.0</a> &middot;
         <a href="#v2-9-0">v2.9.0</a> &middot;
@@ -61,6 +62,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v3-2-0">
+          <div class="entry-meta">
+            <strong>v3.2.0</strong>
+            <time datetime="2026-12-30">2026-12-30</time>
+            <span>Cross-Platform Native PDF Pro Parity: macOS, iOS/iPadOS, Linux/Windows GPUI Desktop, Android &amp; Rust Core/CLI</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Rust Core, C-ABI, CLI &amp; GPUI Desktop</dt>
+              <dd>Added clean-room pure-Rust <code>pdf_pro.rs</code> (canonical geometry, 13 annotation kinds, XFDF &amp; Referee Markdown, Table Extractor, Word LCS + RGBA Pixel Diff, and pure-Rust ISO 32000 binary Double-Blind Sanitizer, Watermark, Bates, CropBox, Rotate, Burn Annotations &amp; Merge), exported 4 new C-ABI symbols, added 8 <code>scientifica pdf ...</code> CLI subcommands (26/26 tests), and wired a native <strong>PDF Pro</strong> action bar into Linux/Windows GPUI Desktop (<code>crates/scientifica-desktop</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Apple Native (macOS &amp; iOS/iPadOS)</dt>
+              <dd>Built shared <code>PDFProEngine.swift</code> on native <code>PDFKit</code> + <code>CoreGraphics</code> + <code>CoreText</code> + <code>ImageIO</code> (200-DPI irreversible forensic redaction, diagonal/tiled Watermarks, Headers/Footers/Bates, CropBox trim, AcroForm fill/flatten, Double-Blind Metadata Sanitizer, Organize Pages, Merge, 300-DPI PNG Snip, Table Extractor, v1/v2 Diff, XFDF &amp; Referee <code>.md</code>; 30/30 SwiftPM tests) and wired it into macOS <code>PDFReaderView</code> and iOS/iPadOS <code>MobilePDFStudioView</code>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Android Native (Kotlin + Compose)</dt>
+              <dd>Built pure-Kotlin <code>PdfProEngine.kt</code> (canonical geometry, Table Extractor, v1/v2 Diff, XFDF/Referee export &amp; pure-Kotlin ISO 32000 binary Watermark, Bates, CropBox, Rotate, Double-Blind Sanitizer &amp; Merge; 14/14 JUnit tests) and wired a Material 3 <strong>PDF Pro</strong> bottom sheet with SAF local export directly into <code>NativePdfReaderScreen.kt</code> (127/127 total tests passing across all 6 runtimes). See <a href="/blog/scientifica-3-2-native-pdf-pro-parity.html">v3.2 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v3-1-0">
           <div class="entry-meta">
             <strong>v3.1.0</strong>
@@ -289,7 +312,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v3.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v3.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>
