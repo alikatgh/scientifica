@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 // Scientifica PDF Studio Reader — High-DPI PDF.js canvas reader with macOS PDFReaderView parity.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -103,8 +103,18 @@ import {
   type ScaleCalibration,
   type StampPreset,
 } from "./pdf/pdfAnnotations";
-import { PDFDiffModal } from "./pdf/PDFDiffModal";
-import { PDFDocumentToolsModal, type DocumentToolTab } from "./pdf/PDFDocumentToolsModal";
+import type { DocumentToolTab } from "./pdf/PDFDocumentToolsModal";
+
+const PDFDiffModal = lazy(() => import("./pdf/PDFDiffModal").then(m => ({ default: m.PDFDiffModal })));
+const PDFDocumentToolsModal = lazy(() =>
+  import("./pdf/PDFDocumentToolsModal").then(m => ({ default: m.PDFDocumentToolsModal }))
+);
+const PDFOrganizeModal = lazy(() =>
+  import("./pdf/PDFOrganizeModal").then(m => ({ default: m.PDFOrganizeModal }))
+);
+const PDFSignatureModal = lazy(() =>
+  import("./pdf/PDFSignatureModal").then(m => ({ default: m.PDFSignatureModal }))
+);
 import {
   applyForensicRedactionsToPdf,
   embedOutlinesIntoPdf,
@@ -125,9 +135,7 @@ import {
   remapBookmarksAfterOrganize,
   screenToCanonicalRect,
 } from "./pdf/pdfGeometry";
-import { PDFOrganizeModal } from "./pdf/PDFOrganizeModal";
 import { PDFPageTile, type SnippedFigurePayload } from "./pdf/PDFPageTile";
-import { PDFSignatureModal } from "./pdf/PDFSignatureModal";
 import type { ExtractedTable } from "./pdf/pdfTableExtractor";
 import { PDFThumbnailsAndOutline } from "./pdf/PDFThumbnailsAndOutline";
 import {
@@ -4157,6 +4165,7 @@ export function PDFStudioReader({
 
       {/* Adobe Acrobat Pro-Style Organize Pages Modal (remaps annotations & bookmarks cleanly!) */}
       {organizeOpen && pdfDoc && pdfBlob && (
+        <Suspense fallback={null}>
         <PDFOrganizeModal
           doc={pdfDoc}
           pdfBlob={pdfBlob}
@@ -4165,10 +4174,12 @@ export function PDFStudioReader({
           onClose={() => setOrganizeOpen(false)}
           onToast={onToast}
         />
+        </Suspense>
       )}
 
       {/* Unified PDF Document Tools Modal (Watermark, Bates, Crop, Double-Blind Sanitizer, Forms, Export) */}
       {docToolsTab && pdfDoc && pdfBlob && (
+        <Suspense fallback={null}>
         <PDFDocumentToolsModal
           doc={pdfDoc}
           pdfBlob={pdfBlob}
@@ -4187,6 +4198,7 @@ export function PDFStudioReader({
           onClose={() => setDocToolsTab(null)}
           onToast={onToast}
         />
+        </Suspense>
       )}
 
       {/* Keyboard Shortcuts Reference Modal (?) */}
@@ -4239,6 +4251,7 @@ export function PDFStudioReader({
 
       {/* Fill & Sign Electronic Signature Modal */}
       {signatureModalOpen && (
+        <Suspense fallback={null}>
         <PDFSignatureModal
           defaultSignerName={researcherName}
           onSelectSignature={sig => {
@@ -4249,10 +4262,12 @@ export function PDFStudioReader({
           }}
           onClose={() => setSignatureModalOpen(false)}
         />
+        </Suspense>
       )}
 
       {/* Manuscript v1 vs v2 Visual Pixel Overlay & Semantic Word Diff Studio */}
       {diffModalOpen && pdfDoc && (
+        <Suspense fallback={null}>
         <PDFDiffModal
           baseDoc={pdfDoc}
           baseName={publication.localPDFName || `${publication.citekey || "manuscript"}.pdf`}
@@ -4260,6 +4275,7 @@ export function PDFStudioReader({
           onClose={() => setDiffModalOpen(false)}
           onToast={onToast}
         />
+        </Suspense>
       )}
 
       {/* 300-DPI Publication Figure Snip Preview Modal */}

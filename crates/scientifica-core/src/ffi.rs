@@ -2,8 +2,9 @@
 // Stable C-ABI JSON FFI Bridge for Swift (macOS/iOS XCFramework) & Kotlin (Android JNI).
 
 use crate::biostats::{
-    benjamini_hochberg_fdr, compute_roc_auc, dersimonian_laird, kaplan_meier_log_rank,
-    welch_t_test, MetaStudy, SurvivalObs,
+    benjamini_hochberg_fdr, compute_roc_auc, correlation_and_regression, dersimonian_laird,
+    egger_bias_test, kaplan_meier_log_rank, mann_whitney_u, one_way_anova_tukey, welch_t_test,
+    MetaStudy, SurvivalObs,
 };
 use crate::chemistry::formula_molar_mass;
 use crate::citations::audit_bibtex;
@@ -619,6 +620,94 @@ pub unsafe extern "C" fn scientifica_biostats_km_json(obs_json: *const c_char) -
             Some(r) => serde_json::to_string(&r).unwrap_or_else(|_| "null".into()),
             None => "null".into(),
         }
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Compute Egger's regression test for funnel plot asymmetry from JSON array of `MetaStudy`.
+///
+/// # Safety
+/// `studies_json` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_biostats_egger_json(studies_json: *const c_char) -> *mut c_char {
+    if studies_json.is_null() {
+        return to_c_string("null".into());
+    }
+    let raw = CStr::from_ptr(studies_json).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let studies: Vec<MetaStudy> = serde_json::from_str(&raw).unwrap_or_default();
+        serde_json::to_string(&egger_bias_test(&studies)).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Compute tie-corrected Mann-Whitney U test from JSON `{"a":[...],"b":[...]}`.
+///
+/// # Safety
+/// `payload_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_biostats_mann_whitney_json(
+    payload_utf8: *const c_char,
+) -> *mut c_char {
+    if payload_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Req {
+        a: Vec<f64>,
+        b: Vec<f64>,
+    }
+    let raw = CStr::from_ptr(payload_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let parsed: Option<Req> = serde_json::from_str(&raw).ok();
+        let res = parsed.and_then(|r| mann_whitney_u(&r.a, &r.b));
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Compute Pearson r, Spearman rho, and OLS Linear Regression (with 95% slope CI) from JSON `{"x":[...],"y":[...]}`.
+///
+/// # Safety
+/// `payload_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_biostats_regression_json(
+    payload_utf8: *const c_char,
+) -> *mut c_char {
+    if payload_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Req {
+        x: Vec<f64>,
+        y: Vec<f64>,
+    }
+    let raw = CStr::from_ptr(payload_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let parsed: Option<Req> = serde_json::from_str(&raw).ok();
+        let res = parsed.and_then(|r| correlation_and_regression(&r.x, &r.y));
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Compute One-Way ANOVA with Tukey-Kramer pairwise q & Holm post-hoc p from JSON `[["GroupA",[...]], ...]`.
+///
+/// # Safety
+/// `groups_json` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_biostats_anova_json(groups_json: *const c_char) -> *mut c_char {
+    if groups_json.is_null() {
+        return to_c_string("null".into());
+    }
+    let raw = CStr::from_ptr(groups_json).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let groups: Vec<(String, Vec<f64>)> = serde_json::from_str(&raw).unwrap_or_default();
+        serde_json::to_string(&one_way_anova_tukey(&groups)).unwrap_or_else(|_| "null".into())
     })
     .unwrap_or_else(|_| "null".into());
     to_c_string(json)

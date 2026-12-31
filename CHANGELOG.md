@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.3.0 — 2026-12-31
+
+Full Biostatistics & Publication-Bias Parity + 53% Browser PWA Bundle Reduction — **Egger's Regression Test for Funnel Plot Asymmetry & Publication-Grade Funnel Plots**, **Tie-Corrected Mann–Whitney U Test (with Rank-Biserial $r$)**, **OLS Linear Regression (with Exact Student-$t$ 95% Slope CI, Residual SE, Pearson $r$, Spearman $\rho$ & Scatter SVG/Canvas Plots)**, and **One-Way ANOVA with Tukey–Kramer $q$ & Holm Post-Hoc Pairwise Comparisons** across all 6 runtimes, plus **Lazy Code-Splitting** slashing the Browser PWA entry chunk by 53% (`853.6 kB` → `403.2 kB`, zero Vite warnings) (`146/146` automated tests passing).
+
+### Highlights
+- **Publication Bias Funnel Plot & Egger's Test Across All 6 Runtimes:**
+  - Implemented Egger's (1997) weighted regression test for funnel plot asymmetry (`SND = effect / SE` on precision `1 / SE`, exact Student-$t$ two-tailed $p$ with $df = k - 2$) across Rust (`egger_bias_test`, C-ABI `scientifica_biostats_egger_json`, CLI `scientifica stats meta`, GPUI Desktop `Biostats`), Swift (`AdvancedBiostatisticsEngine.eggerBiasTest`, native SwiftUI `FunnelPlotCanvasView` in `StatsWorkbenchView.swift`), Kotlin (`ScientificaEngine.eggerBiasTest`, Android Toolkit), and Browser PWA (`eggerBiasTest`, interactive 95% pseudo-CI SVG Funnel Plot + 1-click **Download Funnel SVG** in `BiostatisticsStudio`).
+- **Tie-Corrected Mann–Whitney U, OLS Regression (95% Slope CI) & One-Way ANOVA + Tukey–Kramer Post-Hoc:**
+  - Upgraded `mannWhitneyU` / added `mann_whitney_u` with exact tie-corrected variance ($\sigma_U^2 = \frac{n_1 n_2}{12}[(N+1) - \frac{\sum(t^3-t)}{N(N-1)}]$), two-tailed $p$, and rank-biserial $r$ side-by-side with Welch's $t$-test across all 6 runtimes (`scientifica stats mann-whitney`, C-ABI `scientifica_biostats_mann_whitney_json`).
+  - Added OLS Linear Regression + Pearson $r$ + Spearman $\rho$ with exact Student-$t$ 95% slope CI and residual SE (`scientifica stats regress`, C-ABI `scientifica_biostats_regression_json`), native SwiftUI `RegressionScatterCanvasView`, and Browser PWA interactive SVG scatter plot + **Download SVG** (`exportRegressionSVG`).
+  - Added One-Way ANOVA with $\eta^2$, $\omega^2$, and all-pairs **Tukey–Kramer Studentized range $q$ + Holm-Bonferroni adjusted post-hoc $p$-values** (`scientifica stats anova`, C-ABI `scientifica_biostats_anova_json`, macOS `ANOVA` tab, Browser PWA `ANOVA` tab, GPUI & Android Toolkit).
+- **53% Smaller Browser PWA Entry Bundle via React Lazy Code-Splitting (`App.tsx`, `LibraryWorkspace.tsx`, `PDFStudioReader.tsx`, `vite.config.ts`):**
+  - Split secondary workspaces (`ResearchStudios`, `ScholarlyParityPanels`, `CollaborationAndToolkit`, `LiteratureSearchStudio`), heavy PDF modals (`PDFOrganizeModal`, `PDFDocumentToolsModal`, `PDFDiffModal`, `PDFSignatureModal`), and `react-vendor` into on-demand / long-term cached chunks, dropping `index-*.js` from `853.61 kB` (`230 kB` gzip) to `403.22 kB` (`114.72 kB` gzip) with zero Vite bundle warnings.
+
 ## 4.2.0 — 2026-12-31
 
 Complete Native Studio Parity across macOS, iOS/iPadOS, Android, Linux/Windows GPUI Desktop, Rust CLI & Browser PWA — interactive native **ROC-AUC & Kaplan–Meier Survival Canvas plots**, **1-Click Witnessed ELN & Referee Rebuttal PDF Exports** across every platform, **Standalone Publication-Grade SVG Exports** for Forest, ROC, and Kaplan–Meier charts, **Drag-and-Drop `.bib`/`.ris`/`.json`/`.pdf` Library Import**, and **CLI Sample-Size Power + SQLite ELN/Rebuttal PDF Commands** (`142/142` unit & stress tests passing + full real-Chromium E2E QA).

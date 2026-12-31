@@ -4,6 +4,15 @@ import Foundation
 
 // MARK: - Advanced Biostatistics, Non-Parametrics, Regression, Clinical Epidemiology & Bayesian Helpers
 
+public struct AnovaPairwiseComparison: Sendable, Equatable {
+    public let groupA: String
+    public let groupB: String
+    public let meanDiff: Double
+    public let tukeyQ: Double
+    public let rawP: Double
+    public let holmP: Double
+}
+
 public struct AnovaResult: Sendable, Equatable {
     public let kGroups: Int
     public let totalN: Int
@@ -13,6 +22,7 @@ public struct AnovaResult: Sendable, Equatable {
     public let pValue: Double
     public let etaSquared: Double
     public let omegaSquared: Double
+    public let pairwise: [AnovaPairwiseComparison]
 }
 
 public struct CorrelationResult: Sendable, Equatable {
@@ -24,6 +34,10 @@ public struct CorrelationResult: Sendable, Equatable {
     public let spearmanPValue: Double
     public let slope: Double
     public let intercept: Double
+    public let slopeSE: Double
+    public let slopeCI95Low: Double
+    public let slopeCI95High: Double
+    public let residualSE: Double
 }
 
 public struct MannWhitneyResult: Sendable, Equatable {
@@ -31,6 +45,17 @@ public struct MannWhitneyResult: Sendable, Equatable {
     public let zScore: Double
     public let twoTailedPValue: Double
     public let rankBiserialR: Double
+    public let tieCorrection: Double
+}
+
+public struct EggerBiasResult: Sendable, Equatable {
+    public let kStudies: Int
+    public let intercept: Double
+    public let slope: Double
+    public let se: Double
+    public let tStat: Double
+    public let df: Double
+    public let twoTailedPValue: Double
 }
 
 public struct Diagnostic2x2Result: Sendable, Equatable {
@@ -59,23 +84,32 @@ public struct Diagnostic2x2Result: Sendable, Equatable {
 }
 
 public enum AdvancedBiostatisticsEngine {
-    // MARK: - One-Way ANOVA (Exact F-distribution p-value via Regularized Incomplete Beta)
+    // MARK: - One-Way ANOVA (Exact F-distribution p-value + Tukey-Kramer q & Holm Post-Hoc)
 
     public static func oneWayANOVA(_ groups: [[Double]]) -> AnovaResult? {
-        let nonEmpty = groups.filter { $0.count >= 2 }
+        let labeled = groups.enumerated().map { ("Group \($0.offset + 1)", $0.element) }
+        return oneWayANOVATukey(labeled)
+    }
+
+    public static func oneWayANOVATukey(_ groups: [(label: String, values: [Double])]) -> AnovaResult? {
+        let nonEmpty = groups
+            .map { (label: $0.label, values: $0.values.filter(\.isFinite)) }
+            .filter { $0.values.count >= 2 }
         guard nonEmpty.count >= 2 else { return nil }
-        let allValues = nonEmpty.flatMap { $0 }
+        let allValues = nonEmpty.flatMap(\.values)
         let nTotal = allValues.count
         let k = nonEmpty.count
         guard nTotal > k else { return nil }
 
         let grandMean = allValues.reduce(0, +) / Double(nTotal)
+        var means: [Double] = []
         var ssBetween = 0.0
         var ssWithin = 0.0
         for g in nonEmpty {
-            let mean = g.reduce(0, +) / Double(g.count)
-            ssBetween += Double(g.count) * (mean - grandMean) * (mean - grandMean)
-            for v in g {
+            let mean = g.values.reduce(0, +) / Double(g.values.count)
+            means.append(mean)
+            ssBetween += Double(g.values.count) * (mean - grandMean) * (mean - grandMean)
+            for v in g.values {
                 ssWithin += (v - mean) * (v - mean)
             }
         }
@@ -83,7 +117,7 @@ public enum AdvancedBiostatisticsEngine {
         let dfW = Double(nTotal - k)
         let msB = ssBetween / dfB
         let msW = ssWithin / dfW
-        guard msW > 0 else { return nil }
+        guard msW.isFinite, msW > 0, msB.isFinite else { return nil }
 
         let fStat = msB / msW
         let x = dfW / (dfW + dfB * fStat)
@@ -91,6 +125,38 @@ public enum AdvancedBiostatisticsEngine {
         let ssTotal = ssBetween + ssWithin
         let eta2 = ssTotal > 0 ? ssBetween / ssTotal : 0
         let omega2 = max(0, (ssBetween - dfB * msW) / (ssTotal + msW))
+
+        var rawPairs: [(String, String, Double, Double, Double)] = []
+        for i in 0..<k {
+            for j in (i + 1)..<k {
+                let diff = means[i] - means[j]
+                let ni = Double(nonEmpty[i].values.count)
+                let nj = Double(nonEmpty[j].values.count)
+                let seTK = sqrt(0.5 * msW * (1.0 / ni + 1.0 / nj))
+                let q = seTK > 1e-15 ? abs(diff) / seTK : 0.0
+                let rawP = StatsWorkbench.twoTailedStudentTPValue(t: q / sqrt(2.0), df: dfW)
+                rawPairs.append((nonEmpty[i].label, nonEmpty[j].label, diff, q, rawP))
+            }
+        }
+        let m = rawPairs.count
+        let order = (0..<m).sorted { rawPairs[$0].4 < rawPairs[$1].4 }
+        var holm = Array(repeating: 1.0, count: m)
+        var rMax = 0.0
+        for (rank, idx) in order.enumerated() {
+            let adj = min(1.0, rawPairs[idx].4 * Double(m - rank))
+            rMax = max(rMax, adj)
+            holm[idx] = rMax
+        }
+        let pairwise = rawPairs.enumerated().map { idx, item in
+            AnovaPairwiseComparison(
+                groupA: item.0,
+                groupB: item.1,
+                meanDiff: item.2,
+                tukeyQ: item.3,
+                rawP: item.4,
+                holmP: holm[idx]
+            )
+        }
 
         return AnovaResult(
             kGroups: k,
@@ -100,17 +166,80 @@ public enum AdvancedBiostatisticsEngine {
             fStatistic: fStat,
             pValue: pVal,
             etaSquared: eta2,
-            omegaSquared: omega2
+            omegaSquared: omega2,
+            pairwise: pairwise
         )
     }
 
-    // MARK: - Pearson r, Spearman ρ & OLS Linear Regression
+    // MARK: - Egger's Regression Test for Funnel Plot Asymmetry (Publication Bias)
+
+    public static func eggerBiasTest(_ studies: [MetaStudyInput]) -> EggerBiasResult? {
+        let valid = studies.filter { $0.effectSize.isFinite && $0.standardError.isFinite && $0.standardError > 0 }
+        let k = valid.count
+        guard k >= 3 else { return nil }
+        let kf = Double(k)
+        let xs = valid.map { 1.0 / $0.standardError }
+        let ys = valid.map { $0.effectSize / $0.standardError }
+        let mx = xs.reduce(0, +) / kf
+        let my = ys.reduce(0, +) / kf
+        var sxx = 0.0, sxy = 0.0
+        for i in 0..<k {
+            let dx = xs[i] - mx
+            sxx += dx * dx
+            sxy += dx * (ys[i] - my)
+        }
+        guard sxx.isFinite, sxx > 1e-15 else { return nil }
+        let slope = sxy / sxx
+        let intercept = my - slope * mx
+        let df = Double(k - 2)
+        var sse = 0.0
+        for i in 0..<k {
+            let e = ys[i] - (intercept + slope * xs[i])
+            sse += e * e
+        }
+        let s2 = max(0.0, sse / df)
+        let seInt = sqrt(s2 * (1.0 / kf + (mx * mx) / sxx))
+        let tStat: Double
+        let pVal: Double
+        if seInt > 1e-15 {
+            tStat = intercept / seInt
+            pVal = StatsWorkbench.twoTailedStudentTPValue(t: abs(tStat), df: df)
+        } else if abs(intercept) <= 1e-15 {
+            tStat = 0.0
+            pVal = 1.0
+        } else {
+            tStat = (intercept >= 0 ? 1.0 : -1.0) * 1e9
+            pVal = 0.0
+        }
+        return EggerBiasResult(
+            kStudies: k,
+            intercept: intercept,
+            slope: slope,
+            se: seInt,
+            tStat: tStat,
+            df: df,
+            twoTailedPValue: pVal
+        )
+    }
+
+    // MARK: - Pearson r, Spearman ρ & OLS Linear Regression (95% Student-t Slope CI)
+
+    private static func studentTCrit95(df: Double) -> Double {
+        if df > 500.0 { return 1.95996398454 }
+        var lo = 1.9, hi = 13.0
+        for _ in 0..<48 {
+            let mid = 0.5 * (lo + hi)
+            if StatsWorkbench.twoTailedStudentTPValue(t: mid, df: df) > 0.05 { lo = mid } else { hi = mid }
+        }
+        return 0.5 * (lo + hi)
+    }
 
     public static func correlationAndRegression(x: [Double], y: [Double]) -> CorrelationResult? {
-        let n = min(x.count, y.count)
+        let pairs = zip(x, y).filter { $0.0.isFinite && $0.1.isFinite }
+        let n = pairs.count
         guard n >= 3 else { return nil }
-        let xs = Array(x.prefix(n))
-        let ys = Array(y.prefix(n))
+        let xs = pairs.map(\.0)
+        let ys = pairs.map(\.1)
         let mx = xs.reduce(0, +) / Double(n)
         let my = ys.reduce(0, +) / Double(n)
         var sxx = 0.0, syy = 0.0, sxy = 0.0
@@ -121,16 +250,24 @@ public enum AdvancedBiostatisticsEngine {
             syy += dy * dy
             sxy += dx * dy
         }
-        guard sxx > 0, syy > 0 else { return nil }
+        guard sxx > 1e-15, syy > 1e-15 else { return nil }
         let r = max(-1.0, min(1.0, sxy / sqrt(sxx * syy)))
         let slope = sxy / sxx
         let intercept = my - slope * mx
         let df = Double(n - 2)
         let tPearson = abs(r) >= 1.0 ? 1e9 : r * sqrt(df / max(1e-15, 1.0 - r * r))
         let pPearson = StatsWorkbench.twoTailedStudentTPValue(t: abs(tPearson), df: df)
+        var sse = 0.0
+        for i in 0..<n {
+            let e = ys[i] - (intercept + slope * xs[i])
+            sse += e * e
+        }
+        let residualSE = sqrt(max(0.0, sse / df))
+        let slopeSE = residualSE / sqrt(sxx)
+        let tCrit = studentTCrit95(df: df)
 
-        let rx = averageRanks(xs)
-        let ry = averageRanks(ys)
+        let rx = averageRanks(xs).ranks
+        let ry = averageRanks(ys).ranks
         let mrx = rx.reduce(0, +) / Double(n)
         let mry = ry.reduce(0, +) / Double(n)
         var srxx = 0.0, sryy = 0.0, srxy = 0.0
@@ -139,7 +276,7 @@ public enum AdvancedBiostatisticsEngine {
             let dy = ry[i] - mry
             srxx += dx * dx; sryy += dy * dy; srxy += dx * dy
         }
-        let rho = (srxx > 0 && sryy > 0) ? max(-1.0, min(1.0, srxy / sqrt(srxx * sryy))) : 0.0
+        let rho = (srxx > 1e-15 && sryy > 1e-15) ? max(-1.0, min(1.0, srxy / sqrt(srxx * sryy))) : 0.0
         let tSpearman = abs(rho) >= 1.0 ? 1e9 : rho * sqrt(df / max(1e-15, 1.0 - rho * rho))
         let pSpearman = StatsWorkbench.twoTailedStudentTPValue(t: abs(tSpearman), df: df)
 
@@ -151,32 +288,41 @@ public enum AdvancedBiostatisticsEngine {
             spearmanRho: rho,
             spearmanPValue: pSpearman,
             slope: slope,
-            intercept: intercept
+            intercept: intercept,
+            slopeSE: slopeSE,
+            slopeCI95Low: slope - tCrit * slopeSE,
+            slopeCI95High: slope + tCrit * slopeSE,
+            residualSE: residualSE
         )
     }
 
-    // MARK: - Mann-Whitney U Test (Non-Parametric Rank-Sum with Tie Correction)
+    // MARK: - Mann-Whitney U Test (Non-Parametric Rank-Sum with Exact Tie Correction)
 
     public static func mannWhitneyU(groupA: [Double], groupB: [Double]) -> MannWhitneyResult? {
-        guard !groupA.isEmpty, !groupB.isEmpty else { return nil }
-        let combined = groupA.map { (val: $0, isA: true) } + groupB.map { (val: $0, isA: false) }
-        let ranks = averageRanks(combined.map(\.val))
+        let a = groupA.filter(\.isFinite)
+        let b = groupB.filter(\.isFinite)
+        guard !a.isEmpty, !b.isEmpty else { return nil }
+        let combined = a.map { (val: $0, isA: true) } + b.map { (val: $0, isA: false) }
+        let (ranks, tieCubicSum) = averageRanks(combined.map(\.val))
         var rankSumA = 0.0
         for i in 0..<combined.count where combined[i].isA {
             rankSumA += ranks[i]
         }
-        let n1 = Double(groupA.count)
-        let n2 = Double(groupB.count)
+        let n1 = Double(a.count)
+        let n2 = Double(b.count)
+        let nTot = n1 + n2
+        guard nTot > 1.0 else { return nil }
         let u1 = rankSumA - n1 * (n1 + 1.0) / 2.0
         let u2 = n1 * n2 - u1
         let uMin = min(u1, u2)
         let meanU = n1 * n2 / 2.0
-        let sigmaU = sqrt(n1 * n2 * (n1 + n2 + 1.0) / 12.0)
-        guard sigmaU > 0 else { return nil }
-        let z = (u1 - meanU) / sigmaU
+        let tieFactor = max(0.0, 1.0 - tieCubicSum / (nTot * (nTot * nTot - 1.0)))
+        let varU = (n1 * n2 * (nTot + 1.0) / 12.0) * tieFactor
+        guard varU > 1e-15 else { return nil }
+        let z = (u1 - meanU) / sqrt(varU)
         let p = 2.0 * (1.0 - StatsWorkbench.standardNormalCDF(abs(z)))
-        let rbc = (2.0 * u1) / (n1 * n2) - 1.0
-        return MannWhitneyResult(uStatistic: uMin, zScore: z, twoTailedPValue: p, rankBiserialR: rbc)
+        let rbc = max(-1.0, min(1.0, (2.0 * u1) / (n1 * n2) - 1.0))
+        return MannWhitneyResult(uStatistic: uMin, zScore: z, twoTailedPValue: p, rankBiserialR: rbc, tieCorrection: tieFactor)
     }
 
     // MARK: - 2×2 Clinical Epidemiology, Diagnostic Accuracy & Fisher's Exact Test
@@ -302,18 +448,21 @@ public enum AdvancedBiostatisticsEngine {
 
     // MARK: - Internal Helpers
 
-    private static func averageRanks(_ values: [Double]) -> [Double] {
+    private static func averageRanks(_ values: [Double]) -> (ranks: [Double], tieCubicSum: Double) {
         let sorted = values.enumerated().sorted { $0.element < $1.element }
         var ranks = Array(repeating: 0.0, count: values.count)
+        var tieCubicSum = 0.0
         var i = 0
         while i < sorted.count {
             var j = i
-            while j + 1 < sorted.count && sorted[j + 1].element == sorted[i].element { j += 1 }
+            while j + 1 < sorted.count && abs(sorted[j + 1].element - sorted[i].element) <= 1e-12 { j += 1 }
             let avgRank = Double(i + j + 2) / 2.0
+            let t = Double(j - i + 1)
+            if t > 1.0 { tieCubicSum += t * t * t - t }
             for k in i...j { ranks[sorted[k].offset] = avgRank }
             i = j + 1
         }
-        return ranks
+        return (ranks, tieCubicSum)
     }
 
     private static func logChoose(_ n: Int, _ k: Int) -> Double {

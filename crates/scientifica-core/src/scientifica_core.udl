@@ -29,4 +29,8 @@ namespace scientifica_core {
   string scientifica_pdf_auto_toc_file(string in_path_utf8, string out_path_utf8);
   string scientifica_biostats_roc_json(string pairs_json);
   string scientifica_biostats_km_json(string obs_json);
+  string scientifica_biostats_egger_json(string studies_json);
+  string scientifica_biostats_mann_whitney_json(string payload_utf8);
+  string scientifica_biostats_regression_json(string payload_utf8);
+  string scientifica_biostats_anova_json(string groups_json);
 };

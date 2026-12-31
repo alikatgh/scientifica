@@ -2,9 +2,10 @@
 // Clean-room Scientifica CLI — powered by shared scientifica-core (SQLite WAL+FTS5, BibTeX/RIS, Packs, Stats, Chemistry, Genomics).
 
 use scientifica_core::biostats::{
-    benjamini_hochberg_fdr, compute_roc_auc, dersimonian_laird, descriptive_stats,
-    kaplan_meier_log_rank, render_ascii_forest_plot, required_sample_size_two_sample,
-    welch_t_test, MetaStudy, SurvivalObs,
+    benjamini_hochberg_fdr, compute_roc_auc, correlation_and_regression, dersimonian_laird,
+    descriptive_stats, egger_bias_test, kaplan_meier_log_rank, mann_whitney_u,
+    one_way_anova_tukey, render_ascii_forest_plot, required_sample_size_two_sample, welch_t_test,
+    MetaStudy, SurvivalObs,
 };
 use scientifica_core::chemistry::formula_molar_mass;
 use scientifica_core::citations::{
@@ -110,7 +111,10 @@ fn print_usage() {
            scientifica stats desc <CSV>                    Descriptive stats (mean, SD, median, IQR, Student-t 95% CI)\n\
            scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
            scientifica stats fdr <P_CSV>                   Benjamini-Hochberg FDR adjusted q-values\n\
-           scientifica stats meta <L:ES:SE;...>            DerSimonian-Laird meta-analysis + ASCII Forest Plot\n\
+           scientifica stats meta <L:ES:SE;...>            DerSimonian-Laird meta-analysis + ASCII Forest Plot & Egger bias test\n\
+           scientifica stats mann-whitney <A_CSV> <B_CSV>  Tie-corrected Mann-Whitney U test + rank-biserial r\n\
+           scientifica stats regress <X_CSV> <Y_CSV>       Pearson r, Spearman rho & OLS linear regression (95% slope CI)\n\
+           scientifica stats anova <G1_CSV> <G2_CSV>...    One-Way ANOVA + Tukey-Kramer q & Holm post-hoc pairwise comparisons\n\
            scientifica stats roc <SCORE:0|1,...>           Exact tie-aware ROC-AUC, Hanley-McNeil 95% CI & Youden J\n\
            scientifica stats survival <A_T:E,...> [B_T:E]  Kaplan-Meier survival curve + Mantel-Cox Log-Rank test\n\
            scientifica stats power <D> [--alpha 0.05] [--power 0.80] Required two-arm sample size per group\n\
@@ -488,9 +492,74 @@ fn main() {
                 })
                 .collect();
             match dersimonian_laird(&studies) {
-                Some(res) => print!("{}", render_ascii_forest_plot(&studies, &res)),
+                Some(res) => {
+                    print!("{}", render_ascii_forest_plot(&studies, &res));
+                    if let Some(eg) = egger_bias_test(&studies) {
+                        println!(
+                            "Egger's Funnel Asymmetry Test (k={}): intercept = {:+.3} (SE = {:.3}, t = {:+.2}, df = {:.0}, p = {:.4})",
+                            eg.k_studies, eg.intercept, eg.se, eg.t_stat, eg.df, eg.p_two_tailed
+                        );
+                    }
+                }
                 None => {
                     eprintln!("Provide >= 2 studies as Label:Effect:SE (separated by ';' or ',')");
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("mann-whitney") && args.len() >= 4 => {
+            let a = parse_csv_strict(&args[2]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            let b = parse_csv_strict(&args[3]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            match mann_whitney_u(&a, &b) {
+                Some(r) => println!(
+                    "Mann-Whitney U = {:.1} (U_A = {:.1}, Z = {:+.3}, p = {:.4e}) | rank-biserial r = {:+.3} | tie-factor = {:.4}",
+                    r.u_stat, r.u_a, r.z_score, r.p_two_tailed, r.rank_biserial_r, r.tie_correction
+                ),
+                None => {
+                    eprintln!("Need >= 1 finite value per group with non-zero rank variance.");
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("regress") && args.len() >= 4 => {
+            let x = parse_csv_strict(&args[2]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            let y = parse_csv_strict(&args[3]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            match correlation_and_regression(&x, &y) {
+                Some(r) => println!(
+                    "OLS (n={}): y = {:.4}x + {:.4} | Slope 95% CI [{:.4}, {:.4}] | R^2 = {:.4}, Res SE = {:.4}\nPearson r = {:.4} (p = {:.4e}) | Spearman rho = {:.4} (p = {:.4e})",
+                    r.n, r.slope, r.intercept, r.slope_ci95_low, r.slope_ci95_high, r.r_squared, r.residual_se, r.pearson_r, r.pearson_p, r.spearman_rho, r.spearman_p
+                ),
+                None => {
+                    eprintln!("Need >= 3 finite (x, y) pairs with non-zero variance.");
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("anova") && args.len() >= 4 => {
+            let mut groups: Vec<(String, Vec<f64>)> = Vec::new();
+            for (idx, arg) in args[2..].iter().enumerate() {
+                let (name, csv) = match arg.split_once(':') {
+                    Some((lbl, rest)) if !lbl.trim().is_empty() => (lbl.trim().to_string(), rest),
+                    _ => (format!("Group {}", idx + 1), arg.as_str()),
+                };
+                let vals = parse_csv_strict(csv).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+                groups.push((name, vals));
+            }
+            match one_way_anova_tukey(&groups) {
+                Some(r) => {
+                    println!(
+                        "One-Way ANOVA (k={}, N={}): F({:.0}, {:.0}) = {:.4}, p = {:.4e} | eta^2 = {:.4}, omega^2 = {:.4}",
+                        r.k_groups, r.total_n, r.df_between, r.df_within, r.f_stat, r.p_value, r.eta_squared, r.omega_squared
+                    );
+                    for pw in &r.pairwise {
+                        println!(
+                            "  {} vs {}: diff = {:+.4}, Tukey q = {:.3}, p = {:.4e}, Holm p = {:.4e}",
+                            pw.group_a, pw.group_b, pw.mean_diff, pw.tukey_q, pw.raw_p, pw.holm_p
+                        );
+                    }
+                }
+                None => {
+                    eprintln!("Provide >= 2 groups (each >= 2 finite values), e.g. Control:10,11,10.5 Treatment:14,15,14.5");
                     process::exit(1);
                 }
             }

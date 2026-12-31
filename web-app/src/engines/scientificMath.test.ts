@@ -10,16 +10,22 @@ import {
   canonicalLabEntryHash,
   cohensKappa,
   computeROCAUC,
+  correlationAndRegression,
   derSimonianLaird,
+  eggerBiasTest,
   estimateTransformerVRAM,
   evaluateInlineConversion,
   exportForestPlotSVG,
+  exportFunnelPlotSVG,
   exportKaplanMeierSVG,
+  exportRegressionSVG,
   exportRocSVG,
   grimTest,
   kaplanMeierLogRank,
+  mannWhitneyU,
   needlemanWunsch,
   oneWayANOVA,
+  oneWayANOVATukey,
   parseNumbers,
   searchOmniCatalog,
   welchTTest,
@@ -167,5 +173,51 @@ describe("Scientifica Web 510+ Scientific Engines", () => {
     expect(exportForestPlotSVG(meta)).toContain("<svg");
     expect(exportRocSVG(roc)).toContain("ROC Curve");
     expect(exportKaplanMeierSVG(km)).toContain("Kaplan");
+  });
+
+  it("computes Egger bias + Funnel SVG, tie-corrected Mann-Whitney U, OLS regression + SVG, and ANOVA + Tukey-Kramer", () => {
+    const studies = [
+      { id: "1", label: "S1", effect: 0.42, se: 0.14 },
+      { id: "2", label: "S2", effect: 0.58, se: 0.18 },
+      { id: "3", label: "S3", effect: 0.25, se: 0.12 },
+      { id: "4", label: "S4", effect: 0.61, se: 0.16 },
+    ];
+    const meta = derSimonianLaird(studies)!;
+    const egger = eggerBiasTest(studies)!;
+    expect(egger.df).toBe(2);
+    expect(egger.se).toBeGreaterThan(0);
+    expect(exportFunnelPlotSVG(meta, egger)).toContain("Funnel Plot");
+
+    const mw = mannWhitneyU([12, 14, 14, 18, 21], [7, 9, 10, 14, 11])!;
+    expect(mw.uStat).toBeLessThanOrEqual(3);
+    expect(mw.pTwoTailed).toBeLessThan(0.05);
+    expect(mw.tieCorrection).toBeLessThan(1);
+    expect(mw.rankBiserialR).toBeGreaterThan(0.7);
+
+    const pts = [
+      { x: 1, y: 2.1 },
+      { x: 2, y: 3.9 },
+      { x: 3, y: 6.2 },
+      { x: 4, y: 8.1 },
+      { x: 5, y: 9.8 },
+      { x: 6, y: 12.2 },
+    ];
+    const reg = correlationAndRegression(pts.map(p => p.x), pts.map(p => p.y))!;
+    expect(reg.pearsonR).toBeGreaterThan(0.998);
+    expect(reg.slope).toBeCloseTo(2.0, 1);
+    expect(reg.slopeCI95Low).toBeLessThan(reg.slope);
+    expect(reg.slopeCI95High).toBeGreaterThan(reg.slope);
+    expect(reg.spearmanRho).toBeCloseTo(1.0, 6);
+    expect(exportRegressionSVG(pts, reg)).toContain("OLS Fit");
+
+    const anova = oneWayANOVATukey([
+      { label: "Control", values: [10.0, 10.5, 9.8, 10.2] },
+      { label: "LowDose", values: [12.1, 12.5, 11.9, 12.3] },
+      { label: "HighDose", values: [16.2, 15.8, 16.5, 16.0] },
+    ])!;
+    expect(anova.f).toBeGreaterThan(200);
+    expect(anova.p).toBeLessThan(1e-6);
+    expect(anova.pairwise).toHaveLength(3);
+    expect(anova.pairwise.every(p => p.holmP < 0.001)).toBe(true);
   });
 });

@@ -890,6 +890,382 @@ pub fn kaplan_meier_log_rank(observations: &[SurvivalObs]) -> Option<KaplanMeier
     })
 }
 
+// ---------------------------------------------------------------------------
+// Egger's Regression Test for Funnel Plot Asymmetry (Publication Bias)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EggerBiasResult {
+    pub k_studies: usize,
+    pub intercept: f64,
+    pub slope: f64,
+    pub se: f64,
+    pub t_stat: f64,
+    pub df: f64,
+    pub p_two_tailed: f64,
+}
+
+/// Egger's (1997) regression test for funnel plot asymmetry:
+/// regresses standard normal deviate (effect / SE) on precision (1 / SE).
+/// Requires k >= 3 studies with finite effect and SE > 0.
+pub fn egger_bias_test(studies: &[MetaStudy]) -> Option<EggerBiasResult> {
+    let valid: Vec<&MetaStudy> = studies
+        .iter()
+        .filter(|s| s.effect.is_finite() && s.se.is_finite() && s.se > 0.0)
+        .collect();
+    let k = valid.len();
+    if k < 3 {
+        return None;
+    }
+    let kf = k as f64;
+    let xs: Vec<f64> = valid.iter().map(|s| 1.0 / s.se).collect();
+    let ys: Vec<f64> = valid.iter().map(|s| s.effect / s.se).collect();
+    let mx = xs.iter().sum::<f64>() / kf;
+    let my = ys.iter().sum::<f64>() / kf;
+    let mut sxx = 0.0f64;
+    let mut sxy = 0.0f64;
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        let dx = x - mx;
+        sxx += dx * dx;
+        sxy += dx * (y - my);
+    }
+    if !sxx.is_finite() || sxx <= 1e-15 {
+        return None;
+    }
+    let slope = sxy / sxx;
+    let intercept = my - slope * mx;
+    let df = (k - 2) as f64;
+    let sse: f64 = xs
+        .iter()
+        .zip(ys.iter())
+        .map(|(&x, &y)| (y - (intercept + slope * x)).powi(2))
+        .sum();
+    let s2 = (sse / df).max(0.0);
+    let se_int = (s2 * (1.0 / kf + (mx * mx) / sxx)).sqrt();
+    let (t_stat, p_val) = if se_int > 1e-15 {
+        let t = intercept / se_int;
+        (t, student_t_two_tailed_p(t.abs(), df))
+    } else if intercept.abs() <= 1e-15 {
+        (0.0, 1.0)
+    } else {
+        (intercept.signum() * 1e9, 0.0)
+    };
+    Some(EggerBiasResult {
+        k_studies: k,
+        intercept,
+        slope,
+        se: se_int,
+        t_stat,
+        df,
+        p_two_tailed: p_val,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Tie-Corrected Mann-Whitney U Test (Non-Parametric Two-Sample Rank-Sum)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MannWhitneyResult {
+    pub n_a: usize,
+    pub n_b: usize,
+    pub u_stat: f64,
+    pub u_a: f64,
+    pub z_score: f64,
+    pub p_two_tailed: f64,
+    pub rank_biserial_r: f64,
+    pub tie_correction: f64,
+}
+
+fn average_ranks_and_ties(values: &[f64]) -> (Vec<f64>, f64) {
+    let n = values.len();
+    let mut indexed: Vec<(usize, f64)> = values.iter().copied().enumerate().collect();
+    indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut ranks = vec![0.0; n];
+    let mut tie_cubic_sum = 0.0f64;
+    let mut i = 0usize;
+    while i < n {
+        let mut j = i;
+        while j + 1 < n && (indexed[j + 1].1 - indexed[i].1).abs() <= 1e-12 {
+            j += 1;
+        }
+        let avg_rank = (i + j + 2) as f64 / 2.0;
+        let t = (j - i + 1) as f64;
+        if t > 1.0 {
+            tie_cubic_sum += t * t * t - t;
+        }
+        for k in i..=j {
+            ranks[indexed[k].0] = avg_rank;
+        }
+        i = j + 1;
+    }
+    (ranks, tie_cubic_sum)
+}
+
+/// Exact mid-rank Mann-Whitney U test with tie-corrected normal variance and rank-biserial r.
+pub fn mann_whitney_u(raw_a: &[f64], raw_b: &[f64]) -> Option<MannWhitneyResult> {
+    let a: Vec<f64> = raw_a.iter().copied().filter(|v| v.is_finite()).collect();
+    let b: Vec<f64> = raw_b.iter().copied().filter(|v| v.is_finite()).collect();
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    let n1 = a.len() as f64;
+    let n2 = b.len() as f64;
+    let n_tot = n1 + n2;
+    if n_tot <= 1.0 {
+        return None;
+    }
+    let mut combined = Vec::with_capacity(a.len() + b.len());
+    combined.extend_from_slice(&a);
+    combined.extend_from_slice(&b);
+    let (ranks, tie_sum) = average_ranks_and_ties(&combined);
+    let rank_sum_a: f64 = ranks[..a.len()].iter().sum();
+    let u1 = rank_sum_a - n1 * (n1 + 1.0) / 2.0;
+    let u2 = n1 * n2 - u1;
+    let u_min = u1.min(u2);
+    let mean_u = n1 * n2 / 2.0;
+    let tie_factor = (1.0 - tie_sum / (n_tot * (n_tot * n_tot - 1.0))).max(0.0);
+    let var_u = (n1 * n2 * (n_tot + 1.0) / 12.0) * tie_factor;
+    if var_u <= 1e-15 {
+        return None;
+    }
+    let z = (u1 - mean_u) / var_u.sqrt();
+    let p = normal_two_tailed_p(z);
+    let rbc = ((2.0 * u1) / (n1 * n2) - 1.0).clamp(-1.0, 1.0);
+    Some(MannWhitneyResult {
+        n_a: a.len(),
+        n_b: b.len(),
+        u_stat: u_min,
+        u_a: u1,
+        z_score: z,
+        p_two_tailed: p,
+        rank_biserial_r: rbc,
+        tie_correction: tie_factor,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Pearson r, Spearman rho & OLS Linear Regression (95% Student-t Slope CI)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegressionResult {
+    pub n: usize,
+    pub pearson_r: f64,
+    pub r_squared: f64,
+    pub pearson_p: f64,
+    pub spearman_rho: f64,
+    pub spearman_p: f64,
+    pub slope: f64,
+    pub intercept: f64,
+    pub slope_se: f64,
+    pub slope_ci95_low: f64,
+    pub slope_ci95_high: f64,
+    pub residual_se: f64,
+}
+
+/// Computes Pearson r, Spearman rho, OLS regression slope/intercept, residual SE, and exact Student-t 95% slope CI.
+pub fn correlation_and_regression(raw_x: &[f64], raw_y: &[f64]) -> Option<RegressionResult> {
+    let pairs: Vec<(f64, f64)> = raw_x
+        .iter()
+        .copied()
+        .zip(raw_y.iter().copied())
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .collect();
+    let n = pairs.len();
+    if n < 3 {
+        return None;
+    }
+    let nf = n as f64;
+    let mx = pairs.iter().map(|(x, _)| *x).sum::<f64>() / nf;
+    let my = pairs.iter().map(|(_, y)| *y).sum::<f64>() / nf;
+    let mut sxx = 0.0f64;
+    let mut syy = 0.0f64;
+    let mut sxy = 0.0f64;
+    for &(x, y) in &pairs {
+        let dx = x - mx;
+        let dy = y - my;
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+    if sxx <= 1e-15 || syy <= 1e-15 {
+        return None;
+    }
+    let r = (sxy / (sxx * syy).sqrt()).clamp(-1.0, 1.0);
+    let df = (n - 2) as f64;
+    let p_pearson = pearson_r_two_tailed_p(r, df);
+    let slope = sxy / sxx;
+    let intercept = my - slope * mx;
+    let sse: f64 = pairs
+        .iter()
+        .map(|&(x, y)| (y - (intercept + slope * x)).powi(2))
+        .sum();
+    let residual_se = (sse / df).max(0.0).sqrt();
+    let slope_se = residual_se / sxx.sqrt();
+    let t_crit = student_t_crit_95(df);
+
+    let xs: Vec<f64> = pairs.iter().map(|(x, _)| *x).collect();
+    let ys: Vec<f64> = pairs.iter().map(|(_, y)| *y).collect();
+    let (rx, _) = average_ranks_and_ties(&xs);
+    let (ry, _) = average_ranks_and_ties(&ys);
+    let mrx = rx.iter().sum::<f64>() / nf;
+    let mry = ry.iter().sum::<f64>() / nf;
+    let mut srxx = 0.0f64;
+    let mut sryy = 0.0f64;
+    let mut srxy = 0.0f64;
+    for (&a, &b) in rx.iter().zip(ry.iter()) {
+        let da = a - mrx;
+        let db = b - mry;
+        srxx += da * da;
+        sryy += db * db;
+        srxy += da * db;
+    }
+    let rho = if srxx > 1e-15 && sryy > 1e-15 {
+        (srxy / (srxx * sryy).sqrt()).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let p_spearman = pearson_r_two_tailed_p(rho, df);
+
+    Some(RegressionResult {
+        n,
+        pearson_r: r,
+        r_squared: r * r,
+        pearson_p: p_pearson,
+        spearman_rho: rho,
+        spearman_p: p_spearman,
+        slope,
+        intercept,
+        slope_se,
+        slope_ci95_low: slope - t_crit * slope_se,
+        slope_ci95_high: slope + t_crit * slope_se,
+        residual_se,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// One-Way ANOVA with Tukey-Kramer Studentized Range q & Holm Post-Hoc p
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnovaPairwiseComparison {
+    pub group_a: String,
+    pub group_b: String,
+    pub mean_diff: f64,
+    pub tukey_q: f64,
+    pub raw_p: f64,
+    pub holm_p: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnovaResult {
+    pub k_groups: usize,
+    pub total_n: usize,
+    pub df_between: f64,
+    pub df_within: f64,
+    pub f_stat: f64,
+    pub p_value: f64,
+    pub eta_squared: f64,
+    pub omega_squared: f64,
+    pub ms_within: f64,
+    pub pairwise: Vec<AnovaPairwiseComparison>,
+}
+
+/// One-Way ANOVA with exact F-distribution p-value, eta^2, omega^2, and all-pairs Tukey-Kramer q + Holm-adjusted post-hoc p.
+pub fn one_way_anova_tukey(groups: &[(String, Vec<f64>)]) -> Option<AnovaResult> {
+    let valid: Vec<(String, Vec<f64>)> = groups
+        .iter()
+        .map(|(name, vals)| {
+            let clean: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
+            (name.clone(), clean)
+        })
+        .filter(|(_, vals)| vals.len() >= 2)
+        .collect();
+    let k = valid.len();
+    if k < 2 {
+        return None;
+    }
+    let total_n: usize = valid.iter().map(|(_, v)| v.len()).sum();
+    if total_n <= k {
+        return None;
+    }
+    let grand_mean = valid.iter().flat_map(|(_, v)| v.iter()).sum::<f64>() / (total_n as f64);
+    let mut means = Vec::with_capacity(k);
+    let mut ss_b = 0.0f64;
+    let mut ss_w = 0.0f64;
+    for (_, vals) in &valid {
+        let m = vals.iter().sum::<f64>() / (vals.len() as f64);
+        means.push(m);
+        ss_b += (vals.len() as f64) * (m - grand_mean).powi(2);
+        for &x in vals {
+            ss_w += (x - m).powi(2);
+        }
+    }
+    let df_b = (k - 1) as f64;
+    let df_w = (total_n - k) as f64;
+    let ms_b = ss_b / df_b;
+    let ms_w = ss_w / df_w;
+    if !ms_w.is_finite() || ms_w <= 0.0 || !ms_b.is_finite() {
+        return None;
+    }
+    let f_stat = ms_b / ms_w;
+    let p_value = f_upper_tail_p(f_stat, df_b, df_w);
+    let ss_total = ss_b + ss_w;
+    let eta_squared = if ss_total > 0.0 { ss_b / ss_total } else { 0.0 };
+    let omega_squared = ((ss_b - df_b * ms_w) / (ss_total + ms_w)).max(0.0);
+
+    let mut raw_pairs = Vec::new();
+    for i in 0..k {
+        for j in (i + 1)..k {
+            let diff = means[i] - means[j];
+            let ni = valid[i].1.len() as f64;
+            let nj = valid[j].1.len() as f64;
+            let se_tk = (0.5 * ms_w * (1.0 / ni + 1.0 / nj)).sqrt();
+            let q = if se_tk > 1e-15 { diff.abs() / se_tk } else { 0.0 };
+            let t_pooled = q / std::f64::consts::SQRT_2;
+            let raw_p = student_t_two_tailed_p(t_pooled, df_w);
+            raw_pairs.push((valid[i].0.clone(), valid[j].0.clone(), diff, q, raw_p));
+        }
+    }
+    // Holm-Bonferroni step-down adjustment across all pairwise comparisons
+    let m = raw_pairs.len();
+    let mut order: Vec<usize> = (0..m).collect();
+    order.sort_by(|&a, &b| raw_pairs[a].4.total_cmp(&raw_pairs[b].4));
+    let mut holm = vec![1.0; m];
+    let mut r_max = 0.0f64;
+    for (rank, &idx) in order.iter().enumerate() {
+        let adj = (raw_pairs[idx].4 * ((m - rank) as f64)).min(1.0);
+        r_max = r_max.max(adj);
+        holm[idx] = r_max;
+    }
+    let pairwise = raw_pairs
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (ga, gb, diff, q, raw_p))| AnovaPairwiseComparison {
+            group_a: ga,
+            group_b: gb,
+            mean_diff: diff,
+            tukey_q: q,
+            raw_p,
+            holm_p: holm[idx],
+        })
+        .collect();
+
+    Some(AnovaResult {
+        k_groups: k,
+        total_n,
+        df_between: df_b,
+        df_within: df_w,
+        f_stat,
+        p_value,
+        eta_squared,
+        omega_squared,
+        ms_within: ms_w,
+        pairwise,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -949,5 +1325,51 @@ mod tests {
         let pwr = required_sample_size_two_sample(0.5, 0.05, 0.80).unwrap();
         assert_eq!(pwr.n_per_group, 63);
         assert_eq!(pwr.total_sample_size, 126);
+    }
+
+    #[test]
+    fn egger_mann_whitney_regression_and_anova_tukey_verify() {
+        let studies = vec![
+            MetaStudy { label: "S1".into(), effect: 0.42, se: 0.14 },
+            MetaStudy { label: "S2".into(), effect: 0.58, se: 0.18 },
+            MetaStudy { label: "S3".into(), effect: 0.25, se: 0.12 },
+            MetaStudy { label: "S4".into(), effect: 0.61, se: 0.16 },
+        ];
+        let egger = egger_bias_test(&studies).unwrap();
+        assert_eq!(egger.df, 2.0);
+        assert!(egger.p_two_tailed > 0.0 && egger.p_two_tailed <= 1.0);
+        assert!(egger.se > 0.0);
+
+        // Mann-Whitney with ties
+        let mw = mann_whitney_u(&[12.0, 14.0, 14.0, 18.0, 21.0], &[7.0, 9.0, 10.0, 14.0, 11.0]).unwrap();
+        assert!(mw.u_stat <= 3.0);
+        assert!(mw.p_two_tailed < 0.05);
+        assert!(mw.rank_biserial_r > 0.7);
+        assert!(mw.tie_correction < 1.0);
+
+        // OLS Linear Regression & Spearman correlation
+        let reg = correlation_and_regression(
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            &[2.1, 3.9, 6.2, 8.1, 9.8, 12.2],
+        )
+        .unwrap();
+        assert!(reg.pearson_r > 0.998);
+        assert!((reg.slope - 2.0).abs() < 0.08);
+        assert!(reg.slope_ci95_low < reg.slope && reg.slope_ci95_high > reg.slope);
+        assert!((reg.spearman_rho - 1.0).abs() < 1e-9);
+
+        // One-Way ANOVA + Tukey-Kramer pairwise
+        let anova = one_way_anova_tukey(&[
+            ("Control".into(), vec![10.0, 10.5, 9.8, 10.2]),
+            ("LowDose".into(), vec![12.1, 12.5, 11.9, 12.3]),
+            ("HighDose".into(), vec![16.2, 15.8, 16.5, 16.0]),
+        ])
+        .unwrap();
+        assert_eq!(anova.k_groups, 3);
+        assert_eq!(anova.total_n, 12);
+        assert!(anova.f_stat > 200.0);
+        assert!(anova.p_value < 1e-6);
+        assert_eq!(anova.pairwise.len(), 3);
+        assert!(anova.pairwise.iter().all(|p| p.holm_p < 0.001));
     }
 }

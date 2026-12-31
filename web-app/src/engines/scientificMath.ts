@@ -427,6 +427,332 @@ export function exportKaplanMeierSVG(km: KaplanMeierResult): string {
 </svg>`;
 }
 
+// MARK: - Egger's Funnel Asymmetry, Tie-Corrected Mann-Whitney U, OLS Regression & ANOVA + Tukey (v4.3)
+
+export interface EggerBiasResult {
+  kStudies: number;
+  intercept: number;
+  slope: number;
+  se: number;
+  tStat: number;
+  df: number;
+  pTwoTailed: number;
+}
+
+export function eggerBiasTest(studies: MetaStudyInput[]): EggerBiasResult | null {
+  const valid = studies.filter(s => Number.isFinite(s.effect) && Number.isFinite(s.se) && s.se > 0);
+  const k = valid.length;
+  if (k < 3) return null;
+  const xs = valid.map(s => 1 / s.se);
+  const ys = valid.map(s => s.effect / s.se);
+  const mx = xs.reduce((a, b) => a + b, 0) / k;
+  const my = ys.reduce((a, b) => a + b, 0) / k;
+  let sxx = 0, sxy = 0;
+  for (let i = 0; i < k; i++) {
+    const dx = xs[i]! - mx;
+    sxx += dx * dx;
+    sxy += dx * (ys[i]! - my);
+  }
+  if (!Number.isFinite(sxx) || sxx <= 1e-15) return null;
+  const slope = sxy / sxx;
+  const intercept = my - slope * mx;
+  const df = k - 2;
+  let sse = 0;
+  for (let i = 0; i < k; i++) {
+    const e = ys[i]! - (intercept + slope * xs[i]!);
+    sse += e * e;
+  }
+  const s2 = Math.max(0, sse / df);
+  const se = Math.sqrt(s2 * (1 / k + (mx * mx) / sxx));
+  let tStat = 0, pTwoTailed = 1;
+  if (se > 1e-15) {
+    tStat = intercept / se;
+    pTwoTailed = twoTailedStudentTPValue(Math.abs(tStat), df);
+  } else if (Math.abs(intercept) > 1e-15) {
+    tStat = Math.sign(intercept) * 1e9;
+    pTwoTailed = 0;
+  }
+  return { kStudies: k, intercept, slope, se, tStat, df, pTwoTailed };
+}
+
+/** Standalone publication-grade SVG exporter for Meta-Analysis Funnel Plot (with Egger caption). */
+export function exportFunnelPlotSVG(
+  meta: NonNullable<ReturnType<typeof derSimonianLaird>>,
+  egger?: EggerBiasResult | null
+): string {
+  const l = 56, t = 28, w = 440, h = 220;
+  const maxSE = Math.max(0.05, ...meta.studies.map(s => s.se)) * 1.15;
+  const minX = Math.min(meta.randomEffect - 1.96 * maxSE, ...meta.studies.map(s => s.effect)) - 0.1;
+  const maxX = Math.max(meta.randomEffect + 1.96 * maxSE, ...meta.studies.map(s => s.effect)) + 0.1;
+  const spanX = Math.max(0.01, maxX - minX);
+  const sx = (es: number) => l + ((es - minX) / spanX) * w;
+  const sy = (se: number) => t + (se / maxSE) * h;
+  const apexX = sx(meta.randomEffect).toFixed(1);
+  const leftBaseX = sx(meta.randomEffect - 1.959964 * maxSE).toFixed(1);
+  const rightBaseX = sx(meta.randomEffect + 1.959964 * maxSE).toFixed(1);
+  const dots = meta.studies
+    .map(s => `<circle cx="${sx(s.effect).toFixed(1)}" cy="${sy(s.se).toFixed(1)}" r="4.5" fill="#2563eb" stroke="#ffffff" stroke-width="1.2"/>`)
+    .join("\n  ");
+  const cap = egger
+    ? `Egger intercept = ${egger.intercept >= 0 ? "+" : ""}${egger.intercept.toFixed(3)} (t = ${egger.tStat.toFixed(2)}, p = ${egger.pTwoTailed < 0.0001 ? "< 0.0001" : egger.pTwoTailed.toFixed(4)})`
+    : `k = ${meta.studies.length} studies`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 295" width="530" height="295" font-family="system-ui, sans-serif">
+  <rect width="530" height="295" fill="#ffffff"/>
+  <text x="${l}" y="18" font-size="11.5" font-weight="700" fill="#111827">Funnel Plot (95% Pseudo-CI) · ${escapeXmlSvg(cap)}</text>
+  <rect x="${l}" y="${t}" width="${w}" height="${h}" fill="#fafafa" stroke="#d1d5db"/>
+  <polygon points="${apexX},${t} ${leftBaseX},${t + h} ${rightBaseX},${t + h}" fill="#2563eb" fill-opacity="0.08" stroke="#9ca3af" stroke-dasharray="4 3"/>
+  <line x1="${apexX}" y1="${t}" x2="${apexX}" y2="${t + h}" stroke="#2563eb" stroke-width="1.3"/>
+  ${dots}
+  <text x="${l + w / 2}" y="${t + h + 32}" text-anchor="middle" font-size="11" fill="#4b5563">Effect Size (Pooled DL-RE = ${meta.randomEffect.toFixed(3)})</text>
+  <text x="16" y="${t + h / 2}" text-anchor="middle" font-size="11" fill="#4b5563" transform="rotate(-90 16 ${t + h / 2})">Standard Error (inverted)</text>
+</svg>`;
+}
+
+function studentTCrit95(df: number): number {
+  if (df > 500) return 1.95996398454;
+  let lo = 1.9, hi = 13.0;
+  for (let i = 0; i < 48; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (twoTailedStudentTPValue(mid, df) > 0.05) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+function averageRanksAndTies(values: number[]): { ranks: number[]; tieCubicSum: number } {
+  const n = values.length;
+  const indexed = values.map((v, idx) => ({ v, idx })).sort((a, b) => a.v - b.v);
+  const ranks = new Array<number>(n).fill(0);
+  let tieCubicSum = 0;
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j + 1 < n && Math.abs(indexed[j + 1]!.v - indexed[i]!.v) <= 1e-12) j++;
+    const avg = (i + j + 2) / 2;
+    const t = j - i + 1;
+    if (t > 1) tieCubicSum += t * t * t - t;
+    for (let k = i; k <= j; k++) ranks[indexed[k]!.idx] = avg;
+    i = j + 1;
+  }
+  return { ranks, tieCubicSum };
+}
+
+export interface MannWhitneyResult {
+  nA: number;
+  nB: number;
+  uStat: number;
+  uA: number;
+  zScore: number;
+  pTwoTailed: number;
+  rankBiserialR: number;
+  tieCorrection: number;
+}
+
+export function mannWhitneyU(rawA: number[], rawB: number[]): MannWhitneyResult | null {
+  const a = rawA.filter(Number.isFinite);
+  const b = rawB.filter(Number.isFinite);
+  if (a.length === 0 || b.length === 0) return null;
+  const n1 = a.length, n2 = b.length, nTot = n1 + n2;
+  if (nTot <= 1) return null;
+  const { ranks, tieCubicSum } = averageRanksAndTies([...a, ...b]);
+  let rankSumA = 0;
+  for (let i = 0; i < n1; i++) rankSumA += ranks[i]!;
+  const u1 = rankSumA - (n1 * (n1 + 1)) / 2;
+  const u2 = n1 * n2 - u1;
+  const meanU = (n1 * n2) / 2;
+  const tieFactor = Math.max(0, 1 - tieCubicSum / (nTot * (nTot * nTot - 1)));
+  const varU = ((n1 * n2 * (nTot + 1)) / 12) * tieFactor;
+  if (varU <= 1e-15) return null;
+  const zScore = (u1 - meanU) / Math.sqrt(varU);
+  const pTwoTailed = Math.min(1, Math.max(0, 2 * (1 - standardNormalCDF(Math.abs(zScore)))));
+  const rankBiserialR = Math.max(-1, Math.min(1, (2 * u1) / (n1 * n2) - 1));
+  return { nA: n1, nB: n2, uStat: Math.min(u1, u2), uA: u1, zScore, pTwoTailed, rankBiserialR, tieCorrection: tieFactor };
+}
+
+export interface RegressionResult {
+  n: number;
+  pearsonR: number;
+  rSquared: number;
+  pearsonP: number;
+  spearmanRho: number;
+  spearmanP: number;
+  slope: number;
+  intercept: number;
+  slopeSE: number;
+  slopeCI95Low: number;
+  slopeCI95High: number;
+  residualSE: number;
+}
+
+export function correlationAndRegression(rawX: number[], rawY: number[]): RegressionResult | null {
+  const len = Math.min(rawX.length, rawY.length);
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0; i < len; i++) {
+    const xv = rawX[i]!, yv = rawY[i]!;
+    if (Number.isFinite(xv) && Number.isFinite(yv)) pairs.push([xv, yv]);
+  }
+  const n = pairs.length;
+  if (n < 3) return null;
+  const mx = pairs.reduce((s, p) => s + p[0], 0) / n;
+  const my = pairs.reduce((s, p) => s + p[1], 0) / n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const [x, y] of pairs) {
+    const dx = x - mx, dy = y - my;
+    sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+  }
+  if (sxx <= 1e-15 || syy <= 1e-15) return null;
+  const r = Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+  const df = n - 2;
+  const pearsonP = Math.abs(1 - r * r) < 1e-15 ? 0 : twoTailedStudentTPValue(Math.abs(r) * Math.sqrt(df / (1 - r * r)), df);
+  const slope = sxy / sxx;
+  const intercept = my - slope * mx;
+  let sse = 0;
+  for (const [x, y] of pairs) {
+    const e = y - (intercept + slope * x);
+    sse += e * e;
+  }
+  const residualSE = Math.sqrt(Math.max(0, sse / df));
+  const slopeSE = residualSE / Math.sqrt(sxx);
+  const tCrit = studentTCrit95(df);
+
+  const rx = averageRanksAndTies(pairs.map(p => p[0])).ranks;
+  const ry = averageRanksAndTies(pairs.map(p => p[1])).ranks;
+  const mrx = rx.reduce((a, b) => a + b, 0) / n;
+  const mry = ry.reduce((a, b) => a + b, 0) / n;
+  let srxx = 0, sryy = 0, srxy = 0;
+  for (let i = 0; i < n; i++) {
+    const da = rx[i]! - mrx, db = ry[i]! - mry;
+    srxx += da * da; sryy += db * db; srxy += da * db;
+  }
+  const rho = srxx > 1e-15 && sryy > 1e-15 ? Math.max(-1, Math.min(1, srxy / Math.sqrt(srxx * sryy))) : 0;
+  const spearmanP = Math.abs(1 - rho * rho) < 1e-15 ? 0 : twoTailedStudentTPValue(Math.abs(rho) * Math.sqrt(df / (1 - rho * rho)), df);
+  return {
+    n,
+    pearsonR: r,
+    rSquared: r * r,
+    pearsonP,
+    spearmanRho: rho,
+    spearmanP,
+    slope,
+    intercept,
+    slopeSE,
+    slopeCI95Low: slope - tCrit * slopeSE,
+    slopeCI95High: slope + tCrit * slopeSE,
+    residualSE,
+  };
+}
+
+/** Standalone publication-grade SVG exporter for OLS Scatter & Fitted Regression Plot. */
+export function exportRegressionSVG(
+  points: Array<{ x: number; y: number }>,
+  reg: RegressionResult
+): string {
+  const l = 54, t = 28, w = 320, h = 230;
+  const xs = points.map(p => p.x), ys = points.map(p => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const padX = Math.max(0.25, (maxX - minX) * 0.1), padY = Math.max(0.25, (maxY - minY) * 0.12);
+  const x0 = minX - padX, x1 = maxX + padX, y0 = minY - padY, y1 = maxY + padY;
+  const sx = (v: number) => l + ((v - x0) / Math.max(1e-6, x1 - x0)) * w;
+  const sy = (v: number) => t + (1 - (v - y0) / Math.max(1e-6, y1 - y0)) * h;
+  const dots = points
+    .map(p => `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="4" fill="#111827"/>`)
+    .join("\n  ");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 410 300" width="410" height="300" font-family="system-ui, sans-serif">
+  <rect width="410" height="300" fill="#ffffff"/>
+  <text x="${l}" y="18" font-size="11.5" font-weight="700" fill="#111827">OLS Fit: y = ${reg.slope.toFixed(3)}x ${reg.intercept >= 0 ? "+" : "−"} ${Math.abs(reg.intercept).toFixed(3)} · R² = ${reg.rSquared.toFixed(3)}</text>
+  <rect x="${l}" y="${t}" width="${w}" height="${h}" fill="#fafafa" stroke="#d1d5db"/>
+  <line x1="${sx(x0).toFixed(1)}" y1="${sy(reg.intercept + reg.slope * x0).toFixed(1)}" x2="${sx(x1).toFixed(1)}" y2="${sy(reg.intercept + reg.slope * x1).toFixed(1)}" stroke="#2563eb" stroke-width="2.2"/>
+  ${dots}
+  <text x="${l + w / 2}" y="${t + h + 30}" text-anchor="middle" font-size="11" fill="#4b5563">Predictor X (r = ${reg.pearsonR.toFixed(3)}, ρ = ${reg.spearmanRho.toFixed(3)})</text>
+</svg>`;
+}
+
+export interface AnovaPairwiseComparison {
+  groupA: string;
+  groupB: string;
+  meanDiff: number;
+  tukeyQ: number;
+  rawP: number;
+  holmP: number;
+}
+
+export interface AnovaTukeyResult {
+  kGroups: number;
+  totalN: number;
+  dfB: number;
+  dfW: number;
+  f: number;
+  p: number;
+  eta2: number;
+  omega2: number;
+  pairwise: AnovaPairwiseComparison[];
+}
+
+export function oneWayANOVATukey(groups: Array<{ label: string; values: number[] }>): AnovaTukeyResult | null {
+  const valid = groups
+    .map(g => ({ label: g.label, values: g.values.filter(Number.isFinite) }))
+    .filter(g => g.values.length >= 2);
+  const k = valid.length;
+  if (k < 2) return null;
+  const all = valid.flatMap(g => g.values);
+  const totalN = all.length;
+  if (totalN <= k) return null;
+  const grand = all.reduce((s, v) => s + v, 0) / totalN;
+  const means = valid.map(g => g.values.reduce((s, v) => s + v, 0) / g.values.length);
+  let ssb = 0, ssw = 0;
+  for (let i = 0; i < k; i++) {
+    const vals = valid[i]!.values;
+    ssb += vals.length * (means[i]! - grand) ** 2;
+    for (const v of vals) ssw += (v - means[i]!) ** 2;
+  }
+  const dfB = k - 1, dfW = totalN - k;
+  const msB = ssb / dfB, msW = ssw / dfW;
+  if (!Number.isFinite(msW) || msW <= 0 || !Number.isFinite(msB)) return null;
+  const f = msB / msW;
+  const p = Math.min(1, Math.max(0, regularizedBeta(dfW / (dfW + dfB * f), dfW / 2, dfB / 2)));
+  const ssTot = ssb + ssw;
+  const raw: Array<{ a: string; b: string; diff: number; q: number; rp: number }> = [];
+  for (let i = 0; i < k; i++) {
+    for (let j = i + 1; j < k; j++) {
+      const diff = means[i]! - means[j]!;
+      const seTk = Math.sqrt(0.5 * msW * (1 / valid[i]!.values.length + 1 / valid[j]!.values.length));
+      const q = seTk > 1e-15 ? Math.abs(diff) / seTk : 0;
+      const rp = twoTailedStudentTPValue(q / Math.SQRT2, dfW);
+      raw.push({ a: valid[i]!.label, b: valid[j]!.label, diff, q, rp });
+    }
+  }
+  const m = raw.length;
+  const order = raw.map((_, idx) => idx).sort((a, b) => raw[a]!.rp - raw[b]!.rp);
+  const holm = new Array<number>(m).fill(1);
+  let rMax = 0;
+  for (let rank = 0; rank < m; rank++) {
+    const idx = order[rank]!;
+    rMax = Math.max(rMax, Math.min(1, raw[idx]!.rp * (m - rank)));
+    holm[idx] = rMax;
+  }
+  return {
+    kGroups: k,
+    totalN,
+    dfB,
+    dfW,
+    f,
+    p,
+    eta2: ssTot > 0 ? ssb / ssTot : 0,
+    omega2: Math.max(0, (ssb - dfB * msW) / (ssTot + msW)),
+    pairwise: raw.map((r, idx) => ({
+      groupA: r.a,
+      groupB: r.b,
+      meanDiff: r.diff,
+      tukeyQ: r.q,
+      rawP: r.rp,
+      holmP: holm[idx]!,
+    })),
+  };
+}
+
 export function parseNumbers(raw: string): number[] {
   return raw
     .split(/[,;\s]+/)

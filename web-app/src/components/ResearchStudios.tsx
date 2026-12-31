@@ -8,14 +8,20 @@ import {
   canonicalLabEntryHash,
   cohensKappa,
   computeROCAUC,
+  correlationAndRegression,
   derSimonianLaird,
+  eggerBiasTest,
   exportForestPlotSVG,
+  exportFunnelPlotSVG,
   exportKaplanMeierSVG,
   exportPrismaSVG,
   exportRebuttalLaTeX,
+  exportRegressionSVG,
   exportRocSVG,
   inverseStandardNormal,
   kaplanMeierLogRank,
+  mannWhitneyU,
+  oneWayANOVATukey,
   parseNumbers,
   welchTTest,
   type MetaStudyInput,
@@ -585,7 +591,7 @@ export function LabNotebookStudio({
 // MARK: - 3. Biostatistics & SVG Forest Plot Studio
 
 export function BiostatisticsStudio() {
-  const [tab, setTab] = useState<"welch" | "meta" | "fdr" | "roc" | "km" | "power">("meta");
+  const [tab, setTab] = useState<"welch" | "meta" | "regress" | "anova" | "fdr" | "roc" | "km" | "power">("meta");
   const [gA, setGA] = useState("12.4, 13.1, 11.8, 14.0, 12.9, 13.5, 12.2");
   const [gB, setGB] = useState("10.2, 9.8, 11.1, 10.5, 9.9, 10.8, 10.1");
   const [studies, setStudies] = useState<MetaStudyInput[]>([
@@ -597,6 +603,10 @@ export function BiostatisticsStudio() {
   const [newLabel, setNewLabel] = useState("");
   const [newES, setNewES] = useState("");
   const [newSE, setNewSE] = useState("");
+  const [regRaw, setRegRaw] = useState("1.0, 2.2\n2.0, 3.9\n3.0, 6.1\n4.0, 8.2\n5.0, 9.8\n6.0, 12.3\n7.0, 14.1");
+  const [anovaRaw, setAnovaRaw] = useState(
+    "Control: 10.1, 9.8, 10.4, 10.0, 9.9\nLow Dose: 12.3, 12.7, 11.9, 12.4, 12.1\nHigh Dose: 16.0, 15.6, 16.5, 16.2, 15.9"
+  );
   const [fdrRaw, setFdrRaw] = useState("Endpoint 1, 0.004\nEndpoint 2, 0.018\nEndpoint 3, 0.041\nEndpoint 4, 0.120\nEndpoint 5, 0.430");
   const [rocRaw, setRocRaw] = useState("0.96, 1\n0.91, 1\n0.84, 1\n0.77, 1\n0.68, 0\n0.62, 1\n0.51, 0\n0.44, 0\n0.33, 0\n0.19, 0");
   const [kmArmA, setKmArmA] = useState("2, 1\n3, 1\n5, 1\n6, 0\n7, 1\n9, 1\n11, 0");
@@ -605,8 +615,34 @@ export function BiostatisticsStudio() {
   const [alpha, setAlpha] = useState(0.05);
   const [power, setPower] = useState(0.8);
 
-  const welch = welchTTest(parseNumbers(gA), parseNumbers(gB));
+  const valsA = parseNumbers(gA);
+  const valsB = parseNumbers(gB);
+  const welch = welchTTest(valsA, valsB);
+  const mannWhitney = mannWhitneyU(valsA, valsB);
   const meta = derSimonianLaird(studies);
+  const egger = eggerBiasTest(studies);
+  const regPoints = regRaw
+    .split(/\r?\n/)
+    .map(l => {
+      const parts = l.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+      if (parts.length < 2) return null;
+      const x = Number(parts[0]), y = Number(parts[1]);
+      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+    })
+    .filter((p): p is { x: number; y: number } => Boolean(p));
+  const regression = correlationAndRegression(regPoints.map(p => p.x), regPoints.map(p => p.y));
+  const anovaGroups = anovaRaw
+    .split(/\r?\n/)
+    .map((line, i) => {
+      const colon = line.indexOf(":");
+      if (colon >= 0) {
+        const label = line.slice(0, colon).trim() || `Group ${i + 1}`;
+        return { label, values: parseNumbers(line.slice(colon + 1)) };
+      }
+      return { label: `Group ${i + 1}`, values: parseNumbers(line) };
+    })
+    .filter(g => g.values.length >= 2);
+  const anova = oneWayANOVATukey(anovaGroups);
   const fdrRows = adjustPValues(
     fdrRaw
       .split(/\r?\n/)
@@ -657,7 +693,9 @@ export function BiostatisticsStudio() {
           {(
             [
               ["meta", "Meta-Analysis"],
-              ["welch", "Welch t-Test"],
+              ["welch", "Two-Sample"],
+              ["regress", "Regression"],
+              ["anova", "ANOVA"],
               ["fdr", "Multiple Testing"],
               ["roc", "ROC-AUC"],
               ["km", "Survival (KM)"],
@@ -821,6 +859,65 @@ export function BiostatisticsStudio() {
                 </div>
               </div>
 
+              {/* Funnel Plot & Egger's Publication Bias Test */}
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-[13px] font-semibold text-[var(--ink)]">Publication Bias Funnel Plot &amp; Egger's Test</h3>
+                    <p className="text-[11.5px] text-[var(--muted)]">
+                      {egger
+                        ? `Egger's regression intercept = ${egger.intercept >= 0 ? "+" : ""}${egger.intercept.toFixed(3)} (SE = ${egger.se.toFixed(3)}, t = ${egger.tStat.toFixed(2)}, df = ${egger.df}, p = ${egger.pTwoTailed < 0.0001 ? "< 0.0001" : egger.pTwoTailed.toFixed(4)})`
+                        : "Add at least 3 studies to compute Egger's funnel asymmetry regression test."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => downloadTextFile("funnel-plot.svg", exportFunnelPlotSVG(meta, egger), "image/svg+xml")}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Download Funnel SVG</span>
+                  </button>
+                </div>
+                <svg viewBox="0 0 530 250" className="w-full max-w-[540px]" role="img" aria-label="Publication bias funnel plot">
+                  {(() => {
+                    const l = 52, t = 14, w = 440, h = 195;
+                    const maxSE = Math.max(0.05, ...meta.studies.map(s => s.se)) * 1.15;
+                    const minX = Math.min(meta.randomEffect - 1.96 * maxSE, ...meta.studies.map(s => s.effect)) - 0.1;
+                    const maxX = Math.max(meta.randomEffect + 1.96 * maxSE, ...meta.studies.map(s => s.effect)) + 0.1;
+                    const spanX = Math.max(0.01, maxX - minX);
+                    const sx = (es: number) => l + ((es - minX) / spanX) * w;
+                    const sy = (se: number) => t + (se / maxSE) * h;
+                    const apexX = sx(meta.randomEffect);
+                    return (
+                      <>
+                        <rect x={l} y={t} width={w} height={h} fill="var(--bg)" stroke="var(--border)" />
+                        <polygon
+                          points={`${apexX},${t} ${sx(meta.randomEffect - 1.959964 * maxSE)},${t + h} ${sx(meta.randomEffect + 1.959964 * maxSE)},${t + h}`}
+                          fill="var(--accent)"
+                          fillOpacity="0.09"
+                          stroke="var(--muted)"
+                          strokeOpacity="0.45"
+                          strokeDasharray="4 3"
+                        />
+                        <line x1={apexX} y1={t} x2={apexX} y2={t + h} stroke="var(--accent)" strokeWidth="1.4" />
+                        {meta.studies.map(s => (
+                          <circle key={s.id} cx={sx(s.effect)} cy={sy(s.se)} r="4.5" fill="var(--accent)" stroke="var(--surface)" strokeWidth="1.3">
+                            <title>{`${s.label}: ES=${s.effect.toFixed(2)}, SE=${s.se.toFixed(2)}`}</title>
+                          </circle>
+                        ))}
+                        <text x={l + w / 2} y={t + h + 28} textAnchor="middle" fontSize="10.5" fill="var(--muted)">
+                          Effect Size (vertical line = Pooled DL-RE {meta.randomEffect.toFixed(3)})
+                        </text>
+                        <text x={15} y={t + h / 2} textAnchor="middle" fontSize="10.5" fill="var(--muted)" transform={`rotate(-90 15 ${t + h / 2})`}>
+                          Std Error (0 at top)
+                        </text>
+                      </>
+                    );
+                  })()}
+                </svg>
+              </div>
+
               {/* Study Input Bar */}
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
                 <div className="mb-2.5 text-xs font-semibold text-[var(--ink)]">Add study to synthesis</div>
@@ -914,6 +1011,165 @@ export function BiostatisticsStudio() {
                   <StatCard label="Cohen's d" value={welch.cohensD.toFixed(3)} />
                   <StatCard label="Hedges' g" value={welch.hedgesG.toFixed(3)} />
                 </div>
+              )}
+              {mannWhitney && (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <StatCard label="Mann–Whitney U" value={mannWhitney.uStat.toFixed(1)} />
+                  <StatCard label="Tie-Corrected Z" value={`${mannWhitney.zScore >= 0 ? "+" : ""}${mannWhitney.zScore.toFixed(3)}`} />
+                  <StatCard
+                    label="Non-Parametric p"
+                    value={mannWhitney.pTwoTailed < 0.0001 ? "< 0.0001" : mannWhitney.pTwoTailed.toFixed(4)}
+                    accent
+                  />
+                  <StatCard label="Rank-Biserial r" value={`${mannWhitney.rankBiserialR >= 0 ? "+" : ""}${mannWhitney.rankBiserialR.toFixed(3)}`} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "regress" && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
+                  <label className="text-xs font-semibold text-[var(--ink)]">
+                    Paired observations (x, y per line)
+                  </label>
+                  <textarea
+                    value={regRaw}
+                    onChange={e => setRegRaw(e.target.value)}
+                    rows={7}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                  {regression && (
+                    <div className="grid grid-cols-2 gap-2.5 pt-1">
+                      <StatCard
+                        label="OLS Regression"
+                        value={`y = ${regression.slope.toFixed(3)}x ${regression.intercept >= 0 ? "+" : "−"} ${Math.abs(regression.intercept).toFixed(3)}`}
+                        accent
+                      />
+                      <StatCard label="Slope 95% CI" value={`[${regression.slopeCI95Low.toFixed(3)}, ${regression.slopeCI95High.toFixed(3)}]`} />
+                      <StatCard
+                        label={`Pearson r (R²=${regression.rSquared.toFixed(3)})`}
+                        value={`${regression.pearsonR.toFixed(4)} (p=${regression.pearsonP < 0.0001 ? "<0.0001" : regression.pearsonP.toFixed(4)})`}
+                      />
+                      <StatCard
+                        label="Spearman ρ (Rank)"
+                        value={`${regression.spearmanRho.toFixed(4)} (p=${regression.spearmanP < 0.0001 ? "<0.0001" : regression.spearmanP.toFixed(4)})`}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {regression && regPoints.length >= 3 && (
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h3 className="text-[13px] font-semibold text-[var(--ink)]">OLS Scatter &amp; Fitted Line</h3>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] text-[var(--muted)]">n={regression.n} · SE={regression.residualSE.toFixed(3)}</span>
+                        <button
+                          type="button"
+                          onClick={() => downloadTextFile("ols-regression.svg", exportRegressionSVG(regPoints, regression), "image/svg+xml")}
+                          className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>SVG</span>
+                        </button>
+                      </div>
+                    </div>
+                    <svg viewBox="0 0 380 280" className="w-full max-w-[390px]" role="img" aria-label="OLS linear regression scatter plot">
+                      {(() => {
+                        const l = 42, t = 14, w = 315, h = 225;
+                        const xs = regPoints.map(p => p.x), ys = regPoints.map(p => p.y);
+                        const minX = Math.min(...xs), maxX = Math.max(...xs);
+                        const minY = Math.min(...ys), maxY = Math.max(...ys);
+                        const padX = Math.max(0.25, (maxX - minX) * 0.1), padY = Math.max(0.25, (maxY - minY) * 0.12);
+                        const x0 = minX - padX, x1 = maxX + padX, y0 = minY - padY, y1 = maxY + padY;
+                        const sx = (v: number) => l + ((v - x0) / Math.max(1e-6, x1 - x0)) * w;
+                        const sy = (v: number) => t + (1 - (v - y0) / Math.max(1e-6, y1 - y0)) * h;
+                        return (
+                          <>
+                            <rect x={l} y={t} width={w} height={h} fill="var(--bg)" stroke="var(--border)" />
+                            <line
+                              x1={sx(x0)}
+                              y1={sy(regression.intercept + regression.slope * x0)}
+                              x2={sx(x1)}
+                              y2={sy(regression.intercept + regression.slope * x1)}
+                              stroke="var(--accent)"
+                              strokeWidth="2.2"
+                            />
+                            {regPoints.map((pt, idx) => (
+                              <circle key={idx} cx={sx(pt.x)} cy={sy(pt.y)} r="4" fill="var(--ink)" />
+                            ))}
+                            <text x={l + w / 2} y={t + h + 28} textAnchor="middle" fontSize="10.5" fill="var(--muted)">
+                              X (Residual SE = {regression.residualSE.toFixed(3)})
+                            </text>
+                          </>
+                        );
+                      })()}
+                    </svg>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === "anova" && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                <label className="text-xs font-semibold text-[var(--ink)]">
+                  One-Way ANOVA groups (`Group Label: v1, v2, v3, …` per line)
+                </label>
+                <textarea
+                  value={anovaRaw}
+                  onChange={e => setAnovaRaw(e.target.value)}
+                  rows={4}
+                  className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              {anova && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <StatCard label={`F(${anova.dfB}, ${anova.dfW})`} value={anova.f.toFixed(3)} accent />
+                    <StatCard label="Omnibus p-value" value={anova.p < 0.0001 ? "< 0.0001" : anova.p.toFixed(4)} />
+                    <StatCard label="Effect size η²" value={anova.eta2.toFixed(4)} />
+                    <StatCard label="Unbiased ω²" value={anova.omega2.toFixed(4)} />
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="bg-[var(--surface-alt)] text-[11px] text-[var(--muted)]">
+                        <tr>
+                          <th className="px-3.5 py-2.5 font-semibold">Pairwise Comparison</th>
+                          <th className="px-3.5 py-2.5 text-right font-semibold">Mean Diff (Δ)</th>
+                          <th className="px-3.5 py-2.5 text-right font-semibold">Tukey–Kramer q</th>
+                          <th className="px-3.5 py-2.5 text-right font-semibold">Raw p</th>
+                          <th className="px-3.5 py-2.5 text-right font-semibold">Holm-Adjusted p</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border)] font-mono tabular-nums">
+                        {anova.pairwise.map((pw, idx) => (
+                          <tr key={idx} className="hover:bg-[var(--surface-alt)]/45">
+                            <td className="px-3.5 py-2.5 font-sans font-medium text-[var(--ink)]">
+                              {pw.groupA} vs {pw.groupB}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right text-[var(--ink)]">{pw.meanDiff >= 0 ? "+" : ""}{pw.meanDiff.toFixed(3)}</td>
+                            <td className="px-3.5 py-2.5 text-right text-[var(--muted)]">{pw.tukeyQ.toFixed(3)}</td>
+                            <td className="px-3.5 py-2.5 text-right text-[var(--muted)]">{pw.rawP < 0.0001 ? "< 0.0001" : pw.rawP.toFixed(4)}</td>
+                            <td className="px-3.5 py-2.5 text-right">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold ${
+                                  pw.holmP < 0.05 ? "bg-[var(--ok-subtle)] text-[var(--ok)]" : "text-[var(--ink)]"
+                                }`}
+                              >
+                                {pw.holmP < 0.05 && <Check className="h-3 w-3" />}
+                                {pw.holmP < 0.0001 ? "< 0.0001" : pw.holmP.toFixed(4)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           )}

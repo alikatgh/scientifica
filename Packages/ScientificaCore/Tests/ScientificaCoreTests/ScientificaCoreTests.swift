@@ -916,4 +916,42 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertEqual(km.groupA.medianSurvival, 5.0)
         XCTAssertLessThan(try XCTUnwrap(km.logRankP), 0.025)
     }
+
+    func testEggerBiasTieCorrectedMannWhitneyRegressionCIAndAnovaTukey() throws {
+        let studies = [
+            MetaStudyInput(studyLabel: "S1", effectSize: 0.42, standardError: 0.14),
+            MetaStudyInput(studyLabel: "S2", effectSize: 0.58, standardError: 0.18),
+            MetaStudyInput(studyLabel: "S3", effectSize: 0.25, standardError: 0.12),
+            MetaStudyInput(studyLabel: "S4", effectSize: 0.61, standardError: 0.16)
+        ]
+        let egger = try XCTUnwrap(AdvancedBiostatisticsEngine.eggerBiasTest(studies))
+        XCTAssertEqual(egger.df, 2.0, accuracy: 1e-9)
+        XCTAssertGreaterThan(egger.se, 0)
+
+        let mw = try XCTUnwrap(AdvancedBiostatisticsEngine.mannWhitneyU(groupA: [12, 14, 14, 18, 21], groupB: [7, 9, 10, 14, 11]))
+        XCTAssertLessThanOrEqual(mw.uStatistic, 3.0)
+        XCTAssertLessThan(mw.twoTailedPValue, 0.05)
+        XCTAssertLessThan(mw.tieCorrection, 1.0)
+        XCTAssertGreaterThan(mw.rankBiserialR, 0.7)
+
+        let reg = try XCTUnwrap(AdvancedBiostatisticsEngine.correlationAndRegression(
+            x: [1, 2, 3, 4, 5, 6],
+            y: [2.1, 3.9, 6.2, 8.1, 9.8, 12.2]
+        ))
+        XCTAssertGreaterThan(reg.pearsonR, 0.998)
+        XCTAssertEqual(reg.slope, 2.0, accuracy: 0.08)
+        XCTAssertLessThan(reg.slopeCI95Low, reg.slope)
+        XCTAssertGreaterThan(reg.slopeCI95High, reg.slope)
+        XCTAssertEqual(reg.spearmanRho, 1.0, accuracy: 1e-9)
+
+        let anova = try XCTUnwrap(AdvancedBiostatisticsEngine.oneWayANOVATukey([
+            ("Control", [10.0, 10.5, 9.8, 10.2]),
+            ("LowDose", [12.1, 12.5, 11.9, 12.3]),
+            ("HighDose", [16.2, 15.8, 16.5, 16.0])
+        ]))
+        XCTAssertGreaterThan(anova.fStatistic, 200.0)
+        XCTAssertLessThan(anova.pValue, 1e-6)
+        XCTAssertEqual(anova.pairwise.count, 3)
+        XCTAssertTrue(anova.pairwise.allSatisfy { $0.holmP < 0.001 })
+    }
 }

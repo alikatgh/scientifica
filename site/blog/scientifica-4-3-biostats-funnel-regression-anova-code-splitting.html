@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 4.3: Funnel Plots &amp; Egger's Test, Tie-Corrected Mann&ndash;Whitney U, OLS Regression, ANOVA + Tukey &amp; 53% Faster Web Load</title>
+  <meta name="description" content="Technical release notes for Scientifica 4.3: publication bias Funnel Plots and Egger's regression test, tie-corrected Mann-Whitney U, OLS Linear Regression with 95% Student-t slope CI and Scatter SVG/Canvas plots, One-Way ANOVA with Tukey-Kramer q and Holm post-hoc comparisons across all 6 runtimes, plus 53% smaller Browser PWA entry bundle via lazy code-splitting.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.3.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 4.3: Publication Bias Funnel Plots, Non-Parametric &amp; Regression Parity, ANOVA Post-Hoc &amp; 53% Smaller Web Bundle</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v4.3.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 4.3 rounds out our clean-room offline Biostatistics &amp; Meta-Analysis suite across all six runtimes (Rust Core/CLI, Linux/Windows GPUI Desktop, macOS, iOS/iPadOS, Android, and Browser PWA) with <strong>Publication Bias Funnel Plots &amp; Egger's Test</strong>, <strong>Tie-Corrected Mann&ndash;Whitney U</strong>, <strong>OLS Linear Regression with exact 95% Student-<em>t</em> Slope CI</strong>, and <strong>One-Way ANOVA with Tukey&ndash;Kramer <em>q</em> &amp; Holm-adjusted pairwise post-hoc tables</strong> &mdash; while cutting the Browser PWA's initial JavaScript payload in half via route- and modal-level lazy code-splitting.
+      </p>
+
+      <h2>What Shipped in v4.3.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Publication Bias Funnel Plots &amp; Egger's Regression Test</dt>
+          <dd>Every Meta-Analysis studio now evaluates Egger's (1997) funnel-plot asymmetry regression (<code>effect / SE</code> on precision <code>1 / SE</code>, exact two-tailed Student-<em>t</em> <em>p</em>-value with <em>df</em> = <em>k</em> &minus; 2) alongside DerSimonian&ndash;Laird random-effects synthesis. Browser PWA renders an interactive 95% pseudo-CI SVG Funnel Plot with 1-click <strong>Download Funnel SVG</strong>; macOS renders a native SwiftUI <code>FunnelPlotCanvasView</code>; Rust CLI prints Egger's bias line directly under the ASCII Forest Plot (<code>scientifica stats meta</code>); and GPUI Desktop &amp; Android surface live Egger readouts.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Tie-Corrected Mann&ndash;Whitney U, OLS Regression &amp; One-Way ANOVA + Tukey&ndash;Kramer</dt>
+          <dd>Two-sample comparisons now display exact tie-corrected <strong>Mann&ndash;Whitney U</strong> (with mid-rank tie correction factor and rank-biserial <em>r</em>) right next to Welch's <em>t</em>-test. New dedicated <strong>Regression</strong> and <strong>ANOVA</strong> views on Browser PWA and macOS (plus CLI <code>scientifica stats mann-whitney|regress|anova</code>, 4 new C-ABI/UDL exports, GPUI Desktop, and Android Toolkit) compute OLS slope/intercept, exact Student-<em>t</em> 95% slope CI, residual SE, Pearson <em>r</em>, Spearman &rho;, interactive Scatter + Fitted Line plots (with 1-click SVG download), and One-Way ANOVA (&eta;&sup2;, &omega;&sup2;) with all-pairs Tukey&ndash;Kramer Studentized range <em>q</em> and Holm-Bonferroni adjusted <em>p</em>-values.</dd>
+        </div>
+        <div class="def-row">
+          <dt>53% Smaller Browser PWA Cold-Load Bundle</dt>
+          <dd>Lazy-loaded secondary workspaces (<code>ResearchStudios</code>, <code>ScholarlyParityPanels</code>, <code>CollaborationAndToolkit</code>, <code>LiteratureSearchStudio</code>) and heavy PDF modals (<code>PDFOrganizeModal</code>, <code>PDFDocumentToolsModal</code>, <code>PDFDiffModal</code>, <code>PDFSignatureModal</code>), and isolated <code>react-vendor</code> into a long-term cached vendor chunk &mdash; reducing <code>index-*.js</code> from <code>853.6 kB</code> (<code>230 kB</code> gzip) to <code>403.2 kB</code> (<code>114.7 kB</code> gzip) with zero Vite bundle warnings.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification Across All 6 Runtimes</dt>
+          <dd>Verified <strong>146 / 146 automated tests</strong> across Rust Core/CLI/GPUI (<code>33/33</code>), Apple SwiftPM + macOS/iOS <code>swiftc -typecheck</code> (<code>31/31</code>), Browser PWA (<code>42/42</code>), Android Kotlin (<code>20/20</code>), Gateway DLP (<code>11/11</code>), and Collab Worker (<code>9/9</code>).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v4.3.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

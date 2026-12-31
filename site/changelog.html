@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.2.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.3.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-3-0">v4.3.0</a> &middot;
         <a href="#v4-2-0">v4.2.0</a> &middot;
         <a href="#v4-1-0">v4.1.0</a> &middot;
         <a href="#v4-0-0">v4.0.0</a> &middot;
@@ -67,6 +68,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-3-0">
+          <div class="entry-meta">
+            <strong>v4.3.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Publication Bias Funnel Plots &amp; Egger's Test, Tie-Corrected Mann&ndash;Whitney U, OLS Regression (95% Slope CI), One-Way ANOVA + Tukey&ndash;Kramer Post-Hoc &amp; 53% Smaller Web Bundle</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Funnel Plots &amp; Egger's Publication Bias Test</dt>
+              <dd>Added Egger's (1997) funnel-asymmetry weighted regression test (exact Student-<em>t</em> <em>p</em>-value, <em>df</em> = <em>k</em> &minus; 2) across Rust (<code>egger_bias_test</code>, C-ABI <code>scientifica_biostats_egger_json</code>, CLI <code>scientifica stats meta</code>, GPUI Desktop), Swift (native SwiftUI <code>FunnelPlotCanvasView</code>), Kotlin (Android Toolkit), and Browser PWA (interactive 95% pseudo-CI SVG Funnel Plot + 1-click <strong>Download Funnel SVG</strong>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Non-Parametric, Regression &amp; ANOVA Post-Hoc Parity</dt>
+              <dd>Added exact tie-corrected <strong>Mann&ndash;Whitney U</strong> (rank-biserial <em>r</em>), <strong>OLS Linear Regression + Pearson <em>r</em> + Spearman &rho;</strong> (exact Student-<em>t</em> 95% slope CI, residual SE, native SwiftUI &amp; SVG scatter plots + <strong>Download SVG</strong>), and <strong>One-Way ANOVA with Tukey&ndash;Kramer <em>q</em> &amp; Holm-adjusted pairwise post-hoc <em>p</em>-values</strong> across all 6 runtimes (plus CLI <code>stats mann-whitney|regress|anova</code> and 4 new C-ABI/UDL symbols).</dd>
+            </div>
+            <div class="def-row">
+              <dt>53% Smaller Browser PWA Entry Bundle</dt>
+              <dd>Code-split secondary studios, heavy PDF modals, and <code>react-vendor</code> into on-demand / long-term cached chunks, dropping <code>index-*.js</code> from <code>853.6 kB</code> to <code>403.2 kB</code> (<code>114.7 kB</code> gzip) with zero Vite chunk warnings and <strong>146 / 146 automated tests</strong> passing across all 6 runtimes. See <a href="/blog/scientifica-4-3-biostats-funnel-regression-anova-code-splitting.html">v4.3 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-2-0">
           <div class="entry-meta">
             <strong>v4.2.0</strong>
@@ -427,7 +450,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

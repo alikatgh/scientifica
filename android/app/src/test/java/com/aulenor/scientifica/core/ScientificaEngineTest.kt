@@ -87,4 +87,41 @@ class ScientificaEngineTest {
         assertEquals(5.0, km.groupA.medianSurvival!!, 1e-6)
         assertTrue(km.logRankP!! < 0.025)
     }
+
+    @Test
+    fun eggerMannWhitneyRegressionCiAndAnovaTukeyVerify() {
+        val egger = ScientificaEngine.eggerBiasTest(listOf(
+            ScientificaEngine.MetaStudy("S1", 0.42, 0.14),
+            ScientificaEngine.MetaStudy("S2", 0.58, 0.18),
+            ScientificaEngine.MetaStudy("S3", 0.25, 0.12),
+            ScientificaEngine.MetaStudy("S4", 0.61, 0.16)
+        ))!!
+        assertEquals(2.0, egger.df, 1e-9)
+        assertTrue(egger.se > 0.0)
+
+        val mw = ScientificaEngine.mannWhitneyU(listOf(12.0, 14.0, 14.0, 18.0, 21.0), listOf(7.0, 9.0, 10.0, 14.0, 11.0))!!
+        assertTrue(mw.uStat <= 3.0)
+        assertTrue(mw.pTwoTailed < 0.05)
+        assertTrue(mw.tieCorrection < 1.0)
+        assertTrue(mw.rankBiserialR > 0.7)
+
+        val reg = ScientificaEngine.correlationAndRegression(
+            listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+            listOf(2.1, 3.9, 6.2, 8.1, 9.8, 12.2)
+        )!!
+        assertTrue(reg.pearsonR > 0.998)
+        assertEquals(2.0, reg.slope, 0.08)
+        assertTrue(reg.slopeCi95Low < reg.slope && reg.slopeCi95High > reg.slope)
+        assertEquals(1.0, reg.spearmanRho, 1e-9)
+
+        val anova = ScientificaEngine.oneWayAnovaTukey(listOf(
+            "Control" to listOf(10.0, 10.5, 9.8, 10.2),
+            "LowDose" to listOf(12.1, 12.5, 11.9, 12.3),
+            "HighDose" to listOf(16.2, 15.8, 16.5, 16.0)
+        ))!!
+        assertTrue(anova.fStat > 200.0)
+        assertTrue(anova.pValue < 1e-6)
+        assertEquals(3, anova.pairwise.size)
+        assertTrue(anova.pairwise.all { it.holmP < 0.001 })
+    }
 }

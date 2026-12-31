@@ -568,6 +568,72 @@ fun ScientificaAndroidApp(
                                     }
                                 }
                             }
+                            item(key = "tk-advanced-stats") {
+                                val mwDemo = remember {
+                                    ScientificaEngine.mannWhitneyU(
+                                        listOf(12.4, 13.1, 12.8, 14.2, 13.7),
+                                        listOf(9.8, 10.4, 10.1, 11.0, 9.6)
+                                    )
+                                }
+                                val regDemo = remember {
+                                    ScientificaEngine.correlationAndRegression(
+                                        listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+                                        listOf(2.1, 3.9, 6.2, 8.1, 9.8, 12.2)
+                                    )
+                                }
+                                val anovaDemo = remember {
+                                    ScientificaEngine.oneWayAnovaTukey(
+                                        listOf(
+                                            "Control" to listOf(10.0, 10.4, 9.8, 10.2),
+                                            "Low" to listOf(12.1, 12.5, 11.9, 12.3),
+                                            "High" to listOf(16.2, 15.8, 16.5, 16.0)
+                                        )
+                                    )
+                                }
+                                val eggerDemo = remember {
+                                    ScientificaEngine.eggerBiasTest(
+                                        listOf(
+                                            ScientificaEngine.MetaStudy("Chen 2022", 0.42, 0.14),
+                                            ScientificaEngine.MetaStudy("Patel 2023", 0.58, 0.18),
+                                            ScientificaEngine.MetaStudy("Lindqvist 2024", 0.25, 0.12),
+                                            ScientificaEngine.MetaStudy("Okonkwo 2025", 0.61, 0.16)
+                                        )
+                                    )
+                                }
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Regression, ANOVA, Mann–Whitney & Egger Bias", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        regDemo?.let {
+                                            Text(
+                                                String.format(Locale.US, "OLS: y = %.2fx %+.2f (95%% CI [%.2f, %.2f]) · R² = %.3f · r = %.3f", it.slope, it.intercept, it.slopeCi95Low, it.slopeCi95High, it.rSquared, it.pearsonR),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        anovaDemo?.let {
+                                            Text(
+                                                String.format(Locale.US, "ANOVA: F(%.0f,%.0f) = %.2f (p = %.2e) · η² = %.3f · %d Tukey pairs", it.dfBetween, it.dfWithin, it.fStat, it.pValue, it.etaSquared, it.pairwise.size),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        mwDemo?.let {
+                                            Text(
+                                                String.format(Locale.US, "Mann–Whitney U = %.1f (Z = %+.2f, p = %.4f, r_rb = %+.2f)", it.uStat, it.zScore, it.pTwoTailed, it.rankBiserialR),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        eggerDemo?.let {
+                                            Text(
+                                                String.format(Locale.US, "Egger Funnel Bias: intercept = %+.2f (t = %+.2f, p = %.4f)", it.intercept, it.tStat, it.pTwoTailed),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             item(key = "tk-codata-hdr") {
                                 Text("CODATA 2022 Quick Reference", style = MaterialTheme.typography.titleSmall)
                             }

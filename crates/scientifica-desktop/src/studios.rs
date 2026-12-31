@@ -6,8 +6,9 @@
 use crate::theme::ArchivalTheme;
 use gpui::{div, prelude::*, px, AnyElement, MouseButton};
 use scientifica_core::biostats::{
-    benjamini_hochberg_fdr, compute_roc_auc, dersimonian_laird, kaplan_meier_log_rank,
-    welch_t_test, MetaStudy, SurvivalObs,
+    benjamini_hochberg_fdr, compute_roc_auc, correlation_and_regression, dersimonian_laird,
+    egger_bias_test, kaplan_meier_log_rank, mann_whitney_u, one_way_anova_tukey, welch_t_test,
+    MetaStudy, SurvivalObs,
 };
 use scientifica_core::chemistry::{ELEMENTS, WET_LAB_BUFFERS};
 use scientifica_core::genomics::RESTRICTION_ENZYMES;
@@ -527,49 +528,145 @@ pub fn render_biostats_studio<V: 'static>(
         let p_lo = map_x(m.ci_low);
         let p_hi = map_x(m.ci_high);
         let p_w = (p_hi - p_lo).max(10.0);
-        plot = plot.child(
+        let egger_line = egger_bias_test(&studies)
+            .map(|eg| {
+                format!(
+                    "Egger's Funnel Asymmetry Test: intercept = {:+.2} (SE = {:.2}, t = {:+.2}, p = {:.4})",
+                    eg.intercept, eg.se, eg.t_stat, eg.p_two_tailed
+                )
+            })
+            .unwrap_or_default();
+        plot = plot
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .pt_2()
+                    .child(div().w(px(164.0)).text_xs().text_color(theme.accent).child("Pooled (DL-RE)"))
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(track_w as f32))
+                            .h(px(20.0))
+                            .bg(theme.soot)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(px(zero_x))
+                                    .w(px(1.0))
+                                    .h_full()
+                                    .bg(theme.terracotta),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(6.0))
+                                    .left(px(p_lo))
+                                    .w(px(p_w))
+                                    .h(px(8.0))
+                                    .bg(theme.sage),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(150.0))
+                            .text_xs()
+                            .text_color(theme.sage)
+                            .child(format!("{:+.2} [{:+.2}, {:+.2}]", m.random_effect, m.ci_low, m.ci_high)),
+                    ),
+            )
+            .child(div().pt_1().text_xs().text_color(theme.stone).child(egger_line));
+
+        root = root.child(plot);
+    }
+
+    if let (Some(mw), Some(reg), Some(anova)) = (
+        mann_whitney_u(group_a, group_b),
+        correlation_and_regression(
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            &[2.2, 4.1, 5.9, 8.3, 10.0, 12.1],
+        ),
+        one_way_anova_tukey(&[
+            ("Control".into(), group_b.to_vec()),
+            ("Treatment".into(), group_a.to_vec()),
+            ("High-Dose".into(), group_a.iter().map(|v| v + 1.8).collect()),
+        ]),
+    ) {
+        root = root.child(
             div()
                 .flex()
-                .items_center()
-                .justify_between()
+                .flex_wrap()
                 .gap_3()
-                .pt_2()
-                .child(div().w(px(164.0)).text_xs().text_color(theme.accent).child("Pooled (DL-RE)"))
                 .child(
                     div()
-                        .relative()
-                        .w(px(track_w as f32))
-                        .h(px(20.0))
-                        .bg(theme.soot)
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left(px(zero_x))
-                                .w(px(1.0))
-                                .h_full()
-                                .bg(theme.terracotta),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(6.0))
-                                .left(px(p_lo))
-                                .w(px(p_w))
-                                .h(px(8.0))
-                                .bg(theme.sage),
-                        ),
+                        .flex_1()
+                        .min_w(px(220.0))
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.onyx)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme.accent).child("MANN-WHITNEY U (TIE-CORRECTED)"))
+                        .child(div().text_xs().text_color(theme.snow).child(format!(
+                            "U = {:.1} · Z = {:+.2} · p = {:.4}",
+                            mw.u_stat, mw.z_score, mw.p_two_tailed
+                        )))
+                        .child(div().text_xs().text_color(theme.fog).child(format!(
+                            "Rank-biserial r = {:+.3} · tie-factor = {:.3}",
+                            mw.rank_biserial_r, mw.tie_correction
+                        ))),
                 )
                 .child(
                     div()
-                        .w(px(150.0))
-                        .text_xs()
-                        .text_color(theme.sage)
-                        .child(format!("{:+.2} [{:+.2}, {:+.2}]", m.random_effect, m.ci_low, m.ci_high)),
+                        .flex_1()
+                        .min_w(px(220.0))
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.onyx)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme.accent).child("OLS REGRESSION & CORRELATION"))
+                        .child(div().text_xs().text_color(theme.snow).child(format!(
+                            "y = {:.2}x + {:.2} · R² = {:.3}",
+                            reg.slope, reg.intercept, reg.r_squared
+                        )))
+                        .child(div().text_xs().text_color(theme.fog).child(format!(
+                            "r = {:.3}, ρ = {:.3} · Slope CI [{:.2}, {:.2}]",
+                            reg.pearson_r, reg.spearman_rho, reg.slope_ci95_low, reg.slope_ci95_high
+                        ))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(220.0))
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.onyx)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme.accent).child("ONE-WAY ANOVA + TUKEY-KRAMER"))
+                        .child(div().text_xs().text_color(theme.snow).child(format!(
+                            "F({:.0},{:.0}) = {:.2} · p = {:.4e}",
+                            anova.df_between, anova.df_within, anova.f_stat, anova.p_value
+                        )))
+                        .child(div().text_xs().text_color(theme.fog).child(format!(
+                            "η² = {:.3} · ω² = {:.3} · {} pairwise tests",
+                            anova.eta_squared, anova.omega_squared, anova.pairwise.len()
+                        ))),
                 ),
         );
-
-        root = root.child(plot);
     }
 
     root = root.child(

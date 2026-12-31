@@ -664,4 +664,188 @@ object ScientificaEngine {
         val hr = if (o1 > 0.0 && e1 > 0.0 && e2 > 0.0) (o2 / e2) / (o1 / e1) else null
         return KaplanMeierResult(groupA, groupB, chi2, pVal, hr)
     }
+
+    // MARK: - Egger's Funnel Asymmetry, Tie-Corrected Mann-Whitney U, OLS Regression & ANOVA + Tukey (v4.3)
+
+    data class MetaStudy(val label: String, val effect: Double, val se: Double)
+    data class EggerBiasResult(val kStudies: Int, val intercept: Double, val slope: Double, val se: Double, val tStat: Double, val df: Double, val pTwoTailed: Double)
+    data class MannWhitneyResult(val nA: Int, val nB: Int, val uStat: Double, val zScore: Double, val pTwoTailed: Double, val rankBiserialR: Double, val tieCorrection: Double)
+    data class RegressionResult(
+        val n: Int, val pearsonR: Double, val rSquared: Double, val pearsonP: Double,
+        val spearmanRho: Double, val spearmanP: Double, val slope: Double, val intercept: Double,
+        val slopeSe: Double, val slopeCi95Low: Double, val slopeCi95High: Double, val residualSe: Double
+    )
+    data class AnovaPairwise(val groupA: String, val groupB: String, val meanDiff: Double, val tukeyQ: Double, val rawP: Double, val holmP: Double)
+    data class AnovaResult(val kGroups: Int, val totalN: Int, val dfBetween: Double, val dfWithin: Double, val fStat: Double, val pValue: Double, val etaSquared: Double, val omegaSquared: Double, val pairwise: List<AnovaPairwise>)
+
+    private fun studentTTwoTailedP(tAbs: Double, df: Double): Double {
+        if (!tAbs.isFinite() || !df.isFinite() || df <= 0.0) return 1.0
+        return regularizedBeta(df / (df + tAbs * tAbs), df / 2.0, 0.5).coerceIn(0.0, 1.0)
+    }
+
+    private fun studentTCrit95(df: Double): Double {
+        if (df > 500.0) return 1.95996398454
+        var lo = 1.9; var hi = 13.0
+        repeat(48) {
+            val mid = 0.5 * (lo + hi)
+            if (studentTTwoTailedP(mid, df) > 0.05) lo = mid else hi = mid
+        }
+        return 0.5 * (lo + hi)
+    }
+
+    private fun averageRanksAndTies(values: List<Double>): Pair<DoubleArray, Double> {
+        val n = values.size
+        val indexed = values.indices.sortedBy { values[it] }
+        val ranks = DoubleArray(n)
+        var tieCubic = 0.0
+        var i = 0
+        while (i < n) {
+            var j = i
+            while (j + 1 < n && abs(values[indexed[j + 1]] - values[indexed[i]]) <= 1e-12) j++
+            val avg = (i + j + 2).toDouble() / 2.0
+            val t = (j - i + 1).toDouble()
+            if (t > 1.0) tieCubic += t * t * t - t
+            for (k in i..j) ranks[indexed[k]] = avg
+            i = j + 1
+        }
+        return ranks to tieCubic
+    }
+
+    fun eggerBiasTest(studies: List<MetaStudy>): EggerBiasResult? {
+        val valid = studies.filter { it.effect.isFinite() && it.se.isFinite() && it.se > 0.0 }
+        val k = valid.size
+        if (k < 3) return null
+        val kf = k.toDouble()
+        val xs = valid.map { 1.0 / it.se }
+        val ys = valid.map { it.effect / it.se }
+        val mx = xs.average(); val my = ys.average()
+        var sxx = 0.0; var sxy = 0.0
+        for (i in 0 until k) {
+            val dx = xs[i] - mx
+            sxx += dx * dx; sxy += dx * (ys[i] - my)
+        }
+        if (!sxx.isFinite() || sxx <= 1e-15) return null
+        val slope = sxy / sxx
+        val intercept = my - slope * mx
+        val df = (k - 2).toDouble()
+        var sse = 0.0
+        for (i in 0 until k) {
+            val e = ys[i] - (intercept + slope * xs[i])
+            sse += e * e
+        }
+        val s2 = (sse / df).coerceAtLeast(0.0)
+        val seInt = sqrt(s2 * (1.0 / kf + (mx * mx) / sxx))
+        val (tStat, pVal) = if (seInt > 1e-15) {
+            val t = intercept / seInt
+            t to studentTTwoTailedP(abs(t), df)
+        } else if (abs(intercept) <= 1e-15) {
+            0.0 to 1.0
+        } else {
+            (if (intercept >= 0.0) 1e9 else -1e9) to 0.0
+        }
+        return EggerBiasResult(k, intercept, slope, seInt, tStat, df, pVal)
+    }
+
+    fun mannWhitneyU(rawA: List<Double>, rawB: List<Double>): MannWhitneyResult? {
+        val a = rawA.filter { it.isFinite() }
+        val b = rawB.filter { it.isFinite() }
+        if (a.isEmpty() || b.isEmpty()) return null
+        val n1 = a.size.toDouble(); val n2 = b.size.toDouble(); val nTot = n1 + n2
+        if (nTot <= 1.0) return null
+        val (ranks, tieSum) = averageRanksAndTies(a + b)
+        var rankSumA = 0.0
+        for (i in a.indices) rankSumA += ranks[i]
+        val u1 = rankSumA - n1 * (n1 + 1.0) / 2.0
+        val u2 = n1 * n2 - u1
+        val meanU = n1 * n2 / 2.0
+        val tieFactor = (1.0 - tieSum / (nTot * (nTot * nTot - 1.0))).coerceAtLeast(0.0)
+        val varU = (n1 * n2 * (nTot + 1.0) / 12.0) * tieFactor
+        if (varU <= 1e-15) return null
+        val z = (u1 - meanU) / sqrt(varU)
+        val p = erfcApprox(abs(z) / sqrt(2.0)).coerceIn(0.0, 1.0)
+        val rbc = ((2.0 * u1) / (n1 * n2) - 1.0).coerceIn(-1.0, 1.0)
+        return MannWhitneyResult(a.size, b.size, min(u1, u2), z, p, rbc, tieFactor)
+    }
+
+    fun correlationAndRegression(rawX: List<Double>, rawY: List<Double>): RegressionResult? {
+        val pairs = rawX.zip(rawY).filter { it.first.isFinite() && it.second.isFinite() }
+        val n = pairs.size
+        if (n < 3) return null
+        val xs = pairs.map { it.first }; val ys = pairs.map { it.second }
+        val mx = xs.average(); val my = ys.average()
+        var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+        for (i in 0 until n) {
+            val dx = xs[i] - mx; val dy = ys[i] - my
+            sxx += dx * dx; syy += dy * dy; sxy += dx * dy
+        }
+        if (sxx <= 1e-15 || syy <= 1e-15) return null
+        val r = (sxy / sqrt(sxx * syy)).coerceIn(-1.0, 1.0)
+        val df = (n - 2).toDouble()
+        val pPearson = if (abs(1.0 - r * r) < 1e-15) 0.0 else studentTTwoTailedP(abs(r) * sqrt(df / (1.0 - r * r)), df)
+        val slope = sxy / sxx
+        val intercept = my - slope * mx
+        var sse = 0.0
+        for (i in 0 until n) { val e = ys[i] - (intercept + slope * xs[i]); sse += e * e }
+        val resSe = sqrt((sse / df).coerceAtLeast(0.0))
+        val slopeSe = resSe / sqrt(sxx)
+        val tCrit = studentTCrit95(df)
+
+        val (rx, _) = averageRanksAndTies(xs); val (ry, _) = averageRanksAndTies(ys)
+        val mrx = rx.average(); val mry = ry.average()
+        var srxx = 0.0; var sryy = 0.0; var srxy = 0.0
+        for (i in 0 until n) {
+            val da = rx[i] - mrx; val db = ry[i] - mry
+            srxx += da * da; sryy += db * db; srxy += da * db
+        }
+        val rho = if (srxx > 1e-15 && sryy > 1e-15) (srxy / sqrt(srxx * sryy)).coerceIn(-1.0, 1.0) else 0.0
+        val pSpearman = if (abs(1.0 - rho * rho) < 1e-15) 0.0 else studentTTwoTailedP(abs(rho) * sqrt(df / (1.0 - rho * rho)), df)
+        return RegressionResult(n, r, r * r, pPearson, rho, pSpearman, slope, intercept, slopeSe, slope - tCrit * slopeSe, slope + tCrit * slopeSe, resSe)
+    }
+
+    fun oneWayAnovaTukey(groups: List<Pair<String, List<Double>>>): AnovaResult? {
+        val valid = groups.map { it.first to it.second.filter { v -> v.isFinite() } }.filter { it.second.size >= 2 }
+        val k = valid.size
+        if (k < 2) return null
+        val totalN = valid.sumOf { it.second.size }
+        if (totalN <= k) return null
+        val grandMean = valid.flatMap { it.second }.average()
+        val means = valid.map { it.second.average() }
+        var ssB = 0.0; var ssW = 0.0
+        for (i in 0 until k) {
+            val vals = valid[i].second
+            ssB += vals.size * (means[i] - grandMean).pow(2)
+            for (v in vals) ssW += (v - means[i]).pow(2)
+        }
+        val dfB = (k - 1).toDouble(); val dfW = (totalN - k).toDouble()
+        val msB = ssB / dfB; val msW = ssW / dfW
+        if (!msW.isFinite() || msW <= 0.0 || !msB.isFinite()) return null
+        val fStat = msB / msW
+        val pVal = regularizedBeta(dfW / (dfW + dfB * fStat), dfW / 2.0, dfB / 2.0).coerceIn(0.0, 1.0)
+        val ssTot = ssB + ssW
+        val eta2 = if (ssTot > 0.0) ssB / ssTot else 0.0
+        val omega2 = ((ssB - dfB * msW) / (ssTot + msW)).coerceAtLeast(0.0)
+
+        data class RawPair(val a: String, val b: String, val diff: Double, val q: Double, val p: Double)
+        val raw = mutableListOf<RawPair>()
+        for (i in 0 until k) {
+            for (j in (i + 1) until k) {
+                val diff = means[i] - means[j]
+                val seTk = sqrt(0.5 * msW * (1.0 / valid[i].second.size + 1.0 / valid[j].second.size))
+                val q = if (seTk > 1e-15) abs(diff) / seTk else 0.0
+                val rp = studentTTwoTailedP(q / sqrt(2.0), dfW)
+                raw.add(RawPair(valid[i].first, valid[j].first, diff, q, rp))
+            }
+        }
+        val m = raw.size
+        val order = (0 until m).sortedBy { raw[it].p }
+        val holm = DoubleArray(m) { 1.0 }
+        var rMax = 0.0
+        order.forEachIndexed { rank, idx ->
+            val adj = (raw[idx].p * (m - rank)).coerceAtMost(1.0)
+            rMax = max(rMax, adj)
+            holm[idx] = rMax
+        }
+        val pairwise = raw.mapIndexed { idx, r -> AnovaPairwise(r.a, r.b, r.diff, r.q, r.p, holm[idx]) }
+        return AnovaResult(k, totalN, dfB, dfW, fStat, pVal, eta2, omega2, pairwise)
+    }
 }

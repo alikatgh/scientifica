@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Star,
@@ -27,10 +27,31 @@ import {
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { LibraryWorkspace } from "./components/LibraryWorkspace";
-import { LiteratureSearchStudio } from "./components/LiteratureSearchStudio";
-import { BiostatisticsStudio, LabNotebookStudio, PrismaStudio, RebuttalStudio } from "./components/ResearchStudios";
-import { CollaborationStudio, ScientificToolkit } from "./components/CollaborationAndToolkit";
-import { ScholarlyToolsStudio } from "./components/ScholarlyParityPanels";
+
+const LiteratureSearchStudio = lazy(() =>
+  import("./components/LiteratureSearchStudio").then(m => ({ default: m.LiteratureSearchStudio }))
+);
+const PrismaStudio = lazy(() =>
+  import("./components/ResearchStudios").then(m => ({ default: m.PrismaStudio }))
+);
+const LabNotebookStudio = lazy(() =>
+  import("./components/ResearchStudios").then(m => ({ default: m.LabNotebookStudio }))
+);
+const BiostatisticsStudio = lazy(() =>
+  import("./components/ResearchStudios").then(m => ({ default: m.BiostatisticsStudio }))
+);
+const RebuttalStudio = lazy(() =>
+  import("./components/ResearchStudios").then(m => ({ default: m.RebuttalStudio }))
+);
+const CollaborationStudio = lazy(() =>
+  import("./components/CollaborationAndToolkit").then(m => ({ default: m.CollaborationStudio }))
+);
+const ScientificToolkit = lazy(() =>
+  import("./components/CollaborationAndToolkit").then(m => ({ default: m.ScientificToolkit }))
+);
+const ScholarlyToolsStudio = lazy(() =>
+  import("./components/ScholarlyParityPanels").then(m => ({ default: m.ScholarlyToolsStudio }))
+);
 import { formatCitation } from "./engines/parityEngines";
 import type {
   AuthSession,
@@ -500,7 +521,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
-            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.2.0</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.3.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -731,6 +752,14 @@ export default function App() {
               onToast={notify}
             />
           </div>
+          {dest !== "all" && dest !== "favorites" && dest !== "queue" && !dest.startsWith("col:") && (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center font-mono text-xs text-[var(--muted)]">
+                Loading studio…
+              </div>
+            }
+          >
           {dest === "discover" && (
             <LiteratureSearchStudio
               publications={publications}
@@ -992,6 +1021,8 @@ export default function App() {
           )}
           {dest === "toolkit" && (
             <ScientificToolkit activeTab={toolkitTab} onTabChange={setToolkitTab} researcherName={researcherName} onToast={notify} />
+          )}
+          </Suspense>
           )}
         </main>
       </div>

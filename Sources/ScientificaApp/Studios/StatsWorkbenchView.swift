@@ -32,6 +32,10 @@ struct StatsWorkbenchView: View {
     @State private var kmArmAInput: String = "2, 1\n3, 1\n5, 1\n6, 0\n7, 1\n9, 1\n11, 0"
     @State private var kmArmBInput: String = "10, 1\n14, 0\n17, 1\n20, 0\n23, 1\n26, 0\n30, 0"
 
+    // Regression & ANOVA state
+    @State private var regInput: String = "1.0, 2.2\n2.0, 3.9\n3.0, 6.1\n4.0, 8.2\n5.0, 9.8\n6.0, 12.3\n7.0, 14.1"
+    @State private var anovaInput: String = "Control: 10.1, 9.8, 10.4, 10.0, 9.9\nLow Dose: 12.3, 12.7, 11.9, 12.4, 12.1\nHigh Dose: 16.0, 15.6, 16.5, 16.2, 15.9"
+
     // Power state
     @State private var powerEffectD: Double = 0.5
     @State private var powerAlpha: Double = 0.05
@@ -48,6 +52,8 @@ struct StatsWorkbenchView: View {
     enum StatsTab: String, CaseIterable, Identifiable {
         case twoSample = "Two-Sample"
         case metaAnalysis = "Meta-Analysis"
+        case regression = "Regression"
+        case anova = "ANOVA"
         case fdr = "FDR"
         case roc = "ROC-AUC"
         case survival = "Survival (KM)"
@@ -90,6 +96,8 @@ struct StatsWorkbenchView: View {
                     switch activeTab {
                     case .twoSample: twoSamplePane
                     case .metaAnalysis: metaAnalysisPane
+                    case .regression: regressionPane
+                    case .anova: anovaPane
                     case .fdr: fdrPane
                     case .roc: rocPane
                     case .survival: survivalPane
@@ -134,12 +142,21 @@ struct StatsWorkbenchView: View {
             }
 
             if let res {
+                let mw = AdvancedBiostatisticsEngine.mannWhitneyU(groupA: aVals, groupB: bVals)
                 HStack(spacing: 14) {
                     statBox("Welch t", String(format: "%.4f", res.welchT))
                     statBox("df", String(format: "%.2f", res.degreesOfFreedom))
                     statBox("Two-Tailed p", formatP(res.twoTailedPValue), accent: res.twoTailedPValue < 0.05 ? .green : .primary)
                     statBox("Cohen's d", String(format: "%.3f", res.cohensD))
                     statBox("Hedges' g", String(format: "%.3f", res.hedgesG))
+                }
+                if let mw {
+                    HStack(spacing: 14) {
+                        statBox("Mann-Whitney U", String(format: "%.1f", mw.uStatistic))
+                        statBox("Tie-Corrected Z", String(format: "%+.3f", mw.zScore))
+                        statBox("Non-Parametric p", formatP(mw.twoTailedPValue), accent: mw.twoTailedPValue < 0.05 ? .green : .primary)
+                        statBox("Rank-Biserial r", String(format: "%+.3f", mw.rankBiserialR))
+                    }
                 }
 
                 HStack(spacing: 14) {
@@ -179,6 +196,27 @@ struct StatsWorkbenchView: View {
                         .background(ScientificaTheme.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(ScientificaTheme.separator, lineWidth: 0.7))
+                }
+
+                // Publication Bias Funnel Plot + Egger's Test
+                if let egger = AdvancedBiostatisticsEngine.eggerBiasTest(metaStudies) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Publication Bias Funnel Plot & Egger's Regression Test")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(String(format: "Egger intercept = %+.3f (SE = %.3f, t = %+.2f, p = %@)", egger.intercept, egger.se, egger.tStat, formatP(egger.twoTailedPValue)))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(egger.twoTailedPValue < 0.05 ? .orange : .secondary)
+                        }
+                        FunnelPlotCanvasView(result: result)
+                            .frame(height: 200)
+                            .padding(12)
+                            .background(ScientificaTheme.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(ScientificaTheme.separator, lineWidth: 0.7))
+                    }
                 }
             }
 
@@ -230,6 +268,116 @@ struct StatsWorkbenchView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    // MARK: - 2b. OLS Regression & Correlation
+
+    private var regressionPane: some View {
+        let pairs: [(Double, Double)] = regInput
+            .split(whereSeparator: \.isNewline)
+            .compactMap { line in
+                let parts = line.split(whereSeparator: { $0 == "," || $0 == ";" || $0.isWhitespace }).map(String.init)
+                guard parts.count >= 2, let x = Double(parts[0]), let y = Double(parts[1]) else { return nil }
+                return (x, y)
+            }
+        let reg = AdvancedBiostatisticsEngine.correlationAndRegression(x: pairs.map(\.0), y: pairs.map(\.1))
+
+        return HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Paired Observations (x, y per line)")
+                    .font(.caption.weight(.semibold))
+                TextEditor(text: $regInput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(height: 170)
+                    .padding(6)
+                    .background(ScientificaTheme.secondarySurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                if let reg {
+                    HStack(spacing: 10) {
+                        statBox("OLS Fit", String(format: "y = %.3fx %+.3f", reg.slope, reg.intercept), accent: ScientificaTheme.accent)
+                        statBox("R² / Res SE", String(format: "%.4f / %.3f", reg.pearsonR2, reg.residualSE))
+                    }
+                    HStack(spacing: 10) {
+                        statBox("Slope 95% CI", String(format: "[%.3f, %.3f]", reg.slopeCI95Low, reg.slopeCI95High))
+                        statBox("Pearson r / Spearman ρ", String(format: "%.3f / %.3f (p=%@)", reg.pearsonR, reg.spearmanRho, formatP(reg.pearsonPValue)))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let reg {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("OLS Scatter & Fitted Line (n = \(reg.n))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    RegressionScatterCanvasView(points: pairs, result: reg)
+                        .frame(width: 280, height: 260)
+                        .padding(10)
+                        .background(ScientificaTheme.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(ScientificaTheme.separator, lineWidth: 0.7))
+                }
+            }
+        }
+    }
+
+    // MARK: - 2c. One-Way ANOVA & Tukey-Kramer Post-Hoc
+
+    private var anovaPane: some View {
+        let groups: [(label: String, values: [Double])] = anovaInput
+            .split(whereSeparator: \.isNewline)
+            .enumerated()
+            .compactMap { idx, line in
+                let raw = String(line)
+                if let colon = raw.firstIndex(of: ":") {
+                    let lbl = raw[..<colon].trimmingCharacters(in: .whitespaces)
+                    let nums = StatsWorkbench.parseNumbers(String(raw[raw.index(after: colon)...]))
+                    return nums.count >= 2 ? (lbl.isEmpty ? "Group \(idx + 1)" : lbl, nums) : nil
+                }
+                let nums = StatsWorkbench.parseNumbers(raw)
+                return nums.count >= 2 ? ("Group \(idx + 1)", nums) : nil
+            }
+        let res = AdvancedBiostatisticsEngine.oneWayANOVATukey(groups)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("One group per line (`Label: v1, v2, v3, ...`):")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextEditor(text: $anovaInput)
+                .font(.system(size: 12, design: .monospaced))
+                .frame(height: 100)
+                .padding(6)
+                .background(ScientificaTheme.secondarySurface)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+
+            if let res {
+                HStack(spacing: 12) {
+                    statBox("F(\(Int(res.dfBetween)), \(Int(res.dfWithin)))", String(format: "%.3f", res.fStatistic), accent: ScientificaTheme.accent)
+                    statBox("Omnibus p", formatP(res.pValue), accent: res.pValue < 0.05 ? .green : .primary)
+                    statBox("η² (Eta²)", String(format: "%.4f", res.etaSquared))
+                    statBox("ω² (Omega²)", String(format: "%.4f", res.omegaSquared))
+                }
+                VStack(spacing: 4) {
+                    ForEach(res.pairwise.indices, id: \.self) { i in
+                        let pw = res.pairwise[i]
+                        HStack {
+                            Text("\(pw.groupA) vs \(pw.groupB)").frame(width: 190, alignment: .leading)
+                            Text(String(format: "Δ = %+.3f", pw.meanDiff)).frame(width: 90, alignment: .trailing)
+                            Text(String(format: "Tukey q = %.2f", pw.tukeyQ)).frame(width: 110, alignment: .trailing)
+                            Text("Holm p = \(formatP(pw.holmP))")
+                                .foregroundStyle(pw.holmP < 0.05 ? .green : .secondary)
+                                .frame(width: 130, alignment: .trailing)
+                            Spacer()
+                        }
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(ScientificaTheme.secondarySurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
                 }
             }
         }
@@ -695,6 +843,78 @@ private struct KaplanMeierCanvasView: View {
             }
             drawArm(result.groupA.points, color: .blue)
             if let gb = result.groupB { drawArm(gb.points, color: .green) }
+        }
+    }
+}
+
+private struct FunnelPlotCanvasView: View {
+    let result: MetaAnalysisResult
+
+    var body: some View {
+        Canvas { ctx, size in
+            let padL: CGFloat = 36, padR: CGFloat = 14, padT: CGFloat = 12, padB: CGFloat = 20
+            let w = max(60, size.width - padL - padR)
+            let h = max(60, size.height - padT - padB)
+            let maxSE = max(0.05, (result.studies.map(\.standardError).max() ?? 0.2) * 1.15)
+            let minX = min(result.randomEffect - 1.96 * maxSE, result.studies.map(\.effectSize).min() ?? 0) - 0.1
+            let maxX = max(result.randomEffect + 1.96 * maxSE, result.studies.map(\.effectSize).max() ?? 0) + 0.1
+            let spanX = max(0.01, maxX - minX)
+
+            func pt(_ es: Double, _ se: Double) -> CGPoint {
+                CGPoint(x: padL + CGFloat((es - minX) / spanX) * w, y: padT + CGFloat(se / maxSE) * h)
+            }
+            ctx.stroke(Path(CGRect(x: padL, y: padT, width: w, height: h)), with: .color(.secondary.opacity(0.35)), lineWidth: 1)
+
+            var funnel = Path()
+            funnel.move(to: pt(result.randomEffect, 0))
+            funnel.addLine(to: pt(result.randomEffect - 1.959964 * maxSE, maxSE))
+            funnel.addLine(to: pt(result.randomEffect + 1.959964 * maxSE, maxSE))
+            funnel.closeSubpath()
+            ctx.fill(funnel, with: .color(ScientificaTheme.accent.opacity(0.08)))
+            ctx.stroke(funnel, with: .color(.secondary.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+
+            var centerLine = Path()
+            centerLine.move(to: pt(result.randomEffect, 0))
+            centerLine.addLine(to: pt(result.randomEffect, maxSE))
+            ctx.stroke(centerLine, with: .color(ScientificaTheme.accent.opacity(0.75)), lineWidth: 1.2)
+
+            for s in result.studies {
+                let c = pt(s.effectSize, s.standardError)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(ScientificaTheme.accent))
+            }
+        }
+    }
+}
+
+private struct RegressionScatterCanvasView: View {
+    let points: [(Double, Double)]
+    let result: CorrelationResult
+
+    var body: some View {
+        Canvas { ctx, size in
+            let padL: CGFloat = 28, padR: CGFloat = 12, padT: CGFloat = 10, padB: CGFloat = 20
+            let w = max(40, size.width - padL - padR)
+            let h = max(40, size.height - padT - padB)
+            let xs = points.map(\.0)
+            let ys = points.map(\.1)
+            let minX = (xs.min() ?? 0) - 0.5, maxX = (xs.max() ?? 1) + 0.5
+            let minY = (ys.min() ?? 0) - 0.5, maxY = (ys.max() ?? 1) + 0.5
+            let spanX = max(1e-6, maxX - minX), spanY = max(1e-6, maxY - minY)
+
+            func pt(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: padL + CGFloat((x - minX) / spanX) * w, y: padT + CGFloat(1.0 - (y - minY) / spanY) * h)
+            }
+            ctx.stroke(Path(CGRect(x: padL, y: padT, width: w, height: h)), with: .color(.secondary.opacity(0.35)), lineWidth: 1)
+
+            var fit = Path()
+            fit.move(to: pt(minX, result.intercept + result.slope * minX))
+            fit.addLine(to: pt(maxX, result.intercept + result.slope * maxX))
+            ctx.stroke(fit, with: .color(ScientificaTheme.accent), lineWidth: 2.0)
+
+            for (x, y) in points {
+                let c = pt(x, y)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7)), with: .color(.primary))
+            }
         }
     }
 }

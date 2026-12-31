@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   FileText,
   Star,
@@ -37,7 +37,13 @@ import {
 import { mergeReadingPacketPdf } from "./pdf/pdfExporter";
 import { downloadTextFile, loadPDFBlob, savePDFBlob } from "../services/storage";
 import { PDFStudioReader } from "./PDFStudioReader";
-import { BYOKScientificAIPanel, CitationLineagePanel } from "./ScholarlyParityPanels";
+
+const BYOKScientificAIPanel = lazy(() =>
+  import("./ScholarlyParityPanels").then(m => ({ default: m.BYOKScientificAIPanel }))
+);
+const CitationLineagePanel = lazy(() =>
+  import("./ScholarlyParityPanels").then(m => ({ default: m.CitationLineagePanel }))
+);
 
 interface Props {
   publications: Publication[];
@@ -511,23 +517,27 @@ export function LibraryWorkspace({
 
         {inspectorTab === "lineage" && (
           <div className="p-3">
-            <CitationLineagePanel
-              publication={selected}
-              onAddPublication={onAddPub}
-              onUpdatePublication={onUpdatePub}
-              onToast={onToast}
-            />
+            <Suspense fallback={<div className="p-3 font-mono text-[11px] text-[var(--muted)]">Loading lineage…</div>}>
+              <CitationLineagePanel
+                publication={selected}
+                onAddPublication={onAddPub}
+                onUpdatePublication={onUpdatePub}
+                onToast={onToast}
+              />
+            </Suspense>
           </div>
         )}
 
         {inspectorTab === "ai" && (
           <div className="h-full p-3">
-            <BYOKScientificAIPanel
-              publication={selected}
-              pageTexts={pageTexts}
-              onJumpToPage={handleJumpToPage}
-              onToast={onToast}
-            />
+            <Suspense fallback={<div className="p-3 font-mono text-[11px] text-[var(--muted)]">Loading AI panel…</div>}>
+              <BYOKScientificAIPanel
+                publication={selected}
+                pageTexts={pageTexts}
+                onJumpToPage={handleJumpToPage}
+                onToast={onToast}
+              />
+            </Suspense>
           </div>
         )}
 
