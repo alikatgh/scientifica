@@ -7,10 +7,11 @@ use scientifica_core::biostats::{
     one_way_anova_tukey, paired_t_wilcoxon_bland_altman, render_ascii_forest_plot,
     required_sample_size_two_sample, welch_t_test, MetaStudy, SurvivalObs,
 };
+use scientifica_core::bridge::{run_localhost_bridge, DEFAULT_BRIDGE_PORT};
 use scientifica_core::chemistry::formula_molar_mass;
 use scientifica_core::citations::{
-    audit_bibtex, export_bibtex, export_ris, find_duplicates, format_citation, parse_bibtex,
-    parse_ris, CitationStyle, Publication,
+    audit_bibtex, export_bibtex, export_csl_json, export_ris, find_duplicates, format_citation,
+    parse_bibtex, parse_ris, CitationStyle, Publication,
 };
 use scientifica_core::genomics::dna_summary;
 use scientifica_core::integrity::{
@@ -76,8 +77,9 @@ fn print_usage() {
            scientifica cite <PUB_ID> [STYLE]               Format citation (apa7|ieee|nature|chicago|mla9|vancouver|harvard)\n\
            scientifica bib check <FILE.bib>                Audit BibTeX citekeys & brace balance\n\
            scientifica bib import <FILE.bib|.ris>          Import BibTeX or RIS file into local SQLite library\n\
-           scientifica bib export [bib|ris]                Export local library as BibTeX or RIS\n\
+           scientifica bib export [bib|ris|csl]            Export local library as BibTeX, RIS, or CSL-JSON\n\
            scientifica bib dedup                           Detect duplicate DOIs, arXiv IDs, and titles\n\
+           scientifica serve [--port 23119] [--watch-bib FILE.bib] Start 127.0.0.1 live citation & eval bridge (Jupyter/Quarto/RStudio/Neovim)\n\
            scientifica pack export <OUT_DIR>               Export deterministic zero-credential .scientifica-pack\n\
            scientifica pack import <PACK_DIR>              Import verified .scientifica-pack into local library\n\
            scientifica pack inspect <PACK_DIR>             Verify pack schema & ELN SHA-256 witness seals\n\
@@ -810,6 +812,8 @@ fn main() {
                 let pubs = store.list_publications().unwrap_or_default();
                 if fmt.eq_ignore_ascii_case("ris") {
                     print!("{}", export_ris(&pubs));
+                } else if fmt.eq_ignore_ascii_case("csl") || fmt.eq_ignore_ascii_case("json") {
+                    print!("{}", export_csl_json(&pubs));
                 } else {
                     print!("{}", export_bibtex(&pubs));
                 }
@@ -828,6 +832,21 @@ fn main() {
             }
             _ => { print_usage(); process::exit(1); }
         },
+        "serve" => {
+            let port: u16 = args
+                .windows(2)
+                .find(|w| w[0] == "--port" || w[0] == "-p")
+                .and_then(|w| w[1].parse::<u16>().ok())
+                .unwrap_or(DEFAULT_BRIDGE_PORT);
+            let watch_bib = args
+                .windows(2)
+                .find(|w| w[0] == "--watch-bib")
+                .map(|w| PathBuf::from(&w[1]));
+            if let Err(e) = run_localhost_bridge(&default_db_path(), port, watch_bib) {
+                eprintln!("{}", e);
+                process::exit(1);
+            }
+        }
         "pack" if args.len() >= 3 => match args[1].as_str() {
             "inspect" => match inspect_research_pack(Path::new(&args[2])) {
                 Ok(msg) => println!("{}", msg),

@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.6.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.7.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-7-0">v4.7.0</a> &middot;
         <a href="#v4-6-0">v4.6.0</a> &middot;
         <a href="#v4-5-0">v4.5.0</a> &middot;
         <a href="#v4-4-0">v4.4.0</a> &middot;
@@ -71,6 +72,24 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-7-0">
+          <div class="entry-meta">
+            <strong>v4.7.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Localhost Citation &amp; Computation Bridge (<code>scientifica serve</code>) for Jupyter/Quarto/RStudio/Neovim + Quarto/Typst/RIS/CSL-JSON Parity</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Zero-Dependency Localhost Bridge (<code>scientifica serve</code>)</dt>
+              <dd>Added pure-Rust <code>127.0.0.1:23119</code> HTTP bridge (<code>crates/scientifica-core/src/bridge.rs</code>) over SQLite WAL exposing <code>/health</code>, <code>/api/search</code> (FTS5 + LaTeX/Quarto/Typst snippets), <code>/api/library.bib</code> (+ <code>--watch-bib</code>), <code>/api/library.ris</code>, <code>/api/library.json</code> (CSL-JSON), <code>/api/cite/&lt;key&gt;</code>, <code>POST /api/eval</code> (510+ scientific calculators), and <code>POST /api/audit</code> (live <code>statcheck</code> + double-blind leak detection), plus a stdlib-only Python client (<code>scripts/scientifica_bridge.py</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Cross-Platform Quarto, Typst, RIS &amp; CSL-JSON Parity</dt>
+              <dd>Added <code>scientifica bib export csl</code> and 1-click <strong>Quarto <code>[@key]</code></strong> &amp; <strong>Typst <code>@key</code></strong> quick-copy buttons across Browser PWA, macOS, GPUI Desktop, and Android, plus 1-click <code>.ris</code> and <code>.csl.json</code> library exports (<strong>154 / 154 tests</strong> passing + live TCP integration check). See <a href="/blog/scientifica-4-7-localhost-citation-bridge-quarto-typst-csl.html">v4.7 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-6-0">
           <div class="entry-meta">
             <strong>v4.6.0</strong>
@@ -519,7 +538,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.6.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.7.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

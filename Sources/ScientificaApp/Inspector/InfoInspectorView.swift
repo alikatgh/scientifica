@@ -78,6 +78,39 @@ struct InfoInspectorView: View {
                         .help("Copy Citation")
                     }
 
+                    // 1-Click LaTeX / Quarto / Typst Quick-Cite Strip
+                    HStack(spacing: 6) {
+                        let key = pub.citekey.isEmpty ? pub.id.uuidString.prefix(8).lowercased() : pub.citekey
+                        Button("\\cite{\(key)}") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("\\cite{\(key)}", forType: .string)
+                            state.statusBanner = "Copied \\cite{\(key)}"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .font(.system(size: 10.5, design: .monospaced))
+
+                        Button("[@\(key)]") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("[@\(key)]", forType: .string)
+                            state.statusBanner = "Copied Quarto / Pandoc [@\(key)]"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .help("Copy Quarto / Pandoc citation")
+
+                        Button("@\(key)") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("@\(key)", forType: .string)
+                            state.statusBanner = "Copied Typst @\(key)"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .help("Copy Typst citation")
+                    }
+
                     // Integrity & Preprint-to-Published Status Strip
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {

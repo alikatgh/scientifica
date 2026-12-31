@@ -1776,9 +1776,43 @@ impl ScientificaWorkbench {
                 let formatted_copy = formatted.clone();
                 let bib = export_bibtex(std::slice::from_ref(&p));
                 let bib_copy = bib.clone();
+                let latex_snip = format!("\\cite{{{}}}", p.citekey);
+                let quarto_snip = format!("[@{}]", p.citekey);
+                let typst_snip = format!("@{}", p.citekey);
+                let csl_snip = scientifica_core::citations::export_csl_json(std::slice::from_ref(&p));
 
                 pane = pane
                     .child(style_bar)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .child(tool_btn(
+                                "copy-latex-key",
+                                "Copy \\cite{key}",
+                                theme,
+                                cx.listener(move |this, _, _, cx| this.copy_text(latex_snip.clone(), "LaTeX \\cite", cx)),
+                            ))
+                            .child(tool_btn(
+                                "copy-quarto-key",
+                                "Copy Quarto [@key]",
+                                theme,
+                                cx.listener(move |this, _, _, cx| this.copy_text(quarto_snip.clone(), "Quarto [@key]", cx)),
+                            ))
+                            .child(tool_btn(
+                                "copy-typst-key",
+                                "Copy Typst @key",
+                                theme,
+                                cx.listener(move |this, _, _, cx| this.copy_text(typst_snip.clone(), "Typst @key", cx)),
+                            ))
+                            .child(tool_btn(
+                                "copy-csl-json",
+                                "Copy CSL-JSON",
+                                theme,
+                                cx.listener(move |this, _, _, cx| this.copy_text(csl_snip.clone(), "CSL-JSON", cx)),
+                            )),
+                    )
                     .child(
                         div()
                             .p_4()

@@ -23,3 +23,6 @@ android/build/
 android/local.properties
 target/
 scientifica-cli/target/
+
+__pycache__/
+*.pyc

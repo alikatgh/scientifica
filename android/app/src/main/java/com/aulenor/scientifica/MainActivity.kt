@@ -279,12 +279,17 @@ fun ScientificaAndroidApp(
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(papers, key = { it.key }) { p ->
                                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(p.title, fontWeight = FontWeight.SemiBold)
-                                        Spacer(Modifier.height(4.dp))
                                         Text(
-                                            "${p.authors} (${p.year}) · \\cite{${p.key}} · PRISMA: ${p.decision}",
+                                            "${p.authors} (${p.year}) · PRISMA: ${p.decision}",
                                             style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            "LaTeX: \\cite{${p.key}} · Quarto: [@${p.key}] · Typst: @${p.key}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }

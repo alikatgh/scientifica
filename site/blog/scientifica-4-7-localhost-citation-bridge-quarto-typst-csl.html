@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 4.7: Localhost Citation Bridge for Jupyter, Quarto &amp; RStudio + Typst/CSL-JSON Parity</title>
+  <meta name="description" content="Technical release notes for Scientifica 4.7: zero-dependency localhost citation and computation bridge (scientifica serve on 127.0.0.1:23119), Python Jupyter/Quarto client, and 1-click Quarto, Typst, RIS, and CSL-JSON citation copy and export across all platforms.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.7.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 4.7: Localhost Citation Bridge for Jupyter, Quarto &amp; RStudio + Typst &amp; CSL-JSON Parity</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v4.7.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Modern scientific writing lives in LaTeX, Quarto, Typst, Jupyter notebooks, RStudio, and Neovim — not fragile browser plugins. Scientifica 4.7 adds a zero-dependency localhost citation and computation bridge (<code>scientifica serve</code>) straight over your local SQLite WAL library, paired with 1-click Quarto, Typst, RIS, and CSL-JSON citation tools across every platform.
+      </p>
+
+      <h2>What Shipped in v4.7.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Pure-Rust Localhost Citation &amp; Computation Bridge (<code>scientifica serve</code>)</dt>
+          <dd>Start <code>scientifica serve --port 23119 --watch-bib references.bib</code> (bound strictly to <code>127.0.0.1</code>) to serve FTS5 library search (<code>GET /api/search?q=...</code>), live BibTeX (<code>/api/library.bib</code>), RIS (<code>/api/library.ris</code>), CSL-JSON (<code>/api/library.json</code>), single-paper formatted citations (<code>/api/cite/&lt;key&gt;?style=apa7</code>), offline scientific computation (<code>POST /api/eval</code>), and live manuscript auditing (<code>POST /api/audit</code> running <code>statcheck</code> + double-blind leak scans). Includes the zero-dependency Python client <code>scripts/scientifica_bridge.py</code> for Jupyter and Quarto notebooks.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Quarto <code>[@key]</code>, Typst <code>@key</code>, RIS &amp; CSL-JSON Parity Across All UIs</dt>
+          <dd>Added 1-click <strong>Quarto <code>[@key]</code></strong> and <strong>Typst <code>@key</code></strong> quick-copy buttons across Browser PWA, macOS (<code>InfoInspectorView</code>), Linux/Windows GPUI Desktop, and Android, plus <code>scientifica bib export csl</code> and 1-click <code>.ris</code> &amp; <code>.csl.json</code> exports right from the Browser PWA Library toolbar and multi-select batch bar.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification</dt>
+          <dd>Verified <strong>154 / 154 automated tests</strong> across all 6 runtimes (<code>36/36</code> Rust + GPUI, <code>33/33</code> Apple SwiftPM + macOS <code>swiftc -typecheck</code>, <code>44/44</code> Web, <code>21/21</code> Android, <code>11/11</code> Gateway, <code>9/9</code> Collab) plus an end-to-end live localhost TCP integration test between <code>scientifica serve</code> and <code>scripts/scientifica_bridge.py</code>.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v4.7.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.7.0 — 2026-12-31
+
+Localhost Live Citation & Computation Bridge (`scientifica serve`) for Jupyter, Quarto, RStudio, Pandoc, Typst & Neovim + Multi-Format Cross-Platform Quick-Cite & CSL-JSON/RIS Export — pure-Rust, zero-dependency `127.0.0.1` HTTP bridge directly over SQLite WAL (`GET /health`, `/api/search`, `/api/library.bib`, `/api/library.ris`, `/api/library.json`, `/api/cite/<key>`, `POST /api/eval`, `POST /api/audit`, plus `--watch-bib`), zero-dependency Python client (`scripts/scientifica_bridge.py`), and 1-click **Quarto `[@key]`**, **Typst `@key`**, **RIS (`.ris`)**, and **CSL-JSON (`.csl.json`)** copy/export across Browser PWA, macOS, GPUI Desktop, Android & CLI (`154/154` automated tests passing + live localhost TCP integration test verified).
+
+### Highlights
+- **Zero-Dependency Localhost Citation Bridge (`crates/scientifica-core/src/bridge.rs`, `scientifica serve`):**
+  - Added `scientifica serve [--port 23119] [--watch-bib OUT.bib]` bound strictly to `127.0.0.1` so Quarto (`bibliography: http://127.0.0.1:23119/api/library.bib`), JupyterLab, RStudio, Neovim, and VS Code can search the local SQLite WAL library via FTS5, fetch live BibTeX/RIS/CSL-JSON, run any of the 510+ offline scientific evaluators (`POST /api/eval`), and audit live manuscript buffers (`POST /api/audit` running `statcheck` + double-blind leak detection).
+  - Shipped a stdlib-only Python client (`scripts/scientifica_bridge.py`) verified end-to-end against a live `scientifica serve` daemon.
+- **Cross-Platform Quarto, Typst, RIS & CSL-JSON Export Parity:**
+  - Added `scientifica bib export csl` CLI export and 1-click **Quarto `[@key]`** and **Typst `@key`** quick-copy snippets across Browser PWA (`LibraryWorkspace.tsx`), macOS (`InfoInspectorView.swift`), Linux/Windows GPUI Desktop (`app.rs`), and Android (`MainActivity.kt`), plus 1-click `.ris` and `.csl.json` exports right in the Browser PWA Library toolbar and batch action bar.
+
 ## 4.6.0 — 2026-12-31
 
 Clinical & Method-Agreement Biostatistics Parity + Full C-ABI Header Sync — exact two-tailed **2×2 Fisher's Exact Test & Pearson/Yates $\chi^2$ (with Woolf 95% OR CI, Haldane–Anscombe +0.5 zero-cell correction, Katz 95% RR CI, ARR/NNT, Sensitivity/Specificity/PPV/NPV/MCC)** and **Paired Student's $t$-Test + Tie-Corrected Wilcoxon Signed-Rank + Bland–Altman Method Agreement (Bias, 95% Limits of Agreement, Proportional Bias, Native Canvas & Publication SVG Plots)** across all 6 runtimes, plus 100% synchronized C-ABI header (`scientifica_core.h`) & UniFFI UDL (`153/153` automated tests passing).

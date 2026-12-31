@@ -23,11 +23,13 @@ import { exportBibTeX } from "../engines/scientificMath";
 import {
   CITATION_STYLES,
   detectDuplicateGroups,
+  exportCSLJSON,
   exportEvidenceCSV,
   exportEvidenceLaTeX,
   exportEvidenceMarkdown,
   exportHighlightsMarkdown,
   exportJournalClubBrief,
+  exportRIS,
   formatCitation,
   formatCitationHTML,
   mergePublications,
@@ -380,6 +382,20 @@ export function LibraryWorkspace({
                 <span className="font-mono text-[11px]">\cite</span>
               </button>
               <button
+                onClick={() => copyText(`[@${selected.citekey}]`, "Quarto / Pandoc citation")}
+                title="Copy Quarto / Pandoc [@citekey]"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                <span className="font-mono text-[11px]">[@key]</span>
+              </button>
+              <button
+                onClick={() => copyText(`@${selected.citekey}`, "Typst citation")}
+                title="Copy Typst @citekey"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                <span className="font-mono text-[11px]">@typst</span>
+              </button>
+              <button
                 onClick={() => setShowBibTeX(v => !v)}
                 className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                   showBibTeX
@@ -596,6 +612,18 @@ export function LibraryWorkspace({
               >
                 <span>Copy Plain</span>
               </button>
+              <button
+                onClick={() => copyText(`[@${selected.citekey}]`, "Quarto / Pandoc citation")}
+                className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                Quarto [@key]
+              </button>
+              <button
+                onClick={() => copyText(`@${selected.citekey}`, "Typst citation")}
+                className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                Typst @key
+              </button>
             </div>
           </div>
         )}
@@ -684,7 +712,27 @@ export function LibraryWorkspace({
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
             >
               <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
-              <span>Export .bib</span>
+              <span>.bib</span>
+            </button>
+            <button
+              onClick={() => {
+                downloadTextFile("scientifica-references.ris", exportRIS(filtered), "application/x-research-info-systems");
+                onToast(`Exported ${filtered.length} RIS entries.`);
+              }}
+              title="Export filtered library as EndNote / Zotero RIS"
+              className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+            >
+              .ris
+            </button>
+            <button
+              onClick={() => {
+                downloadTextFile("scientifica-references.csl.json", exportCSLJSON(filtered), "application/json");
+                onToast(`Exported ${filtered.length} CSL-JSON entries (Quarto / Pandoc / Typst).`);
+              }}
+              title="Export filtered library as CSL-JSON (Quarto / Pandoc / Typst)"
+              className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+            >
+              CSL
             </button>
             {selected && (
               <button
@@ -760,6 +808,17 @@ export function LibraryWorkspace({
                 className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
               >
                 <span>Export .bib</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen = publications.filter(p => checkedIDs.includes(p.id));
+                  downloadTextFile("selected-references.csl.json", exportCSLJSON(chosen), "application/json");
+                  onToast(`Exported ${chosen.length} selected CSL-JSON entries.`);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <span>CSL-JSON</span>
               </button>
               <button
                 type="button"

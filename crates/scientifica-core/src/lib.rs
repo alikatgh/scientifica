@@ -2,6 +2,7 @@
 // Clean-room shared Rust scientific brain for Scientifica across Linux, Windows, macOS, iOS, Android & Web.
 
 pub mod biostats;
+pub mod bridge;
 pub mod chemistry;
 pub mod citations;
 pub mod ffi;
