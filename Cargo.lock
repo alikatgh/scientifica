@@ -4432,6 +4432,7 @@ dependencies = [
 name = "scientifica-core"
 version = "2.5.0"
 dependencies = [
+ "flate2",
  "pdfium-render",
  "rusqlite",
  "serde",

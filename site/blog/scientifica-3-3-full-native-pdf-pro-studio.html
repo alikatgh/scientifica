@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 3.3: Full Interactive Native PDF Pro Studio &amp; PDF 1.5+ Binary Engine</title>
+  <meta name="description" content="Technical release notes for Scientifica 3.3: real-world PDF 1.5+ FlateDecode /ObjStm &amp; XRef-stream binary support in Rust and Kotlin, interactive macOS/iOS/Android PDF Pro UI studios, bidirectional Adobe .xfdf interchange, drag-to-move stamps/signatures &amp; Split PDF — 129/129 tests passing across all 6 runtimes.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.3.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 3.3: Full Interactive Native PDF Pro Studio &amp; PDF 1.5+ Engine</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v3.3.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 3.2 brought native PDF Pro engines to every runtime in the workspace. Scientifica 3.3 closes the remaining real-world binary and interactive UI gaps so researchers get the complete local Acrobat Pro &amp; Scientific PDF Pro experience whether they work in the <strong>Browser PWA</strong>, on <strong>macOS</strong>, <strong>iOS/iPadOS</strong>, <strong>Android</strong>, <strong>Linux/Windows GPUI Desktop</strong>, or the <strong>Rust CLI</strong>—including modern PDF 1.5+ journal proofs compressed with <code>/ObjStm</code> object streams and cross-reference streams, plus bidirectional Adobe <code>.xfdf</code> annotation interchange across every platform.
+      </p>
+
+      <h2>What Shipped in v3.3.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Real-World PDF 1.5+ Binary Engine (Rust &amp; Kotlin)</dt>
+          <dd>Publisher proofs from LaTeX/pdfTeX, Ghostscript, and Acrobat routinely pack indirect dictionaries inside Flate-compressed <code>/ObjStm</code> streams and index them with <code>/Type /XRef</code> cross-reference streams instead of classic 1.4 <code>xref</code> tables. Both <code>crates/scientifica-core/src/pdf_pro.rs</code> (via <code>flate2</code>) and <code>android/.../core/PdfProEngine.kt</code> (via <code>java.util.zip.Inflater</code>) now unpack compressed <code>/ObjStm</code> objects, detect XRef streams and emit clean standalone <code>%PDF-1.4</code> rewrites, walk nested <code>/Pages</code> &rarr; <code>/Kids</code> trees in true document order, resolve indirect <code>/Resources N 0 R</code> and <code>/Font N 0 R</code> references when injecting overlays, support full <code>organize_pdf_pages</code> (blank cover insertion, reorder, rotate, duplicate), and round-trip Adobe <code>.xfdf</code> XML bidirectionally.</dd>
+        </div>
+        <div class="def-row">
+          <dt>C-ABI, CLI &amp; Linux/Windows GPUI Desktop</dt>
+          <dd>Exported <code>scientifica_import_xfdf_json</code> in <code>scientifica_core.h</code>, added <code>scientifica pdf organize</code> and <code>scientifica pdf xfdf-inspect</code> to <code>scientifica-cli</code>, and upgraded <code>InspectorTab::PdfStudio</code> in <code>crates/scientifica-desktop</code> with <strong>+Blank Cover</strong>, native <strong>Merge PDF&hellip;</strong> file picker, live <strong>Audit p.</strong> (<code>statcheck</code> + double-blind leak scan), and 1-click page <strong>Bookmark</strong> toggling.</dd>
+        </div>
+        <div class="def-row">
+          <dt>macOS &amp; iOS/iPadOS Interactive Native Studio</dt>
+          <dd>Added <code>Sources/ScientificaApp/Reader/PDFProSheets.swift</code> bringing full interactive native macOS sheets backed by <code>PDFKit</code> + <code>CoreGraphics</code>: visual <strong>Organize Pages</strong> thumbnail grid (rotate CW, reorder, duplicate, insert blank cover, custom <code>1-3, 5</code> range select, extract subset, merge PDF), 5-tab <strong>Document Tools</strong> (Watermark, Headers/Footers/Bates, Crop Margins, Metadata with live Double-Blind Leak Scanner, and AcroForm inspect/fill/flatten), Draw/Type <strong>Fill &amp; Sign</strong> canvas, Adobe <code>.xfdf</code> import, and an upgraded 5-tab inspector drawer (<code>Marks | Outline | Pages | Saved | Audit</code>). On iOS/iPadOS, <code>MobilePDFStudioView</code> gains a touch/Apple Pencil <strong>Fill &amp; Sign</strong> canvas, live <strong>In-PDF Audit</strong> sheet, configurable Watermark/Bates/Crop controls, and Blank Cover insertion.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Android On-Page Markup Canvas &amp; Burned PDF Export</dt>
+          <dd>Upgraded <code>NativePdfReaderScreen.kt</code> with a collapsible <strong>On-Page Markup Bar</strong> (<code>Pan</code>, <code>Ink</code>, <code>Box</code>, <code>Redact</code>, <code>Stamp</code>, <code>Sign</code>, <code>Undo</code>, <code>Burn PDF</code>) rendering vector markups, black redaction boxes, stamps, and touch signatures directly over native <code>PdfRenderer</code> pages via Jetpack Compose <code>Canvas</code>. Clicking <strong>Burn PDF</strong> renders every page at high DPI through Android's <code>PdfDocument</code>, irreversibly flattens opaque <code>[REDACTED]</code> boxes over underlying pixels, burns all markups and signatures, and saves locally via SAF <code>CreateDocument</code>. The Material 3 <strong>PDF Pro</strong> bottom sheet now adds configurable Watermark text, Bates prefix, Crop % slider, Insert Blank Cover, Merge PDF, and Import <code>.xfdf</code>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Browser PWA Ergonomics (<code>app.scientifica.aulenor.com</code>)</dt>
+          <dd>Added direct <strong>Drag-to-Move</strong> repositioning for placed Stamps and Fill &amp; Sign signatures in Select mode (<code>PDFPageTile.tsx</code>), <strong>Split Selected into Separate 1-Page PDFs</strong> inside Organize Pages (<code>PDFOrganizeModal.tsx</code>), and 1-click <strong>+XFDF Import</strong> inside the Marks review drawer (<code>PDFStudioReader.tsx</code>) so annotations authored on macOS, Android, Adobe Acrobat, or Linux round-trip seamlessly into the browser reader.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification Ledger</dt>
+          <dd><strong>129 / 129 automated tests passing</strong> across all 6 runtimes: Rust Core &amp; CLI (<code>27/27</code>, including synthetic PDF 1.5 FlateDecode <code>/ObjStm</code> + indirect <code>/Resources</code> + <code>/XRef</code> rewrite + bidirectional XFDF tests, plus 0-warning <code>cargo check -p scientifica-desktop</code>), Apple SwiftPM <code>ScientificaCore</code> (<code>30/30</code> + 0-error macOS <code>swiftc -typecheck</code>), Browser PWA (<code>37/37</code> + production Vite build), Android Kotlin JUnit (<code>15/15</code>, including PDF 1.5 <code>/ObjStm</code> + XRef rewrite test), Cloudflare Gateway DLP (<code>11/11</code>), and Cloudflare Lab Rooms &amp; OA Relay (<code>9/9</code>).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v3.3.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

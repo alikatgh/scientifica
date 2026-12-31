@@ -7,8 +7,10 @@
 // - Pure-Rust ISO 32000 binary PDF manipulation: Burn Annotations, Double-Blind Metadata Sanitizer,
 //   Diagonal Watermarks, Sequential Bates Numbering, CropBox Margin Trim, Page Rotation & PDF Merge.
 
+use flate2::read::ZlibDecoder;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Read;
 
 // ---------------------------------------------------------------------------
 // 1. Canonical PDF Coordinate Geometry (1:1 parity with Web & Swift/Kotlin)
@@ -459,6 +461,195 @@ pub fn export_annotations_xfdf(annotations: &[PdfProAnnotation], file_name: &str
         xml_escape(file_name),
         rows.join("\n")
     )
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+}
+
+fn color_from_hex(hex: &str) -> MarkupColor {
+    let h = hex.trim().to_lowercase();
+    if h.contains("059669") || h.contains("10b981") || h.contains("14b8a6") {
+        MarkupColor::Emerald
+    } else if h.contains("1c447c") || h.contains("3b82f6") || h.contains("6366f1") {
+        MarkupColor::Blue
+    } else if h.contains("b91c1c") || h.contains("ef4444") || h.contains("f43f5e") || h.contains("dc2626") {
+        MarkupColor::Red
+    } else if h.contains("475569") || h.contains("64748b") || h.contains("8b5cf6") {
+        MarkupColor::Slate
+    } else {
+        MarkupColor::Amber
+    }
+}
+
+fn parse_xml_attr(tag_head: &str, name: &str) -> Option<String> {
+    let pat = format!("{name}=\"");
+    let start = tag_head.find(&pat)? + pat.len();
+    let end = tag_head[start..].find('"')?;
+    Some(xml_unescape(&tag_head[start..start + end]))
+}
+
+/// Imports standard Adobe Acrobat / Zotero / Scientifica XFDF XML back into canonical annotations
+/// for full bidirectional cross-platform markup interchange.
+pub fn import_annotations_xfdf(xml: &str) -> Vec<PdfProAnnotation> {
+    let mut out = Vec::new();
+    let tags = [
+        ("highlight", AnnotationKind::Highlight),
+        ("underline", AnnotationKind::Underline),
+        ("squiggly", AnnotationKind::Squiggly),
+        ("strikeout", AnnotationKind::Strikethrough),
+        ("text", AnnotationKind::Note),
+        ("freetext", AnnotationKind::Text),
+        ("stamp", AnnotationKind::Stamp),
+        ("square", AnnotationKind::Rect),
+        ("circle", AnnotationKind::Ellipse),
+        ("line", AnnotationKind::Line),
+        ("ink", AnnotationKind::Ink),
+    ];
+
+    let mut pos = 0usize;
+    let mut seq = 0usize;
+    while let Some(rel_lt) = xml[pos..].find('<') {
+        let tag_start = pos + rel_lt;
+        let rest = &xml[tag_start + 1..];
+        if rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('!') {
+            pos = tag_start + 1;
+            continue;
+        }
+        let Some(gt_rel) = rest.find('>') else { break };
+        let head = &rest[..gt_rel];
+        let tag_name = head
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if let Some((_, kind)) = tags.iter().find(|(t, _)| *t == tag_name) {
+            let self_closing = head.ends_with('/');
+            let after_open = tag_start + 1 + gt_rel + 1;
+            let close_pat = format!("</{tag_name}>");
+            let (inner, next_pos) = if self_closing {
+                ("", after_open)
+            } else if let Some(close_rel) = xml[after_open..].to_ascii_lowercase().find(&close_pat) {
+                (&xml[after_open..after_open + close_rel], after_open + close_rel + close_pat.len())
+            } else {
+                ("", after_open)
+            };
+
+            let contents = if let Some(cs) = inner.find("<contents>") {
+                if let Some(ce) = inner[cs + 10..].find("</contents>") {
+                    xml_unescape(&inner[cs + 10..cs + 10 + ce])
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+
+            let page = parse_xml_attr(head, "page")
+                .and_then(|s| s.parse::<usize>().ok())
+                .map(|p0| p0 + 1)
+                .unwrap_or(1);
+            let id = parse_xml_attr(head, "name").unwrap_or_else(|| format!("xfdf-{seq}"));
+            seq += 1;
+            let color = parse_xml_attr(head, "color")
+                .map(|c| color_from_hex(&c))
+                .unwrap_or(MarkupColor::Amber);
+            let author = parse_xml_attr(head, "title").unwrap_or_default();
+            let created_at = parse_xml_attr(head, "creationdate")
+                .unwrap_or_else(|| "2026-12-31T00:00:00Z".into());
+
+            let norm_rect = parse_xml_attr(head, "rect").and_then(|rs| {
+                let nums: Vec<f64> = rs
+                    .split(',')
+                    .filter_map(|t| t.trim().parse::<f64>().ok())
+                    .collect();
+                if nums.len() == 4 {
+                    let x1 = (nums[0].min(nums[2]) / 612.0).clamp(0.0, 1.0);
+                    let x2 = (nums[0].max(nums[2]) / 612.0).clamp(0.0, 1.0);
+                    let y_top = (1.0 - nums[1].max(nums[3]) / 792.0).clamp(0.0, 1.0);
+                    let y_bot = (1.0 - nums[1].min(nums[3]) / 792.0).clamp(0.0, 1.0);
+                    Some(NormRect {
+                        x: x1,
+                        y: y_top,
+                        w: (x2 - x1).max(0.01),
+                        h: (y_bot - y_top).max(0.01),
+                    })
+                } else {
+                    None
+                }
+            });
+
+            let actual_kind = if *kind == AnnotationKind::Rect && contents.contains("[REDACTED]") {
+                AnnotationKind::Redaction
+            } else {
+                kind.clone()
+            };
+
+            let (rects, rect, x, y, quote, text, label) = match actual_kind {
+                AnnotationKind::Highlight
+                | AnnotationKind::Underline
+                | AnnotationKind::Squiggly
+                | AnnotationKind::Strikethrough => (
+                    norm_rect.into_iter().collect(),
+                    None,
+                    None,
+                    None,
+                    contents,
+                    String::new(),
+                    String::new(),
+                ),
+                AnnotationKind::Note | AnnotationKind::Text => (
+                    vec![],
+                    None,
+                    norm_rect.map(|r| r.x),
+                    norm_rect.map(|r| r.y),
+                    String::new(),
+                    contents,
+                    String::new(),
+                ),
+                AnnotationKind::Stamp => (
+                    vec![],
+                    norm_rect,
+                    None,
+                    None,
+                    String::new(),
+                    String::new(),
+                    parse_xml_attr(head, "icon").unwrap_or(contents),
+                ),
+                _ => (vec![], norm_rect, None, None, String::new(), String::new(), contents),
+            };
+
+            out.push(PdfProAnnotation {
+                id,
+                kind: actual_kind,
+                page,
+                color,
+                rects,
+                rect,
+                points: vec![],
+                start: norm_rect.map(|r| NormPoint { x: r.x, y: r.y }),
+                end: norm_rect.map(|r| NormPoint { x: r.x + r.w, y: r.y + r.h }),
+                x,
+                y,
+                quote,
+                text,
+                label,
+                author,
+                status: "open".into(),
+                stroke_width: 2.0,
+                font_size: 11.0,
+                created_at,
+            });
+            pos = next_pos;
+            continue;
+        }
+        pos = tag_start + 1 + gt_rel + 1;
+    }
+    out
 }
 
 pub fn export_referee_summary_markdown(
@@ -1124,6 +1315,101 @@ fn serialize_pdf_objects(
     out
 }
 
+fn extract_stream_payload(body: &[u8]) -> Option<&[u8]> {
+    let s_pos = find_subsequence(body, b"stream")?;
+    let mut start = s_pos + 6;
+    if body.get(start) == Some(&b'\r') {
+        start += 1;
+    }
+    if body.get(start) == Some(&b'\n') {
+        start += 1;
+    }
+    let end_rel = find_subsequence(&body[start..], b"endstream")?;
+    let mut end = start + end_rel;
+    while end > start && matches!(body[end - 1], b'\r' | b'\n') {
+        end -= 1;
+    }
+    Some(&body[start..end])
+}
+
+fn parse_int_entry(dict_str: &str, key: &str) -> Option<usize> {
+    let pos = dict_str.find(key)?;
+    let after = dict_str[pos + key.len()..].trim_start();
+    let num: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+    num.parse::<usize>().ok()
+}
+
+/// Unpacks PDF 1.5+ compressed `/ObjStm` object streams (with FlateDecode via `flate2`)
+/// into standard top-level indirect objects so modern arXiv/LaTeX/pdf-lib PDFs work seamlessly.
+fn unpack_object_streams(objs: &mut BTreeMap<usize, Vec<u8>>) -> bool {
+    let mut had_objstm = false;
+    let objstm_ids: Vec<usize> = objs
+        .iter()
+        .filter(|(_, body)| {
+            let s = String::from_utf8_lossy(body);
+            s.contains("/ObjStm")
+        })
+        .map(|(&id, _)| id)
+        .collect();
+
+    for id in objstm_ids {
+        let Some(body) = objs.get(&id).cloned() else { continue };
+        let header_end = find_subsequence(&body, b"stream").unwrap_or(body.len());
+        let header_str = String::from_utf8_lossy(&body[..header_end]);
+        let Some(n_objs) = parse_int_entry(&header_str, "/N") else { continue };
+        let Some(first_off) = parse_int_entry(&header_str, "/First") else { continue };
+        let Some(raw_stream) = extract_stream_payload(&body) else { continue };
+
+        let decoded: Vec<u8> = if header_str.contains("/FlateDecode") {
+            let mut dec = ZlibDecoder::new(raw_stream);
+            let mut buf = Vec::new();
+            if dec.read_to_end(&mut buf).is_err() {
+                continue;
+            }
+            buf
+        } else {
+            raw_stream.to_vec()
+        };
+
+        if first_off > decoded.len() {
+            continue;
+        }
+        let pairs_str = String::from_utf8_lossy(&decoded[..first_off]);
+        let nums: Vec<usize> = pairs_str
+            .split_whitespace()
+            .filter_map(|t| t.parse::<usize>().ok())
+            .collect();
+        if nums.len() < n_objs * 2 {
+            continue;
+        }
+        had_objstm = true;
+        for k in 0..n_objs {
+            let inner_id = nums[k * 2];
+            let start = first_off + nums[k * 2 + 1];
+            let end = if k + 1 < n_objs {
+                first_off + nums[(k + 1) * 2 + 1]
+            } else {
+                decoded.len()
+            };
+            if start <= end && end <= decoded.len() {
+                let slice = decoded[start..end].to_vec();
+                objs.entry(inner_id).or_insert(slice);
+            }
+        }
+    }
+    had_objstm
+}
+
+fn pdf_uses_xref_stream(bytes: &[u8]) -> bool {
+    if let Some(sx) = find_startxref_offset(bytes) {
+        if sx < bytes.len() {
+            let tail = &bytes[sx..(sx + 16).min(bytes.len())];
+            return !tail.starts_with(b"xref");
+        }
+    }
+    find_subsequence(bytes, b"/XRef").is_some()
+}
+
 fn parse_indirect_objects(bytes: &[u8]) -> Result<BTreeMap<usize, Vec<u8>>, String> {
     if !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
         return Err("Input is not a valid PDF binary (missing %PDF- header).".into());
@@ -1173,8 +1459,9 @@ fn parse_indirect_objects(bytes: &[u8]) -> Result<BTreeMap<usize, Vec<u8>>, Stri
         }
         i += 1;
     }
+    let _ = unpack_object_streams(&mut objs);
     if objs.is_empty() {
-        return Err("No readable indirect PDF objects found (compressed object streams require PDFium/PDFKit).".into());
+        return Err("No readable indirect PDF objects found.".into());
     }
     Ok(objs)
 }
@@ -1186,12 +1473,83 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+fn parse_ref_after(s: &str, key: &str) -> Option<usize> {
+    let pos = s.find(key)?;
+    let after = s[pos + key.len()..].trim_start();
+    let num: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if num.is_empty() {
+        return None;
+    }
+    let rest = after[num.len()..].trim_start();
+    if rest.starts_with("0 R") || rest.starts_with("0\nR") {
+        num.parse::<usize>().ok()
+    } else {
+        None
+    }
+}
+
+fn collect_pages_from_tree(
+    objs: &BTreeMap<usize, Vec<u8>>,
+    node_id: usize,
+    visited: &mut BTreeSet<usize>,
+    out: &mut Vec<usize>,
+) {
+    if !visited.insert(node_id) {
+        return;
+    }
+    let Some(body) = objs.get(&node_id) else { return };
+    let s = String::from_utf8_lossy(body);
+    if let Some(kpos) = s.find("/Kids") {
+        if let Some(lb) = s[kpos..].find('[') {
+            if let Some(rb) = s[kpos + lb..].find(']') {
+                let inner = &s[kpos + lb + 1..kpos + lb + rb];
+                let tokens: Vec<&str> = inner.split_whitespace().collect();
+                let mut i = 0;
+                while i + 2 < tokens.len() {
+                    if tokens[i + 2] == "R" {
+                        if let Ok(child_id) = tokens[i].parse::<usize>() {
+                            collect_pages_from_tree(objs, child_id, visited, out);
+                        }
+                        i += 3;
+                    } else {
+                        i += 1;
+                    }
+                }
+                return;
+            }
+        }
+    }
+    if let Some(pos) = s.find("/Type") {
+        let after = s[pos + 5..].trim_start();
+        if let Some(rest) = after.strip_prefix("/Page") {
+            let next = rest.chars().next();
+            if !matches!(next, Some('A'..='Z' | 'a'..='z' | '0'..='9')) {
+                out.push(node_id);
+            }
+        }
+    }
+}
+
 fn find_page_object_ids(objs: &BTreeMap<usize, Vec<u8>>) -> Vec<usize> {
+    // Prefer exact document order via /Catalog -> /Pages -> /Kids traversal
+    if let Some(cat_id) = find_catalog_id(objs) {
+        if let Some(cat_body) = objs.get(&cat_id) {
+            let cat_s = String::from_utf8_lossy(cat_body);
+            if let Some(pages_root) = parse_ref_after(&cat_s, "/Pages") {
+                let mut ordered = Vec::new();
+                let mut visited = BTreeSet::new();
+                collect_pages_from_tree(objs, pages_root, &mut visited, &mut ordered);
+                if !ordered.is_empty() {
+                    return ordered;
+                }
+            }
+        }
+    }
+    // Fallback to indirect object scan
     let mut pages = Vec::new();
     for (&id, body) in objs {
         if find_subsequence(body, b"/Type").is_some() {
             let s = String::from_utf8_lossy(body);
-            // Match /Type /Page (not /Pages)
             if let Some(pos) = s.find("/Type") {
                 let after = s[pos + 5..].trim_start();
                 if let Some(rest) = after.strip_prefix("/Page") {
@@ -1343,7 +1701,37 @@ fn inject_dict_entry(dict_bytes: &[u8], key: &str, value_snippet: &str) -> Vec<u
     cleaned.into_bytes()
 }
 
+fn finalize_pdf_updates(
+    original: &[u8],
+    all_objs: &BTreeMap<usize, Vec<u8>>,
+    updated_objs: &BTreeMap<usize, Vec<u8>>,
+    root_id: usize,
+    info_id: Option<usize>,
+    new_size: usize,
+) -> Vec<u8> {
+    // ISO 32000-1 §7.5.8.4: XRef-stream PDFs (1.5+) cannot receive a classical xref table /Prev
+    // hybrid update — emit a clean standalone %PDF-1.4 rewrite with all unpacked ObjStm objects!
+    if pdf_uses_xref_stream(original) {
+        let mut combined = BTreeMap::new();
+        for (&id, body) in all_objs {
+            let head = &body[..body.len().min(256)];
+            let hs = String::from_utf8_lossy(head);
+            if hs.contains("/ObjStm") || hs.contains("/XRef") {
+                continue;
+            }
+            combined.insert(id, body.clone());
+        }
+        for (&id, body) in updated_objs {
+            combined.insert(id, body.clone());
+        }
+        return serialize_pdf_objects(&combined, root_id, info_id);
+    }
+    append_incremental_update(original, updated_objs, root_id, info_id, new_size)
+}
+
 fn attach_overlay_stream_to_page(
+    all_objs: &BTreeMap<usize, Vec<u8>>,
+    updates: &mut BTreeMap<usize, Vec<u8>>,
     page_dict: &[u8],
     overlay_stream_id: usize,
     font_obj_id: usize,
@@ -1359,7 +1747,6 @@ fn attach_overlay_stream_to_page(
                 s.insert_str(val_start + rb, &format!(" {overlay_stream_id} 0 R "));
             }
         } else {
-            // Single indirect reference `N 0 R`
             let rest = &s[val_start..];
             if let Some(r_pos) = rest.find(" R") {
                 let single_ref = rest[..r_pos + 2].to_string();
@@ -1373,17 +1760,63 @@ fn attach_overlay_stream_to_page(
         s.insert_str(end_pos, &format!(" /Contents {overlay_stream_id} 0 R "));
     }
 
-    // 2. Ensure /Font << /FSciFont font_obj_id 0 R >> is present inside /Resources
+    // 2. Handle indirect /Resources N 0 R (common in LaTeX / pdf-lib / CoreGraphics PDFs!)
+    if let Some(res_id) = parse_ref_after(&s, "/Resources") {
+        let base_res = updates
+            .get(&res_id)
+            .or_else(|| all_objs.get(&res_id))
+            .cloned()
+            .unwrap_or_else(|| b"<< >>".to_vec());
+        let mut rs = String::from_utf8_lossy(&base_res).into_owned();
+        if !rs.contains("/FSciFont") {
+            if let Some(fpos) = rs.find("/Font") {
+                if let Some(font_ref_id) = parse_ref_after(&rs[fpos..], "/Font") {
+                    let base_f = updates
+                        .get(&font_ref_id)
+                        .or_else(|| all_objs.get(&font_ref_id))
+                        .cloned()
+                        .unwrap_or_else(|| b"<< >>".to_vec());
+                    let mut fs = String::from_utf8_lossy(&base_f).into_owned();
+                    if !fs.contains("/FSciFont") {
+                        if let Some(end_f) = fs.rfind(">>") {
+                            fs.insert_str(end_f, &format!(" /FSciFont {font_obj_id} 0 R "));
+                            updates.insert(font_ref_id, fs.into_bytes());
+                        }
+                    }
+                } else if let Some(open_rel) = rs[fpos..].find("<<") {
+                    rs.insert_str(fpos + open_rel + 2, &format!(" /FSciFont {font_obj_id} 0 R "));
+                    updates.insert(res_id, rs.into_bytes());
+                }
+            } else if let Some(end_r) = rs.rfind(">>") {
+                rs.insert_str(end_r, &format!(" /Font << /FSciFont {font_obj_id} 0 R >> "));
+                updates.insert(res_id, rs.into_bytes());
+            }
+        }
+        return s.into_bytes();
+    }
+
+    // 3. Inline /Resources dictionary
     if let Some(fpos) = s.find("/Font") {
-        if let Some(open_rel) = s[fpos..].find("<<") {
-            let insert_at = fpos + open_rel + 2;
-            s.insert_str(insert_at, &format!(" /FSciFont {font_obj_id} 0 R "));
+        if let Some(font_ref_id) = parse_ref_after(&s[fpos..], "/Font") {
+            let base_f = updates
+                .get(&font_ref_id)
+                .or_else(|| all_objs.get(&font_ref_id))
+                .cloned()
+                .unwrap_or_else(|| b"<< >>".to_vec());
+            let mut fs = String::from_utf8_lossy(&base_f).into_owned();
+            if !fs.contains("/FSciFont") {
+                if let Some(end_f) = fs.rfind(">>") {
+                    fs.insert_str(end_f, &format!(" /FSciFont {font_obj_id} 0 R "));
+                    updates.insert(font_ref_id, fs.into_bytes());
+                }
+            }
+        } else if let Some(open_rel) = s[fpos..].find("<<") {
+            s.insert_str(fpos + open_rel + 2, &format!(" /FSciFont {font_obj_id} 0 R "));
         }
     } else if let Some(rpos) = s.find("/Resources") {
         if let Some(open_rel) = s[rpos..].find("<<") {
-            let insert_at = rpos + open_rel + 2;
             s.insert_str(
-                insert_at,
+                rpos + open_rel + 2,
                 &format!(" /Font << /FSciFont {font_obj_id} 0 R >> "),
             );
         }
@@ -1441,8 +1874,9 @@ pub fn strip_pdf_metadata_double_blind(bytes: &[u8]) -> Result<Vec<u8>, String> 
         updates.insert(root_id, cat.into_bytes());
     }
 
-    Ok(append_incremental_update(
+    Ok(finalize_pdf_updates(
         &cleaned_base,
+        &objs,
         &updates,
         root_id,
         Some(new_info_id),
@@ -1505,10 +1939,11 @@ pub fn apply_watermark_pdf(
         s_obj.extend_from_slice(stream.as_bytes());
         s_obj.extend_from_slice(b"\nendstream");
         updates.insert(sid, s_obj);
-        updates.insert(pid, attach_overlay_stream_to_page(body, sid, font_id));
+        let updated_page = attach_overlay_stream_to_page(&objs, &mut updates, body, sid, font_id);
+        updates.insert(pid, updated_page);
     }
 
-    Ok(append_incremental_update(bytes, &updates, root_id, None, next_id))
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, None, next_id))
 }
 
 /// Stamps sequential Bates numbers (`STUDY-0001`) and optional footer onto selected pages.
@@ -1574,10 +2009,11 @@ pub fn apply_bates_and_footer_pdf(
         s_obj.extend_from_slice(ops.as_bytes());
         s_obj.extend_from_slice(b"\nendstream");
         updates.insert(sid, s_obj);
-        updates.insert(pid, attach_overlay_stream_to_page(body, sid, font_id));
+        let updated_page = attach_overlay_stream_to_page(&objs, &mut updates, body, sid, font_id);
+        updates.insert(pid, updated_page);
     }
 
-    Ok(append_incremental_update(bytes, &updates, root_id, None, next_id))
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, None, next_id))
 }
 
 /// Trims PDF page margins by writing standard ISO 32000 `/CropBox` arrays on selected pages.
@@ -1617,7 +2053,7 @@ pub fn crop_pdf_margins(
         updates.insert(pid, inject_dict_entry(body, "/CropBox", &val));
     }
 
-    Ok(append_incremental_update(bytes, &updates, root_id, None, max_id + 1))
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, None, max_id + 1))
 }
 
 /// Rotates selected PDF pages clockwise by `rotate_delta` degrees via `/Rotate`.
@@ -1645,7 +2081,82 @@ pub fn rotate_pdf_pages(
         updates.insert(pid, inject_dict_entry(body, "/Rotate", &next_rot.to_string()));
     }
 
-    Ok(append_incremental_update(bytes, &updates, root_id, None, max_id + 1))
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, None, max_id + 1))
+}
+
+/// Reorders, rotates individually, deletes, duplicates, or inserts blank pages (`source_page == 0`)
+/// into a standalone `%PDF-1.4` document.
+pub fn organize_pdf_pages(bytes: &[u8], operations: &[PageRemapOp]) -> Result<Vec<u8>, String> {
+    if operations.is_empty() {
+        return Err("Cannot create an empty PDF. Keep at least one page.".into());
+    }
+    let objs = parse_indirect_objects(bytes)?;
+    let page_ids = find_page_object_ids(&objs);
+    if page_ids.is_empty() {
+        return Err("No readable /Page objects found.".into());
+    }
+    let mut out_objs = BTreeMap::new();
+    for (&id, body) in &objs {
+        let hs = String::from_utf8_lossy(&body[..body.len().min(256)]);
+        if hs.contains("/ObjStm") || hs.contains("/XRef") || hs.contains("/Catalog") || hs.contains("/Type /Pages") || hs.contains("/Type/Pages") {
+            continue;
+        }
+        out_objs.insert(id, body.clone());
+    }
+    let mut next_id = out_objs.keys().copied().max().unwrap_or(2) + 1;
+    let pages_root_id = next_id;
+    next_id += 1;
+    let catalog_id = next_id;
+    next_id += 1;
+
+    let mut new_kids: Vec<usize> = Vec::with_capacity(operations.len());
+    for op in operations {
+        if op.source_page == 0 {
+            let pid = next_id;
+            next_id += 1;
+            let rot = normalize_angle(op.rotate_delta);
+            let rot_str = if rot != 0 { format!(" /Rotate {rot}") } else { String::new() };
+            out_objs.insert(
+                pid,
+                format!(
+                    "<< /Type /Page /Parent {pages_root_id} 0 R /MediaBox [0 0 612 792]{rot_str} >>"
+                )
+                .into_bytes(),
+            );
+            new_kids.push(pid);
+        } else {
+            let Some(&orig_pid) = page_ids.get(op.source_page - 1) else {
+                return Err(format!("Invalid page number {}", op.source_page));
+            };
+            let Some(orig_body) = objs.get(&orig_pid) else { continue };
+            let pid = next_id;
+            next_id += 1;
+            let mut body = inject_dict_entry(orig_body, "/Parent", &format!("{pages_root_id} 0 R"));
+            let delta = normalize_angle(op.rotate_delta);
+            if delta != 0 {
+                let cur = parse_page_rotate(&body);
+                body = inject_dict_entry(&body, "/Rotate", &normalize_angle(cur + delta).to_string());
+            }
+            out_objs.insert(pid, body);
+            new_kids.push(pid);
+        }
+    }
+
+    let kids_str: Vec<String> = new_kids.iter().map(|id| format!("{id} 0 R")).collect();
+    out_objs.insert(
+        pages_root_id,
+        format!(
+            "<< /Type /Pages /Kids [ {} ] /Count {} >>",
+            kids_str.join(" "),
+            new_kids.len()
+        )
+        .into_bytes(),
+    );
+    out_objs.insert(
+        catalog_id,
+        format!("<< /Type /Catalog /Pages {pages_root_id} 0 R >>").into_bytes(),
+    );
+    Ok(serialize_pdf_objects(&out_objs, catalog_id, None))
 }
 
 /// Burns canonical Acrobat/Scientific annotations directly into PDF page content streams.
@@ -1797,10 +2308,11 @@ pub fn burn_annotations_pdf(
         s_obj.extend_from_slice(ops.as_bytes());
         s_obj.extend_from_slice(b"\nendstream");
         updates.insert(sid, s_obj);
-        updates.insert(pid, attach_overlay_stream_to_page(body, sid, font_id));
+        let updated_page = attach_overlay_stream_to_page(&objs, &mut updates, body, sid, font_id);
+        updates.insert(pid, updated_page);
     }
 
-    Ok(append_incremental_update(bytes, &updates, root_id, None, next_id))
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, None, next_id))
 }
 
 fn shift_indirect_refs(body: &[u8], offset: usize) -> Vec<u8> {
@@ -1866,6 +2378,10 @@ pub fn merge_pdfs(docs: &[&[u8]]) -> Result<Vec<u8>, String> {
         let max_doc_id = objs.keys().copied().max().unwrap_or(0);
 
         for (&old_id, body) in &objs {
+            let hs = String::from_utf8_lossy(&body[..body.len().min(256)]);
+            if hs.contains("/ObjStm") || hs.contains("/XRef") || hs.contains("/Catalog") || hs.contains("/Type /Pages") || hs.contains("/Type/Pages") {
+                continue;
+            }
             let new_id = old_id + next_offset;
             let mut shifted = shift_indirect_refs(body, next_offset);
             if page_set.contains(&old_id) {
@@ -2015,5 +2531,74 @@ mod tests {
         let pdf2 = create_minimal_pdf("Supplement", "Author", &["SI Page 1"]);
         let merged = merge_pdfs(&[&pdf1, &pdf2]).unwrap();
         assert!(String::from_utf8_lossy(&merged).contains("/Count 3"));
+
+        // Verify organize_pdf_pages (blank cover + reorder + rotate)
+        let organized = organize_pdf_pages(
+            &pdf1,
+            &[
+                PageRemapOp { source_page: 0, rotate_delta: 0 },
+                PageRemapOp { source_page: 2, rotate_delta: 90 },
+                PageRemapOp { source_page: 1, rotate_delta: 0 },
+            ],
+        )
+        .unwrap();
+        let org_objs = parse_indirect_objects(&organized).unwrap();
+        assert_eq!(find_page_object_ids(&org_objs).len(), 3);
+
+        // Verify bidirectional XFDF round-trip
+        let round_tripped = import_annotations_xfdf(&xfdf);
+        assert_eq!(round_tripped.len(), 1);
+        assert_eq!(round_tripped[0].page, 1);
+        assert_eq!(round_tripped[0].kind, AnnotationKind::Redaction);
+        assert_eq!(round_tripped[0].label, "[REDACTED]");
+    }
+
+    #[test]
+    fn handles_pdf15_compressed_objstm_indirect_resources_and_xref_stream_rewrite() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        // Build a synthetic PDF 1.5 with FlateDecode /ObjStm + indirect /Resources 5 0 R + /Type /XRef
+        let obj2 = b"<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>";
+        let obj3 = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources 5 0 R /Contents 4 0 R >>";
+        let obj5 = b"<< /Font << /F1 6 0 R >> >>";
+        let header = format!("2 0 3 {} 5 {} ", obj2.len(), obj2.len() + obj3.len());
+        let mut raw_stm = header.as_bytes().to_vec();
+        raw_stm.extend_from_slice(obj2);
+        raw_stm.extend_from_slice(obj3);
+        raw_stm.extend_from_slice(obj5);
+
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&raw_stm).unwrap();
+        let compressed = enc.finish().unwrap();
+
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.5\n");
+        pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        pdf.extend_from_slice(b"4 0 obj\n<< /Length 2 >>\nstream\nqQ\nendstream\nendobj\n");
+        pdf.extend_from_slice(b"6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+        pdf.extend_from_slice(
+            format!(
+                "7 0 obj\n<< /Type /ObjStm /N 3 /First {} /Filter /FlateDecode /Length {} >>\nstream\n",
+                header.len(),
+                compressed.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&compressed);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        let xref_off = pdf.len();
+        pdf.extend_from_slice(b"8 0 obj\n<< /Type /XRef /Size 9 /Root 1 0 R /Length 0 >>\nstream\n\nendstream\nendobj\n");
+        pdf.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+
+        // Must unpack /ObjStm, resolve indirect /Resources 5 0 R, and emit clean standalone %PDF-1.4!
+        let wm = apply_watermark_pdf(&pdf, "PDF15-OK", 45.0, 36.0, "all").unwrap();
+        let s = String::from_utf8_lossy(&wm);
+        assert!(wm.starts_with(b"%PDF-1.4"));
+        assert!(s.contains("PDF15-OK"));
+        assert!(s.contains("/FSciFont"));
+        assert!(!s.contains("/Type /XRef"));
+        assert!(s.contains("xref\n0 "));
     }
 }

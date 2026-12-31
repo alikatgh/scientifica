@@ -22,7 +22,8 @@ use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_engine::PdfEngine;
 use scientifica_core::pdf_pro::{
     apply_bates_and_footer_pdf, apply_watermark_pdf, crop_pdf_margins, diff_page_text,
-    export_diff_summary_markdown, merge_pdfs, rotate_pdf_pages, strip_pdf_metadata_double_blind,
+    export_diff_summary_markdown, import_annotations_xfdf, merge_pdfs, organize_pdf_pages,
+    rotate_pdf_pages, strip_pdf_metadata_double_blind, PageRemapOp,
 };
 use scientifica_core::physics::convert_units;
 use scientifica_core::storage::ScientificaStore;
@@ -86,7 +87,9 @@ fn print_usage() {
            scientifica pdf bates <IN.pdf> <OUT.pdf> [--prefix STUDY-] [--start 1] [--digits 4] Stamp sequential Bates numbers\n\
            scientifica pdf crop <IN.pdf> <OUT.pdf> [--margin 6] [--pages all] Trim PDF /CropBox margins (%)\n\
            scientifica pdf rotate <IN.pdf> <OUT.pdf> --angle 90 [--pages all] Rotate selected PDF pages CW\n\
+           scientifica pdf organize <IN.pdf> <OUT.pdf> --order 0,2,1 Reorder/duplicate/insert-blank (0) pages into new PDF\n\
            scientifica pdf merge <OUT.pdf> <A.pdf> <B.pdf>... Merge multiple PDFs into one standalone PDF\n\
+           scientifica pdf xfdf-inspect <FILE.xfdf>        Parse Adobe Acrobat XFDF XML annotations as JSON\n\
            scientifica pdf diff <V1.txt> <V2.txt>          Word-level revision diff with numeric/p-value alerts\n\
            scientifica stats desc <CSV>                    Descriptive stats (mean, SD, median, IQR, Student-t 95% CI)\n\
            scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
@@ -832,6 +835,43 @@ fn main() {
                         process::exit(1);
                     });
                     println!("Rotated pages ({pages}) by {angle}° -> {} ({} bytes)", args[3], out.len());
+                }
+                "organize" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let order_str = args
+                        .windows(2)
+                        .find(|w| w[0] == "--order")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or("1");
+                    let ops: Vec<PageRemapOp> = order_str
+                        .split(',')
+                        .filter_map(|tok| {
+                            let (p_s, r_s) = tok.split_once(':').unwrap_or((tok, "0"));
+                            let sp = p_s.trim().parse::<usize>().ok()?;
+                            let rot = r_s.trim().parse::<i32>().unwrap_or(0);
+                            Some(PageRemapOp { source_page: sp, rotate_delta: rot })
+                        })
+                        .collect();
+                    let out = organize_pdf_pages(&bytes, &ops).unwrap_or_else(|e| {
+                        eprintln!("Organize error: {}", e);
+                        process::exit(1);
+                    });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Organized {} page(s) -> {} ({} bytes)", ops.len(), args[3], out.len());
+                }
+                "xfdf-inspect" if args.len() >= 3 => {
+                    let xml = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let annots = import_annotations_xfdf(&xml);
+                    println!("{}", serde_json::to_string_pretty(&annots).unwrap_or_else(|_| "[]".into()));
                 }
                 "merge" if args.len() >= 5 => {
                     let mut buffers: Vec<Vec<u8>> = Vec::new();

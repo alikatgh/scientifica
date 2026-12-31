@@ -146,6 +146,57 @@ export function PDFPageTile({
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextDraft, setEditingTextDraft] = useState("");
 
+  // Drag-to-move placed Stamps, Signatures, Text Callouts & Sticky Notes in Select mode
+  const [movingAnn, setMovingAnn] = useState<{
+    ann: PageAnnotation;
+    startClientX: number;
+    startClientY: number;
+    dx: number;
+    dy: number;
+    moved: boolean;
+  } | null>(null);
+
+  const beginMovePlaced = (e: React.PointerEvent<HTMLElement>, ann: PageAnnotation) => {
+    if (tool !== "select" || e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setMovingAnn({ ann, startClientX: e.clientX, startClientY: e.clientY, dx: 0, dy: 0, moved: false });
+  };
+
+  const stepMovePlaced = (e: React.PointerEvent<HTMLElement>) => {
+    if (!movingAnn) return;
+    const box = pageBoxRef.current?.getBoundingClientRect();
+    if (!box || box.width <= 0 || box.height <= 0) return;
+    const dx = (e.clientX - movingAnn.startClientX) / box.width;
+    const dy = (e.clientY - movingAnn.startClientY) / box.height;
+    const moved = movingAnn.moved || Math.hypot(e.clientX - movingAnn.startClientX, e.clientY - movingAnn.startClientY) > 4;
+    setMovingAnn(prev => (prev ? { ...prev, dx, dy, moved } : null));
+  };
+
+  const commitMovePlaced = () => {
+    if (!movingAnn) return;
+    const { ann, dx, dy, moved } = movingAnn;
+    setMovingAnn(null);
+    if (!moved || !onUpdateAnnotation) return;
+    if (ann.kind === "stamp" || ann.kind === "signature") {
+      const scr = canonicalToScreenRect(ann.rect, rotation);
+      const nextScr: NormRect = {
+        x: Math.max(0, Math.min(1 - scr.w, scr.x + dx)),
+        y: Math.max(0, Math.min(1 - scr.h, scr.y + dy)),
+        w: scr.w,
+        h: scr.h,
+      };
+      onUpdateAnnotation({ ...ann, rect: screenToCanonicalRect(nextScr, rotation) });
+    } else if (ann.kind === "note" || ann.kind === "text") {
+      const scr = canonicalToScreenPoint({ x: ann.x, y: ann.y }, rotation);
+      const nextCanon = screenToCanonicalPoint(
+        { x: Math.max(0.01, Math.min(0.98, scr.x + dx)), y: Math.max(0.01, Math.min(0.98, scr.y + dy)) },
+        rotation
+      );
+      onUpdateAnnotation({ ...ann, x: nextCanon.x, y: nextCanon.y });
+    }
+  };
+
   const isRotatedSideways = rotation % 180 !== 0;
   const estWidth = Math.round((isRotatedSideways ? baseHeightPt : baseWidthPt) * scale);
   const estHeight = Math.round((isRotatedSideways ? baseWidthPt : baseHeightPt) * scale);
@@ -1106,11 +1157,19 @@ export function PDFPageTile({
         <div className="pointer-events-none absolute inset-0 z-[6]">
           {annotations.map(ann => {
             if (ann.kind === "stamp") {
-              const r = canonicalToScreenRect(ann.rect, rotation);
+              const baseR = canonicalToScreenRect(ann.rect, rotation);
+              const isMoving = movingAnn?.ann.id === ann.id;
+              const r = isMoving
+                ? { ...baseR, x: Math.max(0, Math.min(1 - baseR.w, baseR.x + movingAnn.dx)), y: Math.max(0, Math.min(1 - baseR.h, baseR.y + movingAnn.dy)) }
+                : baseR;
               const col = MARKUP_COLORS[ann.color];
               return (
                 <div
                   key={ann.id}
+                  onPointerDown={e => beginMovePlaced(e, ann)}
+                  onPointerMove={stepMovePlaced}
+                  onPointerUp={commitMovePlaced}
+                  onPointerCancel={() => setMovingAnn(null)}
                   onClick={e => {
                     e.stopPropagation();
                     if (tool === "eraser") onDeleteAnnotation?.(ann.id);
@@ -1124,8 +1183,8 @@ export function PDFPageTile({
                     color: col.hex,
                     backgroundColor: "rgba(255,255,255,0.84)",
                   }}
-                  className={`pointer-events-auto absolute flex flex-col justify-center rounded-xs border-2 px-2 py-0.5 select-none ${
-                    tool === "eraser" ? "cursor-pointer ring-2 ring-red-400" : ""
+                  className={`pointer-events-auto absolute flex flex-col justify-center rounded-xs border-2 px-2 py-0.5 select-none touch-none ${
+                    tool === "eraser" ? "cursor-pointer ring-2 ring-red-400" : tool === "select" ? "cursor-move" : ""
                   }`}
                 >
                   <div className="truncate font-mono text-[11px] font-bold tracking-wider uppercase leading-none">
@@ -1141,10 +1200,18 @@ export function PDFPageTile({
             }
 
             if (ann.kind === "signature") {
-              const r = canonicalToScreenRect(ann.rect, rotation);
+              const baseR = canonicalToScreenRect(ann.rect, rotation);
+              const isMoving = movingAnn?.ann.id === ann.id;
+              const r = isMoving
+                ? { ...baseR, x: Math.max(0, Math.min(1 - baseR.w, baseR.x + movingAnn.dx)), y: Math.max(0, Math.min(1 - baseR.h, baseR.y + movingAnn.dy)) }
+                : baseR;
               return (
                 <div
                   key={ann.id}
+                  onPointerDown={e => beginMovePlaced(e, ann)}
+                  onPointerMove={stepMovePlaced}
+                  onPointerUp={commitMovePlaced}
+                  onPointerCancel={() => setMovingAnn(null)}
                   onClick={e => {
                     e.stopPropagation();
                     if (tool === "eraser") onDeleteAnnotation?.(ann.id);
@@ -1155,8 +1222,8 @@ export function PDFPageTile({
                     width: `${r.w * 100}%`,
                     height: `${r.h * 100}%`,
                   }}
-                  className={`pointer-events-auto absolute flex items-center justify-center ${
-                    tool === "eraser" ? "cursor-pointer rounded ring-2 ring-red-400" : ""
+                  className={`pointer-events-auto absolute flex items-center justify-center touch-none ${
+                    tool === "eraser" ? "cursor-pointer rounded ring-2 ring-red-400" : tool === "select" ? "cursor-move hover:ring-1 hover:ring-[var(--accent)]" : ""
                   }`}
                 >
                   <img src={ann.dataUrl} alt={ann.signerName || "Signature"} className="h-full w-full object-contain" />

@@ -8,9 +8,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum ReaderDrawerTab: String, CaseIterable, Identifiable {
-    case annotations = "Annotations"
+    case annotations = "Marks"
     case outline = "Outline"
     case pages = "Pages"
+    case bookmarks = "Saved"
+    case audit = "Audit"
     var id: String { rawValue }
 }
 
@@ -40,6 +42,12 @@ struct PDFReaderView: View {
     @State private var diffResults: [PDFPageTextDiff] = []
     @State private var diffRevisedName: String = ""
     @State private var showDiffSheet = false
+    @State private var showOrganizeSheet = false
+    @State private var showDocToolsSheet = false
+    @State private var showSignatureSheet = false
+    @State private var bookmarkedPages: [Int] = []
+    @State private var auditStats: [(page: Int, finding: ResearchIntegrityEngine.StatCheckFinding)] = []
+    @State private var auditLeaks: [ResearchIntegrityEngine.BlindLeakFinding] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -141,6 +149,36 @@ struct PDFReaderView: View {
         .onAppear { loadDocument() }
         .onChange(of: attachment.id) { _, _ in loadDocument() }
         .onDisappear { synthesizer.stopSpeaking(at: .immediate) }
+        .sheet(isPresented: $showOrganizeSheet) {
+            if let data = currentPDFData() {
+                MacPDFOrganizeSheet(sourceData: data, filename: attachment.filename) { outData, label in
+                    let stem = (attachment.filename as NSString).deletingPathExtension
+                    if let reloaded = PDFDocument(data: outData) { pdfDocument = reloaded; totalPages = max(1, reloaded.pageCount) }
+                    saveExportedData(outData, defaultName: "\(stem)-organized.pdf", contentType: .pdf, successMessage: label)
+                }
+            }
+        }
+        .sheet(isPresented: $showDocToolsSheet) {
+            if let data = currentPDFData() {
+                MacPDFDocumentToolsSheet(sourceData: data, filename: attachment.filename) { outData, suffix, label in
+                    let stem = (attachment.filename as NSString).deletingPathExtension
+                    saveExportedData(outData, defaultName: "\(stem)-\(suffix).pdf", contentType: .pdf, successMessage: label)
+                }
+            }
+        }
+        .sheet(isPresented: $showSignatureSheet) {
+            MacPDFSignatureSheet { pngData, signer in
+                guard let src = currentPDFData() else { return }
+                do {
+                    let out = try PDFProEngine.embedSignaturePNG(data: src, pngData: pngData, pageIndex: max(0, currentPage - 1))
+                    if let reloaded = PDFDocument(data: out) { pdfDocument = reloaded }
+                    let stem = (attachment.filename as NSString).deletingPathExtension
+                    saveExportedData(out, defaultName: "\(stem)-signed.pdf", contentType: .pdf, successMessage: "Embedded \(signer) on p.\(currentPage)")
+                } catch {
+                    proStatusBanner = "Signature embed failed: \(error.localizedDescription)"
+                }
+            }
+        }
         .sheet(isPresented: $showDiffSheet) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -187,9 +225,22 @@ struct PDFReaderView: View {
         if let data = try? Data(contentsOf: url), let doc = PDFDocument(data: data) {
             pdfDocument = doc
             totalPages = max(1, doc.pageCount)
+            runLiveInPDFAudit(data: data)
         } else {
             pdfDocument = nil
         }
+    }
+
+    private func runLiveInPDFAudit(data: Data) {
+        let pages = PDFProEngine.extractAllPagesText(data: data)
+        var findings: [(page: Int, finding: ResearchIntegrityEngine.StatCheckFinding)] = []
+        for p in pages {
+            for f in ResearchIntegrityEngine.runStatCheck(on: p.text) {
+                findings.append((page: p.page, finding: f))
+            }
+        }
+        auditStats = findings
+        auditLeaks = ResearchIntegrityEngine.auditDoubleBlind(text: pages.map(\.text).joined(separator: "\n"))
     }
 
     private var readerToolbar: some View {
@@ -293,18 +344,20 @@ struct PDFReaderView: View {
                             .disabled(selectedText.isEmpty)
                     }
                     Section("Acrobat Pro Document Engineering") {
-                        Button("Rotate Current Page 90° CW") { runPDFProTransform("rotate") }
-                        Button("Watermark (CONFIDENTIAL — DRAFT)…") { runPDFProTransform("watermark") }
-                        Button("Bates Numbering (STUDY-0001)…") { runPDFProTransform("bates") }
-                        Button("Crop Journal Margins (6%)…") { runPDFProTransform("crop") }
-                        Button("Double-Blind Metadata Sanitizer…") { runPDFProTransform("blind") }
+                        Button("Organize Pages Studio (Thumbnails / Rotate / Merge)…") { showOrganizeSheet = true }
+                        Button("Document Tools (Watermark / Bates / Crop / Metadata / Forms)…") { showDocToolsSheet = true }
+                        Button("Fill & Sign Electronic Signature…") { showSignatureSheet = true }
+                        Divider()
+                        Button("Quick Rotate Current Page 90° CW") { runPDFProTransform("rotate") }
+                        Button("Quick Double-Blind Metadata Sanitizer…") { runPDFProTransform("blind") }
                         Button("Apply Irreversible Forensic Redactions (200 DPI)…") { runPDFProTransform("redact") }
                         Button("Append & Merge Another PDF…") { runMergeAnotherPDF() }
                     }
-                    Section("Scientific PDF Pro & Export") {
+                    Section("Scientific PDF Pro & Interchange") {
                         Button("Compare Against Revised PDF (v1 vs v2 Diff)…") { runCompareRevisedPDF() }
                         Button("Export 300-DPI Page PNG…") { runExport300DPISnip() }
                         Button("Export Burned-In Annotated PDF…") { runPDFProTransform("exportAnnotated") }
+                        Button("Import Adobe Acrobat XFDF (.xfdf)…") { runImportXFDF() }
                         Button("Copy Adobe Acrobat XFDF (.xfdf)") { copyXFDFOrReferee(xfdf: true) }
                         Button("Copy Peer-Review Summary (.md)") { copyXFDFOrReferee(xfdf: false) }
                     }
@@ -554,6 +607,72 @@ struct PDFReaderView: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+            case .bookmarks:
+                VStack(spacing: 0) {
+                    Button {
+                        if !bookmarkedPages.contains(currentPage) {
+                            bookmarkedPages.append(currentPage)
+                            bookmarkedPages.sort()
+                        }
+                    } label: {
+                        Label("Bookmark p. \(currentPage)", systemImage: "bookmark.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .padding(8)
+                    Divider()
+                    if bookmarkedPages.isEmpty {
+                        ContentUnavailableView("No Bookmarks", systemImage: "bookmark", description: Text("Bookmark key figures or tables for instant jump."))
+                    } else {
+                        List {
+                            ForEach(bookmarkedPages, id: \.self) { p in
+                                HStack {
+                                    Button("Page \(p)") {
+                                        if let page = pdfDocument?.page(at: p - 1) { pdfViewRef.view?.go(to: page) }
+                                    }.buttonStyle(.plain)
+                                    Spacer()
+                                    Button { bookmarkedPages.removeAll { $0 == p } } label: { Image(systemName: "trash").font(.caption2) }
+                                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+            case .audit:
+                List {
+                    Section("In-PDF statcheck (\(auditStats.count))") {
+                        if auditStats.isEmpty {
+                            Text("No inline t/F/r/χ²/z statistics detected.").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(Array(auditStats.enumerated()), id: \.offset) { _, item in
+                                Button {
+                                    if let page = pdfDocument?.page(at: item.page - 1) { pdfViewRef.view?.go(to: page) }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack {
+                                            Text("p.\(item.page)").font(.caption2.monospaced().weight(.semibold)).foregroundStyle(ScientificaTheme.accent)
+                                            Text(item.finding.status.rawValue).font(.caption2.weight(.semibold))
+                                                .foregroundStyle(item.finding.status == .consistent ? .green : .red)
+                                        }
+                                        Text(item.finding.rawExcerpt).font(.caption2.monospaced()).lineLimit(2)
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Section("Double-Blind Leak Scan (\(auditLeaks.count))") {
+                        if auditLeaks.isEmpty {
+                            Text("0 identity leaks detected in PDF text.").font(.caption).foregroundStyle(.green)
+                        } else {
+                            ForEach(Array(auditLeaks.prefix(15).enumerated()), id: \.offset) { _, leak in
+                                Text("[\(leak.category)] \(leak.matched)").font(.caption2).foregroundStyle(.red).lineLimit(2)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -745,6 +864,16 @@ struct PDFReaderView: View {
             saveExportedData(png, defaultName: "\(stem)-p\(currentPage)-300dpi.png", contentType: .png, successMessage: "Exported 300-DPI PNG")
         } catch {
             proStatusBanner = "300-DPI PNG export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func runImportXFDF() {
+        let openPanel = NSOpenPanel()
+        openPanel.allowedContentTypes = [.xml]
+        if openPanel.runModal() == .OK, let url = openPanel.url, let xml = try? String(contentsOf: url, encoding: .utf8) {
+            let imported = PDFProEngine.importAnnotationsXFDF(xml: xml, attachmentID: attachment.id, publicationID: attachment.publicationID)
+            for rec in imported { state.saveAnnotation(rec) }
+            proStatusBanner = "Imported \(imported.count) annotation(s) from \(url.lastPathComponent)."
         }
     }
 

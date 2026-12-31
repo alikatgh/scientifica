@@ -394,6 +394,163 @@ export function exportAnnotationsXfdf(annotations: PageAnnotation[], fileName: s
   ].join("\n");
 }
 
+function unescapeXml(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&");
+}
+
+function colorFromHex(hex: string): MarkupColor {
+  const h = hex.trim().toLowerCase();
+  if (h.includes("059669") || h.includes("10b981") || h.includes("14b8a6")) return "emerald";
+  if (h.includes("1c447c") || h.includes("3b82f6") || h.includes("6366f1")) return "blue";
+  if (h.includes("b91c1c") || h.includes("ef4444") || h.includes("f43f5e") || h.includes("dc2626")) return "red";
+  if (h.includes("475569") || h.includes("64748b") || h.includes("8b5cf6")) return "slate";
+  return "amber";
+}
+
+/**
+ * Imports standard Adobe Acrobat / Zotero / Scientifica XFDF XML back into canonical
+ * on-page annotations for full bidirectional cross-platform interchange.
+ */
+export function importAnnotationsXfdf(xml: string): PageAnnotation[] {
+  const out: PageAnnotation[] = [];
+  const tagRe =
+    /<(highlight|underline|squiggly|strikeout|text|freetext|square|circle|stamp|line)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  const attrVal = (attrs: string, name: string): string | undefined => {
+    const m = new RegExp(`\\b${name}="([^"]*)"`, "i").exec(attrs);
+    return m ? unescapeXml(m[1]!) : undefined;
+  };
+
+  let seq = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(xml)) !== null) {
+    const tag = match[1]!.toLowerCase();
+    const attrs = match[2] ?? "";
+    const inner = match[3] ?? "";
+    const contentsMatch = /<contents>([\s\S]*?)<\/contents>/i.exec(inner);
+    const contents = contentsMatch ? unescapeXml(contentsMatch[1]!.trim()) : "";
+    const page0 = Number.parseInt(attrVal(attrs, "page") ?? "0", 10);
+    const page = Number.isFinite(page0) && page0 >= 0 ? page0 + 1 : 1;
+    const id = attrVal(attrs, "name") || `xfdf-${Date.now()}-${seq++}`;
+    const color = colorFromHex(attrVal(attrs, "color") ?? "");
+    const author = attrVal(attrs, "title") || undefined;
+    const createdAt = attrVal(attrs, "creationdate") || new Date().toISOString();
+
+    let normRect: NormRect = { x: 0.1, y: 0.1, w: 0.18, h: 0.03 };
+    const rectStr = attrVal(attrs, "rect");
+    if (rectStr) {
+      const nums = rectStr.split(",").map(s => Number.parseFloat(s.trim()));
+      if (nums.length === 4 && nums.every(Number.isFinite)) {
+        const x1 = Math.max(0, Math.min(1, Math.min(nums[0]!, nums[2]!) / 612));
+        const x2 = Math.max(0, Math.min(1, Math.max(nums[0]!, nums[2]!) / 612));
+        const yTop = Math.max(0, Math.min(1, 1 - Math.max(nums[1]!, nums[3]!) / 792));
+        const yBot = Math.max(0, Math.min(1, 1 - Math.min(nums[1]!, nums[3]!) / 792));
+        normRect = { x: x1, y: yTop, w: Math.max(0.01, x2 - x1), h: Math.max(0.01, yBot - yTop) };
+      }
+    }
+
+    if (tag === "highlight" || tag === "underline" || tag === "squiggly" || tag === "strikeout") {
+      out.push({
+        id,
+        kind: tag === "strikeout" ? "strikethrough" : tag,
+        page,
+        color,
+        rects: [normRect],
+        quote: contents || `Imported ${tag}`,
+        author,
+        createdAt,
+      });
+    } else if (tag === "text") {
+      out.push({
+        id,
+        kind: "note",
+        page,
+        color,
+        x: normRect.x,
+        y: normRect.y,
+        text: contents || "Imported note",
+        author,
+        createdAt,
+      });
+    } else if (tag === "freetext") {
+      out.push({
+        id,
+        kind: "text",
+        page,
+        color,
+        x: normRect.x,
+        y: normRect.y,
+        text: contents || "Imported callout",
+        fontSize: 12,
+        author,
+        createdAt,
+      });
+    } else if (tag === "stamp") {
+      out.push({
+        id,
+        kind: "stamp",
+        page,
+        color,
+        rect: normRect,
+        label: attrVal(attrs, "icon") || contents || "STAMP",
+        author,
+        createdAt,
+      });
+    } else if (tag === "circle") {
+      out.push({
+        id,
+        kind: "ellipse",
+        page,
+        color,
+        rect: normRect,
+        strokeWidth: 2,
+        author,
+        createdAt,
+      });
+    } else if (tag === "line") {
+      out.push({
+        id,
+        kind: "line",
+        page,
+        color,
+        start: { x: normRect.x, y: normRect.y },
+        end: { x: normRect.x + normRect.w, y: normRect.y + normRect.h },
+        strokeWidth: 2,
+        author,
+        createdAt,
+      });
+    } else if (tag === "square") {
+      if (contents.includes("[REDACTED]")) {
+        out.push({
+          id,
+          kind: "redaction",
+          page,
+          color: "red",
+          rect: normRect,
+          overlayText: contents,
+          author,
+          createdAt,
+        });
+      } else {
+        out.push({
+          id,
+          kind: "rect",
+          page,
+          color,
+          rect: normRect,
+          strokeWidth: 2,
+          author,
+          createdAt,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Generates a structured Referee / Peer-Review Markdown summary grouped by page & annotation kind.
  */

@@ -806,8 +806,18 @@ final class ScientificaCoreTests: XCTestCase {
 
         let xfdf = PDFProEngine.exportAnnotationsXFDF(annotations: [ann], fileName: "study.pdf")
         XCTAssertTrue(xfdf.contains("<xfdf xmlns=\"http://ns.adobe.com/xfdf/\""))
+        let reimported = PDFProEngine.importAnnotationsXFDF(xml: xfdf, attachmentID: ann.attachmentID, publicationID: ann.publicationID)
+        XCTAssertEqual(reimported.count, 1)
+        XCTAssertEqual(reimported[0].kind, .stamp)
+        XCTAssertEqual(reimported[0].quotedText, "PEER REVIEW")
+
         let refMd = PDFProEngine.exportRefereeSummaryMarkdown(title: "Study", citekey: "doe2026", annotations: [ann])
         XCTAssertTrue(refMd.contains("PEER REVIEW"))
+
+        let tinyPng = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+        let signed = try PDFProEngine.embedSignaturePNG(data: base, pngData: tinyPng, pageIndex: 0)
+        XCTAssertEqual(PDFDocument(data: signed)?.pageCount, 2)
+        XCTAssertEqual(PDFProEngine.extractAllPagesText(data: base).count, 2)
 
         let redacted = try PDFProEngine.applyForensicRedactions(
             data: base,

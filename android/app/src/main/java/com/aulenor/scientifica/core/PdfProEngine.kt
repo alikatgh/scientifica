@@ -9,8 +9,10 @@
 
 package com.aulenor.scientifica.core
 
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.zip.Inflater
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -212,6 +214,91 @@ object PdfProExporters {
             appendLine("  </annots>")
             append("</xfdf>")
         }
+    }
+
+    private fun xmlUnesc(s: String): String = s
+        .replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+
+    private fun colorFromHex(hex: String?): PdfAnnotationColor {
+        val h = (hex ?: "").lowercase(Locale.US)
+        return when {
+            h.contains("059669") || h.contains("10b981") || h.contains("14b8a6") -> PdfAnnotationColor.GREEN
+            h.contains("1c447c") || h.contains("3b82f6") || h.contains("6366f1") -> PdfAnnotationColor.BLUE
+            h.contains("b91c1c") || h.contains("ef4444") || h.contains("f43f5e") || h.contains("dc2626") -> PdfAnnotationColor.RED
+            h.contains("475569") || h.contains("64748b") || h.contains("8b5cf6") -> PdfAnnotationColor.PURPLE
+            else -> PdfAnnotationColor.YELLOW
+        }
+    }
+
+    /**
+     * Imports standard Adobe Acrobat / Zotero / Scientifica XFDF XML back into canonical markups.
+     */
+    fun importXfdf(xml: String): List<PdfProMarkup> {
+        val tagRe = Regex("<(highlight|underline|squiggly|strikeout|text|freetext|square|circle|stamp|line)\\b([^>]*)>([\\s\\S]*?)</\\1>", RegexOption.IGNORE_CASE)
+        val contentRe = Regex("<contents>([\\s\\S]*?)</contents>", RegexOption.IGNORE_CASE)
+        fun attr(attrs: String, name: String): String? =
+            Regex("\\b$name=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(1)?.let(::xmlUnesc)
+
+        val out = mutableListOf<PdfProMarkup>()
+        var seq = 0
+        for (m in tagRe.findAll(xml)) {
+            val tag = m.groupValues[1].lowercase(Locale.US)
+            val attrs = m.groupValues[2]
+            val inner = m.groupValues[3]
+            val contents = contentRe.find(inner)?.groupValues?.get(1)?.trim()?.let(::xmlUnesc) ?: ""
+            val page = ((attr(attrs, "page")?.toIntOrNull() ?: 0) + 1).coerceAtLeast(1)
+            val id = attr(attrs, "name") ?: "xfdf-${seq++}"
+            val color = colorFromHex(attr(attrs, "color"))
+            val author = attr(attrs, "title") ?: "Researcher"
+            val created = attr(attrs, "creationdate") ?: "2026-12-31T00:00:00Z"
+
+            var rect = PdfNormRect(0.1, 0.1, 0.18, 0.03)
+            attr(attrs, "rect")?.let { rs ->
+                val nums = rs.split(",").mapNotNull { it.trim().toDoubleOrNull() }
+                if (nums.size == 4) {
+                    val x1 = (min(nums[0], nums[2]) / 612.0).coerceIn(0.0, 1.0)
+                    val x2 = (max(nums[0], nums[2]) / 612.0).coerceIn(0.0, 1.0)
+                    val yTop = (1.0 - max(nums[1], nums[3]) / 792.0).coerceIn(0.0, 1.0)
+                    val yBot = (1.0 - min(nums[1], nums[3]) / 792.0).coerceIn(0.0, 1.0)
+                    rect = PdfNormRect(x1, yTop, max(0.01, x2 - x1), max(0.01, yBot - yTop))
+                }
+            }
+
+            val kind = when (tag) {
+                "highlight" -> PdfMarkupKind.HIGHLIGHT
+                "underline" -> PdfMarkupKind.UNDERLINE
+                "squiggly" -> PdfMarkupKind.SQUIGGLY
+                "strikeout" -> PdfMarkupKind.STRIKETHROUGH
+                "text" -> PdfMarkupKind.NOTE
+                "freetext" -> PdfMarkupKind.TEXT
+                "stamp" -> PdfMarkupKind.STAMP
+                "circle" -> PdfMarkupKind.ELLIPSE
+                "line" -> PdfMarkupKind.LINE
+                "square" -> if (contents.contains("[REDACTED]")) PdfMarkupKind.REDACTION else PdfMarkupKind.RECT
+                else -> PdfMarkupKind.HIGHLIGHT
+            }
+            out.add(
+                PdfProMarkup(
+                    id = id,
+                    kind = kind,
+                    page = page,
+                    color = color,
+                    rects = if (kind in listOf(PdfMarkupKind.HIGHLIGHT, PdfMarkupKind.UNDERLINE, PdfMarkupKind.SQUIGGLY, PdfMarkupKind.STRIKETHROUGH)) listOf(rect) else emptyList(),
+                    rect = rect,
+                    x = rect.x,
+                    y = rect.y,
+                    quote = if (kind == PdfMarkupKind.HIGHLIGHT) contents else "",
+                    text = if (kind == PdfMarkupKind.NOTE || kind == PdfMarkupKind.TEXT) contents else "",
+                    label = attr(attrs, "icon") ?: contents,
+                    author = author,
+                    createdAtIso = created
+                )
+            )
+        }
+        return out
     }
 
     fun exportRefereeSummaryMarkdown(title: String, citekey: String, annotations: List<PdfProMarkup>): String {
@@ -520,7 +607,24 @@ object PdfBinaryProEngine {
         return out.toByteArray()
     }
 
-    private fun parseObjects(bytes: ByteArray): Map<Int, String> {
+    private fun inflateZlib(raw: ByteArray): ByteArray? = runCatching {
+        val inflater = Inflater()
+        inflater.setInput(raw)
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        while (!inflater.finished()) {
+            val n = inflater.inflate(buf)
+            if (n == 0) {
+                if (inflater.needsInput() || inflater.needsDictionary()) break
+            } else {
+                out.write(buf, 0, n)
+            }
+        }
+        inflater.end()
+        out.toByteArray()
+    }.getOrNull()
+
+    private fun parseObjects(bytes: ByteArray): MutableMap<Int, String> {
         val s = String(bytes, latin1)
         require(s.take(1024).contains("%PDF-")) { "Not a valid PDF file." }
         val map = sortedMapOf<Int, String>()
@@ -529,14 +633,100 @@ object PdfBinaryProEngine {
             val id = m.groupValues[1].toIntOrNull() ?: continue
             map[id] = m.groupValues[2]
         }
+        // Unpack PDF 1.5+ compressed /ObjStm streams (FlateDecode via java.util.zip.Inflater)
+        val objStmIds = map.entries.filter { it.value.contains("/ObjStm") }.map { it.key }.toList()
+        for (id in objStmIds) {
+            val body = map[id] ?: continue
+            val stIdx = body.indexOf("stream")
+            val endIdx = if (stIdx >= 0) body.indexOf("endstream", stIdx + 6) else -1
+            if (stIdx < 0 || endIdx <= stIdx) continue
+            val header = body.substring(0, stIdx)
+            val nObjs = Regex("/N\\s+(\\d+)").find(header)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            val firstOff = Regex("/First\\s+(\\d+)").find(header)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            var payloadStart = stIdx + 6
+            if (payloadStart < endIdx && body[payloadStart] == '\r') payloadStart++
+            if (payloadStart < endIdx && body[payloadStart] == '\n') payloadStart++
+            var payloadEnd = endIdx
+            while (payloadEnd > payloadStart && (body[payloadEnd - 1] == '\r' || body[payloadEnd - 1] == '\n')) payloadEnd--
+            val rawPayload = body.substring(payloadStart, payloadEnd).toByteArray(latin1)
+            val decodedBytes = if (header.contains("/FlateDecode")) inflateZlib(rawPayload) ?: continue else rawPayload
+            val decodedStr = String(decodedBytes, latin1)
+            if (firstOff > decodedStr.length) continue
+            val nums = decodedStr.substring(0, firstOff).trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
+            if (nums.size < nObjs * 2) continue
+            for (k in 0 until nObjs) {
+                val innerId = nums[k * 2]
+                val start = firstOff + nums[k * 2 + 1]
+                val end = if (k + 1 < nObjs) firstOff + nums[(k + 1) * 2 + 1] else decodedStr.length
+                if (start in 0..end && end <= decodedStr.length) {
+                    map.putIfAbsent(innerId, decodedStr.substring(start, end))
+                }
+            }
+        }
         require(map.isNotEmpty()) { "No readable indirect PDF objects found." }
         return map
     }
 
-    private fun findPageIds(objs: Map<Int, String>): List<Int> =
-        objs.entries.filter { (_, body) ->
+    private fun parseRef(dict: String, key: String): Int? =
+        Regex("${Regex.escape(key)}\\s+(\\d+)\\s+0\\s+R").find(dict)?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun collectPagesTree(objs: Map<Int, String>, nodeId: Int, visited: MutableSet<Int>, out: MutableList<Int>) {
+        if (!visited.add(nodeId)) return
+        val body = objs[nodeId] ?: return
+        val kidsM = Regex("/Kids\\s*\\[([^\\]]*)\\]").find(body)
+        if (kidsM != null) {
+            for (rm in Regex("(\\d+)\\s+0\\s+R").findAll(kidsM.groupValues[1])) {
+                rm.groupValues[1].toIntOrNull()?.let { collectPagesTree(objs, it, visited, out) }
+            }
+            return
+        }
+        if (Regex("/Type\\s*/Page(?![A-Za-z0-9])").containsMatchIn(body)) {
+            out.add(nodeId)
+        }
+    }
+
+    private fun findPageIds(objs: Map<Int, String>): List<Int> {
+        val catId = findCatalogId(objs)
+        val pagesRoot = objs[catId]?.let { parseRef(it, "/Pages") }
+        if (pagesRoot != null) {
+            val ordered = mutableListOf<Int>()
+            collectPagesTree(objs, pagesRoot, mutableSetOf(), ordered)
+            if (ordered.isNotEmpty()) return ordered
+        }
+        return objs.entries.filter { (_, body) ->
             Regex("/Type\\s*/Page(?![A-Za-z0-9])").containsMatchIn(body)
         }.map { it.key }
+    }
+
+    private fun usesXrefStream(bytes: ByteArray): Boolean {
+        val sx = findStartXref(bytes)
+        if (sx != null && sx in 0 until bytes.size) {
+            val head = String(bytes, sx, min(16, bytes.size - sx), latin1)
+            return !head.startsWith("xref")
+        }
+        return String(bytes, latin1).contains("/XRef")
+    }
+
+    private fun finalizeUpdates(
+        original: ByteArray,
+        allObjs: Map<Int, String>,
+        updates: Map<Int, String>,
+        rootId: Int,
+        infoId: Int?,
+        newSize: Int
+    ): ByteArray {
+        if (usesXrefStream(original)) {
+            val combined = sortedMapOf<Int, ByteArray>()
+            for ((id, body) in allObjs) {
+                val head = body.take(256)
+                if (head.contains("/ObjStm") || head.contains("/XRef")) continue
+                combined[id] = body.toByteArray(latin1)
+            }
+            for ((id, body) in updates) combined[id] = body.toByteArray(latin1)
+            return serializeObjects(combined, rootId, infoId)
+        }
+        return appendIncremental(original, updates, rootId, infoId, newSize)
+    }
 
     private fun findCatalogId(objs: Map<Int, String>): Int =
         objs.entries.firstOrNull { it.value.contains("/Catalog") }?.key ?: objs.keys.first()
@@ -569,7 +759,7 @@ object PdfBinaryProEngine {
         return out.toByteArray()
     }
 
-    private fun attachOverlay(pageBody: String, streamId: Int, fontId: Int): String {
+    private fun attachOverlay(allObjs: Map<Int, String>, updates: MutableMap<Int, String>, pageBody: String, streamId: Int, fontId: Int): String {
         var s = pageBody
         val contentsRe = Regex("/Contents\\s*(\\[[^\\]]*\\]|\\d+\\s+\\d+\\s+R)")
         val cm = contentsRe.find(s)
@@ -584,6 +774,22 @@ object PdfBinaryProEngine {
         } else {
             val end = s.lastIndexOf(">>")
             if (end >= 0) s.substring(0, end) + " /Contents $streamId 0 R >>" else s
+        }
+        val resRef = parseRef(s, "/Resources")
+        if (resRef != null) {
+            val baseRes = updates[resRef] ?: allObjs[resRef] ?: "<< >>"
+            if (!baseRes.contains("/FSciFont")) {
+                val fIdx = baseRes.indexOf("/Font")
+                val updatedRes = if (fIdx >= 0) {
+                    val open = baseRes.indexOf("<<", fIdx)
+                    if (open >= 0) baseRes.substring(0, open + 2) + " /FSciFont $fontId 0 R " + baseRes.substring(open + 2) else baseRes
+                } else {
+                    val end = baseRes.lastIndexOf(">>")
+                    if (end >= 0) baseRes.substring(0, end) + " /Font << /FSciFont $fontId 0 R >> >>" else baseRes
+                }
+                updates[resRef] = updatedRes
+            }
+            return s
         }
         val fontIdx = s.indexOf("/Font")
         s = if (fontIdx >= 0) {
@@ -620,7 +826,7 @@ object PdfBinaryProEngine {
         val cat = objs[rootId] ?: "<< /Type /Catalog >>"
         val cleanCat = cat.replace(Regex("/(Metadata|OpenAction)\\s+[^/>]+"), " ")
         updates[rootId] = cleanCat
-        return appendIncremental(base, updates, rootId, infoId, infoId + 1)
+        return finalizeUpdates(base, objs, updates, rootId, infoId, infoId + 1)
     }
 
     fun applyWatermark(bytes: ByteArray, text: String, angleDeg: Double = 45.0, fontSize: Double = 44.0, pageRange: String = "all"): ByteArray {
@@ -645,9 +851,9 @@ object PdfBinaryProEngine {
             )
             val sid = nextId++
             updates[sid] = "<< /Length ${stream.length} >>\nstream\n$stream\nendstream"
-            updates[pid] = attachOverlay(objs.getValue(pid), sid, fontId)
+            updates[pid] = attachOverlay(objs, updates, objs.getValue(pid), sid, fontId)
         }
-        return appendIncremental(bytes, updates, rootId, null, nextId)
+        return finalizeUpdates(bytes, objs, updates, rootId, null, nextId)
     }
 
     fun applyBates(bytes: ByteArray, prefix: String = "STUDY-", start: Int = 1, digits: Int = 4, skipFirst: Boolean = false, pageRange: String = "all"): ByteArray {
@@ -668,9 +874,9 @@ object PdfBinaryProEngine {
             val stream = "q 0.22 0.25 0.30 rg BT /FSciFont 9 Tf 480 14 Td (${escPdf(label)}) Tj ET Q"
             val sid = nextId++
             updates[sid] = "<< /Length ${stream.length} >>\nstream\n$stream\nendstream"
-            updates[pid] = attachOverlay(objs.getValue(pid), sid, fontId)
+            updates[pid] = attachOverlay(objs, updates, objs.getValue(pid), sid, fontId)
         }
-        return appendIncremental(bytes, updates, rootId, null, nextId)
+        return finalizeUpdates(bytes, objs, updates, rootId, null, nextId)
     }
 
     fun cropMargins(bytes: ByteArray, topPct: Double, rightPct: Double, bottomPct: Double, leftPct: Double, pageRange: String = "all"): ByteArray {
@@ -693,7 +899,7 @@ object PdfBinaryProEngine {
             val boxStr = String.format(Locale.US, "[ %.2f %.2f %.2f %.2f ]", nx, ny, nx + nw, ny + nh)
             updates[pid] = injectEntry(objs.getValue(pid), "/CropBox", boxStr)
         }
-        return appendIncremental(bytes, updates, rootId, null, maxId + 1)
+        return finalizeUpdates(bytes, objs, updates, rootId, null, maxId + 1)
     }
 
     fun rotatePages(bytes: ByteArray, pageRange: String, rotateDelta: Int): ByteArray {
@@ -710,7 +916,47 @@ object PdfBinaryProEngine {
             val nextRot = PdfGeometry.normalizeAngle(existing + rotateDelta)
             updates[pid] = injectEntry(body, "/Rotate", nextRot.toString())
         }
-        return appendIncremental(bytes, updates, rootId, null, maxId + 1)
+        return finalizeUpdates(bytes, objs, updates, rootId, null, maxId + 1)
+    }
+
+    fun organizePages(bytes: ByteArray, operations: List<PdfPageRemapOp>): ByteArray {
+        require(operations.isNotEmpty()) { "Cannot produce an empty PDF." }
+        val objs = parseObjects(bytes)
+        val pageIds = findPageIds(objs)
+        val outObjs = sortedMapOf<Int, ByteArray>()
+        for ((id, body) in objs) {
+            val h = body.take(256)
+            if (h.contains("/ObjStm") || h.contains("/XRef") || h.contains("/Catalog") || h.contains("/Type /Pages") || h.contains("/Type/Pages")) continue
+            outObjs[id] = body.toByteArray(latin1)
+        }
+        var nextId = (outObjs.keys.maxOrNull() ?: 2) + 1
+        val pagesRootId = nextId++
+        val catalogId = nextId++
+        val kids = mutableListOf<Int>()
+        for (op in operations) {
+            if (op.sourcePage == 0) {
+                val pid = nextId++
+                val rot = PdfGeometry.normalizeAngle(op.rotateDelta)
+                val rotPart = if (rot != 0) " /Rotate $rot" else ""
+                outObjs[pid] = "<< /Type /Page /Parent $pagesRootId 0 R /MediaBox [0 0 612 792]$rotPart >>".toByteArray(latin1)
+                kids.add(pid)
+            } else {
+                val origPid = pageIds.getOrNull(op.sourcePage - 1) ?: continue
+                val origBody = objs[origPid] ?: continue
+                val pid = nextId++
+                var b = injectEntry(origBody, "/Parent", "$pagesRootId 0 R")
+                val delta = PdfGeometry.normalizeAngle(op.rotateDelta)
+                if (delta != 0) {
+                    val existing = Regex("/Rotate\\s+(-?\\d+)").find(b)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    b = injectEntry(b, "/Rotate", PdfGeometry.normalizeAngle(existing + delta).toString())
+                }
+                outObjs[pid] = b.toByteArray(latin1)
+                kids.add(pid)
+            }
+        }
+        outObjs[pagesRootId] = "<< /Type /Pages /Kids [ ${kids.joinToString(" ") { "$it 0 R" }} ] /Count ${kids.size} >>".toByteArray(latin1)
+        outObjs[catalogId] = "<< /Type /Catalog /Pages $pagesRootId 0 R >>".toByteArray(latin1)
+        return serializeObjects(outObjs, catalogId, null)
     }
 
     fun mergePdfs(docs: List<ByteArray>): ByteArray {
@@ -724,6 +970,8 @@ object PdfBinaryProEngine {
             val pageSet = findPageIds(objs).toSet()
             val maxId = objs.keys.maxOrNull() ?: 0
             for ((oldId, body) in objs) {
+                val h = body.take(256)
+                if (h.contains("/ObjStm") || h.contains("/XRef") || h.contains("/Catalog") || h.contains("/Type /Pages") || h.contains("/Type/Pages")) continue
                 val newId = oldId + offset
                 val streamIdx = body.indexOf("stream")
                 val head = if (streamIdx >= 0) body.substring(0, streamIdx) else body

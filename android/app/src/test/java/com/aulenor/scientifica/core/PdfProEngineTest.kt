@@ -72,7 +72,54 @@ class PdfProEngineTest {
         )
         val xfdf = PdfProExporters.exportXfdf(listOf(markup), "study.pdf")
         assertTrue(xfdf.contains("<xfdf xmlns=\"http://ns.adobe.com/xfdf/\""))
+        val reimported = PdfProExporters.importXfdf(xfdf)
+        assertEquals(1, reimported.size)
+        assertEquals(PdfMarkupKind.STAMP, reimported[0].kind)
+        assertEquals("PEER REVIEW", reimported[0].label)
+
         val refMd = PdfProExporters.exportRefereeSummaryMarkdown("Study", "doe2026", listOf(markup))
         assertTrue(refMd.contains("PEER REVIEW"))
+
+        val organized = PdfBinaryProEngine.organizePages(
+            pdf1,
+            listOf(PdfPageRemapOp(0, 0), PdfPageRemapOp(2, 90), PdfPageRemapOp(1, 0))
+        )
+        assertTrue(String(organized, StandardCharsets.ISO_8859_1).contains("/Count 3"))
+    }
+
+    @Test
+    fun handlesPdf15CompressedObjStmIndirectResourcesAndXrefRewrite() {
+        val obj2 = "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>"
+        val obj3 = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources 5 0 R /Contents 4 0 R >>"
+        val obj5 = "<< /Font << /F1 6 0 R >> >>"
+        val header = "2 0 3 ${obj2.length} 5 ${obj2.length + obj3.length} "
+        val raw = (header + obj2 + obj3 + obj5).toByteArray(StandardCharsets.ISO_8859_1)
+
+        val deflater = java.util.zip.Deflater()
+        deflater.setInput(raw)
+        deflater.finish()
+        val compOut = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            compOut.write(buf, 0, n)
+        }
+        deflater.end()
+        val compressed = compOut.toByteArray()
+
+        val pdfOut = java.io.ByteArrayOutputStream()
+        pdfOut.write("%PDF-1.5\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n4 0 obj\n<< /Length 2 >>\nstream\nqQ\nendstream\nendobj\n6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("7 0 obj\n<< /Type /ObjStm /N 3 /First ${header.length} /Filter /FlateDecode /Length ${compressed.size} >>\nstream\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write(compressed)
+        pdfOut.write("\nendstream\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        val xrefOff = pdfOut.size()
+        pdfOut.write("8 0 obj\n<< /Type /XRef /Size 9 /Root 1 0 R /Length 0 >>\nstream\n\nendstream\nendobj\nstartxref\n$xrefOff\n%%EOF\n".toByteArray(StandardCharsets.ISO_8859_1))
+
+        val wm = PdfBinaryProEngine.applyWatermark(pdfOut.toByteArray(), "ANDROID-PDF15-OK")
+        val s = String(wm, StandardCharsets.ISO_8859_1)
+        assertTrue(s.startsWith("%PDF-1.4"))
+        assertTrue(s.contains("ANDROID-PDF15-OK"))
+        assertTrue(s.contains("/FSciFont"))
+        assertTrue(!s.contains("/Type /XRef"))
     }
 }

@@ -137,9 +137,16 @@ struct MobilePDFStudioView: View {
     @State private var documentData: Data? = nil
     @State private var annotations: [PDFAnnotationRecord] = []
     @State private var showToolsSheet = false
+    @State private var showSignSheet = false
+    @State private var showAuditSheet = false
+    @State private var customWatermark = "CONFIDENTIAL — DRAFT"
+    @State private var customBatesPrefix = "STUDY-"
+    @State private var customCropPct: Double = 6.0
     @State private var statusBanner: String? = nil
     @State private var currentPageIndex: Int = 0
     @State private var exportedURL: URL? = nil
+    @State private var signStrokes: [[CGPoint]] = []
+    @State private var activeSignStroke: [CGPoint] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -184,19 +191,111 @@ struct MobilePDFStudioView: View {
                     Image(systemName: "note.text.badge.plus")
                 }
 
+                Button { showSignSheet = true } label: {
+                    Image(systemName: "signature")
+                }
+
+                Button { showAuditSheet = true } label: {
+                    Image(systemName: "checkmark.shield")
+                }
+
                 Button { showToolsSheet = true } label: {
                     Image(systemName: "wand.and.stars")
                 }
             }
         }
+        .sheet(isPresented: $showSignSheet) {
+            NavigationStack {
+                VStack(spacing: 16) {
+                    Text("Draw your signature with finger or Apple Pencil, then embed onto page \(currentPageIndex + 1).")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    ZStack {
+                        Color.white
+                        Canvas { ctx, _ in
+                            for s in signStrokes + (activeSignStroke.isEmpty ? [] : [activeSignStroke]) {
+                                guard s.count > 1 else { continue }
+                                var path = Path()
+                                path.move(to: s[0])
+                                for pt in s.dropFirst() { path.addLine(to: pt) }
+                                ctx.stroke(path, with: .color(.black), style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { activeSignStroke.append($0.location) }
+                                .onEnded { _ in
+                                    if !activeSignStroke.isEmpty { signStrokes.append(activeSignStroke) }
+                                    activeSignStroke = []
+                                }
+                        )
+                    }
+                    .frame(height: 180)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.35)))
+                    HStack {
+                        Button("Clear") { signStrokes = []; activeSignStroke = [] }.buttonStyle(.bordered)
+                        Spacer()
+                        Button("Embed on p.\(currentPageIndex + 1)") { embedMobileSignature() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(signStrokes.isEmpty)
+                    }
+                    Spacer()
+                }
+                .padding()
+                .navigationTitle("Fill & Sign")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showSignSheet = false } } }
+            }
+        }
+        .sheet(isPresented: $showAuditSheet) {
+            let src = documentData ?? (try? Data(contentsOf: url)) ?? Data()
+            let pages = PDFProEngine.extractAllPagesText(data: src)
+            let stats = pages.flatMap { p in ResearchIntegrityEngine.runStatCheck(on: p.text).map { (p.page, $0) } }
+            let leaks = ResearchIntegrityEngine.auditDoubleBlind(text: pages.map(\.text).joined(separator: "\n"))
+            NavigationStack {
+                List {
+                    Section("In-PDF statcheck (\(stats.count))") {
+                        if stats.isEmpty {
+                            Text("No inline t/F/r/χ²/z statistics detected.").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(Array(stats.enumerated()), id: \.offset) { _, item in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("p.\(item.0) · \(item.1.status.rawValue)").font(.caption.weight(.semibold))
+                                    Text(item.1.rawExcerpt).font(.caption2.monospaced())
+                                }
+                            }
+                        }
+                    }
+                    Section("Double-Blind Leak Scan (\(leaks.count))") {
+                        if leaks.isEmpty {
+                            Text("0 identity leaks detected in PDF text.").font(.caption).foregroundStyle(.green)
+                        } else {
+                            ForEach(Array(leaks.prefix(20).enumerated()), id: \.offset) { _, l in
+                                Text("[\(l.category)] \(l.matched)").font(.caption2).foregroundStyle(.red)
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("In-PDF Audit")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showAuditSheet = false } } }
+            }
+        }
         .sheet(isPresented: $showToolsSheet) {
             NavigationStack {
                 List {
+                    Section("Configurable Parameters") {
+                        TextField("Watermark Text", text: $customWatermark)
+                        TextField("Bates Prefix", text: $customBatesPrefix)
+                        HStack {
+                            Text("Crop Margin: \(Int(customCropPct))%")
+                            Slider(value: $customCropPct, in: 0...20, step: 1)
+                        }
+                    }
                     Section("Acrobat Pro Document Engineering (100% Local)") {
                         Button("Rotate Current Page 90° CW") { applyTool("rotate") }
-                        Button("Watermark (CONFIDENTIAL — DRAFT)") { applyTool("watermark") }
-                        Button("Stamp Headers & Bates (STUDY-0001)") { applyTool("bates") }
-                        Button("Crop Journal Margins (6%)") { applyTool("crop") }
+                        Button("Insert Blank Cover Page") { applyTool("blankCover") }
+                        Button("Apply Watermark (“\(customWatermark)”)") { applyTool("watermark") }
+                        Button("Stamp Headers & Bates (“\(customBatesPrefix)0001”)") { applyTool("bates") }
+                        Button("Crop Margins (\(Int(customCropPct))%)") { applyTool("crop") }
                         Button("Double-Blind Metadata Sanitizer") { applyTool("blind") }
                     }
                     Section("Export & Share") {
@@ -236,16 +335,22 @@ struct MobilePDFStudioView: View {
                 out = try PDFProEngine.organizePages(data: src, operations: ops)
                 documentData = out
                 filename = "\(citekey)-rotated.pdf"
+            case "blankCover":
+                let count = PDFDocument(data: src)?.pageCount ?? 1
+                let ops = [PDFPageOperation(sourcePage: 0)] + (1...max(1, count)).map { PDFPageOperation(sourcePage: $0) }
+                out = try PDFProEngine.organizePages(data: src, operations: ops)
+                documentData = out
+                filename = "\(citekey)-with-cover.pdf"
             case "watermark":
-                out = try PDFProEngine.applyWatermark(data: src, options: PDFWatermarkOptions(text: "CONFIDENTIAL — DRAFT"))
+                out = try PDFProEngine.applyWatermark(data: src, options: PDFWatermarkOptions(text: customWatermark))
                 documentData = out
                 filename = "\(citekey)-watermarked.pdf"
             case "bates":
-                out = try PDFProEngine.applyHeaderFooterAndBates(data: src, options: PDFHeaderFooterBatesOptions(batesPrefix: "STUDY-", batesStart: 1))
+                out = try PDFProEngine.applyHeaderFooterAndBates(data: src, options: PDFHeaderFooterBatesOptions(batesPrefix: customBatesPrefix, batesStart: 1))
                 documentData = out
                 filename = "\(citekey)-bates.pdf"
             case "crop":
-                out = try PDFProEngine.cropMargins(data: src, margins: PDFCropMarginsPct(top: 6, right: 6, bottom: 6, left: 6))
+                out = try PDFProEngine.cropMargins(data: src, margins: PDFCropMarginsPct(top: customCropPct, right: customCropPct, bottom: customCropPct, left: customCropPct))
                 documentData = out
                 filename = "\(citekey)-cropped.pdf"
             case "blind":
@@ -268,6 +373,37 @@ struct MobilePDFStudioView: View {
         } catch {
             statusBanner = "PDF Pro error: \(error.localizedDescription)"
             showToolsSheet = false
+        }
+    }
+
+    private func embedMobileSignature() {
+        guard let src = documentData ?? (try? Data(contentsOf: url)), !signStrokes.isEmpty else { return }
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 180))
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setLineWidth(3.0)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+            for s in signStrokes where s.count > 1 {
+                cg.move(to: s[0])
+                for pt in s.dropFirst() { cg.addLine(to: pt) }
+                cg.strokePath()
+            }
+        }
+        guard let png = img.pngData() else { return }
+        do {
+            let out = try PDFProEngine.embedSignaturePNG(data: src, pngData: png, pageIndex: currentPageIndex)
+            documentData = out
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("\(citekey)-signed.pdf")
+            try out.write(to: tmp, options: .atomic)
+            exportedURL = tmp
+            statusBanner = "Embedded signature on p.\(currentPageIndex + 1)."
+            signStrokes = []
+            showSignSheet = false
+        } catch {
+            statusBanner = "Signature embed error: \(error.localizedDescription)"
+            showSignSheet = false
         }
     }
 }

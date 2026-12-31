@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.2.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.3.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v3-3-0">v3.3.0</a> &middot;
         <a href="#v3-2-0">v3.2.0</a> &middot;
         <a href="#v3-1-0">v3.1.0</a> &middot;
         <a href="#v3-0-0">v3.0.0</a> &middot;
@@ -62,6 +63,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v3-3-0">
+          <div class="entry-meta">
+            <strong>v3.3.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Full Interactive Native PDF Pro Studio, PDF 1.5+ /ObjStm Engine &amp; Bidirectional Adobe .xfdf Across All 6 Runtimes</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>PDF 1.5+ Binary Engine (Rust &amp; Kotlin)</dt>
+              <dd>Upgraded both <code>crates/scientifica-core/src/pdf_pro.rs</code> and <code>android/.../core/PdfProEngine.kt</code> with FlateDecode <code>/ObjStm</code> compressed object-stream unpacking, XRef-stream standalone rewrite, document-order <code>/Pages</code> &rarr; <code>/Kids</code> traversal, indirect <code>/Resources N 0 R</code> resolution, full <code>organize_pdf_pages</code> (blank cover insert, reorder, rotate, duplicate), and bidirectional <code>.xfdf</code> import. Added C-ABI <code>scientifica_import_xfdf_json</code> and CLI commands <code>scientifica pdf organize</code> &amp; <code>xfdf-inspect</code> (27/27 Rust tests).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Apple Native Studio (macOS &amp; iOS/iPadOS)</dt>
+              <dd>Shipped full interactive SwiftUI PDF Pro sheets on macOS (<code>PDFProSheets.swift</code>: visual <strong>Organize Pages</strong> thumbnail grid with range selection &amp; merge, 5-tab <strong>Document Tools</strong> with live Double-Blind Leak Scanner &amp; AcroForm filling, Draw/Type <strong>Fill &amp; Sign</strong> canvas, Adobe <code>.xfdf</code> import, and 5-tab reader drawer adding <code>Saved</code> bookmarks &amp; live in-PDF <code>Audit</code>) and upgraded iOS/iPadOS <code>MobilePDFStudioView</code> with touch/Apple Pencil Fill &amp; Sign, In-PDF Audit, configurable Watermark/Bates/Crop, and Blank Cover insert (30/30 SwiftPM tests + 0-error macOS <code>swiftc -typecheck</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Android On-Page Markup, GPUI Desktop &amp; Web PWA</dt>
+              <dd>Added collapsible <strong>On-Page Markup Bar</strong> (<code>Ink</code>, <code>Box</code>, <code>Redact</code>, <code>Stamp</code>, <code>Sign</code>, <code>Undo</code>, <code>Burn PDF</code>) with live Jetpack Compose <code>Canvas</code> overlay, irreversible pixel-level <code>PdfDocument</code> burned/redacted export, configurable Watermark/Bates/Crop, Merge PDF, and Import <code>.xfdf</code> on Android (15/15 JUnit tests); added Blank Cover, native Merge picker, live Page Audit &amp; Bookmarks in Linux/Windows GPUI Desktop; and shipped Drag-to-Move Stamps/Signatures, Split Selected 1-Page PDFs, and <code>+XFDF</code> import in Browser PWA (37/37 web tests; <strong>129/129 total tests passing</strong>). See <a href="/blog/scientifica-3-3-full-native-pdf-pro-studio.html">v3.3 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v3-2-0">
           <div class="entry-meta">
             <strong>v3.2.0</strong>
@@ -312,7 +335,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v3.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v3.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

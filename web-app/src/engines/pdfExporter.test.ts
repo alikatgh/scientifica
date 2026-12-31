@@ -23,6 +23,7 @@ import {
 import {
   exportAnnotationsXfdf,
   exportRefereeSummaryMarkdown,
+  importAnnotationsXfdf,
   type PageAnnotation,
   type PdfBookmark,
 } from "../components/pdf/pdfAnnotations";
@@ -256,11 +257,17 @@ describe("Acrobat Pro binary PDF exporter, forms, redaction, Bates & sanitizer",
     // Verify ISO 32000 /Annots entry exists on page 2 for the sticky note
     expect(reloaded.getPage(1).node.Annots()).toBeDefined();
 
-    // Verify XFDF and Referee Markdown export
+    // Verify bidirectional XFDF round-trip and Referee Markdown export
     const xfdf = exportAnnotationsXfdf(annots, "paper.pdf");
     expect(xfdf).toContain("<xfdf xmlns=\"http://ns.adobe.com/xfdf/\"");
     expect(xfdf).toContain("<squiggly ");
     expect(xfdf).toContain("<stamp ");
+
+    const reimported = importAnnotationsXfdf(xfdf);
+    expect(reimported.length).toBeGreaterThanOrEqual(8);
+    expect(reimported.some(a => a.kind === "squiggly" && a.page === 1)).toBe(true);
+    expect(reimported.some(a => a.kind === "stamp" && a.page === 2)).toBe(true);
+    expect(reimported.some(a => a.kind === "redaction" && a.page === 2)).toBe(true);
 
     const reviewMd = exportRefereeSummaryMarkdown("Test Study", "smith2026", annots);
     expect(reviewMd).toContain("PEER REVIEW");

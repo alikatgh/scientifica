@@ -1087,6 +1087,144 @@ public enum PDFProEngine {
         return out as Data
     }
 
+    /// Embeds a transparent PNG signature image onto the chosen 0-indexed PDF page via CoreGraphics.
+    public static func embedSignaturePNG(
+        data: Data,
+        pngData: Data,
+        pageIndex: Int,
+        normalizedRect: NormalizedRect = NormalizedRect(x: 0.58, y: 0.80, width: 0.26, height: 0.08)
+    ) throws -> Data {
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgDoc = CGPDFDocument(provider),
+              let imgSource = CGImageSourceCreateWithData(pngData as CFData, nil),
+              let cgImg = CGImageSourceCreateImageAtIndex(imgSource, 0, nil) else {
+            throw PDFProError.invalidPDF
+        }
+        let outData = NSMutableData()
+        guard let consumer = CGDataConsumer(data: outData as CFMutableData) else { throw PDFProError.renderFailed }
+        var defaultBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultBox, nil) else { throw PDFProError.renderFailed }
+
+        for p in 1...cgDoc.numberOfPages {
+            guard let page = cgDoc.page(at: p) else { continue }
+            var box = page.getBoxRect(.cropBox)
+            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            var pageBox = CGRect(origin: .zero, size: box.size)
+            let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+            ctx.saveGState()
+            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
+            ctx.drawPDFPage(page)
+            ctx.restoreGState()
+
+            if p - 1 == pageIndex {
+                let target = CGRect(
+                    x: CGFloat(normalizedRect.x) * box.width,
+                    y: CGFloat(1.0 - normalizedRect.y - normalizedRect.height) * box.height,
+                    width: max(24, CGFloat(normalizedRect.width) * box.width),
+                    height: max(12, CGFloat(normalizedRect.height) * box.height)
+                )
+                ctx.draw(cgImg, in: target)
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return outData as Data
+    }
+
+    /// Extracts plain text for every page (1-indexed) for live in-PDF statcheck & double-blind audit.
+    public static func extractAllPagesText(data: Data) -> [(page: Int, text: String)] {
+        guard let doc = PDFDocument(data: data) else { return [] }
+        return (0..<doc.pageCount).map { idx in
+            (page: idx + 1, text: doc.page(at: idx)?.string ?? "")
+        }
+    }
+
+    /// Imports standard Adobe Acrobat / Zotero / Scientifica XFDF XML back into canonical `PDFAnnotationRecord`s.
+    public static func importAnnotationsXFDF(
+        xml: String,
+        attachmentID: UUID,
+        publicationID: UUID
+    ) -> [PDFAnnotationRecord] {
+        func unesc(_ s: String) -> String {
+            s.replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&amp;", with: "&")
+        }
+        func attr(_ attrs: String, _ name: String) -> String? {
+            guard let re = try? NSRegularExpression(pattern: "\\b\(name)=\"([^\"]*)\"", options: .caseInsensitive) else { return nil }
+            let ns = attrs as NSString
+            guard let m = re.firstMatch(in: attrs, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            return unesc(ns.substring(with: m.range(at: 1)))
+        }
+        func mapColor(_ hex: String?) -> AnnotationColor {
+            let h = (hex ?? "").lowercased()
+            if h.contains("059669") || h.contains("10b981") { return .sage }
+            if h.contains("14b8a6") { return .teal }
+            if h.contains("1c447c") || h.contains("3b82f6") || h.contains("6366f1") { return .indigo }
+            if h.contains("b91c1c") || h.contains("ef4444") || h.contains("f43f5e") || h.contains("dc2626") { return .coral }
+            return .amber
+        }
+
+        let pattern = "<(highlight|underline|squiggly|strikeout|text|freetext|square|circle|stamp|line)\\b([^>]*)>([\\s\\S]*?)</\\1>"
+        guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
+        let ns = xml as NSString
+        let matches = re.matches(in: xml, range: NSRange(location: 0, length: ns.length))
+        let contentRe = try? NSRegularExpression(pattern: "<contents>([\\s\\S]*?)</contents>", options: .caseInsensitive)
+
+        var out: [PDFAnnotationRecord] = []
+        for m in matches {
+            let tag = ns.substring(with: m.range(at: 1)).lowercased()
+            let attrs = ns.substring(with: m.range(at: 2))
+            let inner = ns.substring(with: m.range(at: 3))
+            let innerNS = inner as NSString
+            let contents: String
+            if let cm = contentRe?.firstMatch(in: inner, range: NSRange(location: 0, length: innerNS.length)) {
+                contents = unesc(innerNS.substring(with: cm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines))
+            } else {
+                contents = ""
+            }
+            let pageIdx = max(0, Int(attr(attrs, "page") ?? "0") ?? 0)
+            let color = mapColor(attr(attrs, "color"))
+            var norm = NormalizedRect(x: 0.1, y: 0.1, width: 0.2, height: 0.03)
+            if let rs = attr(attrs, "rect") {
+                let nums = rs.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                if nums.count == 4 {
+                    let x1 = min(1, max(0, min(nums[0], nums[2]) / 612.0))
+                    let x2 = min(1, max(0, max(nums[0], nums[2]) / 612.0))
+                    let yTop = min(1, max(0, 1.0 - max(nums[1], nums[3]) / 792.0))
+                    let yBot = min(1, max(0, 1.0 - min(nums[1], nums[3]) / 792.0))
+                    norm = NormalizedRect(x: x1, y: yTop, width: max(0.01, x2 - x1), height: max(0.01, yBot - yTop))
+                }
+            }
+            let kind: AnnotationKind = switch tag {
+            case "highlight": .highlight
+            case "underline": .underline
+            case "squiggly": .squiggly
+            case "strikeout": .strikethrough
+            case "text": .note
+            case "freetext": .text
+            case "stamp": .stamp
+            case "circle": .ellipse
+            case "line": .line
+            case "square": contents.contains("[REDACTED]") ? .redaction : .rect
+            default: .highlight
+            }
+            out.append(PDFAnnotationRecord(
+                attachmentID: attachmentID,
+                publicationID: publicationID,
+                pageIndex: pageIdx,
+                kind: kind,
+                color: color,
+                rects: [norm],
+                quotedText: contents,
+                comment: (kind == .note || kind == .text) ? contents : ""
+            ))
+        }
+        return out
+    }
+
     /// Exports annotations as standard Adobe Acrobat XFDF XML.
     public static func exportAnnotationsXFDF(annotations: [PDFAnnotationRecord], fileName: String) -> String {
         func esc(_ s: String) -> String {

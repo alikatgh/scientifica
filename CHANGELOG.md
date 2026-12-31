@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.3.0 — 2026-12-31
+
+Full Interactive Native PDF Pro Studio & Real-World PDF 1.5+ Binary Engine — closing the remaining binary and UI gaps across **macOS**, **iOS/iPadOS**, **Android**, **Linux/Windows GPUI Desktop**, **Rust Core / C-ABI / CLI**, and **Browser PWA**, with bidirectional Adobe `.xfdf` round-trip interchange across every runtime.
+
+### Highlights
+- **Real-World PDF 1.5+ Binary Engine in Rust & Kotlin (`crates/scientifica-core/src/pdf_pro.rs`, `android/.../core/PdfProEngine.kt`):**
+  - Added full FlateDecode compressed `/ObjStm` object-stream unpacking (`flate2` in Rust, `java.util.zip.Inflater` in Kotlin), XRef-stream detection with clean standalone `%PDF-1.4` rewrite, recursive document-order `/Pages` → `/Kids` tree traversal, indirect `/Resources N 0 R` & `/Font N 0 R` resolution, full `organize_pdf_pages` / `organizePages` (blank page insertion, reorder, rotate, duplicate), and bidirectional `import_annotations_xfdf` / `importXfdf`.
+  - Added C-ABI symbol `scientifica_import_xfdf_json` (`ffi.rs`, `scientifica_core.h`) and CLI subcommands `scientifica pdf organize` and `scientifica pdf xfdf-inspect` (`27/27` Rust tests passing, 0 warnings on `scientifica-desktop`).
+- **Full Interactive Apple Native PDF Pro Studio (`Sources/ScientificaApp/Reader/PDFProSheets.swift`, `PDFReaderView.swift`, `Sources/ScientificaMobile/MobileScreens.swift`, `PDFProEngine.swift`):**
+  - **macOS**: Built interactive **Organize Pages** thumbnail grid sheet (rotate CW, move left/right, duplicate, insert blank page, custom range `1-3, 5`, extract subset, append/merge PDF), 5-tab **Document Tools** sheet (Watermark, Headers/Footers/Bates, Crop Margins, Metadata & live Double-Blind Leak Scanner, AcroForm inspect/fill/flatten), **Fill & Sign** Draw/Type signature canvas sheet, Adobe `.xfdf` import, and upgraded inspector drawer (`Marks | Outline | Pages | Saved | Audit` with live in-PDF `statcheck` + double-blind scan). Verified with `swift test` (`30/30`) and `swiftc -typecheck` (0 errors).
+  - **iOS / iPadOS**: Upgraded `MobilePDFStudioView` with touch/Apple Pencil **Fill & Sign** drawing sheet, **In-PDF Audit** (`statcheck` + double-blind leaks), configurable Watermark/Bates/Crop controls, and Insert Blank Cover Page.
+- **Full Interactive Android Native PDF Pro Studio (`android/.../ui/NativePdfReaderScreen.kt`, `PdfProEngine.kt`):**
+  - Added collapsible **On-Page Markup Bar** (`Pan`, `Ink`, `Box`, `Redact`, `Stamp`, `Sign`, `Undo`, `Burn PDF`) with a live Jetpack Compose `Canvas` overlay directly over `PdfRenderer`, interactive touch **Fill & Sign** dialog, and irreversible pixel-level burned-in/redacted PDF export via `android.graphics.pdf.PdfDocument` + SAF `CreateDocument`.
+  - Upgraded the Material 3 **PDF Pro** bottom sheet with configurable Watermark text, Bates prefix, Crop % slider, Insert Blank Cover, Merge PDF (SAF), and Import `.xfdf` (SAF) (`15/15` Android Kotlin tests passing).
+- **Linux / Windows GPUI Desktop & Browser PWA Upgrades (`crates/scientifica-desktop/src/app.rs`, `web-app/src/components/pdf/`):**
+  - **GPUI Desktop**: Added `+Blank Cover`, native `Merge PDF…` file picker, live `Audit p.` (`statcheck` + double-blind), and page `Bookmark` toggle inside `InspectorTab::PdfStudio`.
+  - **Browser PWA**: Added **Drag-to-Move** for placed Stamps & Signatures (`PDFPageTile.tsx`), **Split Selected into Separate 1-Page PDFs** (`PDFOrganizeModal.tsx`), and bidirectional **`+XFDF` Import** (`pdfAnnotations.ts`, `PDFStudioReader.tsx`; `37/37` web tests passing).
+- **Verification Ledger:** **129 / 129 PASS** across all 6 runtimes (`27` Rust, `30` SwiftPM + macOS `swiftc -typecheck`, `37` Web, `15` Android, `11` Gateway DLP, `9` Collab Worker).
+
 ## 3.2.0 — 2026-12-30
 
 Full cross-platform native PDF Pro parity — bringing the Scientifica 3.1 Acrobat Pro & Scientific PDF Pro suite natively to **macOS**, **iOS/iPadOS**, **Linux/Windows GPUI Desktop**, **Rust Core / C-ABI / CLI**, and **Android (Kotlin + Jetpack Compose)** with zero GPL/AGPL dependencies and 100% local execution.

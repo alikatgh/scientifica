@@ -240,6 +240,28 @@ export function PDFOrganizeModal({
     }
   };
 
+  const handleSplitSelected = async () => {
+    const picked = cards.filter(c => c.selected);
+    const list = picked.length > 0 ? picked : cards.slice(0, 10);
+    if (list.length === 0) return;
+    setBusy("split");
+    try {
+      const srcBytes = new Uint8Array(await pdfBlob.arrayBuffer());
+      const cleanStem = baseFilename.replace(/\.pdf$/i, "");
+      const capped = list.slice(0, 12);
+      for (let i = 0; i < capped.length; i++) {
+        const c = capped[i]!;
+        const single = await organizePdfPages(srcBytes, [{ sourcePage: c.sourcePage, rotateDelta: c.rotateDelta }]);
+        triggerDownload(single, `${cleanStem}-page-${c.sourcePage === 0 ? `blank-${i + 1}` : c.sourcePage}.pdf`);
+      }
+      onToast(`Split ${capped.length} individual page PDF(s) locally.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to split PDF.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleMergeExtraPDF = async (file: File | null | undefined) => {
     if (!file) return;
     setBusy("merge");
@@ -320,6 +342,15 @@ export function PDFOrganizeModal({
             >
               <Scissors className="h-3 w-3" />
               <span>Extract ({selectedCount})</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null || selectedCount === 0}
+              onClick={handleSplitSelected}
+              title="Split each selected page into its own standalone 1-page PDF"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+            >
+              <span>Split ({Math.min(selectedCount, 12)})</span>
             </button>
             <button
               type="button"

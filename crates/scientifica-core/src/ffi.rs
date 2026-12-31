@@ -10,7 +10,8 @@ use crate::manuscript::{audit_double_blind, grimmer_test, statcheck_text};
 use crate::omni::evaluate_omni_query;
 use crate::pdf_pro::{
     diff_page_text, export_annotations_xfdf, extract_table_from_text_boxes,
-    strip_pdf_metadata_double_blind, NormRect, PdfProAnnotation, RawTextGlyphBox,
+    import_annotations_xfdf, strip_pdf_metadata_double_blind, NormRect, PdfProAnnotation,
+    RawTextGlyphBox,
 };
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -298,6 +299,24 @@ pub unsafe extern "C" fn scientifica_export_xfdf(
     })
     .unwrap_or_default();
     to_c_string(xml)
+}
+
+/// Import Adobe Acrobat / Zotero XFDF XML into JSON array of `PdfProAnnotation`.
+///
+/// # Safety
+/// `xfdf_utf8` must be a valid NUL-terminated UTF-8 XML C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_import_xfdf_json(xfdf_utf8: *const c_char) -> *mut c_char {
+    if xfdf_utf8.is_null() {
+        return to_c_string("[]".into());
+    }
+    let raw = CStr::from_ptr(xfdf_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let annots = import_annotations_xfdf(&raw);
+        serde_json::to_string(&annots).unwrap_or_else(|_| "[]".into())
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
 }
 
 /// Strip Info & XMP metadata from an input PDF file and write a double-blind sanitized PDF to `out_path_utf8`.

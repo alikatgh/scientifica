@@ -19,11 +19,12 @@ use scientifica_core::citations::{
     Publication,
 };
 use scientifica_core::integrity::{LabEntry, PrismaDecision, RebuttalItem, ScreeningRecord};
+use scientifica_core::manuscript::{audit_double_blind, statcheck_text, StatCheckStatus};
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_pro::{
     apply_bates_and_footer_pdf, apply_watermark_pdf, crop_pdf_margins, export_annotations_xfdf,
-    export_referee_summary_markdown, rotate_pdf_pages, strip_pdf_metadata_double_blind,
-    AnnotationKind, MarkupColor, PdfProAnnotation,
+    export_referee_summary_markdown, merge_pdfs, organize_pdf_pages, rotate_pdf_pages,
+    strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp, PdfProAnnotation,
 };
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
@@ -72,6 +73,7 @@ pub struct ScientificaWorkbench {
     pdf_total_pages: usize,
     pdf_zoom_px: u32,
     pinned_page_index: Option<usize>,
+    bookmarked_pages: Vec<usize>,
     current_pdf_tile: Option<Arc<CachedPdfTile>>,
     pinned_pdf_tile: Option<Arc<CachedPdfTile>>,
     pdf_status_note: String,
@@ -129,6 +131,7 @@ impl ScientificaWorkbench {
             pdf_total_pages: 1,
             pdf_zoom_px: 840,
             pinned_page_index: None,
+            bookmarked_pages: Vec::new(),
             current_pdf_tile: None,
             pinned_pdf_tile: None,
             pdf_status_note,
@@ -324,6 +327,13 @@ impl ScientificaWorkbench {
             "bates" => ("bates", apply_bates_and_footer_pdf(&bytes, "STUDY-", 1, 4, "Page {page} of {total}", false, "all")),
             "crop" => ("cropped", crop_pdf_margins(&bytes, 6.0, 6.0, 6.0, 6.0, "all")),
             "blind" => ("blinded", strip_pdf_metadata_double_blind(&bytes)),
+            "blank_cover" => {
+                let mut ops = vec![PageRemapOp { source_page: 0, rotate_delta: 0 }];
+                for p in 1..=self.pdf_total_pages.max(1) {
+                    ops.push(PageRemapOp { source_page: p, rotate_delta: 0 });
+                }
+                ("with-cover", organize_pdf_pages(&bytes, &ops))
+            }
             _ => return,
         };
         match result {
@@ -355,6 +365,76 @@ impl ScientificaWorkbench {
                 self.toast = Some(format!("PDF Pro tool failed: {}", e));
             }
         }
+        cx.notify();
+    }
+
+    fn prompt_merge_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(src_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first before merging.".into());
+            cx.notify();
+            return;
+        };
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select a second PDF to append & merge".into()),
+        });
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = prompt.await {
+                if let Some(extra_path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |this, cx| {
+                        let src_path = PathBuf::from(&src_str);
+                        match (std::fs::read(&src_path), std::fs::read(&extra_path)) {
+                            (Ok(a), Ok(b)) => match merge_pdfs(&[&a, &b]) {
+                                Ok(merged) => {
+                                    let stem = src_path.file_stem().and_then(|s| s.to_str()).unwrap_or("paper");
+                                    let out_path = src_path.with_file_name(format!("{stem}-merged.pdf"));
+                                    if std::fs::write(&out_path, &merged).is_ok() {
+                                        if let Some(pid) = this.selected_pub_id.clone() {
+                                            let _ = this.store.attach_pdf(&pid, &out_path.to_string_lossy());
+                                            this.reload_publications();
+                                        }
+                                        this.toast = Some(format!(
+                                            "Merged PDF saved to {} ({:.1} KB).",
+                                            out_path.file_name().and_then(|s| s.to_str()).unwrap_or("merged.pdf"),
+                                            merged.len() as f64 / 1024.0
+                                        ));
+                                    }
+                                }
+                                Err(e) => this.toast = Some(format!("Merge error: {}", e)),
+                            },
+                            _ => this.toast = Some("Could not read both PDF files.".into()),
+                        }
+                        let _ = cx.update_window(win_handle, |_, window, _| {
+                            this.refresh_pdf_tile(Some(window));
+                        });
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn run_live_pdf_audit(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .current_pdf_tile
+            .as_ref()
+            .map(|t| t.extracted_text.clone())
+            .or_else(|| self.selected_pub().map(|p| format!("{}\n{}", p.title, p.abstract_text)))
+            .unwrap_or_default();
+        let stats = statcheck_text(&text);
+        let dec_errs = stats.iter().filter(|s| s.status == StatCheckStatus::DecisionError).count();
+        let leaks = audit_double_blind(&text, &[]);
+        self.toast = Some(format!(
+            "PDF Audit p.{}: {} statcheck tests ({} decision errors) · {} blind-review leak(s).",
+            self.pdf_page_index + 1,
+            stats.len(),
+            dec_errs,
+            leaks.len()
+        ));
         cx.notify();
     }
 
@@ -1233,10 +1313,23 @@ impl ScientificaWorkbench {
                             .border_color(theme.smoke)
                             .child(div().text_xs().text_color(theme.stone).child("PDF PRO:"))
                             .child(tool_btn("pro-rot", "Rotate p.90°", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("rotate", window, cx))))
+                            .child(tool_btn("pro-cover", "+Blank Cover", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("blank_cover", window, cx))))
+                            .child(tool_btn("pro-merge", "Merge PDF…", theme, cx.listener(|this, _, window, cx| this.prompt_merge_pdf(window, cx))))
                             .child(tool_btn("pro-wm", "Watermark", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("watermark", window, cx))))
                             .child(tool_btn("pro-bates", "Bates", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("bates", window, cx))))
                             .child(tool_btn("pro-crop", "Crop 6%", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("crop", window, cx))))
                             .child(tool_btn("pro-blind", "Blind Sanitize", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("blind", window, cx))))
+                            .child(tool_btn("pro-audit", "Audit p.", theme, cx.listener(|this, _, _, cx| this.run_live_pdf_audit(cx))))
+                            .child(tool_btn("pro-bm", if self.bookmarked_pages.contains(&self.pdf_page_index) { "★ Bookmarked" } else { "☆ Bookmark" }, theme, cx.listener(|this, _, _, cx| {
+                                let p = this.pdf_page_index;
+                                if let Some(pos) = this.bookmarked_pages.iter().position(|&x| x == p) {
+                                    this.bookmarked_pages.remove(pos);
+                                } else {
+                                    this.bookmarked_pages.push(p);
+                                    this.bookmarked_pages.sort_unstable();
+                                }
+                                cx.notify();
+                            })))
                             .child(tool_btn("pro-xfdf", "Copy .xfdf", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("xfdf", window, cx))))
                             .child(tool_btn("pro-refmd", "Copy Review .md", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("referee_md", window, cx)))),
                     );

@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path as AndroidPath
+import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -13,10 +16,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -38,11 +43,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -61,11 +71,16 @@ import com.aulenor.scientifica.core.PdfAnnotationColor
 import com.aulenor.scientifica.core.PdfAnnotationLedger
 import com.aulenor.scientifica.core.PdfBinaryProEngine
 import com.aulenor.scientifica.core.PdfMarkupKind
+import com.aulenor.scientifica.core.PdfNormPoint
+import com.aulenor.scientifica.core.PdfNormRect
 import com.aulenor.scientifica.core.PdfPageAnnotation
+import com.aulenor.scientifica.core.PdfPageRemapOp
 import com.aulenor.scientifica.core.PdfProExporters
 import com.aulenor.scientifica.core.PdfProMarkup
 import com.aulenor.scientifica.core.PdfReadingMode
 import com.aulenor.scientifica.core.PdfViewportMath
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -152,6 +167,110 @@ class NativePdfSession private constructor(
                 Canvas(bitmap).drawColor(android.graphics.Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap.asImageBitmap()
+            }
+        }
+    }
+
+    suspend fun exportBurnedPdfBytes(
+        markups: List<PdfProMarkup>,
+        signatureStrokesByPage: Map<Int, List<List<PdfNormPoint>>>
+    ): ByteArray = withContext(Dispatchers.IO) {
+        synchronized(renderLock) {
+            check(!isClosed) { "PDF session closed." }
+            val outPdf = PdfDocument()
+            try {
+                for (pageIdx in 0 until pageCount) {
+                    val pageNum = pageIdx + 1
+                    renderer.openPage(pageIdx).use { srcPage ->
+                        val pageW = srcPage.width.coerceAtLeast(100)
+                        val pageH = srcPage.height.coerceAtLeast(100)
+                        val scale = 2.0f // ~144-200 DPI crisp rasterized burn + forensic redaction
+                        val bmpW = (pageW * scale).roundToInt().coerceAtMost(2400)
+                        val bmpH = (pageH * scale).roundToInt().coerceAtMost(3200)
+                        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                        val c = Canvas(bmp)
+                        c.drawColor(android.graphics.Color.WHITE)
+                        srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+
+                        val pageMarks = markups.filter { it.page == pageNum }
+                        for (m in pageMarks) {
+                            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = m.color.argb.toInt()
+                                strokeCap = Paint.Cap.ROUND
+                                strokeJoin = Paint.Join.ROUND
+                            }
+                            when (m.kind) {
+                                PdfMarkupKind.INK -> if (m.points.size >= 2) {
+                                    paint.style = Paint.Style.STROKE
+                                    paint.strokeWidth = (m.strokeWidth.toFloat() * scale).coerceAtLeast(2f)
+                                    val path = AndroidPath()
+                                    path.moveTo((m.points[0].x * bmpW).toFloat(), (m.points[0].y * bmpH).toFloat())
+                                    for (pt in m.points.drop(1)) {
+                                        path.lineTo((pt.x * bmpW).toFloat(), (pt.y * bmpH).toFloat())
+                                    }
+                                    c.drawPath(path, paint)
+                                }
+                                PdfMarkupKind.RECT, PdfMarkupKind.STAMP -> m.rect?.let { r ->
+                                    paint.style = Paint.Style.STROKE
+                                    paint.strokeWidth = 3f * scale
+                                    val l = (r.x * bmpW).toFloat()
+                                    val t = (r.y * bmpH).toFloat()
+                                    val ri = ((r.x + r.w) * bmpW).toFloat()
+                                    val b = ((r.y + r.h) * bmpH).toFloat()
+                                    c.drawRect(l, t, ri, b, paint)
+                                    if (m.label.isNotBlank()) {
+                                        paint.style = Paint.Style.FILL
+                                        paint.textSize = 14f * scale
+                                        c.drawText(m.label, l + 6f * scale, (t + b) * 0.5f + 5f * scale, paint)
+                                    }
+                                }
+                                PdfMarkupKind.REDACTION -> m.rect?.let { r ->
+                                    // True forensic pixel overwrite: destroys underlying text irreversibly
+                                    paint.style = Paint.Style.FILL
+                                    paint.color = android.graphics.Color.rgb(8, 9, 11)
+                                    val l = (r.x * bmpW).toFloat()
+                                    val t = (r.y * bmpH).toFloat()
+                                    val ri = ((r.x + r.w) * bmpW).toFloat()
+                                    val b = ((r.y + r.h) * bmpH).toFloat()
+                                    c.drawRect(l, t, ri, b, paint)
+                                    paint.color = android.graphics.Color.WHITE
+                                    paint.textSize = 11f * scale
+                                    c.drawText("[REDACTED]", l + 4f * scale, (t + b) * 0.5f + 4f * scale, paint)
+                                }
+                                else -> {}
+                            }
+                        }
+
+                        // Burn touch-drawn signatures placed on this page
+                        signatureStrokesByPage[pageNum]?.forEach { stroke ->
+                            if (stroke.size >= 2) {
+                                val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = android.graphics.Color.rgb(20, 23, 28)
+                                    style = Paint.Style.STROKE
+                                    strokeWidth = 3f * scale
+                                    strokeCap = Paint.Cap.ROUND
+                                    strokeJoin = Paint.Join.ROUND
+                                }
+                                val path = AndroidPath()
+                                path.moveTo((stroke[0].x * bmpW).toFloat(), (stroke[0].y * bmpH).toFloat())
+                                for (pt in stroke.drop(1)) path.lineTo((pt.x * bmpW).toFloat(), (pt.y * bmpH).toFloat())
+                                c.drawPath(path, sp)
+                            }
+                        }
+
+                        val info = PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create()
+                        val outPage = outPdf.startPage(info)
+                        val destRect = android.graphics.Rect(0, 0, pageW, pageH)
+                        outPage.canvas.drawBitmap(bmp, null, destRect, null)
+                        outPdf.finishPage(outPage)
+                        bmp.recycle()
+                    }
+                }
+                val baos = ByteArrayOutputStream()
+                outPdf.writeTo(baos)
+                baos.toByteArray()
+            } finally {
+                outPdf.close()
             }
         }
     }
@@ -461,6 +580,14 @@ class PdfReaderStateHolder {
         ledger = ledger.removeAnnotation(id)
     }
 
+    suspend fun exportBurnedAndRedactedPdf(
+        markups: List<PdfProMarkup>,
+        signatureStrokesByPage: Map<Int, List<List<PdfNormPoint>>>
+    ): ByteArray {
+        val activeSession = session ?: error("No open PDF session.")
+        return activeSession.exportBurnedPdfBytes(markups, signatureStrokesByPage)
+    }
+
     fun closeSession() {
         openJob?.cancel()
         pageRenderJob?.cancel()
@@ -488,11 +615,22 @@ fun NativePdfReaderScreen(
 
     var showNotesSheet by remember { mutableStateOf(false) }
     var showProToolsSheet by remember { mutableStateOf(false) }
+    var showMarkupStrip by remember { mutableStateOf(false) }
+    var showSignDialog by remember { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
     var showReadingModeMenu by remember { mutableStateOf(false) }
     var notesFilterPageOnly by remember { mutableStateOf(false) }
     var pendingSaveBytes by remember { mutableStateOf<ByteArray?>(null) }
     var proBanner by remember { mutableStateOf<String?>(null) }
+
+    // Interactive On-Page Markup & Configurable Document Tools state
+    var activeTool by remember { mutableStateOf("pan") } // pan | ink | box | redact | stamp
+    var activeMarkupColor by remember { mutableStateOf(PdfAnnotationColor.RED) }
+    val pageMarkups = remember { mutableStateListOf<PdfProMarkup>() }
+    val pageSignatures = remember { mutableStateMapOf<Int, MutableList<List<PdfNormPoint>>>() }
+    var customWatermarkText by remember { mutableStateOf("CONFIDENTIAL - DRAFT") }
+    var customBatesPrefix by remember { mutableStateOf("STUDY-") }
+    var customCropPct by remember { mutableFloatStateOf(6f) }
 
     DisposableEffect(state, manageLifecycle) {
         onDispose {
@@ -532,6 +670,49 @@ fun NativePdfReaderScreen(
         }
     }
 
+    val mergePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { extraUri: Uri? ->
+        val srcUri = state.activeUri
+        if (extraUri != null && srcUri != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val a = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read base PDF failed")
+                    val b = context.contentResolver.openInputStream(extraUri)?.use { it.readBytes() } ?: error("Read second PDF failed")
+                    PdfBinaryProEngine.mergePdfs(listOf(a, b))
+                }.onSuccess { merged ->
+                    withContext(Dispatchers.Main) {
+                        val stem = state.documentTitle.removeSuffix(".pdf").ifBlank { "paper" }
+                        pendingSaveBytes = merged
+                        savePdfLauncher.launch("${stem}-merged.pdf")
+                    }
+                }.onFailure { err ->
+                    withContext(Dispatchers.Main) { proBanner = "Merge failed: ${err.message}" }
+                }
+            }
+        }
+    }
+
+    val importXfdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { xfdfUri: Uri? ->
+        if (xfdfUri != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val xml = context.contentResolver.openInputStream(xfdfUri)?.bufferedReader()?.use { it.readText() } ?: ""
+                    PdfProExporters.importXfdf(xml)
+                }.onSuccess { imported ->
+                    withContext(Dispatchers.Main) {
+                        pageMarkups.addAll(imported)
+                        proBanner = "Imported ${imported.size} XFDF annotation(s)."
+                    }
+                }.onFailure { err ->
+                    withContext(Dispatchers.Main) { proBanner = "XFDF import error: ${err.message}" }
+                }
+            }
+        }
+    }
+
     fun runAndroidPdfProAction(action: String) {
         val srcUri = state.activeUri ?: return
         val stem = state.documentTitle.removeSuffix(".pdf").ifBlank { "paper" }
@@ -541,10 +722,15 @@ fun NativePdfReaderScreen(
                     ?: error("Could not read active PDF bytes.")
                 when (action) {
                     "rotate" -> "${stem}-rotated.pdf" to PdfBinaryProEngine.rotatePages(srcBytes, "${state.currentPageIndex + 1}", 90)
-                    "watermark" -> "${stem}-watermarked.pdf" to PdfBinaryProEngine.applyWatermark(srcBytes, "CONFIDENTIAL - DRAFT")
-                    "bates" -> "${stem}-bates.pdf" to PdfBinaryProEngine.applyBates(srcBytes, prefix = "STUDY-", start = 1, digits = 4)
-                    "crop" -> "${stem}-cropped.pdf" to PdfBinaryProEngine.cropMargins(srcBytes, 6.0, 6.0, 6.0, 6.0, "all")
+                    "blankCover" -> {
+                        val ops = listOf(PdfPageRemapOp(0, 0)) + (1..state.pageCount.coerceAtLeast(1)).map { PdfPageRemapOp(it, 0) }
+                        "${stem}-with-cover.pdf" to PdfBinaryProEngine.organizePages(srcBytes, ops)
+                    }
+                    "watermark" -> "${stem}-watermarked.pdf" to PdfBinaryProEngine.applyWatermark(srcBytes, customWatermarkText.ifBlank { "DRAFT" })
+                    "bates" -> "${stem}-bates.pdf" to PdfBinaryProEngine.applyBates(srcBytes, prefix = customBatesPrefix, start = 1, digits = 4)
+                    "crop" -> "${stem}-cropped.pdf" to PdfBinaryProEngine.cropMargins(srcBytes, customCropPct.toDouble(), customCropPct.toDouble(), customCropPct.toDouble(), customCropPct.toDouble(), "all")
                     "blind" -> "${stem}-blinded.pdf" to PdfBinaryProEngine.stripMetadataDoubleBlind(srcBytes)
+                    "burnExport" -> "${stem}-annotated-redacted.pdf" to state.exportBurnedAndRedactedPdf(pageMarkups.toList(), pageSignatures.mapValues { it.value.toList() })
                     else -> error("Unknown action")
                 }
             }.onSuccess { (suggestedName, outBytes) ->
@@ -642,6 +828,8 @@ fun NativePdfReaderScreen(
                     showReadingModeMenu = false
                 },
                 onOpenAnotherPdf = ::launchPicker,
+                onToggleMarkupStrip = { showMarkupStrip = !showMarkupStrip },
+                isMarkupStripOpen = showMarkupStrip,
                 onOpenProTools = { showProToolsSheet = true },
                 onTogglePin = { state.togglePinCurrentPage(scope) },
                 onOpenNotes = {
@@ -649,6 +837,37 @@ fun NativePdfReaderScreen(
                     showNotesSheet = true
                 }
             )
+
+            AnimatedVisibility(visible = showMarkupStrip) {
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf("pan" to "Pan", "ink" to "Ink", "box" to "Box", "redact" to "Redact", "stamp" to "Stamp").forEach { (id, lbl) ->
+                            FilterChip(
+                                selected = activeTool == id,
+                                onClick = { activeTool = id },
+                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        AssistChip(onClick = { showSignDialog = true }, label = { Text("Sign", style = MaterialTheme.typography.labelSmall) })
+                        AssistChip(
+                            onClick = { if (pageMarkups.isNotEmpty()) pageMarkups.removeAt(pageMarkups.lastIndex) },
+                            enabled = pageMarkups.isNotEmpty(),
+                            label = { Text("Undo (${pageMarkups.size})", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        AssistChip(
+                            onClick = { runAndroidPdfProAction("burnExport") },
+                            label = { Text("Burn PDF", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            }
 
             if (!proBanner.isNullOrBlank()) {
                 Surface(color = ReaderTeal.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
@@ -696,6 +915,11 @@ fun NativePdfReaderScreen(
                 panOffset = state.panOffset,
                 currentPageOneBased = state.currentPageIndex + 1,
                 pageAnnotations = currentPageNotes,
+                activeTool = activeTool,
+                activeMarkupColor = activeMarkupColor,
+                pageMarkups = pageMarkups.filter { it.page == state.currentPageIndex + 1 },
+                pageSignatures = pageSignatures[state.currentPageIndex + 1].orEmpty(),
+                onAddMarkup = { pageMarkups.add(it) },
                 onViewportWidthMeasured = { widthPx ->
                     state.onViewportWidthChanged(widthPx, scope)
                 },
@@ -767,16 +991,38 @@ fun NativePdfReaderScreen(
             ) {
                 Text("PDF Pro Document Engineering (100% Local)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Pure-Kotlin ISO 32000 binary PDF transforms — zero cloud uploads.",
+                    "Pure-Kotlin ISO 32000 PDF 1.5+ & Android PdfDocument forensic redaction — zero cloud uploads.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 HorizontalDivider()
+                OutlinedTextField(
+                    value = customWatermarkText,
+                    onValueChange = { customWatermarkText = it },
+                    label = { Text("Watermark text") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customBatesPrefix,
+                        onValueChange = { customBatesPrefix = it },
+                        label = { Text("Bates prefix") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Crop margin: ${customCropPct.toInt()}%", style = MaterialTheme.typography.labelSmall)
+                        Slider(value = customCropPct, onValueChange = { customCropPct = it }, valueRange = 0f..20f)
+                    }
+                }
                 listOf(
+                    "burnExport" to "Burn ${pageMarkups.size} Marks & Forensic Redactions (PdfDocument)",
                     "rotate" to "Rotate Page ${state.currentPageIndex + 1} (90° CW)",
-                    "watermark" to "Apply Diagonal Watermark (CONFIDENTIAL - DRAFT)",
-                    "bates" to "Stamp Sequential Bates Numbers (STUDY-0001)",
-                    "crop" to "Crop Journal Margins (6% /CropBox Trim)",
+                    "blankCover" to "Insert Blank Cover Page",
+                    "watermark" to "Apply Watermark (“$customWatermarkText”)",
+                    "bates" to "Stamp Sequential Bates (“${customBatesPrefix}0001”)",
+                    "crop" to "Crop Margins (${customCropPct.toInt()}% /CropBox Trim)",
                     "blind" to "Double-Blind Metadata Sanitizer (Strip Info & XMP)"
                 ).forEach { (key, label) ->
                     OutlinedButton(
@@ -786,7 +1032,14 @@ fun NativePdfReaderScreen(
                         Text(label, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                HorizontalDivider()
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showProToolsSheet = false; mergePdfLauncher.launch(arrayOf("application/pdf")) }, modifier = Modifier.weight(1f)) {
+                        Text("Merge PDF…")
+                    }
+                    OutlinedButton(onClick = { showProToolsSheet = false; importXfdfLauncher.launch(arrayOf("application/xml", "text/xml", "*/*")) }, modifier = Modifier.weight(1f)) {
+                        Text("Import .xfdf")
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { shareXfdfOrReferee(true) }, modifier = Modifier.weight(1f)) {
                         Text("Export .xfdf")
@@ -798,6 +1051,63 @@ fun NativePdfReaderScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showSignDialog && state.hasOpenDocument) {
+        val draftStrokes = remember { mutableStateListOf<List<Offset>>() }
+        val activePts = remember { mutableStateListOf<Offset>() }
+        AlertDialog(
+            onDismissRequest = { showSignDialog = false },
+            title = { Text("Fill & Sign · p.${state.currentPageIndex + 1}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Draw your signature below; it embeds at the bottom-right of p.${state.currentPageIndex + 1}.", style = MaterialTheme.typography.bodySmall)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                            .pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragStart = { pos -> activePts.clear(); activePts.add(pos) },
+                                    onDrag = { change, _ -> change.consume(); activePts.add(change.position) },
+                                    onDragEnd = {
+                                        if (activePts.size >= 2) draftStrokes.add(activePts.toList())
+                                        activePts.clear()
+                                    }
+                                )
+                            }
+                    ) {
+                        ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+                            for (st in draftStrokes + listOf(activePts.toList())) {
+                                if (st.size < 2) continue
+                                val p = Path().apply { moveTo(st[0].x, st[0].y); st.drop(1).forEach { lineTo(it.x, it.y) } }
+                                drawPath(p, Color(0xFF14171C), style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = draftStrokes.isNotEmpty(),
+                    onClick = {
+                        val pageNum = state.currentPageIndex + 1
+                        val list = pageSignatures.getOrPut(pageNum) { mutableListOf() }
+                        for (st in draftStrokes) {
+                            list.add(st.map { pt -> PdfNormPoint(0.56 + (pt.x / 700.0).coerceIn(0.0, 0.36), 0.78 + (pt.y / 1400.0).coerceIn(0.0, 0.14)) })
+                        }
+                        showSignDialog = false
+                        proBanner = "Placed signature on p.$pageNum. Tap 'Burn PDF' to export."
+                    }
+                ) { Text("Place Signature") }
+            },
+            dismissButton = {
+                TextButton(onClick = { draftStrokes.clear(); activePts.clear(); showSignDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -943,6 +1253,8 @@ private fun ReaderHeaderStrip(
     onToggleReadingModeMenu: (Boolean) -> Unit,
     onSelectReadingMode: (PdfReadingMode) -> Unit,
     onOpenAnotherPdf: () -> Unit,
+    onToggleMarkupStrip: () -> Unit,
+    isMarkupStripOpen: Boolean,
     onOpenProTools: () -> Unit,
     onTogglePin: () -> Unit,
     onOpenNotes: () -> Unit
@@ -984,6 +1296,14 @@ private fun ReaderHeaderStrip(
                 Icon(
                     imageVector = Icons.Default.FolderOpen,
                     contentDescription = "Open another PDF"
+                )
+            }
+
+            IconButton(onClick = onToggleMarkupStrip) {
+                Icon(
+                    imageVector = Icons.Default.Draw,
+                    contentDescription = "Toggle on-page PDF markup tools",
+                    tint = if (isMarkupStripOpen) ReaderTeal else LocalContentColor.current
                 )
             }
 
@@ -1193,12 +1513,21 @@ private fun PdfPageViewport(
     panOffset: Offset,
     currentPageOneBased: Int,
     pageAnnotations: List<PdfPageAnnotation>,
+    activeTool: String,
+    activeMarkupColor: PdfAnnotationColor,
+    pageMarkups: List<PdfProMarkup>,
+    pageSignatures: List<List<PdfNormPoint>>,
+    onAddMarkup: (PdfProMarkup) -> Unit,
     onViewportWidthMeasured: (Int) -> Unit,
     onTransformGesture: (pan: Offset, zoom: Float, viewportWidth: Float, viewportHeight: Float) -> Unit,
     onDoubleTap: () -> Unit,
     onOpenCurrentPageNotes: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val liveInk = remember { mutableStateListOf<PdfNormPoint>() }
+    var liveBoxStart by remember { mutableStateOf<PdfNormPoint?>(null) }
+    var liveBoxEnd by remember { mutableStateOf<PdfNormPoint?>(null) }
+
     BoxWithConstraints(
         modifier = modifier
             .background(readingMode.backdropColor())
@@ -1213,22 +1542,87 @@ private fun PdfPageViewport(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
+        val gestureMod = if (activeTool == "pan") {
+            Modifier
                 .pointerInput(currentPageOneBased) {
                     detectTapGestures(onDoubleTap = { onDoubleTap() })
                 }
                 .pointerInput(currentPageOneBased, viewportWidthPx, viewportHeightPx) {
                     detectTransformGestures { _, pan, zoom, _ ->
-                        onTransformGesture(
-                            pan,
-                            zoom,
-                            viewportWidthPx.toFloat(),
-                            viewportHeightPx.toFloat()
-                        )
+                        onTransformGesture(pan, zoom, viewportWidthPx.toFloat(), viewportHeightPx.toFloat())
                     }
-                },
+                }
+        } else if (activeTool == "stamp") {
+            Modifier.pointerInput(currentPageOneBased, activeTool, viewportWidthPx, viewportHeightPx) {
+                detectTapGestures { tap ->
+                    val w = viewportWidthPx.coerceAtLeast(1).toDouble()
+                    val h = viewportHeightPx.coerceAtLeast(1).toDouble()
+                    val nx = (tap.x / w - 0.13).coerceIn(0.02, 0.72)
+                    val ny = (tap.y / h - 0.03).coerceIn(0.02, 0.90)
+                    onAddMarkup(
+                        PdfProMarkup(
+                            id = UUID.randomUUID().toString(),
+                            kind = PdfMarkupKind.STAMP,
+                            page = currentPageOneBased,
+                            color = PdfAnnotationColor.RED,
+                            rect = PdfNormRect(nx, ny, 0.26, 0.06),
+                            label = "PEER REVIEW"
+                        )
+                    )
+                }
+            }
+        } else {
+            Modifier.pointerInput(currentPageOneBased, activeTool, viewportWidthPx, viewportHeightPx) {
+                detectDragGestures(
+                    onDragStart = { pos ->
+                        val pt = PdfNormPoint((pos.x / viewportWidthPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0), (pos.y / viewportHeightPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0))
+                        if (activeTool == "ink") {
+                            liveInk.clear(); liveInk.add(pt)
+                        } else {
+                            liveBoxStart = pt; liveBoxEnd = pt
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val pt = PdfNormPoint((change.position.x / viewportWidthPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0), (change.position.y / viewportHeightPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0))
+                        if (activeTool == "ink") liveInk.add(pt) else liveBoxEnd = pt
+                    },
+                    onDragEnd = {
+                        if (activeTool == "ink" && liveInk.size >= 2) {
+                            onAddMarkup(
+                                PdfProMarkup(
+                                    id = UUID.randomUUID().toString(),
+                                    kind = PdfMarkupKind.INK,
+                                    page = currentPageOneBased,
+                                    color = activeMarkupColor,
+                                    points = liveInk.toList()
+                                )
+                            )
+                        } else if (liveBoxStart != null && liveBoxEnd != null) {
+                            val s = liveBoxStart!!; val e = liveBoxEnd!!
+                            val rx = minOf(s.x, e.x); val ry = minOf(s.y, e.y)
+                            val rw = kotlin.math.abs(e.x - s.x); val rh = kotlin.math.abs(e.y - s.y)
+                            if (rw > 0.015 && rh > 0.015) {
+                                onAddMarkup(
+                                    PdfProMarkup(
+                                        id = UUID.randomUUID().toString(),
+                                        kind = if (activeTool == "redact") PdfMarkupKind.REDACTION else PdfMarkupKind.RECT,
+                                        page = currentPageOneBased,
+                                        color = if (activeTool == "redact") PdfAnnotationColor.RED else activeMarkupColor,
+                                        rect = PdfNormRect(rx, ry, rw, rh),
+                                        label = if (activeTool == "redact") "[REDACTED]" else ""
+                                    )
+                                )
+                            }
+                        }
+                        liveInk.clear(); liveBoxStart = null; liveBoxEnd = null
+                    }
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier.fillMaxSize().then(gestureMod),
             contentAlignment = Alignment.Center
         ) {
             if (bitmap != null) {
@@ -1247,6 +1641,66 @@ private fun PdfPageViewport(
                             translationY = panOffset.y
                         }
                 )
+
+                // Interactive On-Page Vector Markup & Forensic Redaction Overlay
+                if (pageMarkups.isNotEmpty() || pageSignatures.isNotEmpty() || liveInk.size >= 2 || (liveBoxStart != null && liveBoxEnd != null)) {
+                    ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        for (m in pageMarkups) {
+                            val col = m.color.toComposeColor()
+                            when (m.kind) {
+                                PdfMarkupKind.INK -> if (m.points.size >= 2) {
+                                    val p = Path().apply {
+                                        moveTo((m.points[0].x * w).toFloat(), (m.points[0].y * h).toFloat())
+                                        m.points.drop(1).forEach { lineTo((it.x * w).toFloat(), (it.y * h).toFloat()) }
+                                    }
+                                    drawPath(p, col, style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                }
+                                PdfMarkupKind.RECT, PdfMarkupKind.STAMP -> m.rect?.let { r ->
+                                    drawRect(
+                                        color = col,
+                                        topLeft = Offset((r.x * w).toFloat(), (r.y * h).toFloat()),
+                                        size = Size((r.w * w).toFloat(), (r.h * h).toFloat()),
+                                        style = Stroke(width = 5f)
+                                    )
+                                }
+                                PdfMarkupKind.REDACTION -> m.rect?.let { r ->
+                                    drawRect(
+                                        color = Color(0xE608090B),
+                                        topLeft = Offset((r.x * w).toFloat(), (r.y * h).toFloat()),
+                                        size = Size((r.w * w).toFloat(), (r.h * h).toFloat())
+                                    )
+                                }
+                                else -> {}
+                            }
+                        }
+                        for (sig in pageSignatures) {
+                            if (sig.size < 2) continue
+                            val p = Path().apply {
+                                moveTo((sig[0].x * w).toFloat(), (sig[0].y * h).toFloat())
+                                sig.drop(1).forEach { lineTo((it.x * w).toFloat(), (it.y * h).toFloat()) }
+                            }
+                            drawPath(p, Color(0xFF14171C), style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        }
+                        if (liveInk.size >= 2) {
+                            val p = Path().apply {
+                                moveTo((liveInk[0].x * w).toFloat(), (liveInk[0].y * h).toFloat())
+                                liveInk.drop(1).forEach { lineTo((it.x * w).toFloat(), (it.y * h).toFloat()) }
+                            }
+                            drawPath(p, activeMarkupColor.toComposeColor(), style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        }
+                        if (liveBoxStart != null && liveBoxEnd != null) {
+                            val s = liveBoxStart!!; val e = liveBoxEnd!!
+                            drawRect(
+                                color = if (activeTool == "redact") Color(0x88DC2626) else activeMarkupColor.toComposeColor(),
+                                topLeft = Offset((minOf(s.x, e.x) * w).toFloat(), (minOf(s.y, e.y) * h).toFloat()),
+                                size = Size((kotlin.math.abs(e.x - s.x) * w).toFloat(), (kotlin.math.abs(e.y - s.y) * h).toFloat()),
+                                style = Stroke(width = 4f)
+                            )
+                        }
+                    }
+                }
             }
 
             if (isRendering) {

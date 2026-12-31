@@ -85,6 +85,7 @@ import {
   STAMP_PRESETS,
   exportAnnotationsXfdf,
   exportRefereeSummaryMarkdown,
+  importAnnotationsXfdf,
   loadPageAnnotations,
   loadPdfBookmarks,
   loadReaderViewState,
@@ -540,6 +541,7 @@ export function PDFStudioReader({
   const [downloadProgress, setDownloadProgress] = useState<PDFDownloadProgress | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const xfdfInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const canvasStageRef = useRef<HTMLDivElement | null>(null);
   const onPagesExtractedRef = useRef(onPagesExtracted);
@@ -3357,6 +3359,40 @@ export function PDFStudioReader({
                     ))}
                   </div>
                   <div className="flex items-center gap-1">
+                    <input
+                      ref={xfdfInputRef}
+                      type="file"
+                      accept=".xfdf,.xml,application/vnd.adobe.xfdf,text/xml"
+                      className="hidden"
+                      onChange={async e => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        try {
+                          const xml = await f.text();
+                          const imported = importAnnotationsXfdf(xml);
+                          if (imported.length === 0) {
+                            onToast("No annotations found in that XFDF file.");
+                            return;
+                          }
+                          commitAnnotations(prev => {
+                            const existingIds = new Set(prev.map(a => a.id));
+                            return [...prev, ...imported.filter(a => !existingIds.has(a.id))];
+                          });
+                          onToast(`Imported ${imported.length} annotation(s) from ${f.name}.`);
+                        } catch {
+                          onToast("Could not parse XFDF file.");
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => xfdfInputRef.current?.click()}
+                      title="Import Adobe Acrobat / Zotero / Scientifica .xfdf annotations"
+                      className="rounded border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-0.5 text-[var(--ink)] hover:border-[var(--accent)]"
+                    >
+                      +XFDF
+                    </button>
                     <button
                       type="button"
                       disabled={annotations.length === 0}
