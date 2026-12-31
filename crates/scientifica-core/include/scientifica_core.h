@@ -29,6 +29,9 @@ char *scientifica_extract_table_json(const char *payload_utf8);
 char *scientifica_export_xfdf(const char *annots_json, const char *file_name_utf8);
 char *scientifica_import_xfdf_json(const char *xfdf_utf8);
 char *scientifica_pdf_blind_sanitize_file(const char *in_path_utf8, const char *out_path_utf8);
+char *scientifica_pdf_extract_text_json(const char *path_utf8);
+char *scientifica_pdf_audit_file_json(const char *path_utf8, const char *deny_csv_utf8);
+char *scientifica_pdf_diff_files_json(const char *v1_path_utf8, const char *v2_path_utf8);
 
 #ifdef __cplusplus
 }

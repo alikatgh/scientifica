@@ -122,4 +122,53 @@ class PdfProEngineTest {
         assertTrue(s.contains("/FSciFont"))
         assertTrue(!s.contains("/Type /XRef"))
     }
+
+    @Test
+    fun extractsFlateAndToUnicodePdfTextSplitsDiffsAndAuditsBinaryPdfs() {
+        val streamSrc = "BT /F1 12 Tf 72 720 Td (Cohort t(28) = 1.20, p = 0.012) Tj 0 -18 Td <00410042> Tj 0 -18 Td (Code at github.com/my-lab/secret) Tj ET".toByteArray(StandardCharsets.ISO_8859_1)
+        val deflater = java.util.zip.Deflater()
+        deflater.setInput(streamSrc); deflater.finish()
+        val compOut = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        while (!deflater.finished()) { val n = deflater.deflate(buf); compOut.write(buf, 0, n) }
+        deflater.end()
+        val comp = compOut.toByteArray()
+
+        val cmap = "/CIDInit /ProcSet findresource begin\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfchar\n<0041> <0041>\n<0042> <0042>\nendbfchar\nendcmap\n"
+        val pdfOut = java.io.ByteArrayOutputStream()
+        pdfOut.write("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("2 0 obj\n<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("4 0 obj\n<< /Filter /FlateDecode /Length ${comp.size} >>\nstream\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write(comp)
+        pdfOut.write("\nendstream\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /ToUnicode 6 0 R >>\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("6 0 obj\n<< /Length ${cmap.length} >>\nstream\n$cmap\nendstream\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("7 0 obj\n<< /Title (Trial Draft) /Author (Dr. Jane Doe) >>\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        pdfOut.write("trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n0\n%%EOF\n".toByteArray(StandardCharsets.ISO_8859_1))
+        val pdfV1 = pdfOut.toByteArray()
+
+        val pages = PdfBinaryProEngine.extractPagesText(pdfV1)
+        assertEquals(1, pages.size)
+        assertTrue(pages[0].second.contains("t(28) = 1.20, p = 0.012"))
+        assertTrue(pages[0].second.contains("AB"))
+
+        val meta = PdfBinaryProEngine.readMetadata(pdfV1)
+        assertEquals("Trial Draft", meta.title)
+        assertEquals("Dr. Jane Doe", meta.author)
+
+        val audit = PdfBinaryProEngine.auditPdfBytes(pdfV1)
+        assertEquals(1, audit.decisionErrors)
+        assertTrue(audit.blindLeaks.isNotEmpty())
+        assertTrue(audit.metadataLeaks.isNotEmpty())
+
+        val pdfV2 = PdfBinaryProEngine.createMinimalPdf("V2", "", listOf("Cohort t(28) = 1.20, p = 0.240", "Second page"))
+        val splits = PdfBinaryProEngine.splitPages(pdfV2)
+        assertEquals(2, splits.size)
+        assertEquals("Second page", PdfBinaryProEngine.extractPagesText(splits[1].second)[0].second)
+
+        val diffs = PdfBinaryProEngine.diffPdfBytes(pdfV1, pdfV2)
+        assertEquals(2, diffs.size)
+        assertTrue(diffs[0].changedNumbers.any { it.before.contains("0.012") && it.after.contains("0.240") })
+    }
 }

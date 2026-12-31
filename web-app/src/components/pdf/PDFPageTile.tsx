@@ -12,6 +12,7 @@ import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { AlertCircle, Check, Loader2, MessageSquare, Trash2, X } from "lucide-react";
 import {
   MARKUP_COLORS,
+  MARKUP_COLOR_LIST,
   type MarkupColor,
   type MarkupTool,
   type NormPoint,
@@ -146,46 +147,97 @@ export function PDFPageTile({
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextDraft, setEditingTextDraft] = useState("");
 
-  // Drag-to-move placed Stamps, Signatures, Text Callouts & Sticky Notes in Select mode
-  const [movingAnn, setMovingAnn] = useState<{
+  // Universal Drag-to-Move & Bottom-Right Resize for all placed objects in Select mode
+  const [transformAnn, setTransformAnn] = useState<{
     ann: PageAnnotation;
+    mode: "move" | "resize";
     startClientX: number;
     startClientY: number;
     dx: number;
     dy: number;
     moved: boolean;
   } | null>(null);
+  const lastDragMovedRef = useRef(false);
 
-  const beginMovePlaced = (e: React.PointerEvent<HTMLElement>, ann: PageAnnotation) => {
+  // Right-click context menu on annotations or empty page surface
+  const [ctxMenu, setCtxMenu] = useState<{
+    xPct: number;
+    yPct: number;
+    ann?: PageAnnotation;
+  } | null>(null);
+
+  const beginTransformPlaced = (
+    e: React.PointerEvent<HTMLElement>,
+    ann: PageAnnotation,
+    mode: "move" | "resize" = "move"
+  ) => {
     if (tool !== "select" || e.button !== 0) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setMovingAnn({ ann, startClientX: e.clientX, startClientY: e.clientY, dx: 0, dy: 0, moved: false });
+    setCtxMenu(null);
+    lastDragMovedRef.current = false;
+    setTransformAnn({ ann, mode, startClientX: e.clientX, startClientY: e.clientY, dx: 0, dy: 0, moved: false });
   };
 
-  const stepMovePlaced = (e: React.PointerEvent<HTMLElement>) => {
-    if (!movingAnn) return;
+  const stepTransformPlaced = (e: React.PointerEvent<HTMLElement>) => {
+    if (!transformAnn) return;
     const box = pageBoxRef.current?.getBoundingClientRect();
     if (!box || box.width <= 0 || box.height <= 0) return;
-    const dx = (e.clientX - movingAnn.startClientX) / box.width;
-    const dy = (e.clientY - movingAnn.startClientY) / box.height;
-    const moved = movingAnn.moved || Math.hypot(e.clientX - movingAnn.startClientX, e.clientY - movingAnn.startClientY) > 4;
-    setMovingAnn(prev => (prev ? { ...prev, dx, dy, moved } : null));
+    const dx = (e.clientX - transformAnn.startClientX) / box.width;
+    const dy = (e.clientY - transformAnn.startClientY) / box.height;
+    const moved =
+      transformAnn.moved ||
+      Math.hypot(e.clientX - transformAnn.startClientX, e.clientY - transformAnn.startClientY) > 4;
+    setTransformAnn(prev => (prev ? { ...prev, dx, dy, moved } : null));
   };
 
-  const commitMovePlaced = () => {
-    if (!movingAnn) return;
-    const { ann, dx, dy, moved } = movingAnn;
-    setMovingAnn(null);
-    if (!moved || !onUpdateAnnotation) return;
-    if (ann.kind === "stamp" || ann.kind === "signature") {
-      const scr = canonicalToScreenRect(ann.rect, rotation);
-      const nextScr: NormRect = {
-        x: Math.max(0, Math.min(1 - scr.w, scr.x + dx)),
-        y: Math.max(0, Math.min(1 - scr.h, scr.y + dy)),
-        w: scr.w,
-        h: scr.h,
+  const previewScreenRect = (baseR: NormRect, annId: string): NormRect => {
+    if (!transformAnn || transformAnn.ann.id !== annId) return baseR;
+    if (transformAnn.mode === "resize") {
+      return {
+        x: baseR.x,
+        y: baseR.y,
+        w: Math.max(0.025, Math.min(1 - baseR.x, baseR.w + transformAnn.dx)),
+        h: Math.max(0.018, Math.min(1 - baseR.y, baseR.h + transformAnn.dy)),
       };
+    }
+    return {
+      x: Math.max(0, Math.min(1 - baseR.w, baseR.x + transformAnn.dx)),
+      y: Math.max(0, Math.min(1 - baseR.h, baseR.y + transformAnn.dy)),
+      w: baseR.w,
+      h: baseR.h,
+    };
+  };
+
+  const commitTransformPlaced = () => {
+    if (!transformAnn) return;
+    const { ann, mode, dx, dy, moved } = transformAnn;
+    lastDragMovedRef.current = moved;
+    setTransformAnn(null);
+    if (!moved || !onUpdateAnnotation) return;
+    if (
+      ann.kind === "stamp" ||
+      ann.kind === "signature" ||
+      ann.kind === "rect" ||
+      ann.kind === "ellipse" ||
+      ann.kind === "areaHighlight" ||
+      ann.kind === "redaction"
+    ) {
+      const scr = canonicalToScreenRect(ann.rect, rotation);
+      const nextScr: NormRect =
+        mode === "resize"
+          ? {
+              x: scr.x,
+              y: scr.y,
+              w: Math.max(0.025, Math.min(1 - scr.x, scr.w + dx)),
+              h: Math.max(0.018, Math.min(1 - scr.y, scr.h + dy)),
+            }
+          : {
+              x: Math.max(0, Math.min(1 - scr.w, scr.x + dx)),
+              y: Math.max(0, Math.min(1 - scr.h, scr.y + dy)),
+              w: scr.w,
+              h: scr.h,
+            };
       onUpdateAnnotation({ ...ann, rect: screenToCanonicalRect(nextScr, rotation) });
     } else if (ann.kind === "note" || ann.kind === "text") {
       const scr = canonicalToScreenPoint({ x: ann.x, y: ann.y }, rotation);
@@ -195,6 +247,14 @@ export function PDFPageTile({
       );
       onUpdateAnnotation({ ...ann, x: nextCanon.x, y: nextCanon.y });
     }
+  };
+
+  const openAnnotationContextMenu = (e: React.MouseEvent, ann?: PageAnnotation) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pt = getScreenPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    setCtxMenu({ xPct: Math.min(72, Math.max(2, pt.x * 100)), yPct: Math.min(78, Math.max(2, pt.y * 100)), ann });
   };
 
   const isRotatedSideways = rotation % 180 !== 0;
@@ -736,6 +796,8 @@ export function PDFPageTile({
       <div
         ref={pageBoxRef}
         data-pdf-page-box={pageNumber}
+        onContextMenu={e => openAnnotationContextMenu(e)}
+        onClick={() => ctxMenu && setCtxMenu(null)}
         className="relative border border-[var(--border)] bg-white"
         style={{
           width: `${width}px`,
@@ -799,7 +861,7 @@ export function PDFPageTile({
                   );
                 }
                 if (ann.kind === "areaHighlight") {
-                  const r = canonicalToScreenRect(ann.rect, rotation);
+                  const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);
                   return (
                     <rect
                       key={ann.id}
@@ -932,7 +994,7 @@ export function PDFPageTile({
                   );
                 }
                 if (ann.kind === "rect") {
-                  const r = canonicalToScreenRect(ann.rect, rotation);
+                  const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);
                   return (
                     <rect
                       key={ann.id}
@@ -951,7 +1013,7 @@ export function PDFPageTile({
                   );
                 }
                 if (ann.kind === "ellipse") {
-                  const r = canonicalToScreenRect(ann.rect, rotation);
+                  const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);
                   return (
                     <ellipse
                       key={ann.id}
@@ -970,7 +1032,7 @@ export function PDFPageTile({
                   );
                 }
                 if (ann.kind === "redaction") {
-                  const r = canonicalToScreenRect(ann.rect, rotation);
+                  const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);
                   return (
                     <rect
                       key={ann.id}
@@ -1153,23 +1215,69 @@ export function PDFPageTile({
           )}
         </div>
 
-        {/* 7. Unclipped Overlay Layer: Stamps, Signatures, Measure Labels, Text Callouts & Sticky Note Popovers */}
+        {/* 7. Unclipped Overlay Layer: Stamps, Signatures, Shapes Move/Resize, Text Callouts & Sticky Note Popovers */}
         <div className="pointer-events-none absolute inset-0 z-[6]">
           {annotations.map(ann => {
+            if (ann.kind === "rect" || ann.kind === "ellipse" || ann.kind === "areaHighlight" || ann.kind === "redaction") {
+              const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);
+              const showRedactionText = ann.kind === "redaction" && ann.overlayText;
+              if (tool !== "select" && !showRedactionText) return null;
+              return (
+                <div
+                  key={`${ann.id}-box`}
+                  onPointerDown={e => beginTransformPlaced(e, ann, "move")}
+                  onPointerMove={stepTransformPlaced}
+                  onPointerUp={commitTransformPlaced}
+                  onPointerCancel={() => setTransformAnn(null)}
+                  onContextMenu={e => openAnnotationContextMenu(e, ann)}
+                  onClick={e => {
+                    e.stopPropagation();
+                    if (tool === "eraser") onDeleteAnnotation?.(ann.id);
+                  }}
+                  style={{
+                    left: `${r.x * 100}%`,
+                    top: `${r.y * 100}%`,
+                    width: `${r.w * 100}%`,
+                    height: `${r.h * 100}%`,
+                  }}
+                  className={`group pointer-events-auto absolute touch-none ${
+                    tool === "eraser"
+                      ? "cursor-pointer"
+                      : tool === "select"
+                        ? "cursor-move hover:ring-1 hover:ring-[var(--accent)]"
+                        : ""
+                  }`}
+                >
+                  {showRedactionText && (
+                    <div className="flex h-full w-full items-center justify-center overflow-hidden font-mono text-[9px] font-bold tracking-wider text-white select-none">
+                      {ann.overlayText}
+                    </div>
+                  )}
+                  {tool === "select" && (
+                    <div
+                      title="Drag corner to resize"
+                      onPointerDown={e => beginTransformPlaced(e, ann, "resize")}
+                      onPointerMove={stepTransformPlaced}
+                      onPointerUp={commitTransformPlaced}
+                      onPointerCancel={() => setTransformAnn(null)}
+                      className="absolute -right-1 -bottom-1 h-2.5 w-2.5 cursor-nwse-resize rounded-xs border border-white bg-[var(--accent)] opacity-0 shadow-xs transition-opacity group-hover:opacity-100"
+                    />
+                  )}
+                </div>
+              );
+            }
+
             if (ann.kind === "stamp") {
-              const baseR = canonicalToScreenRect(ann.rect, rotation);
-              const isMoving = movingAnn?.ann.id === ann.id;
-              const r = isMoving
-                ? { ...baseR, x: Math.max(0, Math.min(1 - baseR.w, baseR.x + movingAnn.dx)), y: Math.max(0, Math.min(1 - baseR.h, baseR.y + movingAnn.dy)) }
-                : baseR;
+              const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);
               const col = MARKUP_COLORS[ann.color];
               return (
                 <div
                   key={ann.id}
-                  onPointerDown={e => beginMovePlaced(e, ann)}
-                  onPointerMove={stepMovePlaced}
-                  onPointerUp={commitMovePlaced}
-                  onPointerCancel={() => setMovingAnn(null)}
+                  onPointerDown={e => beginTransformPlaced(e, ann, "move")}
+                  onPointerMove={stepTransformPlaced}
+                  onPointerUp={commitTransformPlaced}
+                  onPointerCancel={() => setTransformAnn(null)}
+                  onContextMenu={e => openAnnotationContextMenu(e, ann)}
                   onClick={e => {
                     e.stopPropagation();
                     if (tool === "eraser") onDeleteAnnotation?.(ann.id);
@@ -1183,7 +1291,7 @@ export function PDFPageTile({
                     color: col.hex,
                     backgroundColor: "rgba(255,255,255,0.84)",
                   }}
-                  className={`pointer-events-auto absolute flex flex-col justify-center rounded-xs border-2 px-2 py-0.5 select-none touch-none ${
+                  className={`group pointer-events-auto absolute flex flex-col justify-center rounded-xs border-2 px-2 py-0.5 select-none touch-none ${
                     tool === "eraser" ? "cursor-pointer ring-2 ring-red-400" : tool === "select" ? "cursor-move" : ""
                   }`}
                 >
@@ -1195,23 +1303,30 @@ export function PDFPageTile({
                       {ann.sublabel}
                     </div>
                   )}
+                  {tool === "select" && (
+                    <div
+                      title="Drag corner to resize"
+                      onPointerDown={e => beginTransformPlaced(e, ann, "resize")}
+                      onPointerMove={stepTransformPlaced}
+                      onPointerUp={commitTransformPlaced}
+                      onPointerCancel={() => setTransformAnn(null)}
+                      className="absolute -right-1 -bottom-1 h-2.5 w-2.5 cursor-nwse-resize rounded-xs border border-white bg-[var(--accent)] opacity-0 shadow-xs transition-opacity group-hover:opacity-100"
+                    />
+                  )}
                 </div>
               );
             }
 
             if (ann.kind === "signature") {
-              const baseR = canonicalToScreenRect(ann.rect, rotation);
-              const isMoving = movingAnn?.ann.id === ann.id;
-              const r = isMoving
-                ? { ...baseR, x: Math.max(0, Math.min(1 - baseR.w, baseR.x + movingAnn.dx)), y: Math.max(0, Math.min(1 - baseR.h, baseR.y + movingAnn.dy)) }
-                : baseR;
+              const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);
               return (
                 <div
                   key={ann.id}
-                  onPointerDown={e => beginMovePlaced(e, ann)}
-                  onPointerMove={stepMovePlaced}
-                  onPointerUp={commitMovePlaced}
-                  onPointerCancel={() => setMovingAnn(null)}
+                  onPointerDown={e => beginTransformPlaced(e, ann, "move")}
+                  onPointerMove={stepTransformPlaced}
+                  onPointerUp={commitTransformPlaced}
+                  onPointerCancel={() => setTransformAnn(null)}
+                  onContextMenu={e => openAnnotationContextMenu(e, ann)}
                   onClick={e => {
                     e.stopPropagation();
                     if (tool === "eraser") onDeleteAnnotation?.(ann.id);
@@ -1222,11 +1337,21 @@ export function PDFPageTile({
                     width: `${r.w * 100}%`,
                     height: `${r.h * 100}%`,
                   }}
-                  className={`pointer-events-auto absolute flex items-center justify-center touch-none ${
+                  className={`group pointer-events-auto absolute flex items-center justify-center touch-none ${
                     tool === "eraser" ? "cursor-pointer rounded ring-2 ring-red-400" : tool === "select" ? "cursor-move hover:ring-1 hover:ring-[var(--accent)]" : ""
                   }`}
                 >
                   <img src={ann.dataUrl} alt={ann.signerName || "Signature"} className="h-full w-full object-contain" />
+                  {tool === "select" && (
+                    <div
+                      title="Drag corner to resize"
+                      onPointerDown={e => beginTransformPlaced(e, ann, "resize")}
+                      onPointerMove={stepTransformPlaced}
+                      onPointerUp={commitTransformPlaced}
+                      onPointerCancel={() => setTransformAnn(null)}
+                      className="absolute -right-1 -bottom-1 h-2.5 w-2.5 cursor-nwse-resize rounded-xs border border-white bg-[var(--accent)] opacity-0 shadow-xs transition-opacity group-hover:opacity-100"
+                    />
+                  )}
                 </div>
               );
             }
@@ -1239,6 +1364,7 @@ export function PDFPageTile({
               return (
                 <div
                   key={ann.id}
+                  onContextMenu={e => openAnnotationContextMenu(e, ann)}
                   onClick={e => {
                     e.stopPropagation();
                     if (tool === "eraser") onDeleteAnnotation?.(ann.id);
@@ -1256,38 +1382,27 @@ export function PDFPageTile({
               );
             }
 
-            if (ann.kind === "redaction" && ann.overlayText) {
-              const r = canonicalToScreenRect(ann.rect, rotation);
-              return (
-                <div
-                  key={`${ann.id}-lbl`}
-                  onClick={e => {
-                    e.stopPropagation();
-                    if (tool === "eraser") onDeleteAnnotation?.(ann.id);
-                  }}
-                  style={{
-                    left: `${r.x * 100}%`,
-                    top: `${r.y * 100}%`,
-                    width: `${r.w * 100}%`,
-                    height: `${r.h * 100}%`,
-                  }}
-                  className={`pointer-events-auto absolute flex items-center justify-center overflow-hidden font-mono text-[9px] font-bold tracking-wider text-white select-none ${
-                    tool === "eraser" ? "cursor-pointer" : ""
-                  }`}
-                >
-                  {ann.overlayText}
-                </div>
-              );
-            }
-
             if (ann.kind === "text") {
-              const p = canonicalToScreenPoint({ x: ann.x, y: ann.y }, rotation);
+              const baseP = canonicalToScreenPoint({ x: ann.x, y: ann.y }, rotation);
+              const isMoving = transformAnn?.ann.id === ann.id;
+              const p = isMoving
+                ? { x: Math.max(0.01, Math.min(0.95, baseP.x + transformAnn.dx)), y: Math.max(0.01, Math.min(0.95, baseP.y + transformAnn.dy)) }
+                : baseP;
               const isEditing = editingTextId === ann.id;
               return (
                 <div
                   key={ann.id}
+                  onPointerDown={e => !isEditing && beginTransformPlaced(e, ann, "move")}
+                  onPointerMove={stepTransformPlaced}
+                  onPointerUp={commitTransformPlaced}
+                  onPointerCancel={() => setTransformAnn(null)}
+                  onContextMenu={e => openAnnotationContextMenu(e, ann)}
                   onClick={e => {
                     e.stopPropagation();
+                    if (lastDragMovedRef.current) {
+                      lastDragMovedRef.current = false;
+                      return;
+                    }
                     if (tool === "eraser") {
                       onDeleteAnnotation?.(ann.id);
                     } else if (!isEditing) {
@@ -1301,10 +1416,10 @@ export function PDFPageTile({
                     color: MARKUP_COLORS[ann.color].hex,
                     fontSize: `${Math.max(10, Math.round(ann.fontSize * scale))}px`,
                   }}
-                  className={`pointer-events-auto absolute max-w-[48%] whitespace-pre-wrap rounded px-1 py-0.5 font-sans font-medium leading-tight ${
+                  className={`pointer-events-auto absolute max-w-[48%] whitespace-pre-wrap rounded px-1 py-0.5 font-sans font-medium leading-tight touch-none ${
                     tool === "eraser"
                       ? "cursor-pointer bg-red-100/80 ring-1 ring-red-400"
-                      : "cursor-text bg-[#fbfbf8]/90 hover:ring-1 hover:ring-[var(--border-strong)]"
+                      : "cursor-move bg-[#fbfbf8]/90 hover:ring-1 hover:ring-[var(--border-strong)]"
                   }`}
                 >
                   {isEditing ? (
@@ -1332,7 +1447,11 @@ export function PDFPageTile({
             }
 
             if (ann.kind === "note") {
-              const p = canonicalToScreenPoint({ x: ann.x, y: ann.y }, rotation);
+              const baseP = canonicalToScreenPoint({ x: ann.x, y: ann.y }, rotation);
+              const isMoving = transformAnn?.ann.id === ann.id;
+              const p = isMoving
+                ? { x: Math.max(0.02, Math.min(0.98, baseP.x + transformAnn.dx)), y: Math.max(0.02, Math.min(0.98, baseP.y + transformAnn.dy)) }
+                : baseP;
               const isOpen = openNoteId === ann.id;
               // P1 FIX: Flip popover left/up near right or bottom page edges so it is NEVER clipped!
               const flipLeft = p.x > 0.58;
@@ -1346,9 +1465,18 @@ export function PDFPageTile({
                 >
                   <button
                     type="button"
-                    title={ann.text}
+                    title={`${ann.text} (drag to move, right-click for options)`}
+                    onPointerDown={e => beginTransformPlaced(e, ann, "move")}
+                    onPointerMove={stepTransformPlaced}
+                    onPointerUp={commitTransformPlaced}
+                    onPointerCancel={() => setTransformAnn(null)}
+                    onContextMenu={e => openAnnotationContextMenu(e, ann)}
                     onClick={e => {
                       e.stopPropagation();
+                      if (lastDragMovedRef.current) {
+                        lastDragMovedRef.current = false;
+                        return;
+                      }
                       if (tool === "eraser") {
                         onDeleteAnnotation?.(ann.id);
                       } else if (isOpen) {
@@ -1362,7 +1490,7 @@ export function PDFPageTile({
                       }
                     }}
                     style={{ backgroundColor: MARKUP_COLORS[ann.color].hex }}
-                    className="flex h-6 w-6 items-center justify-center rounded border border-white text-white shadow-sm hover:scale-105"
+                    className="flex h-6 w-6 cursor-move items-center justify-center rounded border border-white text-white shadow-sm touch-none hover:scale-105"
                   >
                     <MessageSquare className="h-3 w-3" />
                   </button>
@@ -1422,6 +1550,135 @@ export function PDFPageTile({
             }
             return null;
           })}
+
+          {/* Right-Click Context Menu on Annotation or Empty Page */}
+          {ctxMenu && (
+            <div
+              onClick={e => e.stopPropagation()}
+              style={{ left: `${ctxMenu.xPct}%`, top: `${ctxMenu.yPct}%` }}
+              className="pointer-events-auto absolute z-40 w-44 rounded border border-[var(--border-strong)] bg-[var(--bg)] p-1 font-mono text-[11px] shadow-xl"
+            >
+              {ctxMenu.ann ? (
+                <>
+                  <div className="border-b border-[var(--border)] px-2 py-1 text-[10px] text-[var(--muted)] uppercase">
+                    {ctxMenu.ann.kind} · p.{pageNumber}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const a = ctxMenu.ann!;
+                      const idx = MARKUP_COLOR_LIST.indexOf(a.color);
+                      const nextCol = MARKUP_COLOR_LIST[(idx + 1) % MARKUP_COLOR_LIST.length]!;
+                      onUpdateAnnotation?.({ ...a, color: nextCol });
+                      setCtxMenu(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                  >
+                    <span>Cycle Color</span>
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: MARKUP_COLORS[ctxMenu.ann.color].hex }} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const a = ctxMenu.ann!;
+                      onUpdateAnnotation?.({ ...a, status: a.status === "resolved" ? "open" : "resolved" });
+                      setCtxMenu(null);
+                    }}
+                    className="block w-full rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                  >
+                    {ctxMenu.ann.status === "resolved" ? "Reopen Mark" : "Mark Resolved"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const a = ctxMenu.ann!;
+                      const id = `ann-dup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                      if ("rect" in a) {
+                        onAddAnnotation?.({
+                          ...a,
+                          id,
+                          rect: { ...a.rect, x: Math.min(0.92, a.rect.x + 0.02), y: Math.min(0.92, a.rect.y + 0.02) },
+                        });
+                      } else if ("x" in a) {
+                        onAddAnnotation?.({
+                          ...a,
+                          id,
+                          x: Math.min(0.95, a.x + 0.03),
+                          y: Math.min(0.95, a.y + 0.03),
+                        });
+                      }
+                      setCtxMenu(null);
+                    }}
+                    className="block w-full rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                  >
+                    Duplicate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteAnnotation?.(ctxMenu.ann!.id);
+                      setCtxMenu(null);
+                    }}
+                    className="block w-full rounded px-2 py-1 text-left text-[var(--danger)] hover:bg-red-50"
+                  >
+                    Delete
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="border-b border-[var(--border)] px-2 py-1 text-[10px] text-[var(--muted)]">
+                    Page {pageNumber} Quick Markup
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftPlacement({ kind: "note", screenX: ctxMenu.xPct / 100, screenY: ctxMenu.yPct / 100, value: "", fontSize: 12 });
+                      setCtxMenu(null);
+                    }}
+                    className="block w-full rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                  >
+                    + Sticky Note Here
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftPlacement({ kind: "text", screenX: ctxMenu.xPct / 100, screenY: ctxMenu.yPct / 100, value: "", fontSize: 12 });
+                      setCtxMenu(null);
+                    }}
+                    className="block w-full rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                  >
+                    + Text Callout Here
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const boxScreen: NormRect = {
+                        x: Math.max(0.02, Math.min(0.72, ctxMenu.xPct / 100 - 0.13)),
+                        y: Math.max(0.02, Math.min(0.90, ctxMenu.yPct / 100 - 0.032)),
+                        w: 0.26,
+                        h: 0.064,
+                      };
+                      onAddAnnotation?.({
+                        id: `ann-stamp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        kind: "stamp",
+                        page: pageNumber,
+                        color: markupColor,
+                        rect: screenToCanonicalRect(boxScreen, rotation),
+                        label: stampPreset,
+                        sublabel: `${researcherName} · ${new Date().toISOString().slice(0, 10)}`,
+                        author: researcherName,
+                        createdAt: new Date().toISOString(),
+                      });
+                      setCtxMenu(null);
+                    }}
+                    className="block w-full rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                  >
+                    + Place Stamp ({stampPreset})
+                  </button>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Inline Creator Popup for New Sticky Note or Text Callout */}
           {draftPlacement && (

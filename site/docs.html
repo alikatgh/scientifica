@@ -28,7 +28,7 @@
     <div class="topbar-inner">
       <a class="brand-id" href="/">
         <span>Scientifica</span>
-        <span class="brand-ver">v3.3.0</span>
+        <span class="brand-ver">v3.4.0</span>
       </a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
@@ -174,16 +174,20 @@ $ scientifica stats welch "12.1,13.4,11.8,12.9" "9.4,10.1,9.8,10.5"
 $ scientifica stats fdr "0.001,0.02,0.04,0.50"
 $ scientifica stats meta "TrialA:0.45:0.12;TrialB:0.62:0.15;TrialC:0.30:0.10"
 
-# Local PDF Pro binary engineering (100% offline, PDF 1.5+ /ObjStm &amp; XRef-stream safe, zero GPL/AGPL)
+# Local PDF Pro binary engineering &amp; direct compiled-PDF forensic auditing (PDF 1.4–1.7, zero GPL/AGPL)
+$ scientifica pdf text manuscript.pdf
+$ scientifica pdf audit submission.pdf --deny "Smith,Stanford"
+$ scientifica pdf metadata submission.pdf --title "Blinded Study" --author "" --out clean.pdf
 $ scientifica pdf blind-sanitize submission.pdf submission-blinded.pdf
 $ scientifica pdf watermark draft.pdf draft-wm.pdf "CONFIDENTIAL"
 $ scientifica pdf bates trial.pdf trial-bates.pdf --prefix STUDY- --start 1
 $ scientifica pdf crop proof.pdf proof-trimmed.pdf --margin 6
 $ scientifica pdf rotate figs.pdf figs-rot.pdf --pages 2 --angle 90
-$ scientifica pdf organize paper.pdf paper-reordered.pdf --ops "0,1:90,2"
+$ scientifica pdf organize paper.pdf paper-reordered.pdf --order "0,1:90,2"
+$ scientifica pdf split paper.pdf ./paper-pages
 $ scientifica pdf merge packet.pdf cover.pdf manuscript.pdf supplement.pdf
 $ scientifica pdf xfdf-inspect review.xfdf
-$ scientifica pdf diff draft_v1.txt draft_v2.txt
+$ scientifica pdf diff manuscript_v1.pdf manuscript_v2.pdf
 
 # Local SQLite library, BibTeX/RIS interchange &amp; SHA-256 research packs
 $ scientifica bib import cohort.bib
@@ -251,6 +255,9 @@ char *scientifica_extract_table_json(const char *payload_utf8);
 char *scientifica_export_xfdf(const char *annots_json, const char *file_name_utf8);
 char *scientifica_import_xfdf_json(const char *xfdf_xml_utf8);
 char *scientifica_pdf_blind_sanitize_file(const char *in_path_utf8, const char *out_path_utf8);
+char *scientifica_pdf_extract_text_json(const char *path_utf8);
+char *scientifica_pdf_audit_file_json(const char *path_utf8, const char *deny_csv_utf8);
+char *scientifica_pdf_diff_files_json(const char *v1_path_utf8, const char *v2_path_utf8);
 void  scientifica_free_string(char *ptr);</code></pre>
     </section>
 
@@ -269,22 +276,22 @@ void  scientifica_free_string(char *ptr);</code></pre>
           <tbody>
             <tr>
               <td>Browser (Offline PWA)</td>
-              <td>TypeScript + React + <code>pdfjs-dist</code> + lazy <code>pdf-lib</code> (13 markup tools, drag-to-move stamps/signatures, forensic redaction, AcroForm, Bates/watermarks/crop, v1/v2 diff, table extraction, 300-DPI snip, split/organize/merge &amp; bidirectional <code>.xfdf</code>)</td>
+              <td>TypeScript + React + <code>pdfjs-dist</code> + lazy <code>pdf-lib</code> (13 markup tools with universal drag/resize &amp; right-click menu, bulk Search &amp; 200-DPI Forensic Redact, AcroForm, Bates/watermarks/crop, v1/v2 diff, table extraction, 300-DPI snip, DnD organize/split/merge, <code>?</code> shortcuts &amp; bidirectional <code>.xfdf</code>)</td>
               <td>IndexedDB (zero document upload)</td>
             </tr>
             <tr>
               <td>macOS / iOS / iPadOS</td>
-              <td>SwiftUI + AppKit/UIKit + PDFKit &amp; CoreGraphics <code>PDFProEngine</code> (interactive Organize Pages grid, 5-tab Document Tools, Draw/Type Fill &amp; Sign, in-PDF Audit, forensic redaction, AcroForm, v1/v2 diff, 300-DPI snip &amp; bidirectional <code>.xfdf</code>)</td>
+              <td>SwiftUI + AppKit/UIKit + PDFKit &amp; CoreGraphics <code>PDFProEngine</code> (password unlock, interactive Canvas drawing/redaction overlay, bulk Search &amp; 200-DPI Redact, Organize Pages grid, Split Pages, 5-tab Document Tools, Draw/Type Fill &amp; Sign, Table Extractor, Back/Forward history, in-PDF Audit, v1/v2 diff &amp; bidirectional <code>.xfdf</code>)</td>
               <td>SQLite WAL + FTS5</td>
             </tr>
             <tr>
               <td>Linux / Windows Desktop</td>
-              <td>Rust + Zed GPUI 0.3 + PDFium + pure-Rust PDF 1.5+ <code>pdf_pro</code> (rotate, blank cover, merge, watermark, Bates, crop, blind-sanitize, live page audit, bookmarks &amp; XFDF/Referee)</td>
+              <td>Rust + Zed GPUI 0.3 + PDFium + pure-Rust PDF 1.4–1.7 <code>pdf_pro</code> (direct PDF text extraction &amp; binary PDF Audit, Split PDF, Compare v2 PDF, rotate, blank cover, merge, watermark, Bates, crop, blind-sanitize, bookmarks &amp; XFDF/Referee)</td>
               <td>SQLite WAL + FTS5 (<code>scientifica-core</code>)</td>
             </tr>
             <tr>
               <td>Android</td>
-              <td>Kotlin + Jetpack Compose + native <code>PdfRenderer</code> + <code>PdfDocument</code> + pure-Kotlin PDF 1.5+ <code>PdfBinaryProEngine</code> (on-page ink/box/redact/stamp/signature canvas, irreversible burned PDF export, blank cover, merge, watermark, Bates, crop, blind-sanitize &amp; bidirectional <code>.xfdf</code>)</td>
+              <td>Kotlin + Jetpack Compose + native <code>PdfRenderer</code> + <code>PdfDocument</code> + pure-Kotlin PDF 1.4–1.7 <code>PdfBinaryProEngine</code> (full-text in-PDF Search, in-PDF Forensic Audit, interactive Organize Pages, Compare v2 PDF Diff, 300-DPI PNG Snip, on-page ink/box/redact/stamp/signature canvas, burned PDF export, merge &amp; bidirectional <code>.xfdf</code>)</td>
               <td>Atomic RFC-8259 JSON <code>ScientificaVault</code></td>
             </tr>
             <tr>
@@ -343,18 +350,18 @@ void  scientifica_free_string(char *ptr);</code></pre>
             <tr>
               <th>Component</th>
               <th>Test Command</th>
-              <th>Passing (v3.3.0)</th>
+              <th>Passing (v3.4.0)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><code>scientifica-core</code> &amp; CLI</td>
               <td class="col-mono">cargo test -p scientifica-core -p scientifica-cli</td>
-              <td class="status-pass">27 / 27</td>
+              <td class="status-pass">28 / 28</td>
             </tr>
             <tr>
-              <td><code>ScientificaCore</code> (SwiftPM)</td>
-              <td class="col-mono">swift test (Packages/ScientificaCore)</td>
+              <td><code>ScientificaCore</code> + macOS/iOS</td>
+              <td class="col-mono">swift test + macOS &amp; iOS swiftc -typecheck</td>
               <td class="status-pass">30 / 30</td>
             </tr>
             <tr>
@@ -365,7 +372,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
             <tr>
               <td><code>android</code> (Kotlin)</td>
               <td class="col-mono">gradle testDebugUnitTest</td>
-              <td class="status-pass">15 / 15</td>
+              <td class="status-pass">16 / 16</td>
             </tr>
             <tr>
               <td><code>gateway-worker</code> (DLP)</td>
@@ -385,7 +392,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
 <pre id="bibtexBlock"><code>@software{aulenor2026scientifica,
   author  = {Aulenor LLC},
   title   = {Scientifica: Local-First PDF Reader and Scientific Workbench},
-  version = {3.3.0},
+  version = {3.4.0},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/alikatgh/scientifica}
@@ -395,7 +402,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v3.3.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v3.4.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Home</a>
       <a href="https://app.scientifica.aulenor.com">PDF Workbench</a>

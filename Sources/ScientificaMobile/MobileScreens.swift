@@ -142,6 +142,9 @@ struct MobilePDFStudioView: View {
     @State private var customWatermark = "CONFIDENTIAL — DRAFT"
     @State private var customBatesPrefix = "STUDY-"
     @State private var customCropPct: Double = 6.0
+    @State private var redactSearchTerms = ""
+    @State private var isLockedPDF = false
+    @State private var unlockPassword = ""
     @State private var statusBanner: String? = nil
     @State private var currentPageIndex: Int = 0
     @State private var exportedURL: URL? = nil
@@ -166,11 +169,40 @@ struct MobilePDFStudioView: View {
                 .background(Color.accentColor.opacity(0.12))
             }
 
-            MobilePDFKitView(data: documentData, fallbackURL: url, currentPageIndex: $currentPageIndex)
+            if isLockedPDF {
+                VStack(spacing: 12) {
+                    Image(systemName: "lock.doc.fill").font(.largeTitle).foregroundStyle(Color.accentColor)
+                    Text("Password-Protected PDF").font(.headline)
+                    SecureField("Enter PDF Password", text: $unlockPassword)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 280)
+                    Button("Unlock Locally") {
+                        if let raw = documentData ?? (try? Data(contentsOf: url)),
+                           let doc = PDFDocument(data: raw),
+                           doc.unlock(withPassword: unlockPassword),
+                           let unlocked = doc.dataRepresentation() {
+                            documentData = unlocked
+                            isLockedPDF = false
+                            unlockPassword = ""
+                            statusBanner = "Unlocked PDF (\(doc.pageCount) pages)."
+                        } else {
+                            statusBanner = "Incorrect PDF password."
+                        }
+                    }.buttonStyle(.borderedProminent)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                MobilePDFKitView(data: documentData, fallbackURL: url, currentPageIndex: $currentPageIndex)
+            }
         }
         .onAppear {
             if documentData == nil {
-                documentData = try? Data(contentsOf: url)
+                let raw = try? Data(contentsOf: url)
+                documentData = raw
+                if let raw, let doc = PDFDocument(data: raw) {
+                    isLockedPDF = doc.isLocked
+                }
             }
         }
         .toolbar {
@@ -297,6 +329,9 @@ struct MobilePDFStudioView: View {
                         Button("Stamp Headers & Bates (“\(customBatesPrefix)0001”)") { applyTool("bates") }
                         Button("Crop Margins (\(Int(customCropPct))%)") { applyTool("crop") }
                         Button("Double-Blind Metadata Sanitizer") { applyTool("blind") }
+                        TextField("Bulk Search & Redact terms (comma-separated)", text: $redactSearchTerms)
+                        Button("Search & Burn 200-DPI Redactions") { applyTool("bulkRedact") }
+                            .disabled(redactSearchTerms.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     Section("Export & Share") {
                         Button("Burn \(annotations.count) Marks into Annotated PDF") { applyTool("annotated") }
@@ -356,6 +391,17 @@ struct MobilePDFStudioView: View {
             case "blind":
                 out = try PDFProEngine.updateMetadata(data: src, fields: PDFMetadataFields(), sanitizeForDoubleBlind: true)
                 filename = "\(citekey)-blinded.pdf"
+            case "bulkRedact":
+                let terms = redactSearchTerms.split(separator: ",").map { String($0) }
+                let rects = PDFProEngine.findMatchRedactionRects(data: src, terms: terms)
+                guard !rects.isEmpty else {
+                    statusBanner = "No matches found for bulk redaction."
+                    showToolsSheet = false
+                    return
+                }
+                out = try PDFProEngine.applyForensicRedactions(data: src, redactionsByPage: rects, dpi: 200, stripMetadata: true)
+                documentData = out
+                filename = "\(citekey)-bulk-redacted.pdf"
             case "annotated":
                 out = try PDFProEngine.exportAnnotatedPDF(data: src, annotations: annotations)
                 filename = "\(citekey)-annotated.pdf"

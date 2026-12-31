@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 3.4: Direct PDF 1.4–1.7 Text Intelligence, Bulk Search &amp; Redact &amp; Complete 6-Runtime Parity</title>
+  <meta name="description" content="Technical release notes for Scientifica 3.4: clean-room ISO 32000 PDF text extraction in Rust and Kotlin, direct compiled-PDF statcheck &amp; double-blind CI auditing, Acrobat Pro Bulk Search &amp; Redact, universal drag/resize, Android In-PDF Search/Audit/Diff/Organize, and verified macOS + iOS SwiftUI compilation — 131/131 tests passing.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.4.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 3.4: Direct PDF 1.4&ndash;1.7 Text Intelligence &amp; Complete Cross-Platform Parity</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v3.4.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Until v3.3, auditing a compiled journal PDF with <code>statcheck</code>, scanning for double-blind identity leaks, comparing two PDF revisions, or running full-text search required either PDF.js in the browser or PDFKit on Apple platforms—leaving the Rust CLI, Linux/Windows GPUI Desktop, and Android's bitmap-only <code>PdfRenderer</code> blind to text inside compiled <code>.pdf</code> streams. Scientifica 3.4 eliminates that divide with a clean-room ISO 32000 PDF 1.4&ndash;1.7 text extractor in both pure Rust and pure Kotlin, paired with Acrobat Pro <strong>Bulk Search &amp; Redact</strong>, universal object drag/resize, password-protected PDF unlock, and full compiler verification across every desktop, mobile, and web runtime.
+      </p>
+
+      <h2>What Shipped in v3.4.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Clean-Room PDF 1.4&ndash;1.7 Text Extractor, CLI CI Gate &amp; GPUI Desktop</dt>
+          <dd>Both <code>crates/scientifica-core/src/pdf_pro.rs</code> and <code>android/.../core/PdfProEngine.kt</code> now decompress <code>/FlateDecode</code> content streams, unpack PDF 1.5+ <code>/ObjStm</code> objects, walk nested <code>/Pages</code> &rarr; <code>/Kids</code> trees, resolve indirect <code>/Contents</code> arrays and font <code>/ToUnicode</code> CMaps (<code>beginbfchar</code>/<code>beginbfrange</code>), and parse <code>BT..ET</code> text blocks (<code>Tj</code>, <code>TJ</code> kerning, <code>'</code>, <code>"</code>, <code>Td</code>/<code>TD</code>/<code>Tm</code> &amp; UTF-16BE). In <code>scientifica-cli</code>, researchers can now run <code>scientifica pdf audit submission.pdf --deny "Smith,Stanford"</code> directly in CI (exiting code <code>2</code> on <code>statcheck</code> decision errors or text/metadata identity leaks), <code>scientifica pdf text</code>, <code>scientifica pdf metadata</code>, <code>scientifica pdf split</code>, and direct binary <code>scientifica pdf diff v1.pdf v2.pdf</code>. Three new C-ABI exports (<code>scientifica_pdf_extract_text_json</code>, <code>scientifica_pdf_audit_file_json</code>, <code>scientifica_pdf_diff_files_json</code>) expose these engines to native callers, and Linux/Windows GPUI Desktop gains live binary <strong>Audit PDF</strong>, <strong>Split PDF</strong>, and <strong>Compare PDF&hellip;</strong>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Browser PWA: Universal Drag/Resize, Right-Click Menus &amp; Bulk Search &amp; Redact</dt>
+          <dd><code>PDFPageTile.tsx</code> now supports direct drag-to-move and corner resize handles on every placed shape, stamp, signature, area highlight, and redaction box (plus drag-to-move for Sticky Notes and Text Callouts), alongside right-click context menus on annotations and empty pages. <code>PDFDocumentToolsModal.tsx</code> adds Acrobat Pro <strong>Bulk Search &amp; Redact (All Pages)</strong> with 1-click <em>Auto-Redact Detected Blind Leaks</em> feeding directly into 200-DPI forensic flattening. <code>PDFOrganizeModal.tsx</code> adds HTML5 drag-and-drop thumbnail reordering, and pressing <code>?</code> opens a compact keyboard shortcuts reference.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Apple Native (macOS &amp; iOS/iPadOS)</dt>
+          <dd><code>PDFProEngine.swift</code> adds <code>findMatchRedactionRects</code> (Acrobat Pro bulk search &amp; 200-DPI forensic redaction), <code>splitPages</code>, and <code>extractTableFromPage</code> (LaTeX <code>booktabs</code> / CSV). macOS <code>PDFReaderView</code> adds Password-Protected PDF Unlock, Back/Forward page jump history, an interactive on-page SwiftUI <code>Canvas</code> drawing/redaction overlay, fixed top-down <code>/CropBox</code> annotation coordinates, Split All Pages, and Page Table Copy. iOS/iPadOS <code>MobilePDFStudioView</code> gains Password Unlock and Bulk Search &amp; Redact, and both <code>MacOSX.sdk</code> and <code>iPhoneSimulator.sdk</code> pass <code>swiftc -typecheck</code> with zero errors.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Android Native Full Scientific Studio</dt>
+          <dd>Backed by pure-Kotlin <code>PdfBinaryProEngine.extractPagesText</code>, <code>NativePdfReaderScreen.kt</code> now provides an <strong>In-PDF Full-Text Search Bar</strong> with 1-tap page jump chips, an <strong>In-PDF Forensic Audit Dialog</strong> (<code>statcheck</code> + double-blind text &amp; binary <code>/Author</code> metadata leaks with 1-tap jump to flagged pages), an interactive <strong>Organize Pages Dialog</strong> (rotate, reorder, duplicate, delete, insert blank cover), <strong>Compare v2 PDF Diff</strong> with Markdown share, and <strong>300-DPI PNG Page Snip</strong> export via SAF.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification Ledger</dt>
+          <dd><strong>131 / 131 automated tests passing</strong> across all 6 runtimes with zero warnings: Rust Core &amp; CLI (<code>28/28</code> + 0-warning <code>cargo check -p scientifica-desktop</code>), Apple SwiftPM <code>ScientificaCore</code> (<code>30/30</code> + 0-error macOS &amp; iOS Simulator <code>swiftc -typecheck</code>), Browser PWA (<code>37/37</code> + production Vite build), Android Kotlin JUnit (<code>16/16</code>, 0 warnings), Cloudflare Gateway DLP (<code>11/11</code>), and Cloudflare Lab Rooms &amp; OA Relay (<code>9/9</code>).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v3.4.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

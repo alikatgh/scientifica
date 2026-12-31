@@ -990,4 +990,437 @@ object PdfBinaryProEngine {
         merged[2] = "<< /Type /Pages /Kids [ $kids ] /Count ${allPageIds.size} >>".toByteArray(latin1)
         return serializeObjects(merged, 1, null)
     }
+
+    // -----------------------------------------------------------------------
+    // 6. Clean-Room ISO 32000 PDF Text Extractor, Metadata, Split, Diff & Audit
+    // -----------------------------------------------------------------------
+
+    data class PdfMetadataInfo(
+        val title: String = "",
+        val author: String = "",
+        val subject: String = "",
+        val keywords: String = "",
+        val creator: String = "",
+        val producer: String = "",
+        val pageCount: Int = 0
+    )
+
+    data class PdfPageStatFinding(val page: Int, val finding: StatCheckFinding)
+    data class PdfPageBlindLeak(val page: Int, val leak: BlindLeakFinding)
+
+    data class PdfAuditReport(
+        val pageCount: Int,
+        val metadata: PdfMetadataInfo,
+        val statcheckFindings: List<PdfPageStatFinding>,
+        val decisionErrors: Int,
+        val blindLeaks: List<PdfPageBlindLeak>,
+        val metadataLeaks: List<String>
+    )
+
+    private fun decompressStream(body: String): ByteArray? {
+        var search = 0
+        var kwPos = -1
+        while (true) {
+            val idx = body.indexOf("stream", search)
+            if (idx < 0) break
+            val isEnd = idx >= 3 && body.substring(idx - 3, idx) == "end"
+            val after = body.getOrNull(idx + 6)
+            if (!isEnd && (after == '\r' || after == '\n' || after == ' ')) {
+                kwPos = idx
+                break
+            }
+            search = idx + 6
+        }
+        if (kwPos < 0) return null
+        val dictHead = body.substring(0, kwPos)
+        if (dictHead.contains("/DCTDecode") || dictHead.contains("/JPXDecode") ||
+            dictHead.contains("/JBIG2Decode") || dictHead.contains("/CCITTFaxDecode") || dictHead.contains("/LZWDecode")
+        ) return null
+        var start = kwPos + 6
+        if (start + 1 < body.length && body[start] == '\r' && body[start + 1] == '\n') start += 2
+        else if (start < body.length && (body[start] == '\n' || body[start] == '\r')) start += 1
+        val endIdx = body.indexOf("endstream", start)
+        if (endIdx < 0) return null
+        var end = endIdx
+        if (end > start && body[end - 1] == '\n') end--
+        if (end > start && body[end - 1] == '\r') end--
+        val raw = body.substring(start, end).toByteArray(latin1)
+        return if (dictHead.contains("/FlateDecode") || dictHead.contains("/Fl ") || dictHead.contains("/Fl]")) {
+            inflateZlib(raw)
+        } else {
+            raw
+        }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        val out = ByteArray((clean.length + 1) / 2)
+        var i = 0
+        var o = 0
+        while (i < clean.length) {
+            val hi = Character.digit(clean[i], 16)
+            val lo = if (i + 1 < clean.length) Character.digit(clean[i + 1], 16) else 0
+            out[o++] = ((hi shl 4) or lo).toByte()
+            i += 2
+        }
+        return out
+    }
+
+    private fun bytesToUnicode(bytes: ByteArray): String {
+        if (bytes.size >= 2 && (bytes[0].toInt() and 0xFF) == 0xFE && (bytes[1].toInt() and 0xFF) == 0xFF) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        }
+        if (bytes.size >= 2 && bytes.size % 2 == 0) {
+            val str = String(bytes, Charsets.UTF_16BE)
+            if (str.all { it.code >= 0x20 || it == '\t' || it == '\n' || it == '\r' }) return str
+        }
+        return String(bytes, latin1)
+    }
+
+    private fun parseToUnicodeCMap(data: ByteArray): Map<Int, String> {
+        val text = String(data, latin1)
+        val map = mutableMapOf<Int, String>()
+        val hexRe = Regex("<([0-9A-Fa-f\\s]+)>")
+        Regex("beginbfchar([\\s\\S]*?)endbfchar").findAll(text).forEach { m ->
+            val hs = hexRe.findAll(m.groupValues[1]).map { it.groupValues[1].trim() }.toList()
+            var i = 0
+            while (i + 1 < hs.size) {
+                val code = hs[i].toIntOrNull(16)
+                if (code != null) {
+                    val dec = bytesToUnicode(hexToBytes(hs[i + 1]))
+                    if (dec.isNotEmpty()) map[code] = dec
+                }
+                i += 2
+            }
+        }
+        Regex("beginbfrange([\\s\\S]*?)endbfrange").findAll(text).forEach { m ->
+            for (line in m.groupValues[1].lines()) {
+                val hs = hexRe.findAll(line).map { it.groupValues[1].trim() }.toList()
+                if (hs.size >= 3) {
+                    val lo = hs[0].toIntOrNull(16) ?: continue
+                    val hi = hs[1].toIntOrNull(16) ?: continue
+                    if (line.contains('[')) {
+                        for (idx in 2 until hs.size) {
+                            val code = lo + (idx - 2)
+                            if (code > hi) break
+                            val dec = bytesToUnicode(hexToBytes(hs[idx]))
+                            if (dec.isNotEmpty()) map[code] = dec
+                        }
+                    } else {
+                        var dst = hs[2].toIntOrNull(16) ?: continue
+                        for (code in lo..min(hi, lo + 256)) {
+                            map[code] = dst.toChar().toString()
+                            dst++
+                        }
+                    }
+                }
+            }
+        }
+        return map
+    }
+
+    private fun collectPageCMap(objs: Map<Int, String>, pageBody: String): Map<Int, String> {
+        val merged = mutableMapOf<Int, String>()
+        val resStr = parseRef(pageBody, "/Resources")?.let { objs[it] } ?: pageBody
+        val fontStr = parseRef(resStr, "/Font")?.let { objs[it] } ?: resStr
+        Regex("(\\d+)\\s+0\\s+R").findAll(fontStr).forEach { m ->
+            val fid = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val fbody = objs[fid] ?: return@forEach
+            val tuId = parseRef(fbody, "/ToUnicode") ?: return@forEach
+            val tuBody = objs[tuId] ?: return@forEach
+            decompressStream(tuBody)?.let { merged.putAll(parseToUnicodeCMap(it)) }
+        }
+        return merged
+    }
+
+    private fun decodeLiteralString(src: String, openParen: Int): Pair<String, Int> {
+        val out = ByteArrayOutputStream()
+        var i = openParen + 1
+        var depth = 1
+        while (i < src.length && depth > 0) {
+            val ch = src[i]
+            if (ch == '\\' && i + 1 < src.length) {
+                val nxt = src[i + 1]
+                when (nxt) {
+                    'n' -> { out.write('\n'.code); i += 2 }
+                    'r' -> { out.write('\r'.code); i += 2 }
+                    't' -> { out.write('\t'.code); i += 2 }
+                    'b' -> { out.write(8); i += 2 }
+                    'f' -> { out.write(12); i += 2 }
+                    '(', ')', '\\' -> { out.write(nxt.code); i += 2 }
+                    '\r' -> { i += if (src.getOrNull(i + 2) == '\n') 3 else 2 }
+                    '\n' -> { i += 2 }
+                    in '0'..'7' -> {
+                        var v = nxt - '0'
+                        var adv = 2
+                        for (k in 0..1) {
+                            val d = src.getOrNull(i + 2 + k)
+                            if (d != null && d in '0'..'7') { v = v * 8 + (d - '0'); adv++ } else break
+                        }
+                        out.write(v and 0xFF); i += adv
+                    }
+                    else -> { out.write(nxt.code); i += 2 }
+                }
+            } else if (ch == '(') {
+                depth++; out.write(ch.code); i++
+            } else if (ch == ')') {
+                depth--; if (depth > 0) out.write(ch.code); i++
+            } else {
+                out.write(ch.code and 0xFF); i++
+            }
+        }
+        val raw = out.toByteArray()
+        val decoded = if (raw.size >= 2 && (raw[0].toInt() and 0xFF) == 0xFE && (raw[1].toInt() and 0xFF) == 0xFF) {
+            bytesToUnicode(raw)
+        } else {
+            String(raw, latin1)
+        }
+        return decoded to i
+    }
+
+    private fun decodeHexWithCMap(hex: String, cmap: Map<Int, String>): String {
+        val raw = hexToBytes(hex)
+        if (raw.size >= 2 && (raw[0].toInt() and 0xFF) == 0xFE && (raw[1].toInt() and 0xFF) == 0xFF) {
+            return bytesToUnicode(raw)
+        }
+        if (cmap.isNotEmpty()) {
+            val sb = StringBuilder()
+            val useTwo = cmap.keys.any { it > 0xFF } && raw.size % 2 == 0
+            var i = 0
+            while (i < raw.size) {
+                if (useTwo && i + 1 < raw.size) {
+                    val code = ((raw[i].toInt() and 0xFF) shl 8) or (raw[i + 1].toInt() and 0xFF)
+                    val mapped = cmap[code]
+                    if (mapped != null) { sb.append(mapped); i += 2; continue }
+                }
+                val b = raw[i].toInt() and 0xFF
+                sb.append(cmap[b] ?: if (b >= 0x20) b.toChar().toString() else "")
+                i++
+            }
+            return sb.toString()
+        }
+        return raw.map { it.toInt() and 0xFF }.filter { it >= 0x20 || it == 10 || it == 13 || it == 9 }.map { it.toChar() }.joinToString("")
+    }
+
+    private fun extractTextFromStream(content: ByteArray, cmap: Map<Int, String>): String {
+        val src = String(content, latin1)
+        val n = src.length
+        val out = StringBuilder()
+        var inBt = false
+        var lastTmY: Double? = null
+        val ops = mutableListOf<Any>() // String (text), Double (num), List<Any> (array)
+        var i = 0
+
+        fun applyCMapLiteral(s: String): String =
+            if (cmap.isEmpty()) s else buildString { for (c in s) append(cmap[c.code] ?: c) }
+
+        while (i < n) {
+            val ch = src[i]
+            if (ch.isWhitespace()) { i++; continue }
+            if (ch == '%') { while (i < n && src[i] != '\n' && src[i] != '\r') i++; continue }
+            if (ch == '(') {
+                val (s, nxt) = decodeLiteralString(src, i)
+                ops.add(applyCMapLiteral(s))
+                i = nxt
+                continue
+            }
+            if (ch == '<') {
+                if (src.getOrNull(i + 1) == '<') {
+                    i += 2; var d = 1
+                    while (i + 1 < n && d > 0) {
+                        if (src[i] == '<' && src[i + 1] == '<') { d++; i += 2 }
+                        else if (src[i] == '>' && src[i + 1] == '>') { d--; i += 2 }
+                        else i++
+                    }
+                    continue
+                }
+                val end = src.indexOf('>', i + 1).let { if (it < 0) n else it }
+                ops.add(decodeHexWithCMap(src.substring(i + 1, end), cmap))
+                i = min(n, end + 1)
+                continue
+            }
+            if (ch == '[') {
+                i++
+                val items = mutableListOf<Any>()
+                while (i < n && src[i] != ']') {
+                    val c2 = src[i]
+                    when {
+                        c2.isWhitespace() -> i++
+                        c2 == '(' -> { val (s, nxt) = decodeLiteralString(src, i); items.add(applyCMapLiteral(s)); i = nxt }
+                        c2 == '<' -> {
+                            val end = src.indexOf('>', i + 1).let { if (it < 0) n else it }
+                            items.add(decodeHexWithCMap(src.substring(i + 1, end), cmap))
+                            i = min(n, end + 1)
+                        }
+                        else -> {
+                            val st = i
+                            while (i < n && !src[i].isWhitespace() && src[i] !in charArrayOf(']', '(', '<', '[')) i++
+                            src.substring(st, i).toDoubleOrNull()?.let { items.add(it) }
+                        }
+                    }
+                }
+                if (i < n && src[i] == ']') i++
+                ops.add(items)
+                continue
+            }
+            if (ch == '/') {
+                i++
+                while (i < n && !src[i].isWhitespace() && src[i] !in charArrayOf('/', '[', ']', '<', '>', '(', ')')) i++
+                continue
+            }
+            val st = i
+            while (i < n && !src[i].isWhitespace() && src[i] !in charArrayOf('/', '[', ']', '<', '>', '(', ')', '%')) i++
+            val word = src.substring(st, i)
+            val num = word.toDoubleOrNull()
+            if (num != null) {
+                ops.add(num)
+            } else {
+                when (word) {
+                    "BT" -> { inBt = true; lastTmY = null }
+                    "ET" -> { if (inBt && out.isNotEmpty() && out.last() != '\n') out.append('\n'); inBt = false }
+                    "Tj" -> if (inBt) (ops.lastOrNull() as? String)?.let { out.append(it) }
+                    "TJ" -> if (inBt) {
+                        @Suppress("UNCHECKED_CAST")
+                        (ops.lastOrNull() as? List<Any>)?.forEach { item ->
+                            when (item) {
+                                is String -> out.append(item)
+                                is Double -> if (item < -180.0 && out.isNotEmpty() && out.last() != ' ' && out.last() != '\n') out.append(' ')
+                            }
+                        }
+                    }
+                    "'", "\"" -> if (inBt) {
+                        if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                        (ops.lastOrNull() as? String)?.let { out.append(it) }
+                    }
+                    "T*" -> if (inBt && out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                    "Td", "TD" -> if (inBt && ops.size >= 2) {
+                        val tx = ops[ops.size - 2] as? Double
+                        val ty = ops[ops.size - 1] as? Double
+                        if (tx != null && ty != null) {
+                            if (abs(ty) > 1.0 && out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                            else if (abs(tx) > 2.0 && out.isNotEmpty() && out.last() != ' ' && out.last() != '\n') out.append(' ')
+                        }
+                    }
+                    "Tm" -> if (inBt && ops.size >= 6) {
+                        val ty = ops[ops.size - 1] as? Double
+                        if (ty != null) {
+                            lastTmY?.let { prev ->
+                                if (abs(ty - prev) > 2.0 && out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                                else if (out.isNotEmpty() && out.last() != ' ' && out.last() != '\n') out.append(' ')
+                            }
+                            lastTmY = ty
+                        }
+                    }
+                }
+                ops.clear()
+            }
+        }
+        return out.toString().lines().map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
+    private fun collectContentIds(objs: Map<Int, String>, pageBody: String): List<Int> {
+        val idx = pageBody.indexOf("/Contents")
+        if (idx < 0) return emptyList()
+        val after = pageBody.substring(idx + 9).trimStart()
+        if (after.startsWith("[")) {
+            val end = after.indexOf(']').let { if (it < 0) after.length else it }
+            return Regex("(\\d+)\\s+0\\s+R").findAll(after.substring(1, end)).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+        }
+        val cid = parseRef(pageBody, "/Contents") ?: return emptyList()
+        val target = objs[cid]?.trimStart() ?: return listOf(cid)
+        if (target.startsWith("[")) {
+            val end = target.indexOf(']').let { if (it < 0) target.length else it }
+            val arr = Regex("(\\d+)\\s+0\\s+R").findAll(target.substring(1, end)).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+            if (arr.isNotEmpty()) return arr
+        }
+        return listOf(cid)
+    }
+
+    /** Extracts UTF-8 page-by-page text from any PDF 1.4–1.7 binary (FlateDecode, /ObjStm & /ToUnicode CMap safe). */
+    fun extractPagesText(bytes: ByteArray): List<Pair<Int, String>> {
+        val objs = parseObjects(bytes)
+        val pageIds = findPageIds(objs)
+        return pageIds.mapIndexed { idx, pid ->
+            val pbody = objs[pid] ?: ""
+            val cmap = collectPageCMap(objs, pbody)
+            val combined = ByteArrayOutputStream()
+            for (cid in collectContentIds(objs, pbody)) {
+                val cbody = objs[cid] ?: continue
+                decompressStream(cbody)?.let { combined.write(it); combined.write('\n'.code) }
+            }
+            (idx + 1) to extractTextFromStream(combined.toByteArray(), cmap)
+        }
+    }
+
+    private fun extractInfoField(dict: String, key: String): String {
+        val idx = dict.indexOf(key)
+        if (idx < 0) return ""
+        var i = idx + key.length
+        while (i < dict.length && dict[i].isWhitespace()) i++
+        return when (dict.getOrNull(i)) {
+            '(' -> decodeLiteralString(dict, i).first
+            '<' -> {
+                val end = dict.indexOf('>', i + 1).let { if (it < 0) dict.length else it }
+                bytesToUnicode(hexToBytes(dict.substring(i + 1, end)))
+            }
+            else -> ""
+        }
+    }
+
+    fun readMetadata(bytes: ByteArray): PdfMetadataInfo {
+        val objs = parseObjects(bytes)
+        val pageCount = findPageIds(objs).size
+        val tail = String(bytes, max(0, bytes.size - 4096), min(bytes.size, 4096), latin1)
+        val lastInfoPos = tail.lastIndexOf("/Info")
+        val infoId = (if (lastInfoPos >= 0) parseRef(tail.substring(lastInfoPos), "/Info") else null)
+            ?: objs.entries.firstOrNull { (_, body) ->
+                val h = body.take(300)
+                (h.contains("/Author") || h.contains("/Producer") || h.contains("/Creator")) &&
+                    !h.contains("/Type /Page") && !h.contains("/Type /Catalog")
+            }?.key
+        val body = infoId?.let { objs[it] } ?: return PdfMetadataInfo(pageCount = pageCount)
+        return PdfMetadataInfo(
+            title = extractInfoField(body, "/Title"),
+            author = extractInfoField(body, "/Author"),
+            subject = extractInfoField(body, "/Subject"),
+            keywords = extractInfoField(body, "/Keywords"),
+            creator = extractInfoField(body, "/Creator"),
+            producer = extractInfoField(body, "/Producer"),
+            pageCount = pageCount
+        )
+    }
+
+    fun splitPages(bytes: ByteArray): List<Pair<Int, ByteArray>> {
+        val count = findPageIds(parseObjects(bytes)).size
+        return (1..count).map { p -> p to organizePages(bytes, listOf(PdfPageRemapOp(p, 0))) }
+    }
+
+    fun diffPdfBytes(v1: ByteArray, v2: ByteArray): List<PdfPageTextDiff> {
+        val p1 = extractPagesText(v1)
+        val p2 = extractPagesText(v2)
+        val maxPages = max(p1.size, p2.size)
+        return (0 until maxPages).map { i ->
+            PdfDiffEngine.diffPageText(p1.getOrNull(i)?.second ?: "", p2.getOrNull(i)?.second ?: "", i + 1)
+        }
+    }
+
+    fun auditPdfBytes(bytes: ByteArray, denyTerms: List<String> = emptyList()): PdfAuditReport {
+        val meta = readMetadata(bytes)
+        val pages = extractPagesText(bytes)
+        val stats = mutableListOf<PdfPageStatFinding>()
+        val leaks = mutableListOf<PdfPageBlindLeak>()
+        var decErrs = 0
+        for ((pageNum, txt) in pages) {
+            for (f in ScientificaEngine.runStatCheck(txt)) {
+                if (f.status == "decisionError") decErrs++
+                stats.add(PdfPageStatFinding(pageNum, f))
+            }
+            for (l in ScientificaEngine.auditDoubleBlind(txt, denyTerms)) {
+                leaks.add(PdfPageBlindLeak(pageNum, l))
+            }
+        }
+        val metaLeaks = mutableListOf<String>()
+        if (meta.author.isNotBlank()) metaLeaks.add("PDF /Author metadata populated: '${meta.author.trim()}'")
+        return PdfAuditReport(pages.size, meta, stats, decErrs, leaks, metaLeaks)
+    }
 }

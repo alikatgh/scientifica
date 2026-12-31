@@ -21,9 +21,10 @@ use scientifica_core::manuscript::{
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_engine::PdfEngine;
 use scientifica_core::pdf_pro::{
-    apply_bates_and_footer_pdf, apply_watermark_pdf, crop_pdf_margins, diff_page_text,
-    export_diff_summary_markdown, import_annotations_xfdf, merge_pdfs, organize_pdf_pages,
-    rotate_pdf_pages, strip_pdf_metadata_double_blind, PageRemapOp,
+    apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, crop_pdf_margins,
+    diff_page_text, diff_pdf_files, export_diff_summary_markdown, extract_pdf_pages_text,
+    import_annotations_xfdf, merge_pdfs, organize_pdf_pages, read_pdf_metadata, rotate_pdf_pages,
+    split_pdf_pages, strip_pdf_metadata_double_blind, update_pdf_metadata, PageRemapOp,
 };
 use scientifica_core::physics::convert_units;
 use scientifica_core::storage::ScientificaStore;
@@ -82,15 +83,19 @@ fn print_usage() {
            scientifica manuscript check <FILE> [--journal K] Pre-submission flight-check (words, refs, TODOs, compliance, statcheck)\n\
            scientifica manuscript blind-check <FILE> [--deny A,B] Double-blind anonymization leak audit (exits 2 on leaks)\n\
            scientifica pdf inspect <FILE.pdf>              Inspect PDF page count, size & backend\n\
+           scientifica pdf text <FILE.pdf>                 Extract page-by-page UTF-8 text from PDF 1.4–1.7\n\
+           scientifica pdf audit <FILE.pdf> [--deny A,B]   In-PDF statcheck + double-blind text & metadata audit (exits 2 on issues)\n\
+           scientifica pdf metadata <FILE.pdf> [--title T --author A --out OUT.pdf] Inspect or update PDF Info metadata\n\
            scientifica pdf blind-sanitize <IN.pdf> <OUT.pdf> Strip Info/XMP metadata & OpenAction for double-blind submission\n\
            scientifica pdf watermark <IN.pdf> <OUT.pdf> <TEXT> [--pages all] Stamp diagonal watermark onto PDF\n\
            scientifica pdf bates <IN.pdf> <OUT.pdf> [--prefix STUDY-] [--start 1] [--digits 4] Stamp sequential Bates numbers\n\
            scientifica pdf crop <IN.pdf> <OUT.pdf> [--margin 6] [--pages all] Trim PDF /CropBox margins (%)\n\
            scientifica pdf rotate <IN.pdf> <OUT.pdf> --angle 90 [--pages all] Rotate selected PDF pages CW\n\
            scientifica pdf organize <IN.pdf> <OUT.pdf> --order 0,2,1 Reorder/duplicate/insert-blank (0) pages into new PDF\n\
+           scientifica pdf split <IN.pdf> <OUT_DIR>        Split every page into standalone 1-page PDF files\n\
            scientifica pdf merge <OUT.pdf> <A.pdf> <B.pdf>... Merge multiple PDFs into one standalone PDF\n\
            scientifica pdf xfdf-inspect <FILE.xfdf>        Parse Adobe Acrobat XFDF XML annotations as JSON\n\
-           scientifica pdf diff <V1.txt> <V2.txt>          Word-level revision diff with numeric/p-value alerts\n\
+           scientifica pdf diff <V1.pdf|.txt> <V2.pdf|.txt> Page-by-page PDF or text revision diff with numeric/p-value alerts\n\
            scientifica stats desc <CSV>                    Descriptive stats (mean, SD, median, IQR, Student-t 95% CI)\n\
            scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
            scientifica stats fdr <P_CSV>                   Benjamini-Hochberg FDR adjusted q-values\n\
@@ -892,17 +897,134 @@ fn main() {
                     });
                     println!("Merged {} PDFs -> {} ({} bytes)", slices.len(), args[2], out.len());
                 }
+                "text" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let pages = extract_pdf_pages_text(&bytes).unwrap_or_else(|e| {
+                        eprintln!("Text extraction error: {}", e);
+                        process::exit(1);
+                    });
+                    for (p, txt) in pages {
+                        println!("--- Page {p} ---\n{txt}\n");
+                    }
+                }
+                "audit" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let deny: Vec<String> = args
+                        .windows(2)
+                        .find(|w| w[0] == "--deny")
+                        .map(|w| w[1].split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+                        .unwrap_or_default();
+                    let rep = audit_pdf_bytes(&bytes, &deny).unwrap_or_else(|e| {
+                        eprintln!("PDF audit error: {}", e);
+                        process::exit(1);
+                    });
+                    println!(
+                        "PDF Forensic Audit ({} pages): {} statcheck tests ({} decision errors) | {} text blind leaks | {} metadata leaks",
+                        rep.page_count,
+                        rep.statcheck_findings.len(),
+                        rep.decision_errors,
+                        rep.blind_leaks.len(),
+                        rep.metadata_leaks.len()
+                    );
+                    for sf in &rep.statcheck_findings {
+                        println!(
+                            "  [p.{} {:?}] {} (computed p = {:.4})",
+                            sf.page, sf.finding.status, sf.finding.raw_excerpt, sf.finding.computed_p
+                        );
+                    }
+                    for bl in &rep.blind_leaks {
+                        println!("  [p.{} BLIND: {}] '{}'", bl.page, bl.leak.category, bl.leak.matched);
+                    }
+                    for ml in &rep.metadata_leaks {
+                        println!("  [METADATA] {}", ml);
+                    }
+                    if rep.decision_errors > 0 || !rep.blind_leaks.is_empty() || !rep.metadata_leaks.is_empty() {
+                        process::exit(2);
+                    }
+                }
+                "metadata" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let mut meta = read_pdf_metadata(&bytes).unwrap_or_else(|e| {
+                        eprintln!("Metadata error: {}", e);
+                        process::exit(1);
+                    });
+                    let out_path = args.windows(2).find(|w| w[0] == "--out").map(|w| w[1].clone());
+                    if let Some(t) = args.windows(2).find(|w| w[0] == "--title").map(|w| w[1].clone()) { meta.title = t; }
+                    if let Some(a) = args.windows(2).find(|w| w[0] == "--author").map(|w| w[1].clone()) { meta.author = a; }
+                    if let Some(s) = args.windows(2).find(|w| w[0] == "--subject").map(|w| w[1].clone()) { meta.subject = s; }
+                    if let Some(k) = args.windows(2).find(|w| w[0] == "--keywords").map(|w| w[1].clone()) { meta.keywords = k; }
+                    if let Some(op) = out_path {
+                        let out = update_pdf_metadata(&bytes, &meta).unwrap_or_else(|e| {
+                            eprintln!("Update metadata error: {}", e);
+                            process::exit(1);
+                        });
+                        fs::write(&op, &out).unwrap_or_else(|e| {
+                            eprintln!("Write error: {}", e);
+                            process::exit(1);
+                        });
+                        println!("Updated PDF metadata -> {} ({} bytes)", op, out.len());
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&meta).unwrap_or_else(|_| "{}".into()));
+                    }
+                }
+                "split" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let out_dir = Path::new(&args[3]);
+                    fs::create_dir_all(out_dir).unwrap_or_else(|e| {
+                        eprintln!("Create dir error: {}", e);
+                        process::exit(1);
+                    });
+                    let stem = Path::new(&args[2])
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("page");
+                    let singles = split_pdf_pages(&bytes).unwrap_or_else(|e| {
+                        eprintln!("Split error: {}", e);
+                        process::exit(1);
+                    });
+                    for (p, data) in &singles {
+                        let dest = out_dir.join(format!("{stem}-p{p:03}.pdf"));
+                        fs::write(&dest, data).unwrap_or_else(|e| {
+                            eprintln!("Write error {}: {}", dest.display(), e);
+                            process::exit(1);
+                        });
+                    }
+                    println!("Split into {} standalone 1-page PDFs in {}", singles.len(), out_dir.display());
+                }
                 "diff" if args.len() >= 4 => {
-                    let a = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
+                    let b1 = fs::read(&args[2]).unwrap_or_else(|e| {
                         eprintln!("Read error {}: {}", args[2], e);
                         process::exit(1);
                     });
-                    let b = fs::read_to_string(&args[3]).unwrap_or_else(|e| {
+                    let b2 = fs::read(&args[3]).unwrap_or_else(|e| {
                         eprintln!("Read error {}: {}", args[3], e);
                         process::exit(1);
                     });
-                    let res = diff_page_text(&a, &b, 1);
-                    println!("{}", export_diff_summary_markdown(&args[2], &args[3], &[res]));
+                    let diffs = if b1.starts_with(b"%PDF-") && b2.starts_with(b"%PDF-") {
+                        diff_pdf_files(&b1, &b2).unwrap_or_else(|e| {
+                            eprintln!("PDF diff error: {}", e);
+                            process::exit(1);
+                        })
+                    } else {
+                        vec![diff_page_text(
+                            &String::from_utf8_lossy(&b1),
+                            &String::from_utf8_lossy(&b2),
+                            1,
+                        )]
+                    };
+                    println!("{}", export_diff_summary_markdown(&args[2], &args[3], &diffs));
                 }
                 _ => {
                     print_usage();

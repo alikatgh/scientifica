@@ -4,6 +4,7 @@
 // 4. Metadata & Double-Blind Sanitizer  5. Fill Forms (AcroForm)  6. Export PNG / Text / Images→PDF
 
 import { useEffect, useRef, useState } from "react";
+import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   Check,
@@ -21,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { auditDoubleBlind } from "../../engines/manuscriptEngine";
+import type { PageAnnotation } from "./pdfAnnotations";
 import {
   applyHeaderFooterAndBates,
   applyWatermarkToPdf,
@@ -44,6 +46,7 @@ interface PDFDocumentToolsModalProps {
   extractedPages: Array<{ page: number; text: string }>;
   initialTab?: DocumentToolTab;
   onReplaceActivePDF: (file: File) => Promise<void>;
+  onQueueBulkRedactions?: (redactions: PageAnnotation[]) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }
@@ -55,6 +58,7 @@ export function PDFDocumentToolsModal({
   extractedPages,
   initialTab = "watermark",
   onReplaceActivePDF,
+  onQueueBulkRedactions,
   onClose,
   onToast,
 }: PDFDocumentToolsModalProps) {
@@ -100,6 +104,62 @@ export function PDFDocumentToolsModal({
     producer: "",
   });
   const [blindDeny, setBlindDeny] = useState("");
+  const [redactTermsInput, setRedactTermsInput] = useState("");
+
+  const handleBulkSearchAndRedact = async (terms: string[]) => {
+    const clean = terms.map(t => t.trim()).filter(t => t.length >= 2);
+    if (clean.length === 0 || !onQueueBulkRedactions) {
+      onToast("Enter at least one term (≥2 chars) to search & redact.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const lowers = clean.map(c => c.toLowerCase());
+      const found: PageAnnotation[] = [];
+      const now = new Date().toISOString();
+      for (let p = 1; p <= doc.numPages; p++) {
+        const page = await doc.getPage(p);
+        const vp = page.getViewport({ scale: 1, rotation: page.rotate || 0 });
+        const tc = await page.getTextContent();
+        for (const item of tc.items) {
+          if (!("str" in item) || typeof item.str !== "string" || !item.str.trim()) continue;
+          const lowerStr = item.str.toLowerCase();
+          if (!lowers.some(term => lowerStr.includes(term))) continue;
+          const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
+          const xPx = tx[4]!;
+          const yPx = tx[5]!;
+          const hPx = Math.max(8, Math.hypot(tx[2]!, tx[3]!) || item.height || 10);
+          const wPx = Math.max(12, item.width || item.str.length * (hPx * 0.52));
+          const rx = Math.max(0, Math.min(0.98, xPx / vp.width - 0.003));
+          const ry = Math.max(0, Math.min(0.98, (yPx - hPx) / vp.height - 0.002));
+          const rw = Math.min(1 - rx, wPx / vp.width + 0.006);
+          const rh = Math.min(1 - ry, hPx / vp.height + 0.005);
+          found.push({
+            id: `ann-bulk-redact-${p}-${found.length}-${Date.now()}`,
+            kind: "redaction",
+            page: p,
+            color: "red",
+            rect: { x: rx, y: ry, w: rw, h: rh },
+            overlayText: "[REDACTED]",
+            author: "Double-Blind Bulk Redact",
+            createdAt: now,
+          });
+          if (found.length >= 250) break;
+        }
+        if (found.length >= 250) break;
+      }
+      if (found.length === 0) {
+        onToast("No matching text spans found across the PDF.");
+      } else {
+        onQueueBulkRedactions(found);
+        onClose();
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Bulk Search & Redact failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // AcroForm state
   const [formFields, setFormFields] = useState<AcroFormFieldInfo[]>([]);
@@ -584,6 +644,43 @@ export function PDFDocumentToolsModal({
                         • [{f.category}] {f.excerpt}
                       </div>
                     ))}
+                  </div>
+                )}
+                {onQueueBulkRedactions && (
+                  <div className="mt-2 border-t border-[var(--border)] pt-2 space-y-1.5">
+                    <div className="font-mono text-[10.5px] font-semibold text-[var(--ink)]">
+                      Acrobat Pro Bulk Search &amp; Redact (All Pages)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <input
+                        value={redactTermsInput}
+                        onChange={e => setRedactTermsInput(e.target.value)}
+                        placeholder="Terms to redact across all pages (e.g. Smith, Stanford, @uni.edu)…"
+                        className="h-7 min-w-[220px] flex-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || !redactTermsInput.trim()}
+                        onClick={() => handleBulkSearchAndRedact(redactTermsInput.split(","))}
+                        className="inline-flex h-7 items-center gap-1 rounded border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 font-mono text-[10.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white disabled:opacity-40"
+                      >
+                        Queue Matches
+                      </button>
+                      {blindAudit && blindAudit.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handleBulkSearchAndRedact(
+                              Array.from(new Set(blindAudit.map(b => b.matched).filter(Boolean)))
+                            )
+                          }
+                          className="inline-flex h-7 items-center gap-1 rounded bg-[var(--danger)] px-2.5 font-mono text-[10.5px] font-medium text-white hover:opacity-90 disabled:opacity-40"
+                        >
+                          Auto-Redact {blindAudit.length} Leak(s)
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

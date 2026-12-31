@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -70,11 +71,13 @@ import androidx.compose.ui.unit.dp
 import com.aulenor.scientifica.core.PdfAnnotationColor
 import com.aulenor.scientifica.core.PdfAnnotationLedger
 import com.aulenor.scientifica.core.PdfBinaryProEngine
+import com.aulenor.scientifica.core.PdfDiffEngine
 import com.aulenor.scientifica.core.PdfMarkupKind
 import com.aulenor.scientifica.core.PdfNormPoint
 import com.aulenor.scientifica.core.PdfNormRect
 import com.aulenor.scientifica.core.PdfPageAnnotation
 import com.aulenor.scientifica.core.PdfPageRemapOp
+import com.aulenor.scientifica.core.PdfPageTextDiff
 import com.aulenor.scientifica.core.PdfProExporters
 import com.aulenor.scientifica.core.PdfProMarkup
 import com.aulenor.scientifica.core.PdfReadingMode
@@ -271,6 +274,25 @@ class NativePdfSession private constructor(
                 baos.toByteArray()
             } finally {
                 outPdf.close()
+            }
+        }
+    }
+
+    suspend fun exportPagePngBytes(pageIndex: Int, targetWidthPx: Int = 2100): ByteArray = withContext(Dispatchers.IO) {
+        synchronized(renderLock) {
+            if (isClosed) error("PDF session closed.")
+            val safeIdx = PdfViewportMath.clampPageIndex(pageIndex, pageCount)
+            renderer.openPage(safeIdx).use { page ->
+                val scale = (targetWidthPx.toFloat() / page.width.coerceAtLeast(1)).coerceIn(1f, 4f)
+                val w = (page.width * scale).toInt().coerceIn(300, 3200)
+                val h = (page.height * scale).toInt().coerceIn(300, 4200)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(android.graphics.Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                bmp.recycle()
+                out.toByteArray()
             }
         }
     }
@@ -588,6 +610,11 @@ class PdfReaderStateHolder {
         return activeSession.exportBurnedPdfBytes(markups, signatureStrokesByPage)
     }
 
+    suspend fun exportCurrentPagePng(targetWidthPx: Int = 2100): ByteArray {
+        val activeSession = session ?: error("No open PDF session.")
+        return activeSession.exportPagePngBytes(currentPageIndex, targetWidthPx)
+    }
+
     fun closeSession() {
         openJob?.cancel()
         pageRenderJob?.cancel()
@@ -616,12 +643,42 @@ fun NativePdfReaderScreen(
     var showNotesSheet by remember { mutableStateOf(false) }
     var showProToolsSheet by remember { mutableStateOf(false) }
     var showMarkupStrip by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var extractedPages by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
+    var auditReport by remember { mutableStateOf<PdfBinaryProEngine.PdfAuditReport?>(null) }
+    var showAuditDialog by remember { mutableStateOf(false) }
+    var showOrganizeDialog by remember { mutableStateOf(false) }
+    var diffResults by remember { mutableStateOf<List<PdfPageTextDiff>>(emptyList()) }
+    var diffComparedName by remember { mutableStateOf("") }
+    var showDiffDialog by remember { mutableStateOf(false) }
     var showSignDialog by remember { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
     var showReadingModeMenu by remember { mutableStateOf(false) }
     var notesFilterPageOnly by remember { mutableStateOf(false) }
     var pendingSaveBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingPngBytes by remember { mutableStateOf<ByteArray?>(null) }
     var proBanner by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.activeUri) {
+        val uri = state.activeUri
+        if (uri == null) {
+            extractedPages = emptyList()
+            auditReport = null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
+                    val pages = PdfBinaryProEngine.extractPagesText(bytes)
+                    val audit = PdfBinaryProEngine.auditPdfBytes(bytes)
+                    withContext(Dispatchers.Main) {
+                        extractedPages = pages
+                        auditReport = audit
+                    }
+                }
+            }
+        }
+    }
 
     // Interactive On-Page Markup & Configurable Document Tools state
     var activeTool by remember { mutableStateOf("pan") } // pan | ink | box | redact | stamp
@@ -688,6 +745,43 @@ fun NativePdfReaderScreen(
                     }
                 }.onFailure { err ->
                     withContext(Dispatchers.Main) { proBanner = "Merge failed: ${err.message}" }
+                }
+            }
+        }
+    }
+
+    val savePngLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri: Uri? ->
+        val payload = pendingPngBytes
+        pendingPngBytes = null
+        if (uri != null && payload != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(payload) } }
+                    .onSuccess { withContext(Dispatchers.Main) { proBanner = "Saved 300-DPI PNG (${payload.size / 1024} KB)." } }
+                    .onFailure { err -> withContext(Dispatchers.Main) { proBanner = "PNG save failed: ${err.message}" } }
+            }
+        }
+    }
+
+    val comparePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { v2Uri: Uri? ->
+        val v1Uri = state.activeUri
+        if (v2Uri != null && v1Uri != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val b1 = context.contentResolver.openInputStream(v1Uri)?.use { it.readBytes() } ?: error("Read v1 failed")
+                    val b2 = context.contentResolver.openInputStream(v2Uri)?.use { it.readBytes() } ?: error("Read v2 failed")
+                    PdfBinaryProEngine.diffPdfBytes(b1, b2)
+                }.onSuccess { diffs ->
+                    withContext(Dispatchers.Main) {
+                        diffResults = diffs
+                        diffComparedName = v2Uri.lastPathSegment?.substringAfterLast('/') ?: "revised.pdf"
+                        showDiffDialog = true
+                    }
+                }.onFailure { err ->
+                    withContext(Dispatchers.Main) { proBanner = "PDF diff failed: ${err.message}" }
                 }
             }
         }
@@ -828,6 +922,10 @@ fun NativePdfReaderScreen(
                     showReadingModeMenu = false
                 },
                 onOpenAnotherPdf = ::launchPicker,
+                onToggleSearch = { showSearchBar = !showSearchBar },
+                isSearchOpen = showSearchBar,
+                onOpenAudit = { showAuditDialog = true },
+                auditAlertCount = (auditReport?.decisionErrors ?: 0) + (auditReport?.blindLeaks?.size ?: 0) + (auditReport?.metadataLeaks?.size ?: 0),
                 onToggleMarkupStrip = { showMarkupStrip = !showMarkupStrip },
                 isMarkupStripOpen = showMarkupStrip,
                 onOpenProTools = { showProToolsSheet = true },
@@ -837,6 +935,49 @@ fun NativePdfReaderScreen(
                     showNotesSheet = true
                 }
             )
+
+            AnimatedVisibility(visible = showSearchBar) {
+                val matchedPages = remember(searchQuery, extractedPages) {
+                    val q = searchQuery.trim().lowercase()
+                    if (q.length < 2) emptyList()
+                    else extractedPages.filter { (_, txt) -> txt.lowercase().contains(q) }.map { it.first }
+                }
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search full PDF text (${extractedPages.size} pp. indexed)…") },
+                            singleLine = true,
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear search") }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (searchQuery.trim().length >= 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (matchedPages.isEmpty()) "0 matches" else "${matchedPages.size} page(s):",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                matchedPages.forEach { pNum ->
+                                    AssistChip(
+                                        onClick = { state.navigateToPage(pNum - 1, scope) },
+                                        label = { Text("p.$pNum", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             AnimatedVisibility(visible = showMarkupStrip) {
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f), modifier = Modifier.fillMaxWidth()) {
@@ -986,7 +1127,10 @@ fun NativePdfReaderScreen(
     if (showProToolsSheet && state.hasOpenDocument) {
         ModalBottomSheet(onDismissRequest = { showProToolsSheet = false }) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("PDF Pro Document Engineering (100% Local)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1016,6 +1160,16 @@ fun NativePdfReaderScreen(
                         Slider(value = customCropPct, onValueChange = { customCropPct = it }, valueRange = 0f..20f)
                     }
                 }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { showProToolsSheet = false; showOrganizeDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Organize Pages…") }
+                    Button(
+                        onClick = { showProToolsSheet = false; showAuditDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("In-PDF Audit") }
+                }
                 listOf(
                     "burnExport" to "Burn ${pageMarkups.size} Marks & Forensic Redactions (PdfDocument)",
                     "rotate" to "Rotate Page ${state.currentPageIndex + 1} (90° CW)",
@@ -1031,6 +1185,32 @@ fun NativePdfReaderScreen(
                     ) {
                         Text(label, modifier = Modifier.fillMaxWidth())
                     }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            showProToolsSheet = false
+                            comparePdfLauncher.launch(arrayOf("application/pdf"))
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Compare v2 PDF…") }
+                    OutlinedButton(
+                        onClick = {
+                            showProToolsSheet = false
+                            val stem = state.documentTitle.removeSuffix(".pdf").ifBlank { "paper" }
+                            scope.launch(Dispatchers.IO) {
+                                runCatching { state.exportCurrentPagePng(2100) }
+                                    .onSuccess { png ->
+                                        withContext(Dispatchers.Main) {
+                                            pendingPngBytes = png
+                                            savePngLauncher.launch("${stem}-p${state.currentPageIndex + 1}-300dpi.png")
+                                        }
+                                    }
+                                    .onFailure { err -> withContext(Dispatchers.Main) { proBanner = "PNG snip error: ${err.message}" } }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("300-DPI PNG Snip") }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { showProToolsSheet = false; mergePdfLauncher.launch(arrayOf("application/pdf")) }, modifier = Modifier.weight(1f)) {
@@ -1051,6 +1231,172 @@ fun NativePdfReaderScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showAuditDialog && state.hasOpenDocument) {
+        val rep = auditReport
+        AlertDialog(
+            onDismissRequest = { showAuditDialog = false },
+            title = { Text("In-PDF Forensic Audit (${rep?.pageCount ?: state.pageCount} pp.)") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (rep == null) {
+                        Text("Indexing PDF content streams…", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("statcheck (${rep.statcheckFindings.size} tests · ${rep.decisionErrors} decision errors)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        if (rep.statcheckFindings.isEmpty()) {
+                            Text("No inline t/F/r/χ²/z statistics detected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            rep.statcheckFindings.take(15).forEach { sf ->
+                                OutlinedButton(
+                                    onClick = { showAuditDialog = false; state.navigateToPage(sf.page - 1, scope) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("p.${sf.page} [${sf.finding.status}] ${sf.finding.rawExcerpt}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                        Text("Double-Blind Leaks (${rep.blindLeaks.size} text · ${rep.metadataLeaks.size} metadata)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        if (rep.blindLeaks.isEmpty() && rep.metadataLeaks.isEmpty()) {
+                            Text("0 identity leaks detected in PDF text or Info metadata.", style = MaterialTheme.typography.bodySmall, color = ReaderTeal)
+                        } else {
+                            rep.metadataLeaks.forEach { ml ->
+                                Text("• [METADATA] $ml", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            rep.blindLeaks.take(15).forEach { bl ->
+                                Text(
+                                    "• p.${bl.page} [${bl.leak.category}] ${bl.leak.matched}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.clickable { showAuditDialog = false; state.navigateToPage(bl.page - 1, scope) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAuditDialog = false }) { Text("Done") } }
+        )
+    }
+
+    if (showOrganizeDialog && state.hasOpenDocument) {
+        val ops = remember(state.pageCount, showOrganizeDialog) {
+            mutableStateListOf<PdfPageRemapOp>().apply {
+                for (p in 1..state.pageCount.coerceAtLeast(1)) add(PdfPageRemapOp(p, 0))
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showOrganizeDialog = false },
+            title = { Text("Organize Pages (${ops.size} pp.)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { ops.add(0, PdfPageRemapOp(0, 0)) }) { Text("+ Blank Cover") }
+                        OutlinedButton(onClick = { ops.reverse() }) { Text("Reverse") }
+                    }
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(ops.size) { idx ->
+                            val op = ops[idx]
+                            Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "#${idx + 1} · ${if (op.sourcePage == 0) "Blank" else "Orig p.${op.sourcePage}"}${if (op.rotateDelta != 0) " (${op.rotateDelta}°)" else ""}",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                    Row {
+                                        IconButton(enabled = idx > 0, onClick = { val it = ops.removeAt(idx); ops.add(idx - 1, it) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(enabled = idx < ops.lastIndex, onClick = { val it = ops.removeAt(idx); ops.add(idx + 1, it) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(onClick = { ops[idx] = op.copy(rotateDelta = (op.rotateDelta + 90) % 360) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.Rotate90DegreesCw, contentDescription = "Rotate 90 CW", modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(onClick = { ops.add(idx + 1, op) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(enabled = ops.size > 1, onClick = { ops.removeAt(idx) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val srcUri = state.activeUri ?: return@Button
+                    val stem = state.documentTitle.removeSuffix(".pdf").ifBlank { "paper" }
+                    val snapshot = ops.toList()
+                    showOrganizeDialog = false
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                            PdfBinaryProEngine.organizePages(b, snapshot)
+                        }.onSuccess { out ->
+                            withContext(Dispatchers.Main) {
+                                pendingSaveBytes = out
+                                savePdfLauncher.launch("${stem}-organized.pdf")
+                            }
+                        }.onFailure { err -> withContext(Dispatchers.Main) { proBanner = "Organize error: ${err.message}" } }
+                    }
+                }) { Text("Save Organized PDF") }
+            },
+            dismissButton = { TextButton(onClick = { showOrganizeDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showDiffDialog) {
+        val changed = diffResults.filter { it.insertions > 0 || it.deletions > 0 }
+        AlertDialog(
+            onDismissRequest = { showDiffDialog = false },
+            title = { Text("Manuscript Diff → $diffComparedName") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${changed.size} changed page(s) across ${diffResults.size} compared.", style = MaterialTheme.typography.labelMedium)
+                    if (changed.isEmpty()) {
+                        Text("No textual differences detected.", style = MaterialTheme.typography.bodySmall, color = ReaderTeal)
+                    } else {
+                        changed.take(20).forEach { d ->
+                            Text("Page ${d.page}: +${d.insertions} / -${d.deletions} words", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            d.changedNumbers.take(5).forEach { cn ->
+                                Text("  Numeric edit: ${cn.before} → ${cn.after}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val md = buildString {
+                        appendLine("# Manuscript Revision Diff: ${state.documentTitle} → $diffComparedName")
+                        for (d in changed) {
+                            appendLine("\n## Page ${d.page} (+${d.insertions} / -${d.deletions})")
+                            for (cn in d.changedNumbers) appendLine("- Numeric edit: `${cn.before}` → `${cn.after}`")
+                        }
+                    }
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/markdown"
+                        putExtra(Intent.EXTRA_SUBJECT, "PDF Diff — ${state.documentTitle}")
+                        putExtra(Intent.EXTRA_TEXT, md)
+                    }
+                    showDiffDialog = false
+                    context.startActivity(Intent.createChooser(sendIntent, "Share Revision Diff"))
+                }) { Text("Share Diff .md") }
+            },
+            dismissButton = { TextButton(onClick = { showDiffDialog = false }) { Text("Close") } }
+        )
     }
 
     if (showSignDialog && state.hasOpenDocument) {
@@ -1253,6 +1599,10 @@ private fun ReaderHeaderStrip(
     onToggleReadingModeMenu: (Boolean) -> Unit,
     onSelectReadingMode: (PdfReadingMode) -> Unit,
     onOpenAnotherPdf: () -> Unit,
+    onToggleSearch: () -> Unit,
+    isSearchOpen: Boolean,
+    onOpenAudit: () -> Unit,
+    auditAlertCount: Int,
     onToggleMarkupStrip: () -> Unit,
     isMarkupStripOpen: Boolean,
     onOpenProTools: () -> Unit,
@@ -1296,6 +1646,22 @@ private fun ReaderHeaderStrip(
                 Icon(
                     imageVector = Icons.Default.FolderOpen,
                     contentDescription = "Open another PDF"
+                )
+            }
+
+            IconButton(onClick = onToggleSearch) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search inside PDF text",
+                    tint = if (isSearchOpen) ReaderTeal else LocalContentColor.current
+                )
+            }
+
+            IconButton(onClick = onOpenAudit) {
+                Icon(
+                    imageVector = Icons.Default.VerifiedUser,
+                    contentDescription = "In-PDF Forensic Audit",
+                    tint = if (auditAlertCount > 0) MaterialTheme.colorScheme.error else LocalContentColor.current
                 )
             }
 

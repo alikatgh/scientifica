@@ -1140,6 +1140,76 @@ public enum PDFProEngine {
         }
     }
 
+    /// Acrobat Pro Bulk Search & Redact: locates exact top-left canonical bounding rects across all pages
+    /// for every occurrence of any search term, ready for `applyForensicRedactions`.
+    public static func findMatchRedactionRects(data: Data, terms: [String]) -> [Int: [NormalizedRect]] {
+        guard let doc = PDFDocument(data: data) else { return [:] }
+        let clean = terms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count >= 2 }
+        guard !clean.isEmpty else { return [:] }
+        var map: [Int: [NormalizedRect]] = [:]
+        for term in clean {
+            let matches = doc.findString(term, withOptions: [.caseInsensitive])
+            for sel in matches {
+                for page in sel.pages {
+                    let pageIdx = doc.index(for: page)
+                    guard pageIdx >= 0 else { continue }
+                    let box = page.bounds(for: .cropBox)
+                    guard box.width > 1, box.height > 1 else { continue }
+                    let b = sel.bounds(for: page)
+                    let x = max(0.0, min(0.99, Double((b.minX - box.minX) / box.width) - 0.003))
+                    let y = max(0.0, min(0.99, Double((box.maxY - b.maxY) / box.height) - 0.002))
+                    let w = min(1.0 - x, max(0.01, Double(b.width / box.width) + 0.006))
+                    let h = min(1.0 - y, max(0.008, Double(b.height / box.height) + 0.005))
+                    map[pageIdx + 1, default: []].append(NormalizedRect(x: x, y: y, width: w, height: h))
+                }
+            }
+        }
+        return map
+    }
+
+    /// Splits a PDF into standalone single-page PDF binaries (`(1BasedPage, Data)`).
+    public static func splitPages(data: Data) throws -> [(page: Int, data: Data)] {
+        guard let doc = PDFDocument(data: data), doc.pageCount > 0 else { throw PDFProError.invalidPDF }
+        var out: [(page: Int, data: Data)] = []
+        for p in 1...doc.pageCount {
+            let single = try organizePages(data: data, operations: [PDFPageOperation(sourcePage: p, rotateDelta: 0)])
+            out.append((page: p, data: single))
+        }
+        return out
+    }
+
+    /// Extracts tabular rows from a native `PDFPage` into CSV, Markdown & LaTeX `booktabs`.
+    public static func extractTableFromPage(data: Data, pageIndex: Int) -> PDFExtractedTable {
+        guard let doc = PDFDocument(data: data), let page = doc.page(at: pageIndex) else {
+            return PDFExtractedTable(rows: [], csv: "", markdown: "", latex: "")
+        }
+        let box = page.bounds(for: .cropBox)
+        guard box.width > 1, box.height > 1 else {
+            return PDFExtractedTable(rows: [], csv: "", markdown: "", latex: "")
+        }
+        var glyphBoxes: [PDFTableGlyphBox] = []
+        if let fullSel = page.selection(for: box) {
+            for lineSel in fullSel.selectionsByLine() {
+                guard let lineText = lineSel.string?.trimmingCharacters(in: .whitespacesAndNewlines), !lineText.isEmpty else { continue }
+                let lb = lineSel.bounds(for: page)
+                let yNorm = max(0, min(1, Double((box.maxY - lb.maxY) / box.height)))
+                let hNorm = max(0.005, Double(lb.height / box.height))
+                // Split columns on tabs or 2+ spaces
+                let cols = lineText.components(separatedBy: "\t").flatMap { seg -> [String] in
+                    let parts = seg.replacingOccurrences(of: "  ", with: "\u{1F}").components(separatedBy: "\u{1F}")
+                    return parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                }
+                let colCount = max(1, cols.count)
+                for (cIdx, cell) in cols.enumerated() {
+                    let xNorm = Double(cIdx) / Double(colCount) * 0.9 + 0.04
+                    let wNorm = 0.85 / Double(colCount)
+                    glyphBoxes.append(PDFTableGlyphBox(text: cell, x: xNorm, y: yNorm, w: wNorm, h: hNorm))
+                }
+            }
+        }
+        return PDFTableExtractor.extract(boxes: glyphBoxes, region: NormalizedRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
     /// Imports standard Adobe Acrobat / Zotero / Scientifica XFDF XML back into canonical `PDFAnnotationRecord`s.
     public static func importAnnotationsXFDF(
         xml: String,

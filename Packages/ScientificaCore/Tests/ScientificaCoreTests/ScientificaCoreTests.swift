@@ -845,5 +845,20 @@ final class ScientificaCoreTests: XCTestCase {
         let snipPng = try PDFProEngine.renderHighDPISnipPNG(data: base, pageIndex: 0, normalizedRect: NormalizedRect(x: 0.1, y: 0.1, width: 0.4, height: 0.3), dpi: 150)
         // Verify valid PNG magic header (\x89PNG)
         XCTAssertEqual(Array(snipPng.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+
+        // Verify Acrobat Pro Bulk Search & Redact + Split Pages + Table Extraction
+        let matchRects = PDFProEngine.findMatchRedactionRects(data: base, terms: ["secret"])
+        XCTAssertFalse(matchRects.isEmpty)
+        let bulkRedacted = try PDFProEngine.applyForensicRedactions(data: base, redactionsByPage: matchRects, dpi: 150, stripMetadata: true)
+        let bulkDoc = try XCTUnwrap(PDFDocument(data: bulkRedacted))
+        XCTAssertTrue((bulkDoc.page(at: 0)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        let splitList = try PDFProEngine.splitPages(data: base)
+        XCTAssertEqual(splitList.count, 2)
+        XCTAssertEqual(PDFDocument(data: splitList[1].data)?.pageCount, 1)
+
+        let tblPdf = try PDFProEngine.createMinimalPDF(pageTexts: ["Model  F1\nOurs  94.2%"])
+        let extractedTbl = PDFProEngine.extractTableFromPage(data: tblPdf, pageIndex: 0)
+        XCTAssertFalse(extractedTbl.rows.isEmpty)
     }
 }

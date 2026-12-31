@@ -124,7 +124,19 @@ export function PDFOrganizeModal({
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [rangeInput, setRangeInput] = useState("");
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dropIdx, setDropIdx] = useState<number | null>(null);
   const mergeInputRef = useRef<HTMLInputElement | null>(null);
+
+  const reorderCard = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= cards.length || to >= cards.length) return;
+    setCards(prev => {
+      const next = [...prev];
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item!);
+      return next;
+    });
+  };
 
   const selectedCount = cards.filter(c => c.selected).length;
 
@@ -439,16 +451,37 @@ export function PDFOrganizeModal({
           </div>
         </div>
 
-        {/* Visual Page Grid */}
+        {/* Visual Page Grid (supports Drag-and-Drop reordering + button controls) */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {cards.map((card, idx) => (
               <div
                 key={card.uid}
-                className={`flex flex-col rounded border p-2 transition-colors ${
-                  card.selected
-                    ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
-                    : "border-[var(--border)] bg-[var(--surface-alt)]"
+                draggable
+                onDragStart={() => setDragIdx(idx)}
+                onDragOver={e => {
+                  e.preventDefault();
+                  if (dropIdx !== idx) setDropIdx(idx);
+                }}
+                onDragLeave={() => {
+                  if (dropIdx === idx) setDropIdx(null);
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  if (dragIdx !== null) reorderCard(dragIdx, idx);
+                  setDragIdx(null);
+                  setDropIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDragIdx(null);
+                  setDropIdx(null);
+                }}
+                className={`flex cursor-grab flex-col rounded border p-2 transition-colors active:cursor-grabbing ${
+                  dropIdx === idx && dragIdx !== null && dragIdx !== idx
+                    ? "border-2 border-[var(--accent)] ring-2 ring-[var(--accent)]/30"
+                    : card.selected
+                      ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
+                      : "border-[var(--border)] bg-[var(--surface-alt)]"
                 }`}
               >
                 <div className="mb-1.5 flex items-center justify-between gap-1 font-mono text-[10.5px]">

@@ -48,6 +48,17 @@ struct PDFReaderView: View {
     @State private var bookmarkedPages: [Int] = []
     @State private var auditStats: [(page: Int, finding: ResearchIntegrityEngine.StatCheckFinding)] = []
     @State private var auditLeaks: [ResearchIntegrityEngine.BlindLeakFinding] = []
+    @State private var isLockedPDF = false
+    @State private var unlockPassword = ""
+    @State private var unlockError: String? = nil
+    @State private var pageHistory: [Int] = [1]
+    @State private var historyPos: Int = 0
+    @State private var drawTool: String = "select" // select | ink | box | redact
+    @State private var drawStrokes: [(page: Int, pts: [CGPoint])] = []
+    @State private var activeDrawStroke: [CGPoint] = []
+    @State private var drawBoxes: [(page: Int, rect: NormalizedRect, isRedact: Bool)] = []
+    @State private var dragStartPt: CGPoint? = nil
+    @State private var dragCurrentPt: CGPoint? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -121,22 +132,112 @@ struct PDFReaderView: View {
                 }
 
                 if let doc = pdfDocument {
-                    PDFKitCanvasRepresentable(
-                        document: doc,
-                        flowMode: state.readerFlowMode,
-                        zoomMode: state.readerZoomMode,
-                        jumpTarget: state.pendingPDFJump?.attachmentID == attachment.id ? state.pendingPDFJump : nil,
-                        box: pdfViewRef,
-                        onPageChanged: { page in
-                            currentPage = page
-                            state.activePDFCurrentPage = page
-                        },
-                        onSelectionChanged: { selection in
-                            selectedText = selection
-                            state.activePDFSelectedText = selection
+                    if isLockedPDF {
+                        VStack(spacing: 12) {
+                            Image(systemName: "lock.doc.fill").font(.largeTitle).foregroundStyle(ScientificaTheme.accent)
+                            Text("Password-Protected PDF").font(.headline)
+                            Text("Enter the document password to unlock '\(attachment.filename)' locally.").font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                SecureField("PDF Password", text: $unlockPassword)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 240)
+                                    .onSubmit { attemptUnlockPDF() }
+                                Button("Unlock") { attemptUnlockPDF() }.buttonStyle(.borderedProminent)
+                            }
+                            if let err = unlockError {
+                                Text(err).font(.caption).foregroundStyle(.red)
+                            }
                         }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ZStack {
+                            PDFKitCanvasRepresentable(
+                                document: doc,
+                                flowMode: state.readerFlowMode,
+                                zoomMode: state.readerZoomMode,
+                                jumpTarget: state.pendingPDFJump?.attachmentID == attachment.id ? state.pendingPDFJump : nil,
+                                box: pdfViewRef,
+                                onPageChanged: { page in
+                                    currentPage = page
+                                    state.activePDFCurrentPage = page
+                                    recordPageVisit(page)
+                                },
+                                onSelectionChanged: { selection in
+                                    selectedText = selection
+                                    state.activePDFSelectedText = selection
+                                }
+                            )
+                            if drawTool != "select" {
+                                GeometryReader { geo in
+                                    Canvas { ctx, size in
+                                        for s in drawStrokes where s.page == currentPage {
+                                            guard s.pts.count > 1 else { continue }
+                                            var p = Path(); p.move(to: s.pts[0]); for pt in s.pts.dropFirst() { p.addLine(to: pt) }
+                                            ctx.stroke(p, with: .color(ScientificaTheme.color(for: activeColor)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                                        }
+                                        if activeDrawStroke.count > 1 {
+                                            var p = Path(); p.move(to: activeDrawStroke[0]); for pt in activeDrawStroke.dropFirst() { p.addLine(to: pt) }
+                                            ctx.stroke(p, with: .color(ScientificaTheme.color(for: activeColor)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                                        }
+                                        for b in drawBoxes where b.page == currentPage {
+                                            let r = CGRect(x: b.rect.x * size.width, y: b.rect.y * size.height, width: b.rect.width * size.width, height: b.rect.height * size.height)
+                                            if b.isRedact {
+                                                ctx.fill(Path(r), with: .color(.black.opacity(0.85)))
+                                                ctx.stroke(Path(r), with: .color(.red), lineWidth: 1.5)
+                                            } else {
+                                                ctx.stroke(Path(r), with: .color(ScientificaTheme.color(for: activeColor)), lineWidth: 2.0)
+                                            }
+                                        }
+                                        if let s = dragStartPt, let e = dragCurrentPt {
+                                            let r = CGRect(x: min(s.x, e.x), y: min(s.y, e.y), width: abs(e.x - s.x), height: abs(e.y - s.y))
+                                            ctx.stroke(Path(r), with: .color(drawTool == "redact" ? .red : ScientificaTheme.color(for: activeColor)), lineWidth: 2.0)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                    .gesture(
+                                        DragGesture(minimumDistance: 0)
+                                            .onChanged { v in
+                                                if drawTool == "ink" {
+                                                    activeDrawStroke.append(v.location)
+                                                } else {
+                                                    if dragStartPt == nil { dragStartPt = v.location }
+                                                    dragCurrentPt = v.location
+                                                }
+                                            }
+                                            .onEnded { v in
+                                                if drawTool == "ink" {
+                                                    if activeDrawStroke.count > 1 { drawStrokes.append((page: currentPage, pts: activeDrawStroke)) }
+                                                    activeDrawStroke = []
+                                                } else if let s = dragStartPt {
+                                                    let w = max(1, geo.size.width), h = max(1, geo.size.height)
+                                                    let nr = NormalizedRect(
+                                                        x: Double(min(s.x, v.location.x) / w),
+                                                        y: Double(min(s.y, v.location.y) / h),
+                                                        width: Double(abs(v.location.x - s.x) / w),
+                                                        height: Double(abs(v.location.y - s.y) / h)
+                                                    )
+                                                    if nr.width > 0.01 && nr.height > 0.01 {
+                                                        drawBoxes.append((page: currentPage, rect: nr, isRedact: drawTool == "redact"))
+                                                        let rec = PDFAnnotationRecord(
+                                                            attachmentID: attachment.id,
+                                                            publicationID: attachment.publicationID,
+                                                            pageIndex: max(0, currentPage - 1),
+                                                            kind: drawTool == "redact" ? .redaction : .rect,
+                                                            color: drawTool == "redact" ? .coral : activeColor,
+                                                            rects: [nr],
+                                                            quotedText: drawTool == "redact" ? "[REDACTED]" : "Callout Box"
+                                                        )
+                                                        state.saveAnnotation(rec)
+                                                    }
+                                                    dragStartPt = nil; dragCurrentPt = nil
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 } else {
                     ContentUnavailableView(
                         "Unable to Open PDF",
@@ -224,10 +325,51 @@ struct PDFReaderView: View {
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         if let data = try? Data(contentsOf: url), let doc = PDFDocument(data: data) {
             pdfDocument = doc
+            isLockedPDF = doc.isLocked
+            unlockError = nil
             totalPages = max(1, doc.pageCount)
-            runLiveInPDFAudit(data: data)
+            pageHistory = [1]; historyPos = 0
+            if !doc.isLocked {
+                runLiveInPDFAudit(data: data)
+            }
         } else {
             pdfDocument = nil
+            isLockedPDF = false
+        }
+    }
+
+    private func attemptUnlockPDF() {
+        guard let doc = pdfDocument else { return }
+        if doc.unlock(withPassword: unlockPassword) {
+            isLockedPDF = false
+            unlockPassword = ""
+            unlockError = nil
+            totalPages = max(1, doc.pageCount)
+            if let data = doc.dataRepresentation() { runLiveInPDFAudit(data: data) }
+            proStatusBanner = "Unlocked PDF (\(totalPages) pages)."
+        } else {
+            unlockError = "Incorrect password. Try again."
+        }
+    }
+
+    private func recordPageVisit(_ page: Int) {
+        guard page >= 1 else { return }
+        if historyPos < pageHistory.count && pageHistory[historyPos] == page { return }
+        if historyPos + 1 < pageHistory.count {
+            pageHistory = Array(pageHistory.prefix(historyPos + 1))
+        }
+        pageHistory.append(page)
+        if pageHistory.count > 40 { pageHistory.removeFirst() }
+        historyPos = pageHistory.count - 1
+    }
+
+    private func stepHistory(_ delta: Int) {
+        let next = historyPos + delta
+        guard next >= 0 && next < pageHistory.count else { return }
+        historyPos = next
+        let p = pageHistory[next]
+        if let page = pdfDocument?.page(at: max(0, p - 1)) {
+            pdfViewRef.view?.go(to: page)
         }
     }
 
@@ -338,6 +480,16 @@ struct PDFReaderView: View {
 
                 Menu {
                     Section("On-Page Markup") {
+                        Picker("Canvas Tool", selection: $drawTool) {
+                            Text("Select Text").tag("select")
+                            Text("Freehand Ink Overlay").tag("ink")
+                            Text("Draw Callout Box").tag("box")
+                            Text("Draw Redaction Box").tag("redact")
+                        }
+                        if !drawStrokes.isEmpty || !drawBoxes.isEmpty {
+                            Button("Clear Canvas Overlay Drafts") { drawStrokes = []; drawBoxes = [] }
+                        }
+                        Divider()
                         Button("Add Sticky Note on p.\(currentPage)") { addQuickPageMark(kind: .note, text: "Referee note on p.\(currentPage)") }
                         Button("Place PEER REVIEW Stamp") { addQuickPageMark(kind: .stamp, text: "PEER REVIEW") }
                         Button("Mark Selected Text for Redaction") { createAnnotation(kind: .redaction) }
@@ -345,16 +497,19 @@ struct PDFReaderView: View {
                     }
                     Section("Acrobat Pro Document Engineering") {
                         Button("Organize Pages Studio (Thumbnails / Rotate / Merge)…") { showOrganizeSheet = true }
-                        Button("Document Tools (Watermark / Bates / Crop / Metadata / Forms)…") { showDocToolsSheet = true }
+                        Button("Document Tools (Watermark / Bates / Crop / Metadata / Bulk Redact / Forms)…") { showDocToolsSheet = true }
                         Button("Fill & Sign Electronic Signature…") { showSignatureSheet = true }
                         Divider()
                         Button("Quick Rotate Current Page 90° CW") { runPDFProTransform("rotate") }
+                        Button("Split All Pages into Individual PDFs…") { runSplitAllPages() }
                         Button("Quick Double-Blind Metadata Sanitizer…") { runPDFProTransform("blind") }
                         Button("Apply Irreversible Forensic Redactions (200 DPI)…") { runPDFProTransform("redact") }
                         Button("Append & Merge Another PDF…") { runMergeAnotherPDF() }
                     }
                     Section("Scientific PDF Pro & Interchange") {
                         Button("Compare Against Revised PDF (v1 vs v2 Diff)…") { runCompareRevisedPDF() }
+                        Button("Extract Page Table (Copy LaTeX booktabs)") { copyExtractedTable(latex: true) }
+                        Button("Extract Page Table (Copy CSV)") { copyExtractedTable(latex: false) }
                         Button("Export 300-DPI Page PNG…") { runExport300DPISnip() }
                         Button("Export Burned-In Annotated PDF…") { runPDFProTransform("exportAnnotated") }
                         Button("Import Adobe Acrobat XFDF (.xfdf)…") { runImportXFDF() }
@@ -382,6 +537,15 @@ struct PDFReaderView: View {
             }
 
             Spacer()
+
+            HStack(spacing: 2) {
+                Button { stepHistory(-1) } label: { Image(systemName: "chevron.backward") }
+                    .buttonStyle(.bordered).controlSize(.small).disabled(historyPos <= 0)
+                    .help("Jump Back")
+                Button { stepHistory(1) } label: { Image(systemName: "chevron.forward") }
+                    .buttonStyle(.bordered).controlSize(.small).disabled(historyPos + 1 >= pageHistory.count)
+                    .help("Jump Forward")
+            }
 
             let estTotal = state.publications.first(where: { $0.id == attachment.publicationID })?.estimatedReadingMinutes
                 ?? ReadingTimeEstimator.estimateMinutes(wordCount: 0, pageCount: totalPages)
@@ -700,10 +864,10 @@ struct PDFReaderView: View {
         page.addAnnotation(pdfAnn)
 
         let norm = NormalizedRect(
-            x: Double(bounds.minX / max(1, pageBounds.width)),
-            y: Double(bounds.minY / max(1, pageBounds.height)),
-            width: Double(bounds.width / max(1, pageBounds.width)),
-            height: Double(bounds.height / max(1, pageBounds.height))
+            x: max(0, min(1, Double((bounds.minX - pageBounds.minX) / max(1, pageBounds.width)))),
+            y: max(0, min(1, Double((pageBounds.maxY - bounds.maxY) / max(1, pageBounds.height)))),
+            width: max(0.005, min(1, Double(bounds.width / max(1, pageBounds.width)))),
+            height: max(0.005, min(1, Double(bounds.height / max(1, pageBounds.height))))
         )
         let record = PDFAnnotationRecord(
             attachmentID: attachment.id,
@@ -755,6 +919,39 @@ struct PDFReaderView: View {
             return data
         }
         return pdfDocument?.dataRepresentation()
+    }
+
+    private func runSplitAllPages() {
+        guard let src = currentPDFData() else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export Split Pages Here"
+        guard panel.runModal() == .OK, let dir = panel.url else { return }
+        do {
+            let pages = try PDFProEngine.splitPages(data: src)
+            let stem = (attachment.filename as NSString).deletingPathExtension
+            for item in pages {
+                let dest = dir.appendingPathComponent(String(format: "%@-p%03d.pdf", stem, item.page))
+                try item.data.write(to: dest, options: .atomic)
+            }
+            proStatusBanner = "Split \(pages.count) standalone 1-page PDFs into \(dir.lastPathComponent)/."
+        } catch {
+            proStatusBanner = "Split failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func copyExtractedTable(latex: Bool) {
+        guard let src = currentPDFData() else { return }
+        let tbl = PDFProEngine.extractTableFromPage(data: src, pageIndex: max(0, currentPage - 1))
+        if tbl.rows.isEmpty {
+            proStatusBanner = "No structured table rows detected on p.\(currentPage)."
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(latex ? tbl.latex : tbl.csv, forType: .string)
+        proStatusBanner = "Copied \(tbl.rows.count)-row \(latex ? "LaTeX booktabs" : "CSV") table from p.\(currentPage)."
     }
 
     private func saveExportedData(_ data: Data, defaultName: String, contentType: UTType, successMessage: String) {

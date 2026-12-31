@@ -22,9 +22,11 @@ use scientifica_core::integrity::{LabEntry, PrismaDecision, RebuttalItem, Screen
 use scientifica_core::manuscript::{audit_double_blind, statcheck_text, StatCheckStatus};
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_pro::{
-    apply_bates_and_footer_pdf, apply_watermark_pdf, crop_pdf_margins, export_annotations_xfdf,
+    apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, crop_pdf_margins,
+    diff_pdf_files, export_annotations_xfdf, export_diff_summary_markdown,
     export_referee_summary_markdown, merge_pdfs, organize_pdf_pages, rotate_pdf_pages,
-    strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp, PdfProAnnotation,
+    split_pdf_pages, strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp,
+    PdfProAnnotation,
 };
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
@@ -419,6 +421,38 @@ impl ScientificaWorkbench {
     }
 
     fn run_live_pdf_audit(&mut self, cx: &mut Context<Self>) {
+        if let Some(pdf_path) = self.selected_pub().and_then(|p| p.pdf_path.clone()) {
+            if let Ok(bytes) = std::fs::read(&pdf_path) {
+                if let Ok(rep) = audit_pdf_bytes(&bytes, &[]) {
+                    let summary = format!(
+                        "PDF Audit ({} pp.): {} statcheck ({} decision err) · {} text blind leaks · {} meta leaks",
+                        rep.page_count,
+                        rep.statcheck_findings.len(),
+                        rep.decision_errors,
+                        rep.blind_leaks.len(),
+                        rep.metadata_leaks.len()
+                    );
+                    if rep.decision_errors > 0 || !rep.blind_leaks.is_empty() || !rep.metadata_leaks.is_empty() {
+                        let mut lines = vec![summary.clone()];
+                        for sf in rep.statcheck_findings.iter().take(12) {
+                            lines.push(format!("- [p.{} {:?}] {} (calc p={:.4})", sf.page, sf.finding.status, sf.finding.raw_excerpt, sf.finding.computed_p));
+                        }
+                        for bl in rep.blind_leaks.iter().take(12) {
+                            lines.push(format!("- [p.{} BLIND {}] {}", bl.page, bl.leak.category, bl.leak.matched));
+                        }
+                        for ml in &rep.metadata_leaks {
+                            lines.push(format!("- [META] {}", ml));
+                        }
+                        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+                        self.toast = Some(format!("{} (report copied to clipboard)", summary));
+                    } else {
+                        self.toast = Some(summary);
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         let text = self
             .current_pdf_tile
             .as_ref()
@@ -429,13 +463,83 @@ impl ScientificaWorkbench {
         let dec_errs = stats.iter().filter(|s| s.status == StatCheckStatus::DecisionError).count();
         let leaks = audit_double_blind(&text, &[]);
         self.toast = Some(format!(
-            "PDF Audit p.{}: {} statcheck tests ({} decision errors) · {} blind-review leak(s).",
+            "Audit p.{}: {} statcheck tests ({} decision errors) · {} blind-review leak(s).",
             self.pdf_page_index + 1,
             stats.len(),
             dec_errs,
             leaks.len()
         ));
         cx.notify();
+    }
+
+    fn run_split_pdf(&mut self, cx: &mut Context<Self>) {
+        let Some(pdf_path_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first to split pages.".into());
+            cx.notify();
+            return;
+        };
+        let src = PathBuf::from(&pdf_path_str);
+        match std::fs::read(&src).map_err(|e| e.to_string()).and_then(|b| split_pdf_pages(&b)) {
+            Ok(singles) => {
+                let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("paper");
+                let out_dir = src.with_file_name(format!("{stem}-pages"));
+                let _ = std::fs::create_dir_all(&out_dir);
+                let mut written = 0usize;
+                for (p, data) in &singles {
+                    if std::fs::write(out_dir.join(format!("{stem}-p{p:03}.pdf")), data).is_ok() {
+                        written += 1;
+                    }
+                }
+                self.toast = Some(format!("Split {} page(s) into {}/", written, out_dir.file_name().and_then(|s| s.to_str()).unwrap_or("pages")));
+            }
+            Err(e) => self.toast = Some(format!("Split PDF error: {}", e)),
+        }
+        cx.notify();
+    }
+
+    fn prompt_compare_pdf(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(src_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first before comparing revisions.".into());
+            cx.notify();
+            return;
+        };
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select revised v2 PDF to compare".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = prompt.await {
+                if let Some(v2_path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |this, cx| {
+                        let v1_path = PathBuf::from(&src_str);
+                        match (std::fs::read(&v1_path), std::fs::read(&v2_path)) {
+                            (Ok(b1), Ok(b2)) => match diff_pdf_files(&b1, &b2) {
+                                Ok(diffs) => {
+                                    let changed_pages = diffs.iter().filter(|d| d.insertions > 0 || d.deletions > 0).count();
+                                    let num_edits: usize = diffs.iter().map(|d| d.changed_numbers.len()).sum();
+                                    let md = export_diff_summary_markdown(
+                                        v1_path.file_name().and_then(|s| s.to_str()).unwrap_or("v1.pdf"),
+                                        v2_path.file_name().and_then(|s| s.to_str()).unwrap_or("v2.pdf"),
+                                        &diffs,
+                                    );
+                                    cx.write_to_clipboard(ClipboardItem::new_string(md));
+                                    this.toast = Some(format!(
+                                        "PDF Diff: {} changed page(s), {} numeric/p-value edits (Markdown copied).",
+                                        changed_pages, num_edits
+                                    ));
+                                }
+                                Err(e) => this.toast = Some(format!("Compare error: {}", e)),
+                            },
+                            _ => this.toast = Some("Could not read both PDF files.".into()),
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     fn prompt_attach_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1314,12 +1418,14 @@ impl ScientificaWorkbench {
                             .child(div().text_xs().text_color(theme.stone).child("PDF PRO:"))
                             .child(tool_btn("pro-rot", "Rotate p.90°", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("rotate", window, cx))))
                             .child(tool_btn("pro-cover", "+Blank Cover", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("blank_cover", window, cx))))
+                            .child(tool_btn("pro-split", "Split PDF", theme, cx.listener(|this, _, _, cx| this.run_split_pdf(cx))))
                             .child(tool_btn("pro-merge", "Merge PDF…", theme, cx.listener(|this, _, window, cx| this.prompt_merge_pdf(window, cx))))
+                            .child(tool_btn("pro-diff", "Compare PDF…", theme, cx.listener(|this, _, window, cx| this.prompt_compare_pdf(window, cx))))
                             .child(tool_btn("pro-wm", "Watermark", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("watermark", window, cx))))
                             .child(tool_btn("pro-bates", "Bates", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("bates", window, cx))))
                             .child(tool_btn("pro-crop", "Crop 6%", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("crop", window, cx))))
                             .child(tool_btn("pro-blind", "Blind Sanitize", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("blind", window, cx))))
-                            .child(tool_btn("pro-audit", "Audit p.", theme, cx.listener(|this, _, _, cx| this.run_live_pdf_audit(cx))))
+                            .child(tool_btn("pro-audit", "Audit PDF", theme, cx.listener(|this, _, _, cx| this.run_live_pdf_audit(cx))))
                             .child(tool_btn("pro-bm", if self.bookmarked_pages.contains(&self.pdf_page_index) { "★ Bookmarked" } else { "☆ Bookmark" }, theme, cx.listener(|this, _, _, cx| {
                                 let p = this.pdf_page_index;
                                 if let Some(pos) = this.bookmarked_pages.iter().position(|&x| x == p) {

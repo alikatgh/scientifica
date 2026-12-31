@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.3.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v3.4.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v3-4-0">v3.4.0</a> &middot;
         <a href="#v3-3-0">v3.3.0</a> &middot;
         <a href="#v3-2-0">v3.2.0</a> &middot;
         <a href="#v3-1-0">v3.1.0</a> &middot;
@@ -63,6 +64,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v3-4-0">
+          <div class="entry-meta">
+            <strong>v3.4.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Direct PDF 1.4&ndash;1.7 Text Extraction &amp; Forensic Auditing, Bulk Search &amp; Redact, Universal Drag/Resize &amp; Full Cross-Platform Parity</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Clean-Room PDF Text Extractor, CLI &amp; GPUI Desktop</dt>
+              <dd>Built pure-Rust &amp; pure-Kotlin ISO 32000 content-stream text extractors (<code>FlateDecode</code>, <code>/ObjStm</code>, indirect <code>/Contents</code> arrays, <code>/ToUnicode</code> CMaps, <code>Tj</code>/<code>TJ</code> kerning &amp; UTF-16BE), unlocking direct compiled-PDF forensic auditing (<code>scientifica pdf audit</code> exiting <code>2</code> on <code>statcheck</code> decision errors or double-blind leaks), <code>scientifica pdf text</code>, <code>scientifica pdf metadata</code>, <code>scientifica pdf split</code>, direct binary <code>scientifica pdf diff v1.pdf v2.pdf</code>, 3 new C-ABI exports, and live GPUI Desktop binary PDF Audit, Split &amp; Compare PDF (28/28 Rust tests, 0 desktop warnings).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Browser PWA &amp; Apple Native (macOS + iOS/iPadOS)</dt>
+              <dd>Shipped universal <strong>Drag-to-Move &amp; Corner Resize</strong> handles for all placed objects (boxes, ovals, redactions, stamps, signatures, notes &amp; text callouts), <strong>Right-Click Context Menus</strong>, <strong>Acrobat Pro Bulk Search &amp; Redact</strong> with 1-click Auto-Redact of detected blind leaks, HTML5 Drag-and-Drop page thumbnail reordering, and a <code>?</code> Keyboard Shortcuts cheat-sheet in Browser PWA (37/37 tests). Added Password-Protected PDF Unlock, Bulk Search &amp; 200-DPI Forensic Redact, interactive macOS on-page Canvas drawing/redaction overlay, Back/Forward jump history, Split All Pages, and Page Table Copy on Apple native (30/30 SwiftPM tests + 0-error macOS &amp; iOS Simulator <code>swiftc -typecheck</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Android Native Full Scientific Studio</dt>
+              <dd>Powered by pure-Kotlin <code>PdfBinaryProEngine.extractPagesText</code>, Android now ships <strong>In-PDF Full-Text Search</strong> with 1-tap page jump chips, <strong>In-PDF Forensic Audit</strong> (<code>statcheck</code> + double-blind text &amp; binary metadata leaks), interactive <strong>Organize Pages</strong>, <strong>Compare v2 PDF Diff</strong>, and <strong>300-DPI PNG Snip</strong> export (16/16 JUnit tests, 0 warnings; <strong>131/131 total tests passing</strong> across all 6 runtimes). See <a href="/blog/scientifica-3-4-full-pdf-intelligence-parity.html">v3.4 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v3-3-0">
           <div class="entry-meta">
             <strong>v3.3.0</strong>
@@ -335,7 +358,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v3.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v3.4.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

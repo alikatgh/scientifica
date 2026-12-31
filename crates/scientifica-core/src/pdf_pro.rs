@@ -7,7 +7,7 @@
 // - Pure-Rust ISO 32000 binary PDF manipulation: Burn Annotations, Double-Blind Metadata Sanitizer,
 //   Diagonal Watermarks, Sequential Bates Numbering, CropBox Margin Trim, Page Rotation & PDF Merge.
 
-use flate2::read::ZlibDecoder;
+use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
@@ -2413,6 +2413,798 @@ pub fn merge_pdfs(docs: &[&[u8]]) -> Result<Vec<u8>, String> {
 }
 
 // ---------------------------------------------------------------------------
+// 6. Clean-Room ISO 32000 PDF Text Extractor, Metadata Editor, Split,
+//    Direct PDF Diff & In-PDF Forensic Audit (PDF 1.4 – 1.7 /ObjStm + FlateDecode)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfMetadataInfo {
+    pub title: String,
+    pub author: String,
+    pub subject: String,
+    pub keywords: String,
+    pub creator: String,
+    pub producer: String,
+    pub page_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfPageStatFinding {
+    pub page: usize,
+    pub finding: crate::manuscript::StatCheckFinding,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfPageBlindLeak {
+    pub page: usize,
+    pub leak: crate::manuscript::BlindLeakFinding,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfAuditReport {
+    pub page_count: usize,
+    pub metadata: PdfMetadataInfo,
+    pub statcheck_findings: Vec<PdfPageStatFinding>,
+    pub decision_errors: usize,
+    pub blind_leaks: Vec<PdfPageBlindLeak>,
+    pub metadata_leaks: Vec<String>,
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn decompress_pdf_stream(body: &[u8]) -> Option<Vec<u8>> {
+    let mut search = 0usize;
+    let mut stream_kw = None;
+    while let Some(rel) = find_subslice(&body[search..], b"stream") {
+        let pos = search + rel;
+        let is_endstream = pos >= 3 && &body[pos - 3..pos] == b"end";
+        let after = body.get(pos + 6).copied();
+        if !is_endstream && matches!(after, Some(b'\r' | b'\n' | b' ')) {
+            stream_kw = Some(pos);
+            break;
+        }
+        search = pos + 6;
+    }
+    let kw_pos = stream_kw?;
+    let dict_header = String::from_utf8_lossy(&body[..kw_pos]);
+    if dict_header.contains("/DCTDecode")
+        || dict_header.contains("/JPXDecode")
+        || dict_header.contains("/JBIG2Decode")
+        || dict_header.contains("/CCITTFaxDecode")
+        || dict_header.contains("/LZWDecode")
+    {
+        return None;
+    }
+    let mut data_start = kw_pos + 6;
+    if body.get(data_start) == Some(&b'\r') && body.get(data_start + 1) == Some(&b'\n') {
+        data_start += 2;
+    } else if matches!(body.get(data_start), Some(b'\n' | b'\r')) {
+        data_start += 1;
+    }
+    let end_rel = find_subslice(&body[data_start..], b"endstream")?;
+    let mut data_end = data_start + end_rel;
+    if data_end > data_start && body[data_end - 1] == b'\n' {
+        data_end -= 1;
+    }
+    if data_end > data_start && body[data_end - 1] == b'\r' {
+        data_end -= 1;
+    }
+    let raw = &body[data_start..data_end];
+    if dict_header.contains("/FlateDecode") || dict_header.contains("/Fl ") || dict_header.contains("/Fl]") {
+        let mut out = Vec::new();
+        if ZlibDecoder::new(raw).read_to_end(&mut out).is_ok() && !out.is_empty() {
+            return Some(out);
+        }
+        out.clear();
+        if DeflateDecoder::new(raw).read_to_end(&mut out).is_ok() && !out.is_empty() {
+            return Some(out);
+        }
+        None
+    } else {
+        Some(raw.to_vec())
+    }
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn hex_str_to_bytes(hex: &str) -> Vec<u8> {
+    let digits: Vec<u8> = hex.bytes().filter_map(hex_val).collect();
+    let mut out = Vec::with_capacity(digits.len().div_ceil(2));
+    let mut i = 0;
+    while i < digits.len() {
+        let hi = digits[i];
+        let lo = if i + 1 < digits.len() { digits[i + 1] } else { 0 };
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    out
+}
+
+fn bytes_to_unicode_string(bytes: &[u8]) -> String {
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if bytes.len() >= 2 && bytes.len() % 2 == 0 {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        if units.iter().all(|&u| u >= 0x0020 || matches!(u, 0x0009 | 0x000A | 0x000D)) {
+            return String::from_utf16_lossy(&units);
+        }
+    }
+    bytes.iter().map(|&b| b as char).collect()
+}
+
+fn parse_tounicode_cmap(data: &[u8]) -> BTreeMap<u32, String> {
+    let text = String::from_utf8_lossy(data);
+    let mut map: BTreeMap<u32, String> = BTreeMap::new();
+
+    // Parse beginbfchar ... endbfchar
+    let mut rest = text.as_ref();
+    while let Some(s) = rest.find("beginbfchar") {
+        let after = &rest[s + "beginbfchar".len()..];
+        let Some(e) = after.find("endbfchar") else { break };
+        let block = &after[..e];
+        let hex_tokens: Vec<&str> = block
+            .split('<')
+            .skip(1)
+            .filter_map(|p| p.split('>').next())
+            .collect();
+        for pair in hex_tokens.chunks_exact(2) {
+            if let Ok(code) = u32::from_str_radix(pair[0].trim(), 16) {
+                let decoded = bytes_to_unicode_string(&hex_str_to_bytes(pair[1]));
+                if !decoded.is_empty() {
+                    map.insert(code, decoded);
+                }
+            }
+        }
+        rest = &after[e + "endbfchar".len()..];
+    }
+
+    // Parse beginbfrange ... endbfrange
+    let mut rest2 = text.as_ref();
+    while let Some(s) = rest2.find("beginbfrange") {
+        let after = &rest2[s + "beginbfrange".len()..];
+        let Some(e) = after.find("endbfrange") else { break };
+        for line in after[..e].lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let hexes: Vec<&str> = line
+                .split('<')
+                .skip(1)
+                .filter_map(|p| p.split('>').next())
+                .collect();
+            if hexes.len() >= 3 {
+                let (Ok(lo), Ok(hi)) = (
+                    u32::from_str_radix(hexes[0].trim(), 16),
+                    u32::from_str_radix(hexes[1].trim(), 16),
+                ) else {
+                    continue;
+                };
+                if line.contains('[') {
+                    for (offset, dst) in hexes[2..].iter().enumerate() {
+                        let code = lo.saturating_add(offset as u32);
+                        if code > hi {
+                            break;
+                        }
+                        let decoded = bytes_to_unicode_string(&hex_str_to_bytes(dst));
+                        if !decoded.is_empty() {
+                            map.insert(code, decoded);
+                        }
+                    }
+                } else if let Ok(mut dst_cp) = u32::from_str_radix(hexes[2].trim(), 16) {
+                    for code in lo..=hi.min(lo.saturating_add(256)) {
+                        if let Some(ch) = char::from_u32(dst_cp) {
+                            map.insert(code, ch.to_string());
+                        }
+                        dst_cp = dst_cp.saturating_add(1);
+                    }
+                }
+            }
+        }
+        rest2 = &after[e + "endbfrange".len()..];
+    }
+
+    map
+}
+
+fn collect_page_tounicode_map(objs: &BTreeMap<usize, Vec<u8>>, page_body: &[u8]) -> BTreeMap<u32, String> {
+    let mut merged: BTreeMap<u32, String> = BTreeMap::new();
+    let page_s = String::from_utf8_lossy(page_body);
+    let res_str = if let Some(res_id) = parse_ref_after(&page_s, "/Resources") {
+        objs.get(&res_id)
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .unwrap_or_default()
+    } else {
+        page_s.into_owned()
+    };
+    let font_str = if let Some(fid) = parse_ref_after(&res_str, "/Font") {
+        objs.get(&fid)
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .unwrap_or_default()
+    } else {
+        res_str
+    };
+    // Collect all `N 0 R` references inside the font dictionary block
+    let tokens: Vec<&str> = font_str
+        .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '[' | ']'))
+        .filter(|s| !s.is_empty())
+        .collect();
+    for w in tokens.windows(3) {
+        if w[1] == "0" && w[2] == "R" {
+            if let Ok(font_obj_id) = w[0].parse::<usize>() {
+                if let Some(font_body) = objs.get(&font_obj_id) {
+                    let fs = String::from_utf8_lossy(font_body);
+                    if let Some(tu_id) = parse_ref_after(&fs, "/ToUnicode") {
+                        if let Some(tu_body) = objs.get(&tu_id) {
+                            if let Some(cmap_bytes) = decompress_pdf_stream(tu_body) {
+                                merged.extend(parse_tounicode_cmap(&cmap_bytes));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    merged
+}
+
+fn decode_pdf_literal_string(bytes: &[u8], open_paren: usize) -> (String, usize) {
+    let mut out = Vec::new();
+    let mut i = open_paren + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        let b = bytes[i];
+        if b == b'\\' && i + 1 < bytes.len() {
+            let nxt = bytes[i + 1];
+            match nxt {
+                b'n' => { out.push(b'\n'); i += 2; }
+                b'r' => { out.push(b'\r'); i += 2; }
+                b't' => { out.push(b'\t'); i += 2; }
+                b'b' => { out.push(0x08); i += 2; }
+                b'f' => { out.push(0x0C); i += 2; }
+                b'(' | b')' | b'\\' => { out.push(nxt); i += 2; }
+                b'\r' => { i += if bytes.get(i + 2) == Some(&b'\n') { 3 } else { 2 }; }
+                b'\n' => { i += 2; }
+                b'0'..=b'7' => {
+                    let mut val = (nxt - b'0') as u16;
+                    let mut adv = 2;
+                    for k in 0..2 {
+                        if let Some(&d @ b'0'..=b'7') = bytes.get(i + 2 + k) {
+                            val = val * 8 + (d - b'0') as u16;
+                            adv += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    out.push((val & 0xFF) as u8);
+                    i += adv;
+                }
+                _ => { out.push(nxt); i += 2; }
+            }
+        } else if b == b'(' {
+            depth += 1;
+            out.push(b);
+            i += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth > 0 {
+                out.push(b);
+            }
+            i += 1;
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+    let s = if out.len() >= 2 && out[0] == 0xFE && out[1] == 0xFF {
+        bytes_to_unicode_string(&out)
+    } else {
+        out.iter().map(|&c| c as char).collect()
+    };
+    (s, i)
+}
+
+fn decode_pdf_hex_with_cmap(hex_bytes: &[u8], cmap: &BTreeMap<u32, String>) -> String {
+    let hex_str = String::from_utf8_lossy(hex_bytes);
+    let raw = hex_str_to_bytes(&hex_str);
+    if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+        return bytes_to_unicode_string(&raw);
+    }
+    if !cmap.is_empty() {
+        let mut out = String::new();
+        let mut i = 0usize;
+        let use_two_byte = cmap.keys().any(|&k| k > 0xFF) && raw.len() % 2 == 0;
+        while i < raw.len() {
+            if use_two_byte && i + 1 < raw.len() {
+                let code = u16::from_be_bytes([raw[i], raw[i + 1]]) as u32;
+                if let Some(mapped) = cmap.get(&code) {
+                    out.push_str(mapped);
+                    i += 2;
+                    continue;
+                }
+            }
+            if let Some(mapped) = cmap.get(&(raw[i] as u32)) {
+                out.push_str(mapped);
+            } else if raw[i] >= 0x20 {
+                out.push(raw[i] as char);
+            }
+            i += 1;
+        }
+        return out;
+    }
+    raw.iter()
+        .filter(|&&b| b >= 0x20 || matches!(b, b'\n' | b'\r' | b'\t'))
+        .map(|&b| b as char)
+        .collect()
+}
+
+fn decode_literal_with_cmap(raw_text: &str, cmap: &BTreeMap<u32, String>) -> String {
+    if cmap.is_empty() {
+        return raw_text.to_string();
+    }
+    let mut out = String::new();
+    for ch in raw_text.chars() {
+        let code = ch as u32;
+        if let Some(mapped) = cmap.get(&code) {
+            out.push_str(mapped);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>) -> String {
+    #[derive(Debug)]
+    enum Tok {
+        Str(String),
+        Num(f64),
+        Array(Vec<Tok>),
+        Word(String),
+    }
+
+    fn tokenize(bytes: &[u8], cmap: &BTreeMap<u32, String>) -> Vec<Tok> {
+        let mut toks = Vec::new();
+        let mut i = 0usize;
+        let n = bytes.len();
+        while i < n {
+            let b = bytes[i];
+            if b.is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            if b == b'%' {
+                while i < n && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                    i += 1;
+                }
+                continue;
+            }
+            if b == b'(' {
+                let (s, next_i) = decode_pdf_literal_string(bytes, i);
+                toks.push(Tok::Str(decode_literal_with_cmap(&s, cmap)));
+                i = next_i;
+                continue;
+            }
+            if b == b'<' {
+                if bytes.get(i + 1) == Some(&b'<') {
+                    // skip dictionary << ... >>
+                    i += 2;
+                    let mut depth = 1usize;
+                    while i + 1 < n && depth > 0 {
+                        if bytes[i] == b'<' && bytes[i + 1] == b'<' {
+                            depth += 1;
+                            i += 2;
+                        } else if bytes[i] == b'>' && bytes[i + 1] == b'>' {
+                            depth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
+                let start = i + 1;
+                let mut end = start;
+                while end < n && bytes[end] != b'>' {
+                    end += 1;
+                }
+                let decoded = decode_pdf_hex_with_cmap(&bytes[start..end], cmap);
+                toks.push(Tok::Str(decoded));
+                i = (end + 1).min(n);
+                continue;
+            }
+            if b == b'[' {
+                i += 1;
+                let mut items = Vec::new();
+                while i < n && bytes[i] != b']' {
+                    if bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    } else if bytes[i] == b'(' {
+                        let (s, next_i) = decode_pdf_literal_string(bytes, i);
+                        items.push(Tok::Str(decode_literal_with_cmap(&s, cmap)));
+                        i = next_i;
+                    } else if bytes[i] == b'<' {
+                        let start = i + 1;
+                        let mut end = start;
+                        while end < n && bytes[end] != b'>' {
+                            end += 1;
+                        }
+                        items.push(Tok::Str(decode_pdf_hex_with_cmap(&bytes[start..end], cmap)));
+                        i = (end + 1).min(n);
+                    } else {
+                        let start = i;
+                        while i < n
+                            && !bytes[i].is_ascii_whitespace()
+                            && !matches!(bytes[i], b']' | b'(' | b'<' | b'[')
+                        {
+                            i += 1;
+                        }
+                        let s = String::from_utf8_lossy(&bytes[start..i]);
+                        if let Ok(v) = s.parse::<f64>() {
+                            items.push(Tok::Num(v));
+                        }
+                    }
+                }
+                if i < n && bytes[i] == b']' {
+                    i += 1;
+                }
+                toks.push(Tok::Array(items));
+                continue;
+            }
+            if b == b'/' {
+                let start = i;
+                i += 1;
+                while i < n
+                    && !bytes[i].is_ascii_whitespace()
+                    && !matches!(bytes[i], b'/' | b'[' | b']' | b'<' | b'>' | b'(' | b')')
+                {
+                    i += 1;
+                }
+                toks.push(Tok::Word(String::from_utf8_lossy(&bytes[start..i]).into_owned()));
+                continue;
+            }
+            let start = i;
+            while i < n
+                && !bytes[i].is_ascii_whitespace()
+                && !matches!(bytes[i], b'/' | b'[' | b']' | b'<' | b'>' | b'(' | b')' | b'%')
+            {
+                i += 1;
+            }
+            let word = String::from_utf8_lossy(&bytes[start..i]).into_owned();
+            if let Ok(v) = word.parse::<f64>() {
+                toks.push(Tok::Num(v));
+            } else {
+                toks.push(Tok::Word(word));
+            }
+        }
+        toks
+    }
+
+    let toks = tokenize(content, cmap);
+    let mut out = String::new();
+    let mut in_bt = false;
+    let mut operands: Vec<&Tok> = Vec::new();
+    let mut last_tm_y: Option<f64> = None;
+
+    for tok in &toks {
+        match tok {
+            Tok::Word(w) => {
+                match w.as_str() {
+                    "BT" => {
+                        in_bt = true;
+                        last_tm_y = None;
+                    }
+                    "ET" => {
+                        if in_bt && !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        in_bt = false;
+                    }
+                    "Tj" if in_bt => {
+                        if let Some(Tok::Str(s)) = operands.last() {
+                            out.push_str(s);
+                        }
+                    }
+                    "TJ" if in_bt => {
+                        if let Some(Tok::Array(items)) = operands.last() {
+                            for it in items {
+                                match it {
+                                    Tok::Str(s) => out.push_str(s),
+                                    Tok::Num(k) if *k < -180.0 => {
+                                        if !out.ends_with(' ') && !out.ends_with('\n') {
+                                            out.push(' ');
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    "'" | "\"" if in_bt => {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        if let Some(Tok::Str(s)) = operands.last() {
+                            out.push_str(s);
+                        }
+                    }
+                    "T*" if in_bt => {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                    }
+                    "Td" | "TD" if in_bt => {
+                        if operands.len() >= 2 {
+                            if let (Tok::Num(tx), Tok::Num(ty)) = (operands[operands.len() - 2], operands[operands.len() - 1]) {
+                                if ty.abs() > 1.0 {
+                                    if !out.is_empty() && !out.ends_with('\n') {
+                                        out.push('\n');
+                                    }
+                                } else if tx.abs() > 2.0 && !out.is_empty() && !out.ends_with(' ') && !out.ends_with('\n') {
+                                    out.push(' ');
+                                }
+                            }
+                        }
+                    }
+                    "Tm" if in_bt => {
+                        if operands.len() >= 6 {
+                            if let Tok::Num(ty) = operands[operands.len() - 1] {
+                                if let Some(prev_y) = last_tm_y {
+                                    if (ty - prev_y).abs() > 2.0 {
+                                        if !out.is_empty() && !out.ends_with('\n') {
+                                            out.push('\n');
+                                        }
+                                    } else if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('\n') {
+                                        out.push(' ');
+                                    }
+                                }
+                                last_tm_y = Some(*ty);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                operands.clear();
+            }
+            other => operands.push(other),
+        }
+    }
+
+    out.lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn collect_page_content_ids(objs: &BTreeMap<usize, Vec<u8>>, page_body: &[u8]) -> Vec<usize> {
+    let s = String::from_utf8_lossy(page_body);
+    let Some(pos) = s.find("/Contents") else { return Vec::new() };
+    let after = s[pos + "/Contents".len()..].trim_start();
+    if let Some(rest) = after.strip_prefix('[') {
+        let end = rest.find(']').unwrap_or(rest.len());
+        let toks: Vec<&str> = rest[..end].split_whitespace().collect();
+        return toks
+            .windows(3)
+            .filter_map(|w| if w[1] == "0" && w[2] == "R" { w[0].parse::<usize>().ok() } else { None })
+            .collect();
+    }
+    if let Some(cid) = parse_ref_after(&s, "/Contents") {
+        // Indirect array of content stream refs?
+        if let Some(target) = objs.get(&cid) {
+            let ts = String::from_utf8_lossy(target);
+            let trimmed = ts.trim_start();
+            if let Some(rest) = trimmed.strip_prefix('[') {
+                let end = rest.find(']').unwrap_or(rest.len());
+                let toks: Vec<&str> = rest[..end].split_whitespace().collect();
+                let ids: Vec<usize> = toks
+                    .windows(3)
+                    .filter_map(|w| if w[1] == "0" && w[2] == "R" { w[0].parse::<usize>().ok() } else { None })
+                    .collect();
+                if !ids.is_empty() {
+                    return ids;
+                }
+            }
+        }
+        return vec![cid];
+    }
+    Vec::new()
+}
+
+/// Extracts UTF-8 page-by-page text from any PDF 1.4–1.7 binary (including FlateDecode streams,
+/// PDF 1.5+ `/ObjStm` compressed pages, indirect `/Contents` arrays, and `/ToUnicode` CMaps).
+pub fn extract_pdf_pages_text(bytes: &[u8]) -> Result<Vec<(usize, String)>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let page_ids = find_page_object_ids(&objs);
+    if page_ids.is_empty() {
+        return Err("No /Page objects found in PDF.".into());
+    }
+    let mut pages = Vec::with_capacity(page_ids.len());
+    for (idx, &pid) in page_ids.iter().enumerate() {
+        let Some(page_body) = objs.get(&pid) else { continue };
+        let cmap = collect_page_tounicode_map(&objs, page_body);
+        let content_ids = collect_page_content_ids(&objs, page_body);
+        let mut combined = Vec::new();
+        for cid in content_ids {
+            if let Some(cbody) = objs.get(&cid) {
+                if let Some(decoded) = decompress_pdf_stream(cbody) {
+                    combined.extend_from_slice(&decoded);
+                    combined.push(b'\n');
+                }
+            }
+        }
+        let text = extract_text_from_content_stream(&combined, &cmap);
+        pages.push((idx + 1, text));
+    }
+    Ok(pages)
+}
+
+fn extract_pdf_info_field(dict_bytes: &[u8], key: &str) -> String {
+    let Some(pos) = find_subslice(dict_bytes, key.as_bytes()) else {
+        return String::new();
+    };
+    let mut i = pos + key.len();
+    while i < dict_bytes.len() && dict_bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    match dict_bytes.get(i) {
+        Some(b'(') => decode_pdf_literal_string(dict_bytes, i).0,
+        Some(b'<') => {
+            let start = i + 1;
+            let mut end = start;
+            while end < dict_bytes.len() && dict_bytes[end] != b'>' {
+                end += 1;
+            }
+            bytes_to_unicode_string(&hex_str_to_bytes(&String::from_utf8_lossy(&dict_bytes[start..end])))
+        }
+        _ => String::new(),
+    }
+}
+
+/// Reads PDF Info dictionary metadata (`/Title`, `/Author`, `/Subject`, `/Keywords`, `/Creator`, `/Producer`) & page count.
+pub fn read_pdf_metadata(bytes: &[u8]) -> Result<PdfMetadataInfo, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let page_count = find_page_object_ids(&objs).len();
+    let tail_str = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
+    let info_id = tail_str
+        .rfind("/Info")
+        .and_then(|pos| parse_ref_after(&tail_str[pos..], "/Info"))
+        .or_else(|| {
+        objs.iter()
+            .find(|(_, body)| {
+                let s = String::from_utf8_lossy(&body[..body.len().min(300)]);
+                (s.contains("/Author") || s.contains("/Producer") || s.contains("/Creator"))
+                    && !s.contains("/Type /Page")
+                    && !s.contains("/Type /Catalog")
+            })
+            .map(|(&id, _)| id)
+    });
+    let mut info = PdfMetadataInfo { page_count, ..Default::default() };
+    if let Some(iid) = info_id {
+        if let Some(body) = objs.get(&iid) {
+            info.title = extract_pdf_info_field(body, "/Title");
+            info.author = extract_pdf_info_field(body, "/Author");
+            info.subject = extract_pdf_info_field(body, "/Subject");
+            info.keywords = extract_pdf_info_field(body, "/Keywords");
+            info.creator = extract_pdf_info_field(body, "/Creator");
+            info.producer = extract_pdf_info_field(body, "/Producer");
+        }
+    }
+    Ok(info)
+}
+
+/// Updates PDF Info metadata cleanly on any PDF 1.4–1.7 binary.
+pub fn update_pdf_metadata(bytes: &[u8], meta: &PdfMetadataInfo) -> Result<Vec<u8>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or_else(|| "Missing PDF /Catalog object.".to_string())?;
+    let max_id = objs.keys().copied().max().unwrap_or(0);
+    let info_id = max_id + 1;
+    let info_body = format!(
+        "<< /Title ({}) /Author ({}) /Subject ({}) /Keywords ({}) /Creator ({}) /Producer ({}) >>",
+        pdf_escape_literal(&meta.title),
+        pdf_escape_literal(&meta.author),
+        pdf_escape_literal(&meta.subject),
+        pdf_escape_literal(&meta.keywords),
+        pdf_escape_literal(&meta.creator),
+        pdf_escape_literal(&meta.producer)
+    )
+    .into_bytes();
+    let mut updates = BTreeMap::new();
+    updates.insert(info_id, info_body);
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, Some(info_id), info_id + 1))
+}
+
+/// Splits a PDF into individual standalone 1-page `%PDF-1.4` binaries (`(page_num_1based, bytes)`).
+pub fn split_pdf_pages(bytes: &[u8]) -> Result<Vec<(usize, Vec<u8>)>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let page_count = find_page_object_ids(&objs).len();
+    if page_count == 0 {
+        return Err("No pages found to split.".into());
+    }
+    let mut out = Vec::with_capacity(page_count);
+    for p in 1..=page_count {
+        let single = organize_pdf_pages(bytes, &[PageRemapOp { source_page: p, rotate_delta: 0 }])?;
+        out.push((p, single));
+    }
+    Ok(out)
+}
+
+/// Compares two PDF binaries page-by-page using word-level LCS diff with numeric/p-value alerts.
+pub fn diff_pdf_files(v1_bytes: &[u8], v2_bytes: &[u8]) -> Result<Vec<PageTextDiffResult>, String> {
+    let p1 = extract_pdf_pages_text(v1_bytes)?;
+    let p2 = extract_pdf_pages_text(v2_bytes)?;
+    let max_pages = p1.len().max(p2.len());
+    let mut diffs = Vec::with_capacity(max_pages);
+    for idx in 0..max_pages {
+        let t1 = p1.get(idx).map(|(_, t)| t.as_str()).unwrap_or("");
+        let t2 = p2.get(idx).map(|(_, t)| t.as_str()).unwrap_or("");
+        diffs.push(diff_page_text(t1, t2, idx + 1));
+    }
+    Ok(diffs)
+}
+
+/// Runs in-PDF `statcheck` statistical reporting consistency + Double-Blind text & binary Info metadata leak audit directly on a compiled PDF.
+pub fn audit_pdf_bytes(bytes: &[u8], deny_terms: &[String]) -> Result<PdfAuditReport, String> {
+    let metadata = read_pdf_metadata(bytes)?;
+    let pages = extract_pdf_pages_text(bytes)?;
+    let mut statcheck_findings = Vec::new();
+    let mut blind_leaks = Vec::new();
+    let mut decision_errors = 0usize;
+
+    for (page_num, text) in &pages {
+        for f in crate::manuscript::statcheck_text(text) {
+            if f.status == crate::manuscript::StatCheckStatus::DecisionError {
+                decision_errors += 1;
+            }
+            statcheck_findings.push(PdfPageStatFinding { page: *page_num, finding: f });
+        }
+        for leak in crate::manuscript::audit_double_blind(text, deny_terms) {
+            blind_leaks.push(PdfPageBlindLeak { page: *page_num, leak });
+        }
+    }
+
+    let mut metadata_leaks = Vec::new();
+    if !metadata.author.trim().is_empty() {
+        metadata_leaks.push(format!("PDF /Author metadata populated: '{}'", metadata.author.trim()));
+    }
+    if !metadata.creator.trim().is_empty() {
+        let lower = metadata.creator.to_lowercase();
+        if deny_terms.iter().any(|d| !d.trim().is_empty() && lower.contains(&d.trim().to_lowercase())) {
+            metadata_leaks.push(format!("PDF /Creator matches deny term: '{}'", metadata.creator.trim()));
+        }
+    }
+
+    Ok(PdfAuditReport {
+        page_count: pages.len(),
+        metadata,
+        statcheck_findings,
+        decision_errors,
+        blind_leaks,
+        metadata_leaks,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Unit Tests
 // ---------------------------------------------------------------------------
 
@@ -2600,5 +3392,67 @@ mod tests {
         assert!(s.contains("/FSciFont"));
         assert!(!s.contains("/Type /XRef"));
         assert!(s.contains("xref\n0 "));
+    }
+
+    #[test]
+    fn extracts_flate_and_tounicode_pdf_text_splits_diffs_and_audits_binary_pdfs() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        // Build a PDF with a FlateDecode content stream + /ToUnicode CMap hex glyphs + /Author metadata + statcheck error
+        let stream_src = b"BT /F1 12 Tf 72 720 Td (Cohort t(28) = 1.20, p = 0.012) Tj 0 -18 Td <00410042> Tj 0 -18 Td (Code at github.com/my-lab/secret) Tj ET";
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(stream_src).unwrap();
+        let compressed = enc.finish().unwrap();
+
+        let cmap_src = b"/CIDInit /ProcSet findresource begin\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfchar\n<0041> <0041>\n<0042> <0042>\nendbfchar\nendcmap\n";
+        let mut objs: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+        objs.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+        objs.insert(2, b"<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>".to_vec());
+        objs.insert(3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".to_vec());
+        let mut s4 = format!("<< /Filter /FlateDecode /Length {} >>\nstream\n", compressed.len()).into_bytes();
+        s4.extend_from_slice(&compressed);
+        s4.extend_from_slice(b"\nendstream");
+        objs.insert(4, s4);
+        objs.insert(5, b"<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /ToUnicode 6 0 R >>".to_vec());
+        let mut s6 = format!("<< /Length {} >>\nstream\n", cmap_src.len()).into_bytes();
+        s6.extend_from_slice(cmap_src);
+        s6.extend_from_slice(b"\nendstream");
+        objs.insert(6, s6);
+        objs.insert(7, b"<< /Title (Trial Draft) /Author (Dr. Jane Doe) >>".to_vec());
+        let pdf_v1 = serialize_pdf_objects(&objs, 1, Some(7));
+
+        let pages = extract_pdf_pages_text(&pdf_v1).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].1.contains("t(28) = 1.20, p = 0.012"));
+        assert!(pages[0].1.contains("AB"));
+
+        let meta = read_pdf_metadata(&pdf_v1).unwrap();
+        assert_eq!(meta.title, "Trial Draft");
+        assert_eq!(meta.author, "Dr. Jane Doe");
+
+        let updated = update_pdf_metadata(&pdf_v1, &PdfMetadataInfo { title: "Revised".into(), ..Default::default() }).unwrap();
+        let meta2 = read_pdf_metadata(&updated).unwrap();
+        assert_eq!(meta2.title, "Revised");
+        assert!(meta2.author.is_empty());
+
+        let audit = audit_pdf_bytes(&pdf_v1, &[]).unwrap();
+        assert_eq!(audit.decision_errors, 1);
+        assert!(!audit.blind_leaks.is_empty());
+        assert!(!audit.metadata_leaks.is_empty());
+
+        // Multi-page split + direct PDF-to-PDF diff
+        let pdf_two = create_minimal_pdf("V2", "", &["Cohort t(28) = 1.20, p = 0.240", "Second page"]);
+        let splits = split_pdf_pages(&pdf_two).unwrap();
+        assert_eq!(splits.len(), 2);
+        assert_eq!(extract_pdf_pages_text(&splits[1].1).unwrap()[0].1, "Second page");
+
+        let diffs = diff_pdf_files(&pdf_v1, &pdf_two).unwrap();
+        assert_eq!(diffs.len(), 2);
+        assert!(diffs[0]
+            .changed_numbers
+            .iter()
+            .any(|c| c.before.contains("0.012") && c.after.contains("0.240")));
     }
 }

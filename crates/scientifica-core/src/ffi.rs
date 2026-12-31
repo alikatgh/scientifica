@@ -9,9 +9,9 @@ use crate::integrity::grim_test;
 use crate::manuscript::{audit_double_blind, grimmer_test, statcheck_text};
 use crate::omni::evaluate_omni_query;
 use crate::pdf_pro::{
-    diff_page_text, export_annotations_xfdf, extract_table_from_text_boxes,
-    import_annotations_xfdf, strip_pdf_metadata_double_blind, NormRect, PdfProAnnotation,
-    RawTextGlyphBox,
+    audit_pdf_bytes, diff_page_text, diff_pdf_files, export_annotations_xfdf,
+    extract_pdf_pages_text, extract_table_from_text_boxes, import_annotations_xfdf,
+    strip_pdf_metadata_double_blind, NormRect, PdfProAnnotation, RawTextGlyphBox,
 };
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -346,6 +346,92 @@ pub unsafe extern "C" fn scientifica_pdf_blind_sanitize_file(
     })
     .unwrap_or_else(|_| r#"{"ok":false,"error":"panic"}"#.into());
     to_c_string(res)
+}
+
+/// Extract UTF-8 page-by-page text from a local PDF file and return JSON array `[{"page":1,"text":"..."}]`.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_extract_text_json(path_utf8: *const c_char) -> *mut c_char {
+    if path_utf8.is_null() {
+        return to_c_string("[]".into());
+    }
+    let p = CStr::from_ptr(path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match std::fs::read(&p) {
+        Ok(bytes) => match extract_pdf_pages_text(&bytes) {
+            Ok(pages) => {
+                let items: Vec<serde_json::Value> = pages
+                    .into_iter()
+                    .map(|(page, text)| serde_json::json!({ "page": page, "text": text }))
+                    .collect();
+                serde_json::to_string(&items).unwrap_or_else(|_| "[]".into())
+            }
+            Err(_) => "[]".into(),
+        },
+        Err(_) => "[]".into(),
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
+}
+
+/// Audit a compiled local PDF file directly (statcheck + double-blind text & metadata leaks) and return JSON `PdfAuditReport`.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 C string; `deny_csv_utf8` may be null.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_audit_file_json(
+    path_utf8: *const c_char,
+    deny_csv_utf8: *const c_char,
+) -> *mut c_char {
+    if path_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    let p = CStr::from_ptr(path_utf8).to_string_lossy().into_owned();
+    let deny: Vec<String> = if deny_csv_utf8.is_null() {
+        Vec::new()
+    } else {
+        CStr::from_ptr(deny_csv_utf8)
+            .to_string_lossy()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let json = std::panic::catch_unwind(|| match std::fs::read(&p) {
+        Ok(bytes) => match audit_pdf_bytes(&bytes, &deny) {
+            Ok(rep) => serde_json::to_string(&rep).unwrap_or_else(|_| "null".into()),
+            Err(_) => "null".into(),
+        },
+        Err(_) => "null".into(),
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Diff two local PDF files directly page-by-page and return JSON array of `PageTextDiffResult`.
+///
+/// # Safety
+/// Both paths must be valid NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_diff_files_json(
+    v1_path_utf8: *const c_char,
+    v2_path_utf8: *const c_char,
+) -> *mut c_char {
+    if v1_path_utf8.is_null() || v2_path_utf8.is_null() {
+        return to_c_string("[]".into());
+    }
+    let p1 = CStr::from_ptr(v1_path_utf8).to_string_lossy().into_owned();
+    let p2 = CStr::from_ptr(v2_path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match (std::fs::read(&p1), std::fs::read(&p2)) {
+        (Ok(b1), Ok(b2)) => match diff_pdf_files(&b1, &b2) {
+            Ok(diffs) => serde_json::to_string(&diffs).unwrap_or_else(|_| "[]".into()),
+            Err(_) => "[]".into(),
+        },
+        _ => "[]".into(),
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
 }
 
 #[cfg(test)]

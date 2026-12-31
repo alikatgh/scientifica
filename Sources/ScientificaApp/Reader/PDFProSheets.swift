@@ -265,6 +265,7 @@ struct MacPDFDocumentToolsSheet: View {
     // Metadata & Double-Blind
     @State private var meta = PDFMetadataFields()
     @State private var denyTerms = ""
+    @State private var redactSearchTerms = ""
     @State private var blindLeaks: [ResearchIntegrityEngine.BlindLeakFinding] = []
 
     // AcroForm
@@ -425,6 +426,29 @@ struct MacPDFDocumentToolsSheet: View {
                         dismiss()
                     } catch { statusText = error.localizedDescription }
                 }.buttonStyle(.borderedProminent)
+                Divider()
+                Text("Acrobat Pro Bulk Search & Forensic Redact (200 DPI)").font(.caption.weight(.semibold))
+                HStack {
+                    TextField("Comma-separated terms to redact across all pages…", text: $redactSearchTerms)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Search & Burn Redactions…") {
+                        let terms = redactSearchTerms.split(separator: ",").map { String($0) }
+                        let rects = PDFProEngine.findMatchRedactionRects(data: sourceData, terms: terms)
+                        if rects.isEmpty {
+                            statusText = "No matching terms found in PDF text."
+                            return
+                        }
+                        do {
+                            let out = try PDFProEngine.applyForensicRedactions(data: sourceData, redactionsByPage: rects, dpi: 200, stripMetadata: true)
+                            let hitCount = rects.values.reduce(0) { $0 + $1.count }
+                            onProducedPDF(out, "bulk-redacted", "Forensically redacted \(hitCount) match(es) across \(rects.count) page(s)")
+                            dismiss()
+                        } catch { statusText = error.localizedDescription }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(redactSearchTerms.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             }.padding(6)
         }
         TextField("Title", text: $meta.title).textFieldStyle(.roundedBorder)

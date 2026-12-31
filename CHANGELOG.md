@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.4.0 — 2026-12-31
+
+Complete Acrobat Pro & Scientific PDF Intelligence Parity — clean-room ISO 32000 PDF 1.4–1.7 content-stream text extraction (`FlateDecode` + `/ObjStm` + `/ToUnicode` CMap) in pure Rust and pure Kotlin, direct compiled-PDF forensic auditing & diffing across CLI/Desktop/Android, Acrobat Pro **Bulk Search & Redact** across Browser/macOS/iOS, universal object drag/resize & right-click menus in Browser PWA, password-protected PDF unlock & on-page drawing overlays on Apple native, and full iOS Simulator + macOS compiler verification.
+
+### Highlights
+- **Pure-Rust PDF Text Extractor, Direct `.pdf` Forensic Audit, Split, Metadata & GPUI Upgrades (`crates/scientifica-core/src/pdf_pro.rs`, `ffi.rs`, `scientifica_core.h`, `scientifica-cli`, `crates/scientifica-desktop`):**
+  - Implemented clean-room ISO 32000 `extract_pdf_pages_text` (decompresses `/FlateDecode` streams, unpacks `/ObjStm`, resolves `/Contents` arrays & `/ToUnicode` CMaps, decodes `BT..ET` `Tj`/`TJ` kerning & UTF-16BE), `read_pdf_metadata`, `update_pdf_metadata`, `split_pdf_pages`, `diff_pdf_files`, and `audit_pdf_bytes` (runs `statcheck` + Double-Blind text & binary `/Author` metadata leak checks directly on a compiled `.pdf`).
+  - Exported 3 new C-ABI symbols (`scientifica_pdf_extract_text_json`, `scientifica_pdf_audit_file_json`, `scientifica_pdf_diff_files_json`) and added CLI commands `scientifica pdf text`, `scientifica pdf audit` (CI gate exiting `2` on decision errors or blind leaks), `scientifica pdf metadata`, `scientifica pdf split`, and `.pdf`-aware `scientifica pdf diff` (`28/28` Rust tests passing, 0 warnings on `scientifica-desktop`).
+  - Upgraded Linux/Windows GPUI Desktop `InspectorTab::PdfStudio` with real binary PDF-text `Audit PDF`, `Split PDF`, and native `Compare PDF…` revision diffing.
+- **Browser PWA Acrobat Pro Polish (`web-app/src/components/pdf/`):**
+  - Added universal **Drag-to-Move & Corner Resize** handles for all placed objects (`rect`, `ellipse`, `areaHighlight`, `redaction`, `stamp`, `signature`, plus drag-to-move for Sticky Notes and Direct Text Callouts) and a **Right-Click Context Menu** (`Cycle Color`, `Mark Resolved`, `Duplicate`, `Delete`, `+Sticky Note`, `+Text Callout`, `+Stamp`) in `PDFPageTile.tsx`.
+  - Added **Acrobat Pro Bulk Search & Redact (All Pages)** with 1-click **"Auto-Redact Detected Blind Leaks"** in `PDFDocumentToolsModal.tsx`, HTML5 **Drag-and-Drop thumbnail reordering** in `PDFOrganizeModal.tsx`, and a `?` **Keyboard Shortcuts Cheat-Sheet Modal** in `PDFStudioReader.tsx` (`37/37` web tests passing).
+- **Apple Native macOS & iOS/iPadOS Upgrades (`PDFProEngine.swift`, `PDFProSheets.swift`, `PDFReaderView.swift`, `MobileScreens.swift`):**
+  - Added `PDFProEngine.findMatchRedactionRects` (Acrobat Pro Bulk Search & 200-DPI Forensic Redact), `splitPages`, and `extractTableFromPage` (LaTeX `booktabs` / CSV) in `ScientificaCore` (`30/30` SwiftPM tests passing).
+  - Added **Password-Protected PDF Unlock**, Back/Forward jump history, interactive on-page SwiftUI `Canvas` drawing/redaction overlay, fixed top-down `CropBox` annotation coordinates, Split All Pages, and Page Table Copy on macOS; added Password Unlock & Bulk Search & Redact on iOS/iPadOS (both macOS `MacOSX.sdk` and iOS `iPhoneSimulator.sdk` verified with `swiftc -typecheck`, 0 errors).
+- **Android Native Full Scientific PDF Studio (`PdfProEngine.kt`, `NativePdfReaderScreen.kt`):**
+  - Implemented clean-room pure-Kotlin `extractPagesText` (`FlateDecode` + `/ObjStm` + `/ToUnicode` CMap), `readMetadata`, `splitPages`, `diffPdfBytes`, and `auditPdfBytes` (`16/16` Android JUnit tests passing, 0 warnings).
+  - Added **In-PDF Full-Text Search Bar** with 1-tap page match chips, **In-PDF Forensic Audit Dialog** (`statcheck` + double-blind text & metadata leaks with page jump), **Interactive Organize Pages Dialog** (rotate/reorder/duplicate/delete/blank cover), **Compare v2 PDF Diff Dialog**, and **300-DPI PNG Page Snip** export via SAF.
+- **Verification Ledger:** **131 / 131 PASS** across all 6 runtimes (`28` Rust, `30` SwiftPM + macOS & iOS `swiftc -typecheck`, `37` Web, `16` Android, `11` Gateway DLP, `9` Collab Worker).
+
 ## 3.3.0 — 2026-12-31
 
 Full Interactive Native PDF Pro Studio & Real-World PDF 1.5+ Binary Engine — closing the remaining binary and UI gaps across **macOS**, **iOS/iPadOS**, **Android**, **Linux/Windows GPUI Desktop**, **Rust Core / C-ABI / CLI**, and **Browser PWA**, with bidirectional Adobe `.xfdf` round-trip interchange across every runtime.

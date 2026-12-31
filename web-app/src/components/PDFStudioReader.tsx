@@ -453,6 +453,7 @@ export function PDFStudioReader({
   const [docToolsTab, setDocToolsTab] = useState<DocumentToolTab | null>(null);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [snippedFigure, setSnippedFigure] = useState<SnippedFigurePayload | null>(null);
   const [extractedTableModal, setExtractedTableModal] = useState<{ page: number; table: ExtractedTable } | null>(null);
   const [exportingAnnotated, setExportingAnnotated] = useState(false);
@@ -1288,10 +1289,16 @@ export function PDFStudioReader({
         handleRedo();
         return;
       }
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen(v => !v);
+        return;
+      }
       if (e.key === "Escape") {
         setTool("select");
         setSelectionPopover(null);
         setViewMenuOpen(false);
+        setShortcutsOpen(false);
         return;
       }
       if (e.key === " " && scrollMode !== "page" && canvasStageRef.current) {
@@ -2404,6 +2411,7 @@ export function PDFStudioReader({
                   <MenuRow icon={<Printer className="h-3.5 w-3.5" />} label="Print PDF…" onClick={() => { handlePrintPdf(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Upload className="h-3.5 w-3.5" />} label="Replace Local PDF…" onClick={() => { fileInputRef.current?.click(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Info className="h-3.5 w-3.5" />} label="Document Properties…" onClick={() => { setPropsModalOpen(true); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<Search className="h-3.5 w-3.5" />} label="Keyboard Shortcuts (?)" onClick={() => { setShortcutsOpen(true); setViewMenuOpen(false); }} />
                 </div>
               </div>
             )}
@@ -4030,9 +4038,65 @@ export function PDFStudioReader({
           extractedPages={extractedPages}
           initialTab={docToolsTab}
           onReplaceActivePDF={onAttachPDF}
+          onQueueBulkRedactions={newRedactions => {
+            commitAnnotations(prev => [...prev, ...newRedactions]);
+            setMarkupBarOpen(true);
+            if (newRedactions[0]) goToPage(newRedactions[0].page);
+            onToast(
+              `Queued ${newRedactions.length} redaction box(es) across PDF. Click "Apply Redactions" in the toolbar to flatten irreversibly at 200 DPI.`
+            );
+          }}
           onClose={() => setDocToolsTab(null)}
           onToast={onToast}
         />
+      )}
+
+      {/* Keyboard Shortcuts Reference Modal (?) */}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setShortcutsOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="PDF Studio Keyboard Shortcuts"
+        >
+          <div
+            className="w-full max-w-lg rounded border border-[var(--border-strong)] bg-[var(--bg)] p-4 shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-[var(--border)] pb-2">
+              <h3 className="font-serif text-sm font-semibold text-[var(--ink)]">PDF Studio Keyboard Shortcuts</h3>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 font-mono text-[11px]">
+              {[
+                ["⌘F", "Find in PDF"],
+                ["⌘G / ⌘⇧G", "Next / Prev Match"],
+                ["V / H", "Select / Hand Pan"],
+                ["P / L / A", "Ink / Line / Arrow"],
+                ["B / O", "Box / Ellipse"],
+                ["N / T / S", "Note / Text / Stamp"],
+                ["X / M / E", "Redact / Ruler / Eraser"],
+                ["R / ⇧R", "Rotate CW / CCW"],
+                ["+ / - / ⌘0", "Zoom In / Out / 100%"],
+                ["⌘[ / ⌘]", "Jump Back / Forward"],
+                ["⌘Z / ⌘⇧Z", "Undo / Redo Markup"],
+                ["Right-Click", "Page / Mark Menu"],
+              ].map(([k, desc]) => (
+                <div key={k} className="flex items-center justify-between gap-2 border-b border-[var(--border)]/50 py-1">
+                  <kbd className="rounded border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink)]">{k}</kbd>
+                  <span className="text-[var(--muted)]">{desc}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Fill & Sign Electronic Signature Modal */}
