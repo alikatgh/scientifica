@@ -362,6 +362,83 @@ pub fn export_rebuttal_latex(manuscript_title: &str, items: &[RebuttalItem]) -> 
     out
 }
 
+/// Generates a Markdown multi-paper Synthesis Digest grouped by highlight semantic color with (citekey, p. N) citations.
+pub fn export_synthesis_digest_markdown(
+    pubs: &[Publication],
+    highlights: &[crate::storage::PdfHighlight],
+) -> String {
+    let pub_map: std::collections::HashMap<&str, &Publication> =
+        pubs.iter().map(|p| (p.id.as_str(), p)).collect();
+    let scoped: Vec<&crate::storage::PdfHighlight> = highlights
+        .iter()
+        .filter(|h| pub_map.contains_key(h.publication_id.as_str()))
+        .collect();
+    let pdf_count = pubs.iter().filter(|p| p.pdf_path.is_some()).count();
+
+    let mut out = format!(
+        "# Scientifica Multi-Paper Synthesis Digest\n\n- **Papers Synthesized:** {}\n- **Anchored Highlights:** {}\n- **Local PDFs Attached:** {}/{}\n\n## Included Papers\n",
+        pubs.len(),
+        scoped.len(),
+        pdf_count,
+        pubs.len()
+    );
+    for p in pubs {
+        let doi_part = if p.doi.is_empty() {
+            String::new()
+        } else {
+            format!(" · doi:{}", p.doi)
+        };
+        out.push_str(&format!(
+            "- **[`{}`]** {} — {} ({}){}\n",
+            p.citekey,
+            p.title,
+            p.authors_short(),
+            p.year,
+            doi_part
+        ));
+    }
+    out.push('\n');
+
+    if scoped.is_empty() {
+        out.push_str("_No highlights recorded yet across these papers._\n");
+        return out;
+    }
+
+    let buckets = [
+        ("amber", "Key Findings (Amber)"),
+        ("sage", "Methodology & Data (Sage)"),
+        ("emerald", "Methodology & Data (Emerald)"),
+        ("slate", "Background & Definitions (Slate)"),
+        ("blue", "Equations & Quantitative Results (Blue)"),
+        ("ochre", "Equations & Quantitative Results (Ochre)"),
+        ("rose", "Limitations & Critiques (Rose)"),
+        ("red", "Limitations & Critiques (Red)"),
+    ];
+    for (col, heading) in buckets {
+        let items: Vec<&&crate::storage::PdfHighlight> =
+            scoped.iter().filter(|h| h.color.eq_ignore_ascii_case(col)).collect();
+        if items.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("## {} ({})\n\n", heading, items.len()));
+        for h in items {
+            if let Some(p) = pub_map.get(h.publication_id.as_str()) {
+                out.push_str(&format!(
+                    "- **({}, p. {})** \"{}\"\n",
+                    p.citekey,
+                    h.page_index + 1,
+                    h.quote.trim().replace('\n', " ")
+                ));
+                if !h.note.trim().is_empty() {
+                    out.push_str(&format!("  - _Note:_ {}\n", h.note.trim()));
+                }
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
 // MARK: - Deterministic .scientifica-pack Export, Import & Cryptographic Audit
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -604,5 +681,21 @@ mod tests {
         assert!(report.contains("4 papers"));
         assert!(report.contains("1 SHA-256 seals verified"));
         let _ = fs::remove_dir_all(&tmp);
+
+        let pubs = crate::storage::starter_publications();
+        let digest = export_synthesis_digest_markdown(
+            &pubs,
+            &[crate::storage::PdfHighlight {
+                id: "h1".into(),
+                publication_id: pubs[0].id.clone(),
+                page_index: 2,
+                color: "amber".into(),
+                quote: "Atomic accuracy achieved across CASP14.".into(),
+                note: "Key figure".into(),
+                created_at: "2026-12-31".into(),
+            }],
+        );
+        assert!(digest.contains("Key Findings (Amber) (1)"));
+        assert!(digest.contains(&format!("({}, p. 3)", pubs[0].citekey)));
     }
 }

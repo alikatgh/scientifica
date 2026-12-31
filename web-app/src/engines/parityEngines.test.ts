@@ -9,6 +9,7 @@ import {
   exportEvidenceLaTeX,
   exportEvidenceMarkdown,
   exportHighlightsMarkdown,
+  exportSynthesisDigestMarkdown,
   exportJournalClubBrief,
   exportRIS,
   formatCitation,
@@ -383,5 +384,24 @@ describe("Scientifica Web Parity Engines", () => {
     expect(page7Pos).toBeGreaterThan(page2Pos);
     expect(md).toContain("> Evoformer exchanges information between MSA and pair representations.");
     expect(md).toContain("**Note:** Key quantitative claim for Table 1.");
+
+    const pub2 = makePub({ id: "p2", citekey: "vaswani2017", title: "Attention Is All You Need", year: 2017, hasLocalPDF: true });
+    const digest = exportSynthesisDigestMarkdown([pub, pub2], [
+      ...highlights,
+      {
+        id: "h3",
+        publicationID: "p2",
+        pageNumber: 3,
+        color: "red",
+        quote: "Self-attention scales quadratically with sequence length.",
+        note: "Memory bottleneck",
+        createdAt: "2026-12-29T03:00:00Z",
+      },
+    ]);
+    expect(digest).toContain("- **Papers Synthesized:** 2");
+    expect(digest).toContain("- **Anchored Highlights:** 3");
+    expect(digest).toContain("## Key Findings (Amber) (1)");
+    expect(digest).toContain("## Limitations & Critiques (Red) (1)");
+    expect(digest).toContain("(vaswani2017, p. 3)");
   });
 });

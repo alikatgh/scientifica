@@ -30,6 +30,7 @@ import {
   exportHighlightsMarkdown,
   exportJournalClubBrief,
   exportRIS,
+  exportSynthesisDigestMarkdown,
   formatCitation,
   formatCitationHTML,
   mergePublications,
@@ -104,6 +105,8 @@ export function LibraryWorkspace({
   const [checkedIDs, setCheckedIDs] = useState<string[]>([]);
   const [buildingPacket, setBuildingPacket] = useState(false);
   const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
+  const [facet, setFacet] = useState<"all" | "has-pdf" | "no-pdf" | "annotated" | "flagged">("all");
+  const [sortBy, setSortBy] = useState<"added" | "year-desc" | "year-asc" | "title" | "highlights">("added");
   const [dupModalOpen, setDupModalOpen] = useState(false);
   const [dragImportOver, setDragImportOver] = useState(false);
   const justAttachedRef = useRef<{ id: string; blob: Blob } | null>(null);
@@ -169,25 +172,81 @@ export function LibraryWorkspace({
 
   const duplicateGroups = detectDuplicateGroups(publications);
   const duplicatePubIdSet = new Set(duplicateGroups.flatMap(g => g.publications.map(p => p.id)));
+  const highlightCounts = new Map<string, number>();
+  for (const h of highlights) {
+    highlightCounts.set(h.publicationID, (highlightCounts.get(h.publicationID) ?? 0) + 1);
+  }
+  const pdfAttachedCount = publications.filter(p => p.hasLocalPDF).length;
+  const annotatedCount = publications.filter(p => (highlightCounts.get(p.id) ?? 0) > 0).length;
+  const flaggedCount = publications.filter(p => p.integrityStatus === "retracted" || p.integrityStatus === "concern").length;
 
-  const filtered = publications.filter(p => {
-    if (filter === "favorites" && !p.isFavorite) return false;
-    if (filter === "queue" && !p.inReadingQueue) return false;
-    if (activeCollection && !activeCollection.publicationIDs.includes(p.id)) return false;
-    if (showDuplicatesOnly && !duplicatePubIdSet.has(p.id)) return false;
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      p.title.toLowerCase().includes(q) ||
-      p.authors.toLowerCase().includes(q) ||
-      p.venue.toLowerCase().includes(q) ||
-      p.citekey.toLowerCase().includes(q) ||
-      p.tags.some(t => t.toLowerCase().includes(q))
-    );
-  });
+  const filtered = publications
+    .filter(p => {
+      if (filter === "favorites" && !p.isFavorite) return false;
+      if (filter === "queue" && !p.inReadingQueue) return false;
+      if (activeCollection && !activeCollection.publicationIDs.includes(p.id)) return false;
+      if (showDuplicatesOnly && !duplicatePubIdSet.has(p.id)) return false;
+      if (facet === "has-pdf" && !p.hasLocalPDF) return false;
+      if (facet === "no-pdf" && p.hasLocalPDF) return false;
+      if (facet === "annotated" && (highlightCounts.get(p.id) ?? 0) === 0) return false;
+      if (facet === "flagged" && p.integrityStatus !== "retracted" && p.integrityStatus !== "concern") return false;
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.authors.toLowerCase().includes(q) ||
+        p.venue.toLowerCase().includes(q) ||
+        p.citekey.toLowerCase().includes(q) ||
+        p.tags.some(t => t.toLowerCase().includes(q))
+      );
+    })
+    .sort((a, b) => {
+      if (sortBy === "year-desc") return (b.year ?? -9999) - (a.year ?? -9999);
+      if (sortBy === "year-asc") return (a.year ?? 9999) - (b.year ?? 9999);
+      if (sortBy === "title") return a.title.localeCompare(b.title);
+      if (sortBy === "highlights") return (highlightCounts.get(b.id) ?? 0) - (highlightCounts.get(a.id) ?? 0);
+      return 0;
+    });
 
   const selected = publications.find(p => p.id === selectedID) ?? filtered[0] ?? null;
   const selectedHighlights = selected ? highlights.filter(h => h.publicationID === selected.id) : [];
+
+  // Keyboard-first Library Triage when browsing List/Matrix (j/k, Enter, f, q, c)
+  useEffect(() => {
+    if (!isActive || mode === "pdf" || dupModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (filtered.length === 0) return;
+      const idx = selected ? filtered.findIndex(p => p.id === selected.id) : -1;
+      if (e.key === "j" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const next = filtered[Math.min(filtered.length - 1, Math.max(0, idx + 1))];
+        if (next) onSelect(next.id);
+      } else if (e.key === "k" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const prev = filtered[Math.max(0, idx - 1)];
+        if (prev) onSelect(prev.id);
+      } else if (e.key === "Enter" && selected) {
+        e.preventDefault();
+        setMode("pdf");
+      } else if (e.key === "f" && selected) {
+        e.preventDefault();
+        onUpdatePub({ ...selected, isFavorite: !selected.isFavorite });
+      } else if (e.key === "q" && selected) {
+        e.preventDefault();
+        onUpdatePub({ ...selected, inReadingQueue: !selected.inReadingQueue });
+      } else if (e.key === "c" && selected) {
+        e.preventDefault();
+        navigator.clipboard?.writeText(`\\cite{${selected.citekey}}`).catch(() => {});
+        onToast(`Copied \\cite{${selected.citekey}}`);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isActive, mode, dupModalOpen, filtered, selected, onSelect, onUpdatePub, onToast]);
 
   useEffect(() => {
     if (openPdfNonce && openPdfNonce > 0) {
@@ -734,6 +793,16 @@ export function LibraryWorkspace({
             >
               CSL
             </button>
+            <button
+              onClick={() => {
+                downloadTextFile("scientifica-synthesis-digest.md", exportSynthesisDigestMarkdown(filtered, highlights), "text/markdown");
+                onToast(`Exported Multi-Paper Synthesis Digest (${filtered.length} papers).`);
+              }}
+              title="Export Multi-Paper Synthesis Digest (.md grouped by semantic highlight theme)"
+              className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+            >
+              Digest
+            </button>
             {selected && (
               <button
                 onClick={() => setMobileInspectorOpen(true)}
@@ -745,6 +814,53 @@ export function LibraryWorkspace({
             )}
           </div>
         </div>
+        )}
+
+        {/* Faceted Smart Filter & Sort Strip (List / Matrix modes) */}
+        {mode !== "pdf" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)]/60 px-4 py-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1 font-mono">
+              {(
+                [
+                  ["all", `All (${publications.length})`],
+                  ["has-pdf", `Has PDF (${pdfAttachedCount})`],
+                  ["no-pdf", `No PDF (${publications.length - pdfAttachedCount})`],
+                  ["annotated", `Annotated (${annotatedCount})`],
+                  ...(flaggedCount > 0 ? ([["flagged", `Flagged (${flaggedCount})`]] as const) : []),
+                ] as Array<[typeof facet, string]>
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFacet(key)}
+                  className={`rounded px-2 py-0.5 transition-colors ${
+                    facet === key
+                      ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
+                      : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+              <span className="hidden md:inline" title="Keyboard triage: j/k navigate, Enter open PDF, f star, q queue, c copy cite">
+                PDFs {publications.length > 0 ? Math.round((pdfAttachedCount / publications.length) * 100) : 0}% · {highlights.length} hl · j/k
+              </span>
+              <select
+                aria-label="Sort library"
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value as typeof sortBy)}
+                className="h-6 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              >
+                <option value="added">Sort: Added</option>
+                <option value="year-desc">Sort: Year ↓</option>
+                <option value="year-asc">Sort: Year ↑</option>
+                <option value="title">Sort: Title A–Z</option>
+                <option value="highlights">Sort: Highlights</option>
+              </select>
+            </div>
+          </div>
         )}
 
         {/* Batch Action Bar when >= 1 paper is checked in List mode */}
@@ -819,6 +935,17 @@ export function LibraryWorkspace({
                 className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
               >
                 <span>CSL-JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen = publications.filter(p => checkedIDs.includes(p.id));
+                  downloadTextFile("selected-synthesis-digest.md", exportSynthesisDigestMarkdown(chosen, highlights), "text/markdown");
+                  onToast(`Exported Synthesis Digest for ${chosen.length} selected paper(s).`);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <span>Digest .md</span>
               </button>
               <button
                 type="button"

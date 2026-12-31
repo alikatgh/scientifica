@@ -54,6 +54,7 @@ export function PrismaStudio({
   const [rationale, setRationale] = useState("");
   const [revA, setRevA] = useState(reviewerName);
   const [revB, setRevB] = useState("Reviewer 2");
+  const [queueFilter, setQueueFilter] = useState<"all" | "undecided" | "conflicts">("all");
 
   const getRec = (pubID: string): ScreeningRecord =>
     records.find(r => r.publicationID === pubID) ?? {
@@ -64,7 +65,19 @@ export function PrismaStudio({
       updatedAt: new Date().toISOString(),
     };
 
-  const selectedPub = publications.find(p => p.id === selectedID) ?? publications[0];
+  const isConflict = (rec: ScreeningRecord) => {
+    const decs = new Set(rec.votes.map(v => v.decision).filter(d => d === "Include" || d === "Exclude"));
+    return decs.size > 1;
+  };
+  const conflictCount = publications.filter(p => isConflict(getRec(p.id))).length;
+  const visiblePubs = publications.filter(p => {
+    const rec = getRec(p.id);
+    if (queueFilter === "undecided") return rec.finalDecision === "Undecided";
+    if (queueFilter === "conflicts") return isConflict(rec);
+    return true;
+  });
+
+  const selectedPub = visiblePubs.find(p => p.id === selectedID) ?? visiblePubs[0] ?? publications[0];
   const selectedRec = selectedPub ? getRec(selectedPub.id) : null;
   const includedCount = records.filter(r => r.finalDecision === "Include").length;
   const excludedCount = records.filter(r => r.finalDecision === "Exclude").length;
@@ -112,26 +125,76 @@ export function PrismaStudio({
             </span>
           </div>
         </div>
-        <button
-          onClick={() => {
-            downloadTextFile(
-              "prisma-2020-flow.svg",
-              exportPrismaSVG({ identified: publications.length, screened: publications.length, excluded: excludedCount, included: includedCount }),
-              "image/svg+xml"
-            );
-            onToast("Downloaded PRISMA 2020 SVG diagram.");
-          }}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>Export PRISMA SVG</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              const csvRows = [
+                ["citekey", "title", "year", "stage", "finalDecision", "exclusionReason", "votes"].join(","),
+                ...publications.map(p => {
+                  const rec = getRec(p.id);
+                  const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
+                  return [
+                    esc(p.citekey),
+                    esc(p.title),
+                    p.year ?? "",
+                    esc(rec.stage),
+                    esc(rec.finalDecision),
+                    esc(rec.finalExclusionReason ?? ""),
+                    rec.votes.length,
+                  ].join(",");
+                }),
+              ].join("\n");
+              downloadTextFile("prisma-2020-screening.csv", csvRows, "text/csv;charset=utf-8");
+              onToast("Exported PRISMA 2020 screening log (.csv).");
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+          >
+            <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+            <span>CSV</span>
+          </button>
+          <button
+            onClick={() => {
+              downloadTextFile(
+                "prisma-2020-flow.svg",
+                exportPrismaSVG({ identified: publications.length, screened: publications.length, excluded: excludedCount, included: includedCount }),
+                "image/svg+xml"
+              );
+              onToast("Downloaded PRISMA 2020 SVG diagram.");
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export PRISMA SVG</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-3">
         <div className="overflow-y-auto border-b border-[var(--border)] bg-[var(--surface)] p-2.5 md:border-b-0 md:border-r">
+          <div className="mb-2 flex items-center gap-1 font-mono text-[10.5px]">
+            {(
+              [
+                ["all", `All (${publications.length})`],
+                ["undecided", "Undecided"],
+                ["conflicts", `Conflicts (${conflictCount})`],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setQueueFilter(k)}
+                className={`rounded px-2 py-1 transition-colors ${
+                  queueFilter === k
+                    ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
+                    : "text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
           <div className="space-y-1">
-            {publications.map(p => {
+            {visiblePubs.map(p => {
               const rec = getRec(p.id);
               const active = selectedPub?.id === p.id;
               return (
@@ -279,6 +342,31 @@ export function PrismaStudio({
                   Record Include or Exclude decisions under two reviewer names to compute exact Cohen's κ.
                 </p>
               )}
+            </div>
+
+            {/* Live PRISMA 2020 Flow Diagram Preview */}
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h4 className="text-[13px] font-semibold text-[var(--ink)]">Live PRISMA 2020 Flow Diagram</h4>
+                <span className="font-mono text-[10.5px] text-[var(--muted)]">Updates as votes are recorded</span>
+              </div>
+              <svg viewBox="0 0 600 230" className="w-full max-w-[560px]" role="img" aria-label="PRISMA 2020 flow diagram preview">
+                <rect x="20" y="14" width="260" height="44" rx="5" fill="var(--bg)" stroke="var(--accent)" strokeWidth="1.4" />
+                <text x="150" y="33" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--ink)">Records Identified</text>
+                <text x="150" y="49" textAnchor="middle" fontSize="10.5" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">n = {publications.length}</text>
+                <line x1="150" y1="58" x2="150" y2="86" stroke="var(--muted)" strokeWidth="1.4" />
+                <rect x="20" y="86" width="260" height="44" rx="5" fill="var(--bg)" stroke="var(--border-strong)" strokeWidth="1.4" />
+                <text x="150" y="105" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--ink)">Records Screened</text>
+                <text x="150" y="121" textAnchor="middle" fontSize="10.5" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">n = {publications.length} ({conflictCount} conflicts)</text>
+                <line x1="280" y1="108" x2="340" y2="108" stroke="var(--danger)" strokeWidth="1.4" />
+                <rect x="340" y="86" width="235" height="44" rx="5" fill="var(--bg)" stroke="var(--danger)" strokeWidth="1.4" />
+                <text x="457" y="105" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--danger)">Records Excluded</text>
+                <text x="457" y="121" textAnchor="middle" fontSize="10.5" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">n = {excludedCount}</text>
+                <line x1="150" y1="130" x2="150" y2="162" stroke="var(--ok)" strokeWidth="1.4" />
+                <rect x="20" y="162" width="260" height="46" rx="5" fill="var(--ok-subtle)" stroke="var(--ok)" strokeWidth="1.6" />
+                <text x="150" y="182" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--ok)">Studies Included in Review</text>
+                <text x="150" y="198" textAnchor="middle" fontSize="10.5" fontFamily="JetBrains Mono, monospace" fill="var(--ink)">n = {includedCount}</text>
+              </svg>
             </div>
           </div>
         </div>

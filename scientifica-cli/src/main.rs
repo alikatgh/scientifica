@@ -15,8 +15,8 @@ use scientifica_core::citations::{
 };
 use scientifica_core::genomics::dna_summary;
 use scientifica_core::integrity::{
-    export_research_pack, grim_test, import_research_pack, inspect_research_pack, sha256_hex,
-    ResearchPackData,
+    export_research_pack, export_synthesis_digest_markdown, grim_test, import_research_pack,
+    inspect_research_pack, sha256_hex, ResearchPackData,
 };
 use scientifica_core::manuscript::{
     audit_double_blind, audit_manuscript, grimmer_test, statcheck_text, StatCheckStatus,
@@ -73,6 +73,7 @@ fn print_usage() {
            scientifica lib list                            List publications in local SQLite WAL store\n\
            scientifica lib search <QUERY...>               Full-text FTS5 search across library\n\
            scientifica lib attach-pdf <PUB_ID> <FILE.pdf>  Attach a local PDF to a publication\n\
+           scientifica lib digest [--out FILE.md]          Export multi-paper Markdown Synthesis Digest of highlights\n\
            scientifica lib delete <PUB_ID>                 Delete a publication and its highlights/PRISMA rows\n\
            scientifica cite <PUB_ID> [STYLE]               Format citation (apa7|ieee|nature|chicago|mla9|vancouver|harvard)\n\
            scientifica bib check <FILE.bib>                Audit BibTeX citekeys & brace balance\n\
@@ -346,6 +347,28 @@ fn main() {
                     let hits = store.search_publications(&q).unwrap_or_default();
                     for p in hits {
                         println!("{:<18} ({}) {} — {}", p.id, p.year, p.citekey, p.title);
+                    }
+                }
+                "digest" => {
+                    let pubs = store.list_publications().unwrap_or_default();
+                    let mut all_hls = Vec::new();
+                    for p in &pubs {
+                        all_hls.extend(store.list_highlights(&p.id).unwrap_or_default());
+                    }
+                    let md = export_synthesis_digest_markdown(&pubs, &all_hls);
+                    if let Some(out_path) = args.windows(2).find(|w| w[0] == "--out").map(|w| w[1].clone()) {
+                        fs::write(&out_path, &md).unwrap_or_else(|e| {
+                            eprintln!("Write error: {}", e);
+                            process::exit(1);
+                        });
+                        println!(
+                            "Exported Synthesis Digest ({} papers, {} highlights) -> {}",
+                            pubs.len(),
+                            all_hls.len(),
+                            out_path
+                        );
+                    } else {
+                        print!("{}", md);
                     }
                 }
                 "attach-pdf" if args.len() >= 4 => {

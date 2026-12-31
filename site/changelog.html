@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.7.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.8.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-8-0">v4.8.0</a> &middot;
         <a href="#v4-7-0">v4.7.0</a> &middot;
         <a href="#v4-6-0">v4.6.0</a> &middot;
         <a href="#v4-5-0">v4.5.0</a> &middot;
@@ -72,6 +73,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-8-0">
+          <div class="entry-meta">
+            <strong>v4.8.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Smart Library Facets &amp; Keyboard Triage, Multi-Paper Synthesis Digest, Full Backup/Restore &amp; Live PRISMA 2020 SVG</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Faceted Library Filters, Sorting &amp; Keyboard-First Triage</dt>
+              <dd>Added instant Library facet filters (<code>All</code>, <code>Has PDF</code>, <code>No PDF</code>, <code>Annotated</code>, <code>Flagged</code>), live PDF coverage % &amp; highlight telemetry, 5-way sorting, and keyboard triage (<code>j</code>/<code>k</code>, <code>Enter</code>, <code>f</code>, <code>q</code>, <code>c</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Multi-Paper Synthesis Digest &amp; Full Zero-Credential Backup/Restore</dt>
+              <dd>Shipped semantic multi-paper Markdown synthesis digests grouped by highlight theme across Browser PWA (toolbar + batch bar) and Rust CLI (<code>scientifica lib digest</code>), plus schema <code>v2</code> <strong>Full Backup / Restore</strong> preserving collections, highlights, on-page PDF annotations &amp; bookmarks alongside publications, PRISMA, ELN &amp; rebuttals.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Live Interactive PRISMA 2020 Flow Diagram &amp; Conflicts Queue</dt>
+              <dd>Added an inline updating PRISMA 2020 SVG preview directly inside <code>PrismaStudio</code>, <code>All / Undecided / Conflicts</code> queue filters, and 1-click <strong>PRISMA CSV</strong> export (<strong>154 / 154 tests</strong> passing). See <a href="/blog/scientifica-4-8-library-power-workflows-backup-synthesis-prisma.html">v4.8 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-7-0">
           <div class="entry-meta">
             <strong>v4.7.0</strong>
@@ -538,7 +561,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.7.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.8.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

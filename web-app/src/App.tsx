@@ -568,7 +568,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
-            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.7.0</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.8.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -891,6 +891,8 @@ export default function App() {
             <CollaborationStudio
               rooms={labRooms}
               publications={publications}
+              collections={collections}
+              highlights={highlights}
               screeningRecords={screeningRecords}
               labEntries={labEntries}
               rebuttalProjects={rebuttalProjects}
@@ -955,6 +957,39 @@ export default function App() {
                       return Array.from(byId.values());
                     });
                   }
+                }
+                if (Array.isArray(pack.collections)) {
+                  setCollections(prev => {
+                    const byId = new Map(prev.map(c => [c.id, c]));
+                    for (const raw of pack.collections!) {
+                      if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || typeof raw.name !== "string") continue;
+                      byId.set(raw.id, {
+                        id: raw.id,
+                        name: raw.name,
+                        publicationIDs: Array.isArray(raw.publicationIDs) ? raw.publicationIDs.filter((x): x is string => typeof x === "string") : [],
+                        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+                      });
+                    }
+                    return Array.from(byId.values());
+                  });
+                }
+                if (Array.isArray(pack.highlights)) {
+                  setHighlights(prev => {
+                    const byId = new Map(prev.map(h => [h.id, h]));
+                    for (const raw of pack.highlights!) {
+                      if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || typeof raw.publicationID !== "string") continue;
+                      byId.set(raw.id, {
+                        id: raw.id,
+                        publicationID: raw.publicationID,
+                        pageNumber: typeof raw.pageNumber === "number" ? raw.pageNumber : 1,
+                        color: raw.color ?? "amber",
+                        quote: typeof raw.quote === "string" ? raw.quote : "",
+                        note: typeof raw.note === "string" ? raw.note : "",
+                        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+                      });
+                    }
+                    return Array.from(byId.values());
+                  });
                 }
                 if (Array.isArray(pack.screeningRecords)) {
                   setScreeningRecords(prev => {

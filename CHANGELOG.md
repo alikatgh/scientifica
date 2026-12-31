@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.8.0 — 2026-12-31
+
+Smart Library Power Workflows, Keyboard Triage, Full Workspace Backup/Restore Archive, Multi-Paper Synthesis Digest & Live PRISMA 2020 Flow Diagram — faceted Library filtering (`All`, `Has PDF`, `No PDF`, `Annotated`, `Flagged`) + 5-way sorting + `j`/`k`/`Enter`/`f`/`q`/`c` keyboard triage, **Multi-Paper Synthesis Digest Export (`.md`)** grouped by semantic highlight theme across Browser PWA & Rust CLI (`scientifica lib digest`), **Schema v2 Full Workspace Backup & Restore** (preserving collections, highlights, on-page PDF annotations & bookmarks alongside publications, PRISMA, ELN & rebuttals with zero credentials), and a **Live Interactive PRISMA 2020 Flow Diagram Preview + Conflicts Queue Filter + PRISMA CSV Export** (`154/154` automated tests passing).
+
+### Highlights
+- **Faceted Library Filter Strip, Sorting & Keyboard Triage (`LibraryWorkspace.tsx`):**
+  - Added instant facet pills (`All`, `Has PDF`, `No PDF`, `Annotated`, `Flagged`), live PDF coverage `%` & highlight count metrics, 5-way sorting (`Added`, `Year ↓`, `Year ↑`, `Title A–Z`, `Highlights`), and keyboard-first paper triage (`j`/`k` navigate, `Enter` open PDF Studio, `f` favorite, `q` reading queue, `c` copy `\cite{key}`).
+- **Multi-Paper Synthesis Digest Export (`parityEngines.ts`, `integrity.rs`, `scientifica lib digest`):**
+  - Added semantic multi-paper Markdown synthesis digests grouping anchored highlights across papers by theme (`Key Findings`, `Methodology`, `Equations`, `Limitations`, `Background`) with exact `(citekey, p. N)` citations in both Browser PWA (toolbar & batch action bar) and Rust CLI (`scientifica lib digest [--out FILE.md]`).
+- **Full Zero-Credential Workspace Backup & Restore (`CollaborationAndToolkit.tsx`, `App.tsx`):**
+  - Upgraded Research Packs to schema `v2` **Full Backup / Restore**, capturing and restoring `publications`, `collections`, `highlights`, `screeningRecords`, `labEntries`, `rebuttalProjects`, plus every paper's on-page PDF annotations and bookmarks with zero credentials exported.
+- **Live Interactive PRISMA 2020 Flow Diagram, Conflict Filter & CSV Export (`ResearchStudios.tsx`):**
+  - Rendered an updating PRISMA 2020 SVG flow diagram live inside `PrismaStudio`, added `All / Undecided / Conflicts` screening filters, and added 1-click **PRISMA CSV** export right next to **Export PRISMA SVG**.
+
 ## 4.7.0 — 2026-12-31
 
 Localhost Live Citation & Computation Bridge (`scientifica serve`) for Jupyter, Quarto, RStudio, Pandoc, Typst & Neovim + Multi-Format Cross-Platform Quick-Cite & CSL-JSON/RIS Export — pure-Rust, zero-dependency `127.0.0.1` HTTP bridge directly over SQLite WAL (`GET /health`, `/api/search`, `/api/library.bib`, `/api/library.ris`, `/api/library.json`, `/api/cite/<key>`, `POST /api/eval`, `POST /api/audit`, plus `--watch-bib`), zero-dependency Python client (`scripts/scientifica_bridge.py`), and 1-click **Quarto `[@key]`**, **Typst `@key`**, **RIS (`.ris`)**, and **CSL-JSON (`.csl.json`)** copy/export across Browser PWA, macOS, GPUI Desktop, Android & CLI (`154/154` automated tests passing + live localhost TCP integration test verified).

@@ -17,7 +17,8 @@ import {
   oneWayANOVA,
   parseNumbers,
 } from "../engines/scientificMath";
-import type { LabEntry, LabRoom, Publication, RebuttalProject, RemoteRoomSnapshot, ScreeningRecord } from "../engines/types";
+import type { LabEntry, LabRoom, PDFHighlight, Publication, RebuttalProject, RemoteRoomSnapshot, ScreeningRecord, UserCollection } from "../engines/types";
+import { loadPageAnnotations, loadPdfBookmarks, savePageAnnotations, savePdfBookmarks, type PageAnnotation, type PdfBookmark } from "./pdf/pdfAnnotations";
 import {
   createLabRoomAPI,
   DEFAULT_COLLAB_SERVER,
@@ -33,6 +34,8 @@ import { downloadTextFile } from "../services/storage";
 export function CollaborationStudio({
   rooms,
   publications,
+  collections = [],
+  highlights = [],
   screeningRecords,
   labEntries,
   rebuttalProjects,
@@ -44,6 +47,8 @@ export function CollaborationStudio({
 }: {
   rooms: LabRoom[];
   publications: Publication[];
+  collections?: UserCollection[];
+  highlights?: PDFHighlight[];
   screeningRecords: ScreeningRecord[];
   labEntries: LabEntry[];
   rebuttalProjects: RebuttalProject[];
@@ -52,9 +57,13 @@ export function CollaborationStudio({
   onSaveRoom: (room: LabRoom) => void;
   onImportPack: (data: {
     publications?: Publication[];
+    collections?: UserCollection[];
+    highlights?: PDFHighlight[];
     screeningRecords?: ScreeningRecord[];
     labEntries?: LabEntry[];
     rebuttalProjects?: RebuttalProject[];
+    pdfAnnotations?: Record<string, PageAnnotation[]>;
+    pdfBookmarks?: Record<string, PdfBookmark[]>;
   }) => void;
   onToast: (msg: string) => void;
 }) {
@@ -96,26 +105,38 @@ export function CollaborationStudio({
         <div className="flex items-center gap-2">
           <button
             onClick={() => {
+              const pdfAnnotations: Record<string, PageAnnotation[]> = {};
+              const pdfBookmarks: Record<string, PdfBookmark[]> = {};
+              for (const pub of publications) {
+                const anns = loadPageAnnotations(pub.id);
+                if (anns.length > 0) pdfAnnotations[pub.id] = anns;
+                const bms = loadPdfBookmarks(pub.id);
+                if (bms.length > 0) pdfBookmarks[pub.id] = bms;
+              }
               const pack = {
-                schemaVersion: 1,
+                schemaVersion: 2,
                 exportedAt: new Date().toISOString(),
                 containsCredentials: false,
                 publications,
+                collections,
+                highlights,
                 screeningRecords,
                 labEntries,
                 rebuttalProjects,
+                pdfAnnotations,
+                pdfBookmarks,
               };
-              downloadTextFile("scientifica-research-pack.json", JSON.stringify(pack, null, 2), "application/json");
-              onToast("Exported zero-credential .scientifica-pack JSON.");
+              downloadTextFile("scientifica-workspace-backup.json", JSON.stringify(pack, null, 2), "application/json");
+              onToast(`Exported full zero-credential workspace backup (${publications.length} papers, ${highlights.length} highlights, ${Object.keys(pdfAnnotations).length} annotated PDFs).`);
             }}
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
           >
             <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
-            <span>Export Pack</span>
+            <span>Full Backup</span>
           </button>
           <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]">
             <Upload className="h-3.5 w-3.5 text-[var(--muted)]" />
-            <span>Import Pack</span>
+            <span>Restore / Import</span>
             <input
               type="file"
               accept="application/json"
@@ -125,10 +146,20 @@ export function CollaborationStudio({
                 if (!f) return;
                 try {
                   const parsed = JSON.parse(await f.text());
+                  if (parsed?.pdfAnnotations && typeof parsed.pdfAnnotations === "object") {
+                    for (const [pubId, list] of Object.entries(parsed.pdfAnnotations)) {
+                      if (Array.isArray(list)) savePageAnnotations(pubId, list as PageAnnotation[]);
+                    }
+                  }
+                  if (parsed?.pdfBookmarks && typeof parsed.pdfBookmarks === "object") {
+                    for (const [pubId, list] of Object.entries(parsed.pdfBookmarks)) {
+                      if (Array.isArray(list)) savePdfBookmarks(pubId, list as PdfBookmark[]);
+                    }
+                  }
                   onImportPack(parsed);
-                  onToast("Imported Research Pack into local IndexedDB.");
+                  onToast("Restored Research Pack / Workspace Backup into local storage.");
                 } catch {
-                  onToast("Invalid JSON Research Pack.");
+                  onToast("Invalid JSON Research Pack or Backup file.");
                 }
               }}
             />

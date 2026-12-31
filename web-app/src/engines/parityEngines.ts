@@ -1254,3 +1254,63 @@ export function exportHighlightsMarkdown(pub: Publication, highlights: PDFHighli
 
   return lines.join("\n").trimEnd();
 }
+
+const SEMANTIC_BUCKET_ORDER: Array<{ color: PDFHighlight["color"]; heading: string }> = [
+  { color: "amber", heading: "Key Findings (Amber)" },
+  { color: "emerald", heading: "Methodology & Data (Emerald)" },
+  { color: "blue", heading: "Equations & Quantitative Results (Blue)" },
+  { color: "red", heading: "Limitations & Critiques (Red)" },
+  { color: "slate", heading: "Background & Definitions (Slate)" },
+];
+
+/**
+ * Generates a multi-paper Synthesis Digest in Markdown grouped by semantic highlight theme
+ * with exact (citekey, p. N) provenance for literature reviews and journal clubs.
+ */
+export function exportSynthesisDigestMarkdown(
+  pubs: Publication[],
+  highlights: PDFHighlight[],
+  title = "Scientifica Multi-Paper Synthesis Digest"
+): string {
+  const pubMap = new Map(pubs.map(p => [p.id, p]));
+  const scopedHighlights = highlights
+    .filter(h => pubMap.has(h.publicationID))
+    .sort((a, b) => a.publicationID.localeCompare(b.publicationID) || a.pageNumber - b.pageNumber);
+
+  const lines: string[] = [
+    `# ${title}`,
+    "",
+    `- **Papers Synthesized:** ${pubs.length}`,
+    `- **Anchored Highlights:** ${scopedHighlights.length}`,
+    `- **Local PDFs Attached:** ${pubs.filter(p => p.hasLocalPDF).length}/${pubs.length}`,
+    "",
+    "## Included Papers",
+  ];
+  for (const p of pubs) {
+    const yr = p.year !== null ? String(p.year) : "n.d.";
+    const doiPart = p.doi ? ` · doi:${normalizeDOI(p.doi)}` : "";
+    lines.push(`- **[\`${p.citekey}\`]** ${p.title} — ${p.authors} (${yr})${doiPart}`);
+  }
+  lines.push("");
+
+  if (scopedHighlights.length === 0) {
+    lines.push("_No highlights recorded yet across these papers._");
+    return lines.join("\n").trimEnd();
+  }
+
+  for (const bucket of SEMANTIC_BUCKET_ORDER) {
+    const items = scopedHighlights.filter(h => h.color === bucket.color);
+    if (items.length === 0) continue;
+    lines.push(`## ${bucket.heading} (${items.length})`, "");
+    for (const h of items) {
+      const pub = pubMap.get(h.publicationID)!;
+      lines.push(`- **(${pub.citekey}, p. ${h.pageNumber})** "${h.quote.trim().replace(/\s+/g, " ")}"`);
+      if (h.note.trim()) {
+        lines.push(`  - _Note:_ ${h.note.trim()}`);
+      }
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n").trimEnd();
+}
