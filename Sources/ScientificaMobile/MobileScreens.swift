@@ -331,6 +331,16 @@ struct MobilePDFStudioView: View {
                         }
                         Button("Optimize & Compact PDF") { applyTool("optimize") }
                         Button("Auto-Detect Headings → PDF /Outlines TOC") { applyTool("autoToc") }
+                        Button("Extract Bibliography (.bib) & Document Stats") {
+                            guard let src = documentData ?? (try? Data(contentsOf: url)) else { return }
+                            let refs = PDFProEngine.extractReferences(data: src)
+                            let st = PDFProEngine.computeDocumentStats(data: src)
+                            if !refs.isEmpty {
+                                UIPasteboard.general.string = PDFProEngine.exportReferencesBibTeX(refs)
+                            }
+                            statusBanner = "\(st.wordCount) words (~\(st.estimatedReadMinutes)m) · \(st.headingCount) headings · \(refs.count) refs\(refs.isEmpty ? "" : " (BibTeX copied)")"
+                            showToolsSheet = false
+                        }
                         Button("Rotate Current Page 90° CW") { applyTool("rotate") }
                         Button("Insert Blank Cover Page") { applyTool("blankCover") }
                         Button("Apply Watermark (“\(customWatermark)”)") { applyTool("watermark") }

@@ -123,8 +123,11 @@ import {
 } from "./pdf/pdfExporter";
 import {
   autoDetectPdfHeadings,
+  computePdfDocumentStats,
+  exportParsedRefsBibTeX,
   normalizePdfText,
   parseBibliographyFromPages,
+  parsedRefToPublication,
   resolveFigureOrTableMention,
   resolveInlineCitations,
 } from "./pdf/pdfReferenceResolver";
@@ -182,6 +185,7 @@ export interface PDFStudioReaderProps {
   onExportHighlightsMarkdown: () => void;
   onBackToLibrary?: () => void;
   onSelectPublication?: (id: string) => void;
+  onImportPublication?: (pub: Publication) => void;
   paperInspectorNode?: ReactNode;
   onToast: (msg: string) => void;
 }
@@ -408,6 +412,7 @@ export function PDFStudioReader({
   onExportHighlightsMarkdown,
   onBackToLibrary,
   onSelectPublication,
+  onImportPublication,
   paperInspectorNode,
   onToast,
 }: PDFStudioReaderProps) {
@@ -481,6 +486,7 @@ export function PDFStudioReader({
 
   // Comments / Marks filter in Right Panel
   const [marksFilter, setMarksFilter] = useState<"all" | "open" | "notes" | "redactions">("all");
+  const [marksQuery, setMarksQuery] = useState("");
 
   // Left Thumbnails / Outline / Bookmarks Sidebar, View Menu & Document Properties Modal
   const [leftRailOpen, setLeftRailOpen] = useState(false);
@@ -541,7 +547,7 @@ export function PDFStudioReader({
 
   // Single Unified Collapsible Right Drawer (CLOSED by default for edge-to-edge PDF reading)
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<"highlights" | "marks" | "glossary" | "audit" | "paper">("highlights");
+  const [drawerTab, setDrawerTab] = useState<"highlights" | "marks" | "refs" | "glossary" | "audit" | "paper">("highlights");
   const [composerOpen, setComposerOpen] = useState(false);
   const [activeColor, setActiveColor] = useState<HighlightColor>("amber");
   const [filterColor, setFilterColor] = useState<HighlightColor | "all">("all");
@@ -1710,6 +1716,11 @@ export function PDFStudioReader({
 
   const pdfAudit = useMemo(() => auditPdfPages(extractedPages), [extractedPages]);
   const parsedBibRefs = useMemo(() => parseBibliographyFromPages(extractedPages), [extractedPages]);
+  const detectedHeadings = useMemo(() => autoDetectPdfHeadings(extractedPages), [extractedPages]);
+  const docStats = useMemo(
+    () => computePdfDocumentStats(extractedPages, parsedBibRefs, detectedHeadings),
+    [extractedPages, parsedBibRefs, detectedHeadings]
+  );
   const popoverResolvedRefs = useMemo(
     () => (selectionPopover ? resolveInlineCitations(selectionPopover.text, parsedBibRefs) : []),
     [selectionPopover, parsedBibRefs]
@@ -2135,6 +2146,14 @@ export function PDFStudioReader({
                 className="w-7 rounded border border-transparent bg-[var(--bg)] px-0.5 py-0.5 text-center font-mono text-[11px] font-semibold text-[var(--ink)] focus:border-[var(--accent)]"
               />
               <span className="text-[var(--muted)]">/ {numPages || "–"}</span>
+              {numPages > 0 && (
+                <span
+                  className="hidden rounded bg-[var(--bg)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--muted)] sm:inline"
+                  title={`Reading progress: ${Math.round((currentPage / numPages) * 100)}%`}
+                >
+                  {Math.round((currentPage / numPages) * 100)}%
+                </span>
+              )}
             </form>
             <button
               type="button"
@@ -3365,6 +3384,18 @@ export function PDFStudioReader({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setDrawerTab("refs")}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-mono font-medium ${
+                    drawerTab === "refs"
+                      ? "bg-[var(--bg)] text-[var(--ink)] border border-[var(--border)]"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <span>Refs</span>
+                  <span className="text-[10px] tabular-nums text-[var(--muted)]">{parsedBibRefs.length}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setDrawerTab("glossary")}
                   className={`inline-flex items-center gap-1 rounded px-2 py-1 font-mono font-medium ${
                     drawerTab === "glossary"
@@ -3524,6 +3555,16 @@ export function PDFStudioReader({
                     </button>
                   </div>
                 </div>
+                <div className="border-b border-[var(--border)] px-3 py-1.5">
+                  <input
+                    type="search"
+                    value={marksQuery}
+                    onChange={e => setMarksQuery(e.target.value)}
+                    placeholder="Filter marks by text, note, kind, author…"
+                    aria-label="Filter marks"
+                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
                 <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3">
                   {annotations
                     .filter(a => {
@@ -3531,6 +3572,22 @@ export function PDFStudioReader({
                       if (marksFilter === "notes") return a.kind === "note" || a.kind === "text";
                       if (marksFilter === "redactions") return a.kind === "redaction";
                       return true;
+                    })
+                    .filter(a => {
+                      const q = marksQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      const txt = "text" in a && typeof a.text === "string" ? a.text : "";
+                      const quote = "quote" in a && typeof a.quote === "string" ? a.quote : "";
+                      const note = "note" in a && typeof a.note === "string" ? a.note : "";
+                      const stamp = "label" in a && typeof a.label === "string" ? a.label : "";
+                      return (
+                        a.kind.toLowerCase().includes(q) ||
+                        (a.author?.toLowerCase().includes(q) ?? false) ||
+                        txt.toLowerCase().includes(q) ||
+                        quote.toLowerCase().includes(q) ||
+                        note.toLowerCase().includes(q) ||
+                        stamp.toLowerCase().includes(q)
+                      );
                     })
                     .sort((a, b) => a.page - b.page || b.createdAt.localeCompare(a.createdAt))
                     .map(ann => (
@@ -3591,6 +3648,136 @@ export function PDFStudioReader({
                     <div className="rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
                       No on-page marks yet. Select text on any page or open <strong>Annotate</strong> to add ink, arrows, stamps, redactions, signatures, or calibrated measurements.
                     </div>
+                  )}
+                </div>
+              </div>
+            ) : drawerTab === "refs" ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 text-[10.5px]">
+                  <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[var(--muted)]">
+                    <span>
+                      <strong className="text-[var(--ink)]">{docStats.wordCount.toLocaleString()}</strong> words (~{docStats.estimatedReadMinutes}m)
+                    </span>
+                    <span>
+                      {docStats.headingCount}h · {docStats.figureCount} fig · {docStats.tableCount} tbl · {docStats.doiCount} DOI
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5 font-mono text-[10px]">
+                    <button
+                      type="button"
+                      disabled={parsedBibRefs.length === 0}
+                      onClick={() => {
+                        const bib = exportParsedRefsBibTeX(parsedBibRefs);
+                        const blob = new Blob([bib], { type: "application/x-bibtex;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `${publication.citekey || "paper"}-references.bib`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        onToast(`Exported ${parsedBibRefs.length} extracted reference(s) as .bib.`);
+                      }}
+                      className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      Export .bib
+                    </button>
+                    {onImportPublication && (
+                      <button
+                        type="button"
+                        disabled={parsedBibRefs.length === 0}
+                        onClick={() => {
+                          const existingDois = new Set(allPublications.map(p => p.doi?.toLowerCase()).filter(Boolean));
+                          const existingTitles = new Set(allPublications.map(p => p.title.trim().toLowerCase()));
+                          let added = 0;
+                          for (const r of parsedBibRefs.slice(0, 40)) {
+                            if (r.doi && existingDois.has(r.doi.toLowerCase())) continue;
+                            if (existingTitles.has(r.titleGuess.trim().toLowerCase())) continue;
+                            onImportPublication(parsedRefToPublication(r, publication.citekey));
+                            if (r.doi) existingDois.add(r.doi.toLowerCase());
+                            existingTitles.add(r.titleGuess.trim().toLowerCase());
+                            added++;
+                          }
+                          onToast(added > 0 ? `Imported ${added} cited paper(s) into local library.` : "All extracted references are already in your library.");
+                        }}
+                        className="rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                      >
+                        Import All ({parsedBibRefs.length})
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+                  {extractingText ? (
+                    <div className="flex items-center gap-2 py-6 text-xs text-[var(--muted)]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Extracting bibliography…</span>
+                    </div>
+                  ) : parsedBibRefs.length === 0 ? (
+                    <div className="rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
+                      No structured References section detected in this PDF.
+                    </div>
+                  ) : (
+                    parsedBibRefs.map(r => {
+                      const alreadyInLib = allPublications.some(
+                        p =>
+                          (r.doi && p.doi?.toLowerCase() === r.doi.toLowerCase()) ||
+                          p.title.trim().toLowerCase() === r.titleGuess.trim().toLowerCase()
+                      );
+                      return (
+                        <div key={r.id} className="rounded border border-[var(--border)] bg-[var(--surface-alt)] p-2 text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-1 font-mono text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() => goToPage(r.page)}
+                              className="font-semibold text-[var(--accent)] hover:underline"
+                            >
+                              {r.index !== undefined ? `[${r.index}]` : "•"} p.{r.page}
+                              {r.year ? ` · ${r.year}` : ""}
+                            </button>
+                            {onImportPublication && (
+                              <button
+                                type="button"
+                                disabled={alreadyInLib}
+                                onClick={() => {
+                                  onImportPublication(parsedRefToPublication(r, publication.citekey));
+                                  onToast(`Added "${r.titleGuess.slice(0, 44)}" to Library.`);
+                                }}
+                                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-45"
+                              >
+                                {alreadyInLib ? "In Library" : "+ Library"}
+                              </button>
+                            )}
+                          </div>
+                          <div className="line-clamp-3 text-[11px] leading-snug text-[var(--ink)]">{r.rawText}</div>
+                          {(r.doi || r.arxiv) && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5 font-mono text-[10px]">
+                              {r.doi && (
+                                <a
+                                  href={`https://doi.org/${encodeURIComponent(r.doi)}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[var(--accent)] hover:underline"
+                                >
+                                  doi:{r.doi}
+                                </a>
+                              )}
+                              {r.arxiv && (
+                                <a
+                                  href={`https://arxiv.org/abs/${encodeURIComponent(r.arxiv)}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[var(--accent)] hover:underline"
+                                >
+                                  arXiv:{r.arxiv}
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -4170,6 +4357,7 @@ export function PDFStudioReader({
           doc={pdfDoc}
           pdfBlob={pdfBlob}
           baseFilename={publication.localPDFName || `${publication.citekey || "paper"}.pdf`}
+          detectedHeadings={detectedHeadings}
           onReplaceActivePDF={handleOrganizeReplace}
           onClose={() => setOrganizeOpen(false)}
           onToast={onToast}

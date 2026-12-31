@@ -23,8 +23,9 @@ use scientifica_core::manuscript::{audit_double_blind, statcheck_text, StatCheck
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_pro::{
     apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, auto_toc_pdf,
-    crop_pdf_margins, diff_pdf_files, embed_pdf_outlines, export_annotations_xfdf,
-    export_diff_summary_markdown, export_referee_summary_markdown, merge_pdfs, optimize_pdf,
+    compute_pdf_stats, crop_pdf_margins, diff_pdf_files, embed_pdf_outlines,
+    export_annotations_xfdf, export_diff_summary_markdown, export_pdf_references_bibtex,
+    export_referee_summary_markdown, extract_pdf_references, merge_pdfs, optimize_pdf,
     organize_pdf_pages, preflight_pdf, render_formatted_report_pdf, rotate_pdf_pages,
     split_pdf_pages, strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp,
     PdfOutlineEntry, PdfProAnnotation,
@@ -599,6 +600,36 @@ impl ScientificaWorkbench {
                 }
             }
             Err(e) => self.toast = Some(format!("Auto-TOC: {}", e)),
+        }
+        cx.notify();
+    }
+
+    fn run_extract_pdf_refs(&mut self, cx: &mut Context<Self>) {
+        let Some(pdf_path_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first.".into());
+            cx.notify();
+            return;
+        };
+        match std::fs::read(&pdf_path_str)
+            .map_err(|e| e.to_string())
+            .and_then(|b| Ok((extract_pdf_references(&b)?, compute_pdf_stats(&b)?)))
+        {
+            Ok((refs, st)) => {
+                if !refs.is_empty() {
+                    let bib = export_pdf_references_bibtex(&refs);
+                    cx.write_to_clipboard(ClipboardItem::new_string(bib));
+                }
+                self.toast = Some(format!(
+                    "PDF Stats: {} words (~{} min), {} headings, {} refs extracted{} ({} DOIs).",
+                    st.word_count,
+                    st.estimated_read_minutes,
+                    st.heading_count,
+                    refs.len(),
+                    if refs.is_empty() { "" } else { " & BibTeX copied" },
+                    st.doi_count
+                ));
+            }
+            Err(e) => self.toast = Some(format!("PDF Refs/Stats error: {}", e)),
         }
         cx.notify();
     }
@@ -1582,6 +1613,7 @@ impl ScientificaWorkbench {
                             .child(tool_btn("pro-audit", "Audit PDF", theme, cx.listener(|this, _, _, cx| this.run_live_pdf_audit(cx))))
                             .child(tool_btn("pro-toc", "Save TOC", theme, cx.listener(|this, _, _, cx| this.run_save_bookmarks_outlines(cx))))
                             .child(tool_btn("pro-autotoc", "Auto-TOC", theme, cx.listener(|this, _, _, cx| this.run_auto_toc_pdf(cx))))
+                            .child(tool_btn("pro-refs", "Refs & Stats", theme, cx.listener(|this, _, _, cx| this.run_extract_pdf_refs(cx))))
                             .child(tool_btn("pro-bm", if self.bookmarked_pages.contains(&self.pdf_page_index) { "★ Bookmarked" } else { "☆ Bookmark" }, theme, cx.listener(|this, _, _, cx| {
                                 let p = this.pdf_page_index;
                                 if let Some(pos) = this.bookmarked_pages.iter().position(|&x| x == p) {

@@ -4546,6 +4546,350 @@ pub fn render_formatted_report_pdf(
 }
 
 // ---------------------------------------------------------------------------
+// 8. In-PDF Bibliography Reference Extractor & Document Telemetry (v4.4)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExtractedPdfReference {
+    pub index: Option<usize>,
+    pub first_author_surname: Option<String>,
+    pub year: Option<u32>,
+    pub title_guess: String,
+    pub doi: Option<String>,
+    pub arxiv: Option<String>,
+    pub raw_text: String,
+    pub page: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PdfDocumentStats {
+    pub page_count: usize,
+    pub word_count: usize,
+    pub estimated_read_minutes: usize,
+    pub heading_count: usize,
+    pub figure_count: usize,
+    pub table_count: usize,
+    pub reference_count: usize,
+    pub doi_count: usize,
+    pub file_bytes: usize,
+}
+
+fn extract_doi_token(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 8 < bytes.len() {
+        if &bytes[i..i + 3] == b"10."
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+            && bytes[i + 3].is_ascii_digit()
+        {
+            let start = i;
+            let mut j = i + 3;
+            let mut digits = 0usize;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                digits += 1;
+                j += 1;
+            }
+            if (4..=9).contains(&digits) && j < bytes.len() && bytes[j] == b'/' {
+                j += 1;
+                while j < bytes.len()
+                    && !bytes[j].is_ascii_whitespace()
+                    && !matches!(bytes[j], b'"' | b'<' | b'>' | b']' | b'}')
+                {
+                    j += 1;
+                }
+                let raw = &text[start..j];
+                let cleaned = raw.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | ':'));
+                if cleaned.len() > 8 && cleaned.contains('/') {
+                    return Some(cleaned.to_string());
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_arxiv_token(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let pos = lower.find("arxiv:")?;
+    let rest = text[pos + 6..].trim_start();
+    let tok: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == 'v' || *c == 'V')
+        .collect();
+    if tok.len() >= 9 && tok.as_bytes()[4] == b'.' {
+        Some(tok)
+    } else {
+        None
+    }
+}
+
+fn extract_year_token(text: &str) -> Option<u32> {
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len().saturating_sub(3) {
+        if (i == 0 || !bytes[i - 1].is_ascii_digit())
+            && (i + 4 == bytes.len() || !bytes[i + 4].is_ascii_digit())
+            && (&bytes[i..i + 2] == b"19" || &bytes[i..i + 2] == b"20")
+            && bytes[i + 2].is_ascii_digit()
+            && bytes[i + 3].is_ascii_digit()
+        {
+            if let Ok(y) = text[i..i + 4].parse::<u32>() {
+                if (1900..=2099).contains(&y) {
+                    return Some(y);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn guess_ref_title(raw: &str) -> String {
+    if let Some(q1) = raw.find('"') {
+        if let Some(q2) = raw[q1 + 1..].find('"') {
+            let cand = raw[q1 + 1..q1 + 1 + q2].trim().trim_end_matches('.');
+            if cand.len() >= 10 {
+                return cand.to_string();
+            }
+        }
+    }
+    // Check `(YYYY). Title.` pattern
+    if let Some(pos) = raw.find("). ") {
+        let after = raw[pos + 3..].trim();
+        let seg = after.split(". ").next().unwrap_or(after).trim().trim_end_matches('.');
+        if seg.len() >= 10 && !seg.to_ascii_lowercase().starts_with("doi") {
+            return seg.chars().take(160).collect();
+        }
+    }
+    let parts: Vec<&str> = raw
+        .split(". ")
+        .map(str::trim)
+        .filter(|s| {
+            let low = s.to_ascii_lowercase();
+            s.len() >= 12 && !low.starts_with("doi") && !low.starts_with("arxiv") && !low.starts_with("http") && !low.starts_with("10.")
+        })
+        .collect();
+    if let Some(best) = parts.iter().find(|s| !s.contains(", ")) {
+        return best.trim_end_matches('.').chars().take(160).collect();
+    }
+    if let Some(first) = parts.first() {
+        return first.trim_end_matches('.').chars().take(160).collect();
+    }
+    raw.chars().take(120).collect()
+}
+
+fn first_surname(raw: &str) -> Option<String> {
+    let cleaned = raw.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+    let word: String = cleaned
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic() || *c == '-' || *c == '\'')
+        .collect();
+    if word.len() >= 2 && word.len() <= 24 && word.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) {
+        Some(word)
+    } else {
+        None
+    }
+}
+
+/// Deterministically parses structured bibliography entries (`[1] ...`, `1. ...`, or Author-Year)
+/// from extracted PDF pages (`(1-indexed page, text)`).
+pub fn extract_pdf_references_from_pages(pages: &[(usize, String)]) -> Vec<ExtractedPdfReference> {
+    if pages.is_empty() {
+        return Vec::new();
+    }
+    let mut ref_start_idx: Option<usize> = None;
+    for (idx, (_, txt)) in pages.iter().enumerate().rev() {
+        let norm = normalize_pdf_text(txt);
+        let has_hdr = norm.lines().any(|l| {
+            let t = l.trim().trim_end_matches(':').to_ascii_lowercase();
+            let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ');
+            matches!(stripped, "references" | "bibliography" | "works cited" | "literature cited")
+        });
+        if has_hdr {
+            ref_start_idx = Some(idx);
+            break;
+        }
+    }
+    let Some(start_i) = ref_start_idx else {
+        return Vec::new();
+    };
+
+    let mut refs: Vec<ExtractedPdfReference> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+
+    for (pi, (page_num, raw_text)) in pages.iter().enumerate().skip(start_i) {
+        let norm = normalize_pdf_text(raw_text);
+        let lines: Vec<&str> = norm.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let mut iter_start = 0usize;
+        if pi == start_i {
+            if let Some(pos) = lines.iter().position(|l| {
+                let t = l.trim_end_matches(':').to_ascii_lowercase();
+                let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ');
+                matches!(stripped, "references" | "bibliography" | "works cited" | "literature cited")
+            }) {
+                iter_start = pos + 1;
+            }
+        }
+        let body_lines = &lines[iter_start..];
+        let mut cur_idx: Option<usize> = None;
+        let mut buf: Vec<String> = Vec::new();
+
+        let mut flush = |cur_idx: &mut Option<usize>, buf: &mut Vec<String>| {
+            let joined = buf.join(" ");
+            let raw: String = joined.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(420).collect();
+            buf.clear();
+            let idx_val = cur_idx.take();
+            if raw.len() < 16 {
+                return;
+            }
+            let year = extract_year_token(&raw);
+            let surname = first_surname(&raw);
+            let key = match idx_val {
+                Some(n) => format!("n-{n}"),
+                None => format!(
+                    "ay-{}-{}",
+                    surname.as_deref().unwrap_or("ref").to_ascii_lowercase(),
+                    year.unwrap_or(refs.len() as u32)
+                ),
+            };
+            if !seen.insert(key) {
+                return;
+            }
+            refs.push(ExtractedPdfReference {
+                index: idx_val,
+                first_author_surname: surname,
+                year,
+                title_guess: guess_ref_title(&raw),
+                doi: extract_doi_token(&raw),
+                arxiv: extract_arxiv_token(&raw),
+                raw_text: raw,
+                page: *page_num,
+            });
+        };
+
+        for &line in body_lines {
+            if let Some(rest) = line.strip_prefix('[') {
+                if let Some(close) = rest.find(']') {
+                    let num_s = &rest[..close];
+                    if !num_s.is_empty() && num_s.len() <= 3 && num_s.chars().all(|c| c.is_ascii_digit()) {
+                        flush(&mut cur_idx, &mut buf);
+                        cur_idx = num_s.parse().ok();
+                        let after = rest[close + 1..].trim();
+                        if !after.is_empty() {
+                            buf.push(after.to_string());
+                        }
+                        continue;
+                    }
+                }
+            }
+            if let Some(dot) = line.find(". ") {
+                let num_s = &line[..dot];
+                if !num_s.is_empty() && num_s.len() <= 3 && num_s.chars().all(|c| c.is_ascii_digit()) {
+                    flush(&mut cur_idx, &mut buf);
+                    cur_idx = num_s.parse().ok();
+                    buf.push(line[dot + 2..].trim().to_string());
+                    continue;
+                }
+            }
+            let looks_ay = !buf.is_empty()
+                && line.contains(", ")
+                && line.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false)
+                && extract_year_token(line).is_some();
+            if looks_ay && cur_idx.is_none() {
+                flush(&mut cur_idx, &mut buf);
+            }
+            buf.push(line.to_string());
+        }
+        flush(&mut cur_idx, &mut buf);
+    }
+
+    refs
+}
+
+/// Extracts structured bibliography references directly from PDF bytes.
+pub fn extract_pdf_references(bytes: &[u8]) -> Result<Vec<ExtractedPdfReference>, String> {
+    let pages = extract_pdf_pages_text(bytes)?;
+    Ok(extract_pdf_references_from_pages(&pages))
+}
+
+/// Exports extracted PDF references as clean, importable BibTeX entries.
+pub fn export_pdf_references_bibtex(refs: &[ExtractedPdfReference]) -> String {
+    let mut out = String::new();
+    for (i, r) in refs.iter().enumerate() {
+        let base_author = r
+            .first_author_surname
+            .as_deref()
+            .unwrap_or("ref")
+            .to_ascii_lowercase();
+        let yr = r.year.map(|y| y.to_string()).unwrap_or_else(|| "nd".into());
+        let key = format!("{base_author}{yr}_{}", r.index.unwrap_or(i + 1));
+        out.push_str(&format!("@misc{{{key},\n"));
+        if let Some(a) = &r.first_author_surname {
+            out.push_str(&format!("  author = {{{a}}},\n"));
+        }
+        out.push_str(&format!("  title = {{{}}},\n", r.title_guess.replace(['{', '}'], "")));
+        if let Some(y) = r.year {
+            out.push_str(&format!("  year = {{{y}}},\n"));
+        }
+        if let Some(d) = &r.doi {
+            out.push_str(&format!("  doi = {{{d}}},\n"));
+        }
+        if let Some(ax) = &r.arxiv {
+            out.push_str(&format!("  eprint = {{{ax}}},\n  archivePrefix = {{arXiv}},\n"));
+        }
+        out.push_str(&format!("  note = {{{}}}\n}}\n\n", r.raw_text.replace(['{', '}'], "")));
+    }
+    out
+}
+
+/// Computes offline document statistics (pages, words, reading time, headings, figures, tables, refs, DOIs).
+pub fn compute_pdf_stats(bytes: &[u8]) -> Result<PdfDocumentStats, String> {
+    let pages = extract_pdf_pages_text(bytes)?;
+    let headings = auto_detect_pdf_headings(&pages);
+    let refs = extract_pdf_references_from_pages(&pages);
+    let mut words = 0usize;
+    let mut figs: BTreeSet<String> = BTreeSet::new();
+    let mut tables: BTreeSet<String> = BTreeSet::new();
+    let mut dois: BTreeSet<String> = BTreeSet::new();
+    for (_, raw) in &pages {
+        let norm = normalize_pdf_text(raw);
+        words += norm.split_whitespace().count();
+        for line in norm.lines() {
+            let t = line.trim();
+            let lower = t.to_ascii_lowercase();
+            if lower.starts_with("figure ") || lower.starts_with("fig. ") || lower.starts_with("fig ") {
+                if let Some(tok) = t.split_whitespace().nth(1) {
+                    let clean = tok.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+                    if !clean.is_empty() {
+                        figs.insert(clean.to_string());
+                    }
+                }
+            } else if lower.starts_with("table ") || lower.starts_with("tbl. ") {
+                if let Some(tok) = t.split_whitespace().nth(1) {
+                    let clean = tok.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+                    if !clean.is_empty() {
+                        tables.insert(clean.to_string());
+                    }
+                }
+            }
+            if let Some(d) = extract_doi_token(t) {
+                dois.insert(d);
+            }
+        }
+    }
+    Ok(PdfDocumentStats {
+        page_count: pages.len(),
+        word_count: words,
+        estimated_read_minutes: words.div_ceil(220).max(1),
+        heading_count: headings.len(),
+        figure_count: figs.len(),
+        table_count: tables.len(),
+        reference_count: refs.len(),
+        doi_count: dois.len(),
+        file_bytes: bytes.len(),
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Unit Tests
 // ---------------------------------------------------------------------------
 
@@ -4910,5 +5254,34 @@ mod tests {
         assert!(headings.iter().any(|h| h.title == "References"));
         let read_back = read_pdf_outlines(&outlined).unwrap();
         assert_eq!(read_back.len(), headings.len());
+
+        // v4.4 In-PDF reference extraction, BibTeX export & document telemetry
+        let paper_pdf = render_formatted_report_pdf(
+            "Clean-Room Evaluation",
+            "Methods Paper",
+            "Scientifica",
+            &[
+                ("Abstract".into(), "Figure 1 shows latency. Table 1 summarizes F1 scores across cohorts.".into()),
+                ("1. Introduction".into(), "See [1] and [2] for prior transformers.".into()),
+                (
+                    "References".into(),
+                    "[1] Vaswani, A. et al. (2017). Attention Is All You Need. NeurIPS. doi:10.48550/arXiv.1706.03762 arXiv:1706.03762\n[2] Jumper, J. et al. (2021). Highly accurate protein structure prediction with AlphaFold. Nature. 10.1038/s41586-021-03819-2".into(),
+                ),
+            ],
+        );
+        let refs = extract_pdf_references(&paper_pdf).expect("extract_pdf_references");
+        assert_eq!(refs.len(), 2);
+        assert_eq!(refs[0].year, Some(2017));
+        assert_eq!(refs[0].arxiv.as_deref(), Some("1706.03762"));
+        assert_eq!(refs[1].doi.as_deref(), Some("10.1038/s41586-021-03819-2"));
+        let bib = export_pdf_references_bibtex(&refs);
+        assert!(bib.contains("@misc{vaswani2017_1"));
+        assert!(bib.contains("10.1038/s41586-021-03819-2"));
+
+        let stats = compute_pdf_stats(&paper_pdf).expect("compute_pdf_stats");
+        assert_eq!(stats.reference_count, 2);
+        assert!(stats.word_count >= 25);
+        assert!(stats.heading_count >= 3);
+        assert!(stats.doi_count >= 2);
     }
 }

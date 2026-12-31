@@ -30,6 +30,7 @@ import {
   exportJournalClubBrief,
   formatCitation,
   formatCitationHTML,
+  mergePublications,
   parseBibTeX,
   parseCSLJSON,
   parseRIS,
@@ -57,6 +58,7 @@ interface Props {
   onAddPub: (pub: Publication) => void;
   onUpdatePub: (pub: Publication) => void;
   onDeletePub: (id: string) => void;
+  onMergeDuplicates?: (merged: Publication, removedIDs: string[]) => void;
   onToggleCollectionMember: (collectionID: string, pubID: string) => void;
   onAddHighlight: (h: PDFHighlight) => void;
   onDeleteHighlight: (id: string) => void;
@@ -79,6 +81,7 @@ export function LibraryWorkspace({
   onAddPub,
   onUpdatePub,
   onDeletePub,
+  onMergeDuplicates,
   onToggleCollectionMember,
   onAddHighlight,
   onDeleteHighlight,
@@ -99,6 +102,7 @@ export function LibraryWorkspace({
   const [checkedIDs, setCheckedIDs] = useState<string[]>([]);
   const [buildingPacket, setBuildingPacket] = useState(false);
   const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
+  const [dupModalOpen, setDupModalOpen] = useState(false);
   const [dragImportOver, setDragImportOver] = useState(false);
   const justAttachedRef = useRef<{ id: string; blob: Blob } | null>(null);
 
@@ -642,18 +646,29 @@ export function LibraryWorkspace({
 
           <div className="flex items-center gap-2">
             {duplicateGroups.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowDuplicatesOnly(v => !v)}
-                className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium transition-colors ${
-                  showDuplicatesOnly
-                    ? "border-[var(--warn)] bg-[var(--warn-subtle)] text-[var(--warn)]"
-                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--warn)] hover:bg-[var(--surface-alt)]"
-                }`}
-              >
-                <AlertTriangle className="h-3 w-3" />
-                <span>{duplicateGroups.length} dup{duplicateGroups.length === 1 ? "" : "s"}</span>
-              </button>
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowDuplicatesOnly(v => !v)}
+                  className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium transition-colors ${
+                    showDuplicatesOnly
+                      ? "border-[var(--warn)] bg-[var(--warn-subtle)] text-[var(--warn)]"
+                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--warn)] hover:bg-[var(--surface-alt)]"
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  <span>{duplicateGroups.length} dup{duplicateGroups.length === 1 ? "" : "s"}</span>
+                </button>
+                {onMergeDuplicates && (
+                  <button
+                    type="button"
+                    onClick={() => setDupModalOpen(true)}
+                    className="inline-flex h-8 items-center rounded-md border border-[var(--warn)] bg-[var(--warn-subtle)] px-2 font-mono text-[11px] font-semibold text-[var(--warn)] hover:opacity-90"
+                  >
+                    Resolve
+                  </button>
+                )}
+              </div>
             )}
             <span className="hidden font-mono text-[11px] tabular-nums text-[var(--muted)] sm:inline">
               {filtered.length} {filtered.length === 1 ? "paper" : "papers"}
@@ -973,6 +988,7 @@ export function LibraryWorkspace({
                   }}
                   onBackToLibrary={() => setMode("list")}
                   onSelectPublication={onSelect}
+                  onImportPublication={onAddPub}
                   paperInspectorNode={inspectorBody}
                   onToast={onToast}
                 />
@@ -1004,6 +1020,115 @@ export function LibraryWorkspace({
           <aside className="relative z-10 h-full w-full max-w-sm overflow-hidden border-l border-[var(--border)] bg-[var(--surface)] shadow-xl">
             {inspectorBody}
           </aside>
+        </div>
+      )}
+
+      {/* Interactive Side-by-Side Duplicate Resolver Modal */}
+      {dupModalOpen && onMergeDuplicates && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          onClick={() => setDupModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Resolve Duplicate Papers"
+        >
+          <div
+            className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-4 py-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--ink)]">
+                  Duplicate Papers ({duplicateGroups.length} group{duplicateGroups.length === 1 ? "" : "s"})
+                </h3>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Lossless merge preserves local PDFs, on-page annotations, highlights, collections, and PRISMA votes.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {duplicateGroups.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      let mergedCount = 0;
+                      for (const grp of duplicateGroups) {
+                        if (grp.publications.length < 2) continue;
+                        let acc = grp.publications[0]!;
+                        const removed: string[] = [];
+                        for (let i = 1; i < grp.publications.length; i++) {
+                          acc = mergePublications(acc, grp.publications[i]!);
+                          removed.push(grp.publications[i]!.id);
+                        }
+                        onMergeDuplicates(acc, removed);
+                        mergedCount++;
+                      }
+                      setShowDuplicatesOnly(false);
+                      setDupModalOpen(false);
+                      onToast(`Losslessly merged ${mergedCount} duplicate group(s).`);
+                    }}
+                    className="h-7 rounded bg-[var(--accent)] px-2.5 font-mono text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    Merge All
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDupModalOpen(false)}
+                  aria-label="Close Duplicate Resolver"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              {duplicateGroups.length === 0 ? (
+                <div className="rounded border border-dashed border-[var(--border)] p-6 text-center text-xs text-[var(--muted)]">
+                  Zero duplicates remaining in your library.
+                </div>
+              ) : (
+                duplicateGroups.map(grp => (
+                  <div key={grp.key} className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10.5px] font-semibold text-[var(--warn)]">
+                        Match: {grp.reason} ({grp.publications.length} records)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          let acc = grp.publications[0]!;
+                          const removed: string[] = [];
+                          for (let i = 1; i < grp.publications.length; i++) {
+                            acc = mergePublications(acc, grp.publications[i]!);
+                            removed.push(grp.publications[i]!.id);
+                          }
+                          onMergeDuplicates(acc, removed);
+                          onToast(`Merged ${grp.publications.length} records into "${acc.title.slice(0, 40)}".`);
+                        }}
+                        className="h-7 rounded border border-[var(--accent)] bg-[var(--accent-subtle)] px-2.5 font-mono text-[10.5px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                      >
+                        Merge Losslessly
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {grp.publications.map((p, idx) => (
+                        <div key={p.id} className="rounded border border-[var(--border)] bg-[var(--bg)] p-2 text-xs">
+                          <div className="flex items-center justify-between gap-1 font-mono text-[10px] text-[var(--muted)]">
+                            <span>{idx === 0 ? "Primary" : `Duplicate #${idx}`} · {p.citekey}</span>
+                            {p.hasLocalPDF && <span className="text-[var(--ok)]">PDF</span>}
+                          </div>
+                          <div className="mt-0.5 line-clamp-2 font-medium text-[var(--ink)]">{p.title}</div>
+                          <div className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+                            {p.authors} ({p.year ?? "n.d."}) {p.doi ? `· ${p.doi}` : ""}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

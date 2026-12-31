@@ -1772,4 +1772,181 @@ public enum PDFProEngine {
         guard let data = pdf.data(using: .isoLatin1) else { throw PDFProError.renderFailed }
         return data
     }
+
+    // MARK: - In-PDF Reference Extraction & Document Telemetry (v4.4)
+
+    public struct ExtractedPDFReference: Identifiable, Sendable, Equatable {
+        public let id: String
+        public let index: Int?
+        public let firstAuthorSurname: String?
+        public let year: Int?
+        public let titleGuess: String
+        public let doi: String?
+        public let arxiv: String?
+        public let rawText: String
+        public let page: Int
+    }
+
+    public struct PDFDocumentStats: Sendable, Equatable {
+        public let pageCount: Int
+        public let wordCount: Int
+        public let estimatedReadMinutes: Int
+        public let headingCount: Int
+        public let figureCount: Int
+        public let tableCount: Int
+        public let referenceCount: Int
+        public let doiCount: Int
+        public let fileBytes: Int
+    }
+
+    private static func firstRegexMatch(_ pattern: String, in text: String, group: Int = 1) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let m = re.firstMatch(in: text, range: range), m.numberOfRanges > group,
+              let r = Range(m.range(at: group), in: text) else { return nil }
+        return String(text[r])
+    }
+
+    public static func extractReferences(data: Data) -> [ExtractedPDFReference] {
+        let pages = extractAllPagesText(data: data)
+        guard !pages.isEmpty else { return [] }
+        var refStartIdx: Int?
+        for idx in stride(from: pages.count - 1, through: 0, by: -1) {
+            let norm = normalizePDFText(pages[idx].text)
+            let hit = norm.split(separator: "\n").contains { line in
+                let t = line.trimmingCharacters(in: .whitespaces).lowercased()
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "0123456789.: "))
+                return t == "references" || t == "bibliography" || t == "works cited" || t == "literature cited"
+            }
+            if hit { refStartIdx = idx; break }
+        }
+        guard let startI = refStartIdx else { return [] }
+
+        var refs: [ExtractedPDFReference] = []
+        var seen = Set<String>()
+        for pi in startI..<pages.count {
+            let pg = pages[pi]
+            let norm = normalizePDFText(pg.text)
+            var lines = norm.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if pi == startI, let pos = lines.firstIndex(where: { line in
+                let t = line.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "0123456789.: "))
+                return t == "references" || t == "bibliography" || t == "works cited" || t == "literature cited"
+            }) {
+                lines = Array(lines.dropFirst(pos + 1))
+            }
+
+            var curIdx: Int?
+            var buf: [String] = []
+            func flush() {
+                let raw = String(buf.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(420))
+                let idxVal = curIdx
+                curIdx = nil
+                buf.removeAll()
+                guard raw.count >= 16 else { return }
+                let yr = firstRegexMatch("\\b(19\\d{2}|20\\d{2})\\b", in: raw).flatMap(Int.init)
+                let surname = firstRegexMatch("^[^A-Za-z]*([A-Z][A-Za-z'\\-]{1,23})", in: raw)
+                let key = idxVal.map { "n-\($0)" } ?? "ay-\((surname ?? "ref").lowercased())-\(yr ?? refs.count)"
+                guard seen.insert(key).inserted else { return }
+                let doi = firstRegexMatch("\\b(10\\.\\d{4,9}/[^\\s\"<>\\]}]+)", in: raw)?
+                    .trimmingCharacters(in: CharacterSet(charactersIn: ".,;):"))
+                let arxiv = firstRegexMatch("\\barXiv:\\s*(\\d{4}\\.\\d{4,5}(?:v\\d+)?)", in: raw)
+                let afterYear = firstRegexMatch("\\(\\s*(?:19|20)\\d{2}[a-z]?\\s*\\)\\.?\\s+([^.]{10,180})", in: raw)
+                let segs = raw.components(separatedBy: ". ")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { s in
+                        let low = s.lowercased()
+                        return s.count >= 12 && !low.hasPrefix("doi") && !low.hasPrefix("arxiv") && !low.hasPrefix("http") && !low.hasPrefix("10.")
+                    }
+                let titleGuess = afterYear ?? segs.first(where: { !$0.contains(", ") }) ?? segs.first ?? String(raw.prefix(120))
+                refs.append(ExtractedPDFReference(
+                    id: key, index: idxVal, firstAuthorSurname: surname, year: yr,
+                    titleGuess: titleGuess, doi: doi, arxiv: arxiv, rawText: raw, page: pg.page
+                ))
+            }
+
+            for line in lines {
+                if line.hasPrefix("["), let close = line.firstIndex(of: "]") {
+                    let numStr = String(line[line.index(after: line.startIndex)..<close])
+                    if let n = Int(numStr), numStr.count <= 3 {
+                        flush()
+                        curIdx = n
+                        let rest = String(line[line.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+                        if !rest.isEmpty { buf.append(rest) }
+                        continue
+                    }
+                }
+                if let dot = line.range(of: ". ") {
+                    let numStr = String(line[..<dot.lowerBound])
+                    if let n = Int(numStr), numStr.count <= 3 {
+                        flush()
+                        curIdx = n
+                        buf.append(String(line[dot.upperBound...]).trimmingCharacters(in: .whitespaces))
+                        continue
+                    }
+                }
+                if !buf.isEmpty && curIdx == nil && line.contains(", ") && (line.first?.isUppercase == true) && firstRegexMatch("\\b(19\\d{2}|20\\d{2})\\b", in: line) != nil {
+                    flush()
+                }
+                buf.append(line)
+            }
+            flush()
+        }
+        return refs
+    }
+
+    public static func exportReferencesBibTeX(_ refs: [ExtractedPDFReference]) -> String {
+        refs.enumerated().map { idx, r in
+            let author = (r.firstAuthorSurname ?? "ref").lowercased()
+            let yr = r.year.map(String.init) ?? "nd"
+            let key = "\(author)\(yr)_\(r.index ?? (idx + 1))"
+            var lines = ["@misc{\(key),"]
+            if let a = r.firstAuthorSurname { lines.append("  author = {\(a)},") }
+            lines.append("  title = {\(r.titleGuess.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: ""))},")
+            if let y = r.year { lines.append("  year = {\(y)},") }
+            if let d = r.doi { lines.append("  doi = {\(d)},") }
+            if let ax = r.arxiv { lines.append("  eprint = {\(ax)},\n  archivePrefix = {arXiv},") }
+            lines.append("  note = {\(r.rawText.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: ""))}")
+            lines.append("}")
+            return lines.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
+    public static func computeDocumentStats(data: Data) -> PDFDocumentStats {
+        let pages = extractAllPagesText(data: data)
+        let headings = autoDetectHeadings(pages: pages)
+        let refs = extractReferences(data: data)
+        var words = 0
+        var figs = Set<String>()
+        var tables = Set<String>()
+        var dois = Set<String>()
+        for pg in pages {
+            let norm = normalizePDFText(pg.text)
+            words += norm.split(whereSeparator: \.isWhitespace).count
+            for line in norm.split(separator: "\n") {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                let low = t.lowercased()
+                if low.hasPrefix("figure ") || low.hasPrefix("fig. ") || low.hasPrefix("fig ") {
+                    let parts = t.split(whereSeparator: \.isWhitespace)
+                    if parts.count >= 2 { figs.insert(String(parts[1]).trimmingCharacters(in: .punctuationCharacters)) }
+                } else if low.hasPrefix("table ") || low.hasPrefix("tbl. ") {
+                    let parts = t.split(whereSeparator: \.isWhitespace)
+                    if parts.count >= 2 { tables.insert(String(parts[1]).trimmingCharacters(in: .punctuationCharacters)) }
+                }
+                if let d = firstRegexMatch("\\b(10\\.\\d{4,9}/[^\\s\"<>\\]}]+)", in: t) {
+                    dois.insert(d.trimmingCharacters(in: CharacterSet(charactersIn: ".,;):")))
+                }
+            }
+        }
+        return PDFDocumentStats(
+            pageCount: pages.count,
+            wordCount: words,
+            estimatedReadMinutes: max(1, (words + 219) / 220),
+            headingCount: headings.count,
+            figureCount: figs.count,
+            tableCount: tables.count,
+            referenceCount: refs.count,
+            doiCount: dois.count,
+            fileBytes: data.count
+        )
+    }
 }

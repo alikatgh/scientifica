@@ -24,12 +24,13 @@ use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_engine::PdfEngine;
 use scientifica_core::pdf_pro::{
     apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, auto_toc_pdf,
-    crop_pdf_margins, diff_page_text, diff_pdf_files, embed_pdf_outlines,
-    export_diff_summary_markdown, extract_pdf_pages_text, fill_acroform_pdf,
-    import_annotations_xfdf, inspect_acroform_fields, merge_pdfs, optimize_pdf, organize_pdf_pages,
-    preflight_pdf, read_pdf_metadata, read_pdf_outlines, render_formatted_report_pdf,
-    rotate_pdf_pages, split_pdf_pages, strip_pdf_metadata_double_blind, update_pdf_metadata,
-    PageRemapOp, PdfOutlineEntry, PreflightSeverity,
+    compute_pdf_stats, crop_pdf_margins, diff_page_text, diff_pdf_files, embed_pdf_outlines,
+    export_diff_summary_markdown, export_pdf_references_bibtex, extract_pdf_pages_text,
+    extract_pdf_references, fill_acroform_pdf, import_annotations_xfdf, inspect_acroform_fields,
+    merge_pdfs, optimize_pdf, organize_pdf_pages, preflight_pdf, read_pdf_metadata,
+    read_pdf_outlines, render_formatted_report_pdf, rotate_pdf_pages, split_pdf_pages,
+    strip_pdf_metadata_double_blind, update_pdf_metadata, PageRemapOp, PdfOutlineEntry,
+    PreflightSeverity,
 };
 use std::collections::BTreeMap;
 use scientifica_core::physics::convert_units;
@@ -96,6 +97,8 @@ fn print_usage() {
            scientifica pdf forms <FILE.pdf> [--set k=v ...] [--flatten] [--out OUT.pdf] Inspect, fill & flatten AcroForms\n\
            scientifica pdf outlines <FILE.pdf> [--set \"Title:1,Methods:2\" --out OUT.pdf] Read or embed PDF /Outlines TOC\n\
            scientifica pdf auto-toc <IN.pdf> <OUT.pdf>     Auto-detect scholarly headings & embed PDF /Outlines TOC\n\
+           scientifica pdf refs <FILE.pdf> [--bibtex]      Extract bibliography entries, DOIs & arXiv IDs (JSON or BibTeX)\n\
+           scientifica pdf stats <FILE.pdf>                Document telemetry (pages, words, read time, headings, figs, refs)\n\
            scientifica pdf report-pdf <OUT.pdf> --title T --body FILE.md Render camera-ready multi-page PDF report\n\
            scientifica pdf metadata <FILE.pdf> [--title T --author A --out OUT.pdf] Inspect or update PDF Info metadata\n\
            scientifica pdf blind-sanitize <IN.pdf> <OUT.pdf> Strip Info/XMP metadata & OpenAction for double-blind submission\n\
@@ -1322,6 +1325,43 @@ fn main() {
                         headings.len(),
                         args[3],
                         out.len()
+                    );
+                }
+                "refs" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let refs = extract_pdf_references(&bytes).unwrap_or_else(|e| {
+                        eprintln!("Reference extraction error: {}", e);
+                        process::exit(1);
+                    });
+                    if args.iter().any(|a| a == "--bibtex" || a == "--bib") {
+                        print!("{}", export_pdf_references_bibtex(&refs));
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&refs).unwrap_or_else(|_| "[]".into()));
+                    }
+                }
+                "stats" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let st = compute_pdf_stats(&bytes).unwrap_or_else(|e| {
+                        eprintln!("PDF stats error: {}", e);
+                        process::exit(1);
+                    });
+                    println!(
+                        "Pages: {} | Words: {} (~{} min read) | Headings: {} | Figs: {} | Tables: {} | Refs: {} | DOIs: {} | Size: {} B",
+                        st.page_count,
+                        st.word_count,
+                        st.estimated_read_minutes,
+                        st.heading_count,
+                        st.figure_count,
+                        st.table_count,
+                        st.reference_count,
+                        st.doi_count,
+                        st.file_bytes
                     );
                 }
                 "report-pdf" if args.len() >= 3 => {

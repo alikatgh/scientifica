@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 4.4: In-PDF Reference Import, Document Telemetry, Batch Range/Heading Split &amp; Interactive Duplicate Merge</title>
+  <meta name="description" content="Technical release notes for Scientifica 4.4: deterministic offline in-PDF bibliography extraction and 1-click Library import across all 6 runtimes, PDF document telemetry, batch PDF splitting by custom range groups or detected headings, annotation search, reading progress, and side-by-side lossless duplicate merging.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.4.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 4.4: In-PDF Reference Import, PDF Telemetry, Batch Range/Heading Split &amp; Interactive Duplicate Merge</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v4.4.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 4.4 turns every local PDF into a structured, actionable research graph offline: extract a paper's bibliography with DOIs, arXiv IDs, years, and titles straight into your local Library or <code>.bib</code> across all six runtimes; inspect offline document telemetry (word count, estimated reading time, headings, figures, tables, DOIs); batch-split theses or proceedings by custom range groups or detected headings; search annotations live; and resolve library duplicates side-by-side without losing a single PDF blob or highlight.
+      </p>
+
+      <h2>What Shipped in v4.4.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>In-PDF Reference Extractor &amp; Document Telemetry (All 6 Runtimes)</dt>
+          <dd>Built clean-room offline bibliography parsing and telemetry engines across Rust (<code>extract_pdf_references</code>, <code>export_pdf_references_bibtex</code>, <code>compute_pdf_stats</code>, C-ABI <code>scientifica_pdf_refs_json</code>/<code>stats_json</code>, CLI <code>scientifica pdf refs [--bibtex]</code> &amp; <code>scientifica pdf stats</code>, GPUI Desktop <strong>Refs &amp; Stats</strong>), Apple Swift (<code>PDFProEngine.extractReferences</code>/<code>computeDocumentStats</code> on macOS &amp; iOS), Android Kotlin (<code>PdfBinaryProEngine</code> in <code>NativePdfReaderScreen</code>), and Browser PWA's new <strong>Refs</strong> right-drawer tab with 1-click <strong>+ Library</strong>, <strong>Import All</strong>, and <strong>Export .bib</strong>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Batch PDF Split by Custom Ranges &amp; Detected Headings</dt>
+          <dd>Added <code>splitPdfByRanges</code> in <code>PDFOrganizeModal</code> so researchers can split multi-paper proceedings or theses locally via semicolon-separated range groups (<code>1-2; 3-5; 6-10</code>) or automatically at every auto-detected scholarly heading page.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Marks Search, Reading Progress &amp; Interactive Duplicate Merge</dt>
+          <dd>Added live keyword filtering by quote, note, kind, or author inside the <code>Marks</code> drawer, a compact reading progress percentage badge beside the page navigator, and an interactive side-by-side <strong>Resolve Duplicates</strong> modal directly next to the Library <code>N dups</code> pill supporting per-group <strong>Merge Losslessly</strong> and <strong>Merge All</strong> (migrating local PDF blobs, on-page annotations, highlights, collections, and PRISMA votes).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification Across All 6 Runtimes</dt>
+          <dd>Verified <strong>148 / 148 automated tests</strong> across Rust Core/CLI/GPUI (<code>33/33</code>), Apple SwiftPM + macOS/iOS <code>swiftc -typecheck</code> (<code>32/32</code>), Browser PWA (<code>43/43</code>), Android Kotlin (<code>20/20</code>), Gateway DLP (<code>11/11</code>), and Collab Worker (<code>9/9</code>).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v4.4.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

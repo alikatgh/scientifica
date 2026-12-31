@@ -33,4 +33,6 @@ namespace scientifica_core {
   string scientifica_biostats_mann_whitney_json(string payload_utf8);
   string scientifica_biostats_regression_json(string payload_utf8);
   string scientifica_biostats_anova_json(string groups_json);
+  string scientifica_pdf_refs_json(string path_utf8);
+  string scientifica_pdf_stats_json(string path_utf8);
 };

@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.4.0 — 2026-12-31
+
+In-PDF Bibliography Extraction & 1-Click Library Import, PDF Document Telemetry, Batch Range & Heading Split, Annotation Search, Reading Progress & Interactive Duplicate Merge — deterministic offline **PDF Reference Extraction (DOIs, arXiv IDs, years, titles → `.bib` & 1-Click Library Import)** and **Document Telemetry (words, reading time, headings, figures, tables, DOIs)** across all 6 runtimes, **Batch PDF Split by Custom Ranges (`1-2; 3-5`) or Detected Headings** in `PDFOrganizeModal`, **On-Page Marks Text Search & `%` Reading Progress** in `PDFStudioReader`, and an **Interactive Side-by-Side Lossless Duplicate Merge Modal** in `LibraryWorkspace` (`148/148` automated tests passing).
+
+### Highlights
+- **In-PDF Reference Extractor & Document Telemetry Across All 6 Runtimes:**
+  - Implemented deterministic offline bibliography parsing (`extract_pdf_references`, `export_pdf_references_bibtex`, `compute_pdf_stats`) across Rust (`pdf_pro.rs`, C-ABI `scientifica_pdf_refs_json` / `scientifica_pdf_stats_json`, UDL, CLI `scientifica pdf refs [--bibtex]` & `scientifica pdf stats`, GPUI Desktop `Refs & Stats`), Apple (`PDFProEngine.swift`, macOS `PDFReaderView.swift`, iOS `MobileScreens.swift`), Android (`PdfProEngine.kt`, `NativePdfReaderScreen.kt`), and Browser PWA (`pdfReferenceResolver.ts` + new **Refs** drawer tab in `PDFStudioReader.tsx` with 1-click **+ Library**, **Import All**, and **Export .bib**).
+- **Batch PDF Split by Custom Ranges & Detected Headings (`PDFOrganizeModal.tsx`, `pdfExporter.ts`):**
+  - Added `splitPdfByRanges` and inline UI controls in `PDFOrganizeModal` to split compiled theses, proceedings, or multi-paper packets by semicolon-separated custom page range groups (`1-2; 3-5`) or automatically at every detected section heading page.
+- **Marks Search, Reading Progress & Interactive Side-by-Side Duplicate Merge (`PDFStudioReader.tsx`, `LibraryWorkspace.tsx`, `App.tsx`):**
+  - Added real-time annotation text/author/kind filtering in the `Marks` drawer and a live `%` reading progress badge next to the page navigator.
+  - Added an interactive **Resolve Duplicates Modal** directly beside the Library `N dups` pill supporting per-group **Merge Losslessly** and **Merge All**, migrating local PDF blobs, on-page annotations, highlights, collections, and PRISMA records automatically.
+
 ## 4.3.0 — 2026-12-31
 
 Full Biostatistics & Publication-Bias Parity + 53% Browser PWA Bundle Reduction — **Egger's Regression Test for Funnel Plot Asymmetry & Publication-Grade Funnel Plots**, **Tie-Corrected Mann–Whitney U Test (with Rank-Biserial $r$)**, **OLS Linear Regression (with Exact Student-$t$ 95% Slope CI, Residual SE, Pearson $r$, Spearman $\rho$ & Scatter SVG/Canvas Plots)**, and **One-Way ANOVA with Tukey–Kramer $q$ & Holm Post-Hoc Pairwise Comparisons** across all 6 runtimes, plus **Lazy Code-Splitting** slashing the Browser PWA entry chunk by 53% (`853.6 kB` → `403.2 kB`, zero Vite warnings) (`146/146` automated tests passing).

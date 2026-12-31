@@ -20,7 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { mergePdfDocuments, organizePdfPages, type PageOperation } from "./pdfExporter";
+import { mergePdfDocuments, organizePdfPages, splitPdfByRanges, type PageOperation } from "./pdfExporter";
 import { parsePageRange } from "./pdfGeometry";
 
 interface PageCardState extends PageOperation {
@@ -101,6 +101,7 @@ interface PDFOrganizeModalProps {
   doc: PDFDocumentProxy;
   pdfBlob: Blob;
   baseFilename: string;
+  detectedHeadings?: Array<{ title: string; page: number }>;
   onReplaceActivePDF: (file: File, operations?: PageOperation[]) => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -110,6 +111,7 @@ export function PDFOrganizeModal({
   doc,
   pdfBlob,
   baseFilename,
+  detectedHeadings = [],
   onReplaceActivePDF,
   onClose,
   onToast,
@@ -124,6 +126,7 @@ export function PDFOrganizeModal({
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [rangeInput, setRangeInput] = useState("");
+  const [batchSplitInput, setBatchSplitInput] = useState("");
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const mergeInputRef = useRef<HTMLInputElement | null>(null);
@@ -269,6 +272,48 @@ export function PDFOrganizeModal({
       onToast(`Split ${capped.length} individual page PDF(s) locally.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to split PDF.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleBatchSplitRanges = async (mode: "custom" | "headings") => {
+    setBusy("split-ranges");
+    try {
+      const srcBytes = new Uint8Array(await pdfBlob.arrayBuffer());
+      const cleanStem = baseFilename.replace(/\.pdf$/i, "");
+      let specs: Array<{ label: string; pages: number[] }> = [];
+      if (mode === "headings") {
+        const distinct = detectedHeadings
+          .filter((h, i, arr) => i === 0 || h.page > arr[i - 1]!.page)
+          .slice(0, 12);
+        for (let i = 0; i < distinct.length; i++) {
+          const start = distinct[i]!.page;
+          const end = i + 1 < distinct.length ? distinct[i + 1]!.page - 1 : doc.numPages;
+          const pages = Array.from({ length: Math.max(1, end - start + 1) }, (_, k) => start + k);
+          specs.push({
+            label: distinct[i]!.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || `section-${i + 1}`,
+            pages,
+          });
+        }
+      } else {
+        const groups = batchSplitInput.split(";").map(s => s.trim()).filter(Boolean).slice(0, 12);
+        specs = groups.map((g, idx) => ({
+          label: `part-${idx + 1}-${g.replace(/[^0-9-]+/g, "_")}`,
+          pages: parsePageRange(g, doc.numPages),
+        })).filter(s => s.pages.length > 0);
+      }
+      if (specs.length === 0) {
+        onToast(mode === "headings" ? "Need headings on ≥2 distinct pages to split by section." : "Enter semicolon-separated ranges like 1-2; 3-5.");
+        return;
+      }
+      const parts = await splitPdfByRanges(srcBytes, specs);
+      for (const p of parts) {
+        triggerDownload(p.bytes, `${cleanStem}-${p.label}.pdf`);
+      }
+      onToast(`Batch-split PDF into ${parts.length} section file(s) locally.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Batch range split failed.");
     } finally {
       setBusy(null);
     }
@@ -429,7 +474,40 @@ export function PDFOrganizeModal({
               </button>
             </form>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                void handleBatchSplitRanges("custom");
+              }}
+              className="inline-flex items-center gap-1"
+            >
+              <input
+                value={batchSplitInput}
+                onChange={e => setBatchSplitInput(e.target.value)}
+                placeholder="Split e.g. 1-2; 3-5"
+                aria-label="Batch split range groups"
+                className="h-6 w-32 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="submit"
+                disabled={busy !== null || !batchSplitInput.trim()}
+                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+              >
+                Split Ranges
+              </button>
+            </form>
+            {detectedHeadings.length >= 2 && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleBatchSplitRanges("headings")}
+                title="Split PDF into separate files at each detected heading page"
+                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+              >
+                Split by Headings
+              </button>
+            )}
             {selectedCount > 0 && (
               <button
                 type="button"

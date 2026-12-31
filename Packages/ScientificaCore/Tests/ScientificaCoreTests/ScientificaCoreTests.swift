@@ -954,4 +954,31 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertEqual(anova.pairwise.count, 3)
         XCTAssertTrue(anova.pairwise.allSatisfy { $0.holmP < 0.001 })
     }
+
+    func testPdfReferenceExtractionBibTeXAndDocumentStats() throws {
+        let paperPDF = try PDFProEngine.renderFormattedReportPDF(
+            title: "Clean-Room Evaluation",
+            subtitle: "Methods Paper",
+            footer: "Scientifica",
+            sections: [
+                ("Abstract", "Figure 1 shows latency. Table 1 summarizes F1 scores."),
+                ("1. Introduction", "See [1] and [2] for prior transformers."),
+                ("References", "[1] Vaswani, A. et al. (2017). Attention Is All You Need. NeurIPS. doi:10.48550/arXiv.1706.03762 arXiv:1706.03762\n[2] Jumper, J. et al. (2021). Highly accurate protein structure prediction with AlphaFold. Nature. 10.1038/s41586-021-03819-2")
+            ]
+        )
+        let refs = PDFProEngine.extractReferences(data: paperPDF)
+        XCTAssertEqual(refs.count, 2)
+        XCTAssertEqual(refs[0].year, 2017)
+        XCTAssertEqual(refs[0].arxiv, "1706.03762")
+        XCTAssertEqual(refs[1].doi, "10.1038/s41586-021-03819-2")
+        let bib = PDFProEngine.exportReferencesBibTeX(refs)
+        XCTAssertTrue(bib.contains("@misc{vaswani2017_1"))
+        XCTAssertTrue(bib.contains("10.1038/s41586-021-03819-2"))
+
+        let stats = PDFProEngine.computeDocumentStats(data: paperPDF)
+        XCTAssertEqual(stats.referenceCount, 2)
+        XCTAssertGreaterThanOrEqual(stats.wordCount, 20)
+        XCTAssertGreaterThanOrEqual(stats.headingCount, 3)
+        XCTAssertGreaterThanOrEqual(stats.doiCount, 2)
+    }
 }

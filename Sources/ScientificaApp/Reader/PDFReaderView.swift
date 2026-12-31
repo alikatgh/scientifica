@@ -816,6 +816,24 @@ struct PDFReaderView: View {
                     .controlSize(.small)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
+                    Button {
+                        guard let src = currentPDFData() else { return }
+                        let refs = PDFProEngine.extractReferences(data: src)
+                        let stats = PDFProEngine.computeDocumentStats(data: src)
+                        if !refs.isEmpty {
+                            let bib = PDFProEngine.exportReferencesBibTeX(refs)
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(bib, forType: .string)
+                        }
+                        proStatusBanner = "Stats: \(stats.wordCount) words (~\(stats.estimatedReadMinutes) min), \(stats.headingCount) headings, \(refs.count) refs\(refs.isEmpty ? "" : " (BibTeX copied)") · \(stats.doiCount) DOIs."
+                    } label: {
+                        Label("Extract Refs (.bib) & Stats", systemImage: "books.vertical")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
                     Divider()
                     if bookmarkedPages.isEmpty {
                         ContentUnavailableView("No Bookmarks", systemImage: "bookmark", description: Text("Bookmark key figures or tables for instant jump."))

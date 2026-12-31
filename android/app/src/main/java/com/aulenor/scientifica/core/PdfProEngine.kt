@@ -2051,4 +2051,160 @@ object PdfBinaryProEngine {
         objs[2] = "<< /Type /Pages /Kids [ ${pageIds.joinToString(" ") { "$it 0 R" }} ] /Count ${pageIds.size} >>".toByteArray(latin1)
         return serializeObjects(objs, 1, 5)
     }
+
+    // -----------------------------------------------------------------------
+    // In-PDF Reference Extractor & Document Telemetry (v4.4)
+    // -----------------------------------------------------------------------
+
+    data class ExtractedPdfReference(
+        val index: Int?,
+        val firstAuthorSurname: String?,
+        val year: Int?,
+        val titleGuess: String,
+        val doi: String?,
+        val arxiv: String?,
+        val rawText: String,
+        val page: Int
+    )
+
+    data class PdfDocumentStats(
+        val pageCount: Int,
+        val wordCount: Int,
+        val estimatedReadMinutes: Int,
+        val headingCount: Int,
+        val figureCount: Int,
+        val tableCount: Int,
+        val referenceCount: Int,
+        val doiCount: Int,
+        val fileBytes: Int
+    )
+
+    private val doiExtractRe = Regex("""\b(10\.\d{4,9}/[^\s"<>\]]+)""")
+    private val arxivExtractRe = Regex("""\barXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b""", RegexOption.IGNORE_CASE)
+    private val yearExtractRe = Regex("""\b(19\d{2}|20\d{2})\b""")
+    private val surnameExtractRe = Regex("""^[^A-Za-z]*([A-Z][A-Za-z'\-]{1,23})""")
+
+    fun extractReferences(bytes: ByteArray): List<ExtractedPdfReference> {
+        val pages = extractPagesText(bytes)
+        if (pages.isEmpty()) return emptyList()
+        var refStartIdx = -1
+        for (idx in pages.lastIndex downTo 0) {
+            val norm = normalizePdfText(pages[idx].second)
+            val hit = norm.lines().any { line ->
+                val t = line.trim().lowercase(Locale.US).trimStart { it.isDigit() || it == '.' || it == ' ' }.trimEnd(':', ' ')
+                t == "references" || t == "bibliography" || t == "works cited" || t == "literature cited"
+            }
+            if (hit) { refStartIdx = idx; break }
+        }
+        if (refStartIdx < 0) return emptyList()
+
+        val refs = mutableListOf<ExtractedPdfReference>()
+        val seen = mutableSetOf<String>()
+        for (pi in refStartIdx until pages.size) {
+            val (pageNum, rawText) = pages[pi]
+            var lines = normalizePdfText(rawText).lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (pi == refStartIdx) {
+                val pos = lines.indexOfFirst { line ->
+                    val t = line.lowercase(Locale.US).trimStart { it.isDigit() || it == '.' || it == ' ' }.trimEnd(':', ' ')
+                    t == "references" || t == "bibliography" || t == "works cited" || t == "literature cited"
+                }
+                if (pos >= 0) lines = lines.drop(pos + 1)
+            }
+            var curIdx: Int? = null
+            val buf = mutableListOf<String>()
+            fun flush() {
+                val raw = buf.joinToString(" ").replace(Regex("\\s+"), " ").trim().take(420)
+                val idxVal = curIdx
+                curIdx = null
+                buf.clear()
+                if (raw.length < 16) return
+                val yr = yearExtractRe.find(raw)?.groupValues?.get(1)?.toIntOrNull()
+                val surname = surnameExtractRe.find(raw)?.groupValues?.get(1)
+                val key = idxVal?.let { "n-$it" } ?: "ay-${(surname ?: "ref").lowercase(Locale.US)}-${yr ?: refs.size}"
+                if (!seen.add(key)) return
+                val doi = doiExtractRe.find(raw)?.groupValues?.get(1)?.trimEnd('.', ',', ';', ')', ':')
+                val arxiv = arxivExtractRe.find(raw)?.groupValues?.get(1)
+                val afterYear = Regex("""\(\s*(?:19|20)\d{2}[a-z]?\s*\)\.?\s+([^.]{10,180})""").find(raw)?.groupValues?.get(1)?.trim()
+                val segs = raw.split(". ").map { it.trim() }.filter { s ->
+                    val low = s.lowercase(Locale.US)
+                    s.length >= 12 && !low.startsWith("doi") && !low.startsWith("arxiv") && !low.startsWith("http") && !low.startsWith("10.")
+                }
+                val titleGuess = (afterYear ?: segs.firstOrNull { !it.contains(", ") } ?: segs.firstOrNull() ?: raw).take(160)
+                refs.add(ExtractedPdfReference(idxVal, surname, yr, titleGuess, doi, arxiv, raw, pageNum))
+            }
+            for (line in lines) {
+                val bm = Regex("""^\[(\d{1,3})\]\s*(.*)$""").find(line)
+                if (bm != null) {
+                    flush()
+                    curIdx = bm.groupValues[1].toIntOrNull()
+                    if (bm.groupValues[2].isNotBlank()) buf.add(bm.groupValues[2].trim())
+                    continue
+                }
+                val nm = Regex("""^(\d{1,3})\.\s+(.+)$""").find(line)
+                if (nm != null) {
+                    flush()
+                    curIdx = nm.groupValues[1].toIntOrNull()
+                    buf.add(nm.groupValues[2].trim())
+                    continue
+                }
+                if (buf.isNotEmpty() && curIdx == null && line.contains(", ") && line[0].isUpperCase() && yearExtractRe.containsMatchIn(line)) {
+                    flush()
+                }
+                buf.add(line)
+            }
+            flush()
+        }
+        return refs
+    }
+
+    fun exportReferencesBibTeX(refs: List<ExtractedPdfReference>): String =
+        refs.mapIndexed { idx, r ->
+            val auth = (r.firstAuthorSurname ?: "ref").lowercase(Locale.US)
+            val yr = r.year?.toString() ?: "nd"
+            val key = "${auth}${yr}_${r.index ?: (idx + 1)}"
+            buildString {
+                append("@misc{$key,\n")
+                r.firstAuthorSurname?.let { append("  author = {$it},\n") }
+                append("  title = {${r.titleGuess.replace("{", "").replace("}", "")}},\n")
+                r.year?.let { append("  year = {$it},\n") }
+                r.doi?.let { append("  doi = {$it},\n") }
+                r.arxiv?.let { append("  eprint = {$it},\n  archivePrefix = {arXiv},\n") }
+                append("  note = {${r.rawText.replace("{", "").replace("}", "")}}\n}")
+            }
+        }.joinToString("\n\n")
+
+    fun computeDocumentStats(bytes: ByteArray): PdfDocumentStats {
+        val pages = extractPagesText(bytes)
+        val headings = autoDetectHeadings(pages)
+        val refs = extractReferences(bytes)
+        var words = 0
+        val figs = mutableSetOf<String>()
+        val tables = mutableSetOf<String>()
+        val dois = mutableSetOf<String>()
+        for ((_, raw) in pages) {
+            val norm = normalizePdfText(raw)
+            words += norm.split(Regex("\\s+")).count { it.isNotEmpty() }
+            for (line in norm.lines()) {
+                val t = line.trim()
+                val low = t.lowercase(Locale.US)
+                if (low.startsWith("figure ") || low.startsWith("fig. ") || low.startsWith("fig ")) {
+                    t.split(Regex("\\s+")).getOrNull(1)?.trimEnd('.', ':', ',')?.takeIf { it.isNotEmpty() }?.let { figs.add(it) }
+                } else if (low.startsWith("table ") || low.startsWith("tbl. ")) {
+                    t.split(Regex("\\s+")).getOrNull(1)?.trimEnd('.', ':', ',')?.takeIf { it.isNotEmpty() }?.let { tables.add(it) }
+                }
+                doiExtractRe.findAll(t).forEach { dois.add(it.groupValues[1].trimEnd('.', ',', ';', ')', ':')) }
+            }
+        }
+        return PdfDocumentStats(
+            pageCount = pages.size,
+            wordCount = words,
+            estimatedReadMinutes = max(1, (words + 219) / 220),
+            headingCount = headings.size,
+            figureCount = figs.size,
+            tableCount = tables.size,
+            referenceCount = refs.size,
+            doiCount = dois.size,
+            fileBytes = bytes.size
+        )
+    }
 }

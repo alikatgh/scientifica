@@ -1296,3 +1296,32 @@ export async function mergeReadingPacketPdf(
   const rawMerged = await out.save();
   return embedOutlinesIntoPdf(rawMerged, outlines);
 }
+
+/**
+ * Splits a single PDF into multiple standalone PDF files according to labeled 1-indexed page ranges
+ * (e.g. custom range groups `1-3; 4-7` or auto-detected section headings).
+ */
+export async function splitPdfByRanges(
+  sourceBytes: Uint8Array,
+  ranges: Array<{ label: string; pages: number[] }>
+): Promise<Array<{ label: string; pageCount: number; bytes: Uint8Array }>> {
+  const { PDFDocument } = await import("pdf-lib");
+  const src = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const total = src.getPageCount();
+  const outputs: Array<{ label: string; pageCount: number; bytes: Uint8Array }> = [];
+
+  for (const r of ranges) {
+    const valid = r.pages.filter(p => p >= 1 && p <= total);
+    if (valid.length === 0) continue;
+    const out = await PDFDocument.create();
+    const copied = await out.copyPages(src, valid.map(p => p - 1));
+    for (const p of copied) out.addPage(p);
+    outputs.push({
+      label: r.label,
+      pageCount: copied.length,
+      bytes: await out.save(),
+    });
+  }
+  if (outputs.length === 0) throw new Error("No valid page ranges matched the PDF.");
+  return outputs;
+}

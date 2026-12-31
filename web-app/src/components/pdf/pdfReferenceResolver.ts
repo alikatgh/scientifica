@@ -3,15 +3,43 @@
 // Parses a paper's References section offline (numbered [1]/1. and Author-Year formats)
 // so selecting "[12]" or "(Vaswani et al., 2017)" or "Figure 2" previews the target in place.
 
+import type { Publication } from "../../engines/types";
+
 export interface ParsedPdfReference {
   id: string;
   index?: number;
   firstAuthorSurname?: string;
   year?: string;
+  titleGuess: string;
   rawText: string;
   doi?: string;
   arxiv?: string;
   page: number;
+}
+
+export interface PdfDocumentStats {
+  pageCount: number;
+  wordCount: number;
+  estimatedReadMinutes: number;
+  headingCount: number;
+  figureCount: number;
+  tableCount: number;
+  referenceCount: number;
+  doiCount: number;
+}
+
+function guessRefTitle(raw: string): string {
+  const quoted = raw.match(/["“]([^"”]{10,180})["”]/);
+  if (quoted?.[1]) return quoted[1].replace(/\.$/, "").trim();
+  const afterYear = raw.match(/\(\s*(?:19|20)\d{2}[a-z]?\s*\)\.?\s+([^.]{10,180})/);
+  if (afterYear?.[1]) return afterYear[1].trim();
+  const cleaned = raw.replace(/\b(?:doi:\s*\S+|arXiv:\s*\S+|https?:\/\/\S+|10\.\d{4,9}\/\S+)/gi, "").trim();
+  const segs = cleaned
+    .split(/\.\s+/)
+    .map(s => s.trim())
+    .filter(s => s.length >= 12 && !/^(?:doi|arxiv|http)/i.test(s));
+  const best = segs.find(s => !/^[A-Z][A-Za-z'-]+,\s+[A-Z]\./.test(s)) ?? segs[0];
+  return (best ?? raw).replace(/\.$/, "").slice(0, 160);
 }
 
 export interface FigureTableMatch {
@@ -75,6 +103,7 @@ export function parseBibliographyFromPages(
           index: idxNum,
           firstAuthorSurname: surnameM?.[1]?.toLowerCase(),
           year: yearM?.[1],
+          titleGuess: guessRefTitle(raw),
           rawText: raw,
           doi: raw.match(DOI_RE)?.[1]?.replace(/[.,;)]+$/, ""),
           arxiv: raw.match(ARXIV_RE)?.[1],
@@ -103,6 +132,7 @@ export function parseBibliographyFromPages(
         index: curNum,
         firstAuthorSurname: surnameM?.[1]?.toLowerCase(),
         year: yearM?.[1],
+        titleGuess: guessRefTitle(raw),
         rawText: raw,
         doi: raw.match(DOI_RE)?.[1]?.replace(/[.,;)]+$/, ""),
         arxiv: raw.match(ARXIV_RE)?.[1],
@@ -290,4 +320,101 @@ export function autoDetectPdfHeadings(
     }
   }
   return out;
+}
+
+/**
+ * Exports extracted PDF bibliography entries into clean importable BibTeX.
+ */
+export function exportParsedRefsBibTeX(refs: ParsedPdfReference[]): string {
+  return refs
+    .map((r, i) => {
+      const auth = (r.firstAuthorSurname || "ref").replace(/[^a-z0-9]/gi, "").toLowerCase() || "ref";
+      const yr = r.year || "nd";
+      const key = `${auth}${yr}_${r.index ?? i + 1}`;
+      const clean = (s: string) => s.replace(/[{}]/g, "");
+      const lines = [`@misc{${key},`];
+      if (r.firstAuthorSurname) {
+        const cap = r.firstAuthorSurname.charAt(0).toUpperCase() + r.firstAuthorSurname.slice(1);
+        lines.push(`  author = {${clean(cap)}},`);
+      }
+      lines.push(`  title = {${clean(r.titleGuess)}},`);
+      if (r.year) lines.push(`  year = {${r.year}},`);
+      if (r.doi) lines.push(`  doi = {${r.doi}},`);
+      if (r.arxiv) lines.push(`  eprint = {${r.arxiv}},\n  archivePrefix = {arXiv},`);
+      lines.push(`  note = {${clean(r.rawText)}}`);
+      lines.push("}");
+      return lines.join("\n");
+    })
+    .join("\n\n");
+}
+
+/**
+ * Converts an extracted PDF bibliography entry into a first-class library Publication record.
+ */
+export function parsedRefToPublication(ref: ParsedPdfReference, sourceCitekey?: string): Publication {
+  const surname = ref.firstAuthorSurname
+    ? ref.firstAuthorSurname.charAt(0).toUpperCase() + ref.firstAuthorSurname.slice(1)
+    : "Unknown";
+  const yrNum = ref.year ? Number.parseInt(ref.year, 10) : null;
+  const citekey = `${(ref.firstAuthorSurname || "ref").replace(/[^a-z0-9]/gi, "").toLowerCase() || "ref"}${ref.year || "nd"}`;
+  return {
+    id: crypto.randomUUID(),
+    title: ref.titleGuess || ref.rawText.slice(0, 110),
+    authors: `${surname} et al.`,
+    year: Number.isFinite(yrNum) ? yrNum : null,
+    venue: "",
+    doi: ref.doi,
+    arxivID: ref.arxiv,
+    citekey,
+    abstractText: "",
+    tags: ["extracted-ref", ...(sourceCitekey ? [`cited-by:${sourceCitekey}`] : [])],
+    isFavorite: false,
+    inReadingQueue: true,
+    integrityStatus: "unchecked",
+    evidence: {
+      researchQuestion: "",
+      method: "",
+      datasetOrCohort: "",
+      keyResult: "",
+      limitations: "",
+    },
+    hasLocalPDF: false,
+    notes: `Extracted from ${sourceCitekey ? `${sourceCitekey} ` : ""}p. ${ref.page}:\n${ref.rawText}`,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Computes offline document statistics (words, read time, headings, figures, tables, refs, DOIs).
+ */
+export function computePdfDocumentStats(
+  pages: Array<{ page: number; text: string }>,
+  refs?: ParsedPdfReference[],
+  headings?: Array<{ title: string; page: number }>
+): PdfDocumentStats {
+  const refList = refs ?? parseBibliographyFromPages(pages);
+  const headingList = headings ?? autoDetectPdfHeadings(pages);
+  let words = 0;
+  const figs = new Set<string>();
+  const tables = new Set<string>();
+  const dois = new Set<string>();
+  for (const pg of pages) {
+    const norm = normalizePdfText(pg.text);
+    words += norm.split(/\s+/).filter(Boolean).length;
+    for (const m of norm.matchAll(/\b(?:Figure|Fig\.?)\s+([S]?\d+)/gi)) figs.add(m[1]!.toUpperCase());
+    for (const m of norm.matchAll(/\b(?:Table|Tbl\.?)\s+([S]?\d+)/gi)) tables.add(m[1]!.toUpperCase());
+    for (const m of norm.matchAll(new RegExp(DOI_RE.source, "g"))) {
+      dois.add(m[1]!.replace(/[.,;)]+$/, ""));
+    }
+  }
+  return {
+    pageCount: pages.length,
+    wordCount: words,
+    estimatedReadMinutes: Math.max(1, Math.ceil(words / 220)),
+    headingCount: headingList.length,
+    figureCount: figs.size,
+    tableCount: tables.size,
+    referenceCount: refList.length,
+    doiCount: dois.size,
+  };
 }

@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.3.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.4.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-4-0">v4.4.0</a> &middot;
         <a href="#v4-3-0">v4.3.0</a> &middot;
         <a href="#v4-2-0">v4.2.0</a> &middot;
         <a href="#v4-1-0">v4.1.0</a> &middot;
@@ -68,6 +69,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-4-0">
+          <div class="entry-meta">
+            <strong>v4.4.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>In-PDF Bibliography Extraction &amp; 1-Click Library Import, PDF Document Telemetry, Batch Range/Heading Split, Marks Search &amp; Interactive Duplicate Merge</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>In-PDF Reference Extractor &amp; Document Telemetry (All 6 Runtimes)</dt>
+              <dd>Added deterministic offline bibliography extraction (DOIs, arXiv IDs, years, titles &rarr; <code>.bib</code>) and PDF document telemetry (words, ~min read, headings, figures, tables, DOIs) across Rust (<code>extract_pdf_references</code>, <code>compute_pdf_stats</code>, C-ABI <code>scientifica_pdf_refs_json</code>/<code>stats_json</code>, CLI <code>scientifica pdf refs|stats</code>, GPUI Desktop), Apple (macOS/iOS), Android, and Browser PWA's new <strong>Refs</strong> drawer tab with 1-click <strong>+ Library</strong>, <strong>Import All</strong>, and <strong>Export .bib</strong>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Batch PDF Split by Range Groups &amp; Detected Headings</dt>
+              <dd>Added <code>splitPdfByRanges</code> inside <code>PDFOrganizeModal</code> so researchers can batch-split compiled PDFs by custom semicolon-separated ranges (<code>1-2; 3-5</code>) or automatically at every detected section heading page.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Marks Search, Reading Progress &amp; Interactive Duplicate Resolver</dt>
+              <dd>Added live annotation text/author/kind filtering in the <code>Marks</code> drawer, reading progress <code>%</code> next to the page navigator, and an interactive side-by-side <strong>Resolve Duplicates</strong> modal directly from the Library toolbar that losslessly merges records, PDF blobs, annotations, highlights, collections, and PRISMA votes (<strong>148 / 148 tests</strong> passing across all 6 runtimes). See <a href="/blog/scientifica-4-4-in-pdf-reference-import-batch-split-duplicate-merge.html">v4.4 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-3-0">
           <div class="entry-meta">
             <strong>v4.3.0</strong>
@@ -450,7 +473,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.4.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

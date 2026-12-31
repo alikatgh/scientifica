@@ -252,5 +252,30 @@ class PdfProEngineTest {
         assertTrue(headings.any { it.title == "Abstract" })
         assertTrue(headings.any { it.title == "1. Introduction" })
         assertEquals(headings.size, PdfBinaryProEngine.readOutlines(autoPdf).size)
+
+        val paper = PdfBinaryProEngine.renderFormattedReportPdf(
+            title = "Clean-Room Evaluation",
+            subtitle = "Methods Paper",
+            footer = "Scientifica",
+            sections = listOf(
+                "Abstract" to "Figure 1 shows latency. Table 1 summarizes F1 scores.",
+                "1. Introduction" to "See [1] and [2] for prior transformers.",
+                "References" to "[1] Vaswani, A. et al. (2017). Attention Is All You Need. NeurIPS. doi:10.48550/arXiv.1706.03762 arXiv:1706.03762\n[2] Jumper, J. et al. (2021). Highly accurate protein structure prediction with AlphaFold. Nature. 10.1038/s41586-021-03819-2"
+            )
+        )
+        val refs = PdfBinaryProEngine.extractReferences(paper)
+        assertEquals(2, refs.size)
+        assertEquals(2017, refs[0].year)
+        assertEquals("1706.03762", refs[0].arxiv)
+        assertEquals("10.1038/s41586-021-03819-2", refs[1].doi)
+        val bib = PdfBinaryProEngine.exportReferencesBibTeX(refs)
+        assertTrue(bib.contains("@misc{vaswani2017_1"))
+        assertTrue(bib.contains("10.1038/s41586-021-03819-2"))
+
+        val stats = PdfBinaryProEngine.computeDocumentStats(paper)
+        assertEquals(2, stats.referenceCount)
+        assertTrue(stats.wordCount >= 20)
+        assertTrue(stats.headingCount >= 3)
+        assertTrue(stats.doiCount >= 2)
     }
 }

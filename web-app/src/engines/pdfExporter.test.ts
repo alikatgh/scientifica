@@ -24,12 +24,16 @@ import {
   readPdfMetadata,
   renderLabEntryPdf,
   renderRebuttalPdf,
+  splitPdfByRanges,
   updatePdfMetadata,
 } from "../components/pdf/pdfExporter";
 import {
   autoDetectPdfHeadings,
+  computePdfDocumentStats,
+  exportParsedRefsBibTeX,
   normalizePdfText,
   parseBibliographyFromPages,
+  parsedRefToPublication,
   resolveFigureOrTableMention,
   resolveInlineCitations,
 } from "../components/pdf/pdfReferenceResolver";
@@ -525,5 +529,45 @@ describe("Acrobat Pro binary PDF exporter, forms, redaction, Bates & sanitizer",
     const packetDoc = await PDFDocument.load(packet);
     expect(packetDoc.getPageCount()).toBeGreaterThanOrEqual(2);
     expect(packetDoc.catalog.get(PDFName.of("Outlines"))).toBeDefined();
+  });
+
+  it("splits multi-page PDFs by custom range groups, exports extracted bibliography BibTeX & computes document stats", async () => {
+    const tmpDoc = await PDFDocument.create();
+    for (let i = 0; i < 5; i++) tmpDoc.addPage([612, 792]);
+    const base = await tmpDoc.save();
+    const splitParts = await splitPdfByRanges(base, [
+      { label: "intro", pages: [1, 2] },
+      { label: "methods", pages: [3, 4, 5] },
+    ]);
+    expect(splitParts).toHaveLength(2);
+    expect(splitParts[0]!.pageCount).toBe(2);
+    expect(splitParts[1]!.pageCount).toBe(3);
+    expect((await PDFDocument.load(splitParts[1]!.bytes)).getPageCount()).toBe(3);
+
+    const pages = [
+      { page: 1, text: "Abstract\nFigure 1 shows speed. Table 1 reports F1.\n1. Introduction\nSee [1] and [2]." },
+      {
+        page: 2,
+        text: "References\n[1] Vaswani, A. et al. (2017). Attention Is All You Need. NeurIPS. doi:10.48550/arXiv.1706.03762 arXiv:1706.03762\n[2] Jumper, J. et al. (2021). Highly accurate protein structure prediction with AlphaFold. Nature. 10.1038/s41586-021-03819-2",
+      },
+    ];
+    const refs = parseBibliographyFromPages(pages);
+    expect(refs).toHaveLength(2);
+    expect(refs[0]!.titleGuess).toContain("Attention Is All You Need");
+    const bib = exportParsedRefsBibTeX(refs);
+    expect(bib).toContain("@misc{vaswani2017_1");
+    expect(bib).toContain("10.1038/s41586-021-03819-2");
+
+    const pub = parsedRefToPublication(refs[1]!, "smith2026");
+    expect(pub.doi).toBe("10.1038/s41586-021-03819-2");
+    expect(pub.year).toBe(2021);
+    expect(pub.tags).toContain("cited-by:smith2026");
+
+    const stats = computePdfDocumentStats(pages, refs);
+    expect(stats.referenceCount).toBe(2);
+    expect(stats.figureCount).toBe(1);
+    expect(stats.tableCount).toBe(1);
+    expect(stats.doiCount).toBe(2);
+    expect(stats.headingCount).toBeGreaterThanOrEqual(2);
   });
 });

@@ -13,10 +13,10 @@ use crate::integrity::grim_test;
 use crate::manuscript::{audit_double_blind, grimmer_test, statcheck_text};
 use crate::omni::evaluate_omni_query;
 use crate::pdf_pro::{
-    audit_pdf_bytes, auto_toc_pdf, diff_page_text, diff_pdf_files, embed_pdf_outlines,
-    export_annotations_xfdf, extract_pdf_pages_text, extract_table_from_text_boxes,
-    import_annotations_xfdf, inspect_acroform_fields, optimize_pdf, preflight_pdf,
-    read_pdf_outlines, strip_pdf_metadata_double_blind, NormRect, PdfOutlineEntry,
+    audit_pdf_bytes, auto_toc_pdf, compute_pdf_stats, diff_page_text, diff_pdf_files,
+    embed_pdf_outlines, export_annotations_xfdf, extract_pdf_pages_text, extract_pdf_references,
+    extract_table_from_text_boxes, import_annotations_xfdf, inspect_acroform_fields, optimize_pdf,
+    preflight_pdf, read_pdf_outlines, strip_pdf_metadata_double_blind, NormRect, PdfOutlineEntry,
     PdfProAnnotation, RawTextGlyphBox,
 };
 use std::ffi::{CStr, CString};
@@ -708,6 +708,48 @@ pub unsafe extern "C" fn scientifica_biostats_anova_json(groups_json: *const c_c
     let json = std::panic::catch_unwind(|| {
         let groups: Vec<(String, Vec<f64>)> = serde_json::from_str(&raw).unwrap_or_default();
         serde_json::to_string(&one_way_anova_tukey(&groups)).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Extract structured bibliography references (DOIs, arXiv IDs, years, titles) from a local PDF file.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_refs_json(path_utf8: *const c_char) -> *mut c_char {
+    if path_utf8.is_null() {
+        return to_c_string("[]".into());
+    }
+    let p = CStr::from_ptr(path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match std::fs::read(&p) {
+        Ok(bytes) => match extract_pdf_references(&bytes) {
+            Ok(refs) => serde_json::to_string(&refs).unwrap_or_else(|_| "[]".into()),
+            Err(_) => "[]".into(),
+        },
+        Err(_) => "[]".into(),
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
+}
+
+/// Compute offline PDF document stats (pages, words, reading minutes, headings, figures, tables, refs).
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_stats_json(path_utf8: *const c_char) -> *mut c_char {
+    if path_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    let p = CStr::from_ptr(path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match std::fs::read(&p) {
+        Ok(bytes) => match compute_pdf_stats(&bytes) {
+            Ok(st) => serde_json::to_string(&st).unwrap_or_else(|_| "null".into()),
+            Err(_) => "null".into(),
+        },
+        Err(_) => "null".into(),
     })
     .unwrap_or_else(|_| "null".into());
     to_c_string(json)

@@ -1227,6 +1227,29 @@ fun NativePdfReaderScreen(
                         modifier = Modifier.weight(1f)
                     ) { Text("Fill AcroForms") }
                 }
+                OutlinedButton(
+                    onClick = {
+                        showProToolsSheet = false
+                        val srcUri = state.activeUri ?: return@OutlinedButton
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                val refs = PdfBinaryProEngine.extractReferences(b)
+                                val st = PdfBinaryProEngine.computeDocumentStats(b)
+                                Triple(refs, st, PdfBinaryProEngine.exportReferencesBibTeX(refs))
+                            }.onSuccess { (refs, st, bib) ->
+                                withContext(Dispatchers.Main) {
+                                    if (refs.isNotEmpty()) {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Scientifica PDF References", bib))
+                                    }
+                                    proBanner = "Stats: ${st.wordCount} words (~${st.estimatedReadMinutes}m) · ${st.headingCount} headings · ${refs.size} refs${if (refs.isNotEmpty()) " (BibTeX copied)" else ""} · ${st.doiCount} DOIs"
+                                }
+                            }.onFailure { err -> withContext(Dispatchers.Main) { proBanner = "Refs/Stats error: ${err.message}" } }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Extract Bibliography (.bib) & Document Stats") }
                 listOf(
                     "burnExport" to "Burn ${pageMarkups.size} Marks & Forensic Redactions (PdfDocument)",
                     "optimize" to "Optimize & Compress PDF (Flate + Purge Orphans)",

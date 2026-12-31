@@ -271,6 +271,48 @@ export default function App() {
     }
   };
 
+  const handleMergeDuplicates = (merged: Publication, removedIDs: string[]) => {
+    const removedSet = new Set(removedIDs);
+    const existingPrimary = publications.find(p => p.id === merged.id);
+    if (!existingPrimary?.hasLocalPDF) {
+      const donorID = removedIDs.find(rid => publications.find(p => p.id === rid)?.hasLocalPDF);
+      if (donorID) {
+        copyPDFBlob(donorID, merged.id)
+          .then(() => Promise.all(removedIDs.map(rid => deletePDFBlob(rid))))
+          .catch(() => {});
+      }
+    } else {
+      Promise.all(removedIDs.map(rid => deletePDFBlob(rid))).catch(() => {});
+    }
+    setPublications(prev =>
+      prev.filter(p => !removedSet.has(p.id)).map(p => (p.id === merged.id ? merged : p))
+    );
+    for (const rid of removedIDs) {
+      mergePublicationReaderStorage(merged.id, rid);
+    }
+    setHighlights(prev =>
+      prev.map(h => (removedSet.has(h.publicationID) ? { ...h, publicationID: merged.id } : h))
+    );
+    setCollections(prev =>
+      prev.map(c => {
+        const hadRemoved = c.publicationIDs.some(pid => removedSet.has(pid));
+        const filtered = c.publicationIDs.filter(pid => !removedSet.has(pid));
+        if (hadRemoved && !filtered.includes(merged.id)) filtered.push(merged.id);
+        return { ...c, publicationIDs: filtered };
+      })
+    );
+    setScreeningRecords(prev => {
+      const seen = new Set<string>();
+      return prev
+        .map(r => (removedSet.has(r.publicationID) ? { ...r, publicationID: merged.id } : r))
+        .filter(r => {
+          if (seen.has(r.publicationID)) return false;
+          seen.add(r.publicationID);
+          return true;
+        });
+    });
+  };
+
   const handleCreateCollection = () => {
     const name = newCollectionName.trim();
     if (!name) return;
@@ -521,7 +563,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
-            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.3.0</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.4.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -726,6 +768,7 @@ export default function App() {
                 purgePublicationReaderStorage(id);
                 notify("Removed publication, PDF blob, annotations, and linked records.");
               }}
+              onMergeDuplicates={handleMergeDuplicates}
               onToggleCollectionMember={(colID, pubID) => {
                 setCollections(prev =>
                   prev.map(c => {
@@ -838,50 +881,7 @@ export default function App() {
                 setPublications(prev => [...imported, ...prev]);
                 if (imported[0]) setSelectedPubID(imported[0].id);
               }}
-              onMergeDuplicates={(merged, removedIDs) => {
-                const removedSet = new Set(removedIDs);
-                // Copy PDF blob from secondary paper to primary if primary lacked a local PDF
-                const existingPrimary = publications.find(p => p.id === merged.id);
-                if (!existingPrimary?.hasLocalPDF) {
-                  const donorID = removedIDs.find(rid => publications.find(p => p.id === rid)?.hasLocalPDF);
-                  if (donorID) {
-                    copyPDFBlob(donorID, merged.id)
-                      .then(() => Promise.all(removedIDs.map(rid => deletePDFBlob(rid))))
-                      .catch(() => {});
-                  }
-                } else {
-                  Promise.all(removedIDs.map(rid => deletePDFBlob(rid))).catch(() => {});
-                }
-                setPublications(prev =>
-                  prev.filter(p => !removedSet.has(p.id)).map(p => (p.id === merged.id ? merged : p))
-                );
-                // Migrate per-paper on-page annotations & bookmarks before deleting merged IDs
-                for (const rid of removedIDs) {
-                  mergePublicationReaderStorage(merged.id, rid);
-                }
-                // Reparent highlights, collections, and PRISMA records to merged primary ID
-                setHighlights(prev =>
-                  prev.map(h => (removedSet.has(h.publicationID) ? { ...h, publicationID: merged.id } : h))
-                );
-                setCollections(prev =>
-                  prev.map(c => {
-                    const hadRemoved = c.publicationIDs.some(pid => removedSet.has(pid));
-                    const filtered = c.publicationIDs.filter(pid => !removedSet.has(pid));
-                    if (hadRemoved && !filtered.includes(merged.id)) filtered.push(merged.id);
-                    return { ...c, publicationIDs: filtered };
-                  })
-                );
-                setScreeningRecords(prev => {
-                  const seen = new Set<string>();
-                  return prev
-                    .map(r => (removedSet.has(r.publicationID) ? { ...r, publicationID: merged.id } : r))
-                    .filter(r => {
-                      if (seen.has(r.publicationID)) return false;
-                      seen.add(r.publicationID);
-                      return true;
-                    });
-                });
-              }}
+              onMergeDuplicates={handleMergeDuplicates}
               onToast={notify}
             />
           )}
