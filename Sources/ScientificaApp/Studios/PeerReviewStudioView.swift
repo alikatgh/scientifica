@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
+import AppKit
 import ScientificaCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PeerReviewStudioView: View {
     @Bindable var state: AppState
@@ -61,6 +63,36 @@ struct PeerReviewStudioView: View {
                 }
 
                 if let project = selectedProject {
+                    Button {
+                        var sections: [(heading: String, body: String)] = [
+                            ("Cover Letter", project.coverLetterOpening.isEmpty ? "We thank the Editor and Reviewers for their constructive feedback." : project.coverLetterOpening)
+                        ]
+                        for c in project.comments {
+                            let cites = c.evidenceCitekeys.isEmpty ? "" : "\n\nSupporting References: " + c.evidenceCitekeys.map { "[\($0)]" }.joined(separator: ", ")
+                            sections.append((
+                                "\(c.commentCode) (\(c.reviewerLabel) · \(c.severity.rawValue) · \(c.status.rawValue))",
+                                "Reviewer Comment:\n\(c.reviewerComment)\n\nAuthor Response:\n\(c.authorResponse)\(cites)"
+                            ))
+                        }
+                        if let data = try? PDFProEngine.renderFormattedReportPDF(
+                            title: "Response to Reviewers — \(project.manuscriptTitle)",
+                            subtitle: "\(project.targetJournal) · \(project.roundLabel) · \(project.comments.count) Comment(s)",
+                            footer: "Scientifica Peer-Review Rebuttal · \(project.targetJournal)",
+                            sections: sections
+                        ) {
+                            let panel = NSSavePanel()
+                            panel.allowedContentTypes = [.pdf]
+                            panel.nameFieldStringValue = "rebuttal-\(project.roundLabel.lowercased().replacingOccurrences(of: " ", with: "-")).pdf"
+                            if panel.runModal() == .OK, let dest = panel.url {
+                                try? data.write(to: dest, options: .atomic)
+                            }
+                        }
+                    } label: {
+                        Label("Export PDF…", systemImage: "doc.richtext")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
                     Button {
                         state.copyRebuttalLaTeX(project)
                     } label: {

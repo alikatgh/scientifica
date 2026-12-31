@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 4.2: Complete Native Studio Parity, Publication SVG Plot Downloads &amp; Drag-Drop Library Import</title>
+  <meta name="description" content="Technical release notes for Scientifica 4.2: native SwiftUI and Jetpack Compose Canvas ROC-AUC and Kaplan-Meier survival studios, 1-click Witnessed ELN and Referee Rebuttal PDF exports across macOS, iOS, Android, GPUI Desktop, and Rust CLI, standalone Forest/ROC/KM SVG downloads, and drag-and-drop BibTeX/RIS/CSL-JSON/PDF library import.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.2.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 4.2: Complete Native Studio Parity, Publication SVG Plots &amp; Drag-Drop Library Import</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v4.2.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 4.2 brings every native desktop, mobile, and CLI studio up to full interactive parity with the Browser Workbench: native SwiftUI and Jetpack Compose <code>Canvas</code> <strong>ROC-AUC &amp; Kaplan&ndash;Meier Survival</strong> visualizations, <strong>1-click Camera-Ready Witnessed ELN &amp; Referee Rebuttal PDF Exports</strong> on all six runtimes, <strong>1-click Publication SVG Exports</strong> for Forest, ROC, and Kaplan&ndash;Meier plots, and direct <strong>Drag-and-Drop <code>.bib</code>/<code>.ris</code>/<code>.json</code>/<code>.pdf</code> Library Import</strong>.
+      </p>
+
+      <h2>What Shipped in v4.2.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>macOS &amp; iOS/iPadOS Native Studios</dt>
+          <dd><code>StatsWorkbenchView.swift</code> now includes dedicated interactive <strong>ROC-AUC</strong> (<code>ROCCurveCanvasView</code> with Hanley&ndash;McNeil 95% CI &amp; optimal Youden's <em>J</em> dot) and <strong>Survival (KM)</strong> (<code>KaplanMeierCanvasView</code> with two-arm step curves, censor tick marks, Mantel&ndash;Cox Log-Rank &chi;&sup2; / <em>p</em>-value, and approximate Hazard Ratio) tabs. Both <code>LabNotebookView.swift</code> and <code>PeerReviewStudioView.swift</code> ship 1-click <strong>Export PDF&hellip;</strong> via native <code>NSSavePanel</code>, and iOS/iPadOS <code>MobileNotebookTab</code> adds 1-tap <code>ShareLink</code> Witnessed ELN PDF sharing (verified with 0-error <code>swiftc -typecheck</code> on both <code>MacOSX.sdk</code> and <code>iPhoneSimulator.sdk</code>).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Android Jetpack Compose &amp; Linux/Windows GPUI Desktop + CLI</dt>
+          <dd>Android <code>MainActivity.kt</code> now renders native Compose <code>Canvas</code> ROC-AUC and Kaplan&ndash;Meier survival plots inside the Toolkit tab and adds <strong>Export Witnessed PDF</strong> (SAF) on every Lab Notebook card. On Linux/Windows GPUI Desktop, <code>studios.rs</code> and <code>app.rs</code> add live ROC-AUC &amp; Kaplan&ndash;Meier readouts plus 1-click Witnessed ELN and Rebuttal PDF export. The Rust CLI adds <code>scientifica stats power</code>, <code>scientifica eln export-pdf</code>, and <code>scientifica rebuttal export-pdf</code> directly over the local SQLite WAL library.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Browser PWA Publication SVG Downloads &amp; Drag-Drop Library Import</dt>
+          <dd>Every Biostatistics plot (DerSimonian&ndash;Laird Forest Plot, ROC-AUC Curve, and Kaplan&ndash;Meier Survival Step Plot) now exports a clean standalone vector <code>.svg</code> ready for Illustrator, Inkscape, LaTeX, or Typst manuscripts. Drag and drop any <code>.bib</code>, <code>.ris</code>, CSL-<code>.json</code>, or <code>.pdf</code> file directly onto the Library workspace to import citations or attach local PDFs offline in IndexedDB.</dd>
+        </div>
+        <div class="def-row">
+          <dt>End-to-End Verification Across All 6 Runtimes</dt>
+          <dd>Verified <strong>142 / 142 automated tests</strong> across Rust Core/CLI/GPUI (<code>32/32</code>), Apple SwiftPM + macOS/iOS typecheck (<code>30/30</code>), Browser PWA (<code>41/41</code>), Android Kotlin (<code>19/19</code>), Gateway DLP (<code>11/11</code>), and Lab Rooms / OA Relay (<code>9/9</code>), plus real Headless Chrome E2E verification across desktop (<code>1440&times;900</code>) and mobile (<code>390&times;844</code>) viewports with zero console, page, network, or horizontal overflow errors.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v4.2.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

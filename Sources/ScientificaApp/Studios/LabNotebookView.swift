@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
+import AppKit
 import ScientificaCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LabNotebookView: View {
     @Bindable var state: AppState
@@ -130,6 +132,32 @@ struct LabNotebookView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button {
+                        let sections: [(heading: String, body: String)] = [
+                            ("1. Provenance", "Experiment: \(entry.projectCode)\nInvestigator: \(entry.authorName)\nStatus: \(entry.hypothesisStatus.rawValue)\nSHA-256 Witness: \(entry.witnessSHA256 ?? "Unsealed Draft")"),
+                            ("2. Hypothesis", entry.hypothesis.isEmpty ? "Not recorded." : entry.hypothesis),
+                            ("3. Protocol & Methods", entry.protocolSteps.isEmpty ? "Not recorded." : entry.protocolSteps),
+                            ("4. Observations & Results", entry.observations.isEmpty ? "Not recorded." : entry.observations)
+                        ]
+                        let footer = entry.witnessSHA256.map { "SHA-256 Witness: \($0.prefix(40))..." } ?? "UNSEALED DRAFT — Scientifica ELN"
+                        if let data = try? PDFProEngine.renderFormattedReportPDF(
+                            title: "\(entry.projectCode): \(entry.title)",
+                            subtitle: "Electronic Lab Notebook · \(entry.authorName) · \(entry.hypothesisStatus.rawValue)",
+                            footer: footer,
+                            sections: sections
+                        ) {
+                            let panel = NSSavePanel()
+                            panel.allowedContentTypes = [.pdf]
+                            panel.nameFieldStringValue = "\(entry.projectCode.lowercased())-witnessed.pdf"
+                            if panel.runModal() == .OK, let dest = panel.url {
+                                try? data.write(to: dest, options: .atomic)
+                            }
+                        }
+                    } label: {
+                        Label("Export PDF…", systemImage: "doc.richtext")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     Button {
                         state.sealLabEntry(entry.id)
                     } label: {

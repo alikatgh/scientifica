@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.2.0 — 2026-12-31
+
+Complete Native Studio Parity across macOS, iOS/iPadOS, Android, Linux/Windows GPUI Desktop, Rust CLI & Browser PWA — interactive native **ROC-AUC & Kaplan–Meier Survival Canvas plots**, **1-Click Witnessed ELN & Referee Rebuttal PDF Exports** across every platform, **Standalone Publication-Grade SVG Exports** for Forest, ROC, and Kaplan–Meier charts, **Drag-and-Drop `.bib`/`.ris`/`.json`/`.pdf` Library Import**, and **CLI Sample-Size Power + SQLite ELN/Rebuttal PDF Commands** (`142/142` unit & stress tests passing + full real-Chromium E2E QA).
+
+### Highlights
+- **Apple Native macOS & iOS/iPadOS Studio Parity (`StatsWorkbenchView.swift`, `LabNotebookView.swift`, `PeerReviewStudioView.swift`, `MobileScreens.swift`):**
+  - Added native **ROC-AUC** (`ROCCurveCanvasView`, Hanley–McNeil 95% CI, Youden's $J$ threshold) and **Survival (KM)** (`KaplanMeierCanvasView`, censor ticks, Mantel–Cox Log-Rank $\chi^2 / p$, approx HR) tabs directly into macOS `StatsWorkbenchView`.
+  - Wired 1-click **Export PDF…** (`NSSavePanel`) for SHA-256 Witnessed ELN entries in `LabNotebookView` and Point-by-Point Referee Rebuttal Letters in `PeerReviewStudioView`, plus 1-tap `ShareLink` **Export PDF** on iOS/iPadOS `MobileNotebookTab` (`30/30` SwiftPM + 0-error macOS & iOS Simulator `swiftc -typecheck`).
+- **Android Native Studio Parity (`MainActivity.kt`):**
+  - Added **Export Witnessed PDF** (SAF `CreateDocument`) on every Android Lab Notebook card using `PdfBinaryProEngine.renderFormattedReportPdf`, and live Jetpack Compose `Canvas` **ROC-AUC** and **Kaplan–Meier Survival + Log-Rank** cards in the Toolkit tab (`19/19` Kotlin JUnit tests, 0 warnings).
+- **Linux/Windows GPUI Desktop & Rust CLI (`biostats.rs`, `scientifica-cli`, `studios.rs`, `app.rs`):**
+  - Added `required_sample_size_two_sample` (`inverse_standard_normal` Acklam CDF), CLI commands `scientifica stats power <D>`, `scientifica eln export-pdf <ID|latest> <OUT.pdf>`, and `scientifica rebuttal export-pdf <OUT.pdf>`.
+  - Added live **ROC-AUC & Kaplan–Meier Survival** readouts inside GPUI `Biostats` studio and **Export PDF** buttons on GPUI ELN cards and Rebuttal Studio (`32/32` Rust tests, 0 warnings).
+- **Browser PWA Publication SVG Downloads & Drag-and-Drop Library Import (`scientificMath.ts`, `ResearchStudios.tsx`, `LibraryWorkspace.tsx`):**
+  - Added standalone SVG exporters (`exportForestPlotSVG`, `exportRocSVG`, `exportKaplanMeierSVG`) and 1-click **Download SVG** buttons across all three Biostatistics plots.
+  - Added full **Drag-and-Drop `.bib`, `.ris`, `.json` (CSL-JSON), and `.pdf` Library Import** directly onto the Library List & Evidence Matrix panes (`41/41` Web tests + 100% green real Headless Chrome E2E across desktop `1440×900` & mobile `390×844`, 0 console/page/network/overflow errors).
+
 ## 4.1.0 — 2026-12-31
 
 Intelligent Academic PDF Workflows, Camera-Ready Witnessed & Rebuttal PDFs, Bookmarked Reading Packets & Clinical Survival / ROC Biostatistics — **Ligature/De-Hyphenation Normalizer + 1-Click Auto-Detect Headings → Native PDF `/Outlines` TOC** across all 6 runtimes, **Camera-Ready Witnessed SHA-256 ELN & Point-by-Point Referee Rebuttal PDF Generators**, **Multi-Select Reading Packet PDF Merger** (combining selected papers with clickable `/Outlines` bookmarks per paper) + **Live Header/Footer/Bates Page Preview**, **Exact Tie-Aware ROC-AUC (Hanley–McNeil SE + SVG Curve)** & **Kaplan–Meier Survival + Mantel–Cox Log-Rank Test (SVG Step Plot)** across Rust, Swift, Kotlin & TypeScript, **Hardened JWT/HF/Slack Edge DLP**, and **Full Real-Chromium Headless E2E Verification** (`142/142` unit & stress tests passing).

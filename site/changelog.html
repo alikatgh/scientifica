@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.1.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.2.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-2-0">v4.2.0</a> &middot;
         <a href="#v4-1-0">v4.1.0</a> &middot;
         <a href="#v4-0-0">v4.0.0</a> &middot;
         <a href="#v3-4-0">v3.4.0</a> &middot;
@@ -66,6 +67,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-2-0">
+          <div class="entry-meta">
+            <strong>v4.2.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Complete Native Studio Parity (macOS/iOS/Android/GPUI ROC &amp; Kaplan&ndash;Meier + PDF Reports), Publication SVG Exports &amp; Drag-Drop Library Import</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Native macOS, iOS, Android &amp; GPUI Studios</dt>
+              <dd>Added interactive native SwiftUI <code>Canvas</code> and Jetpack Compose <code>Canvas</code> <strong>ROC-AUC</strong> &amp; <strong>Kaplan&ndash;Meier Survival + Mantel&ndash;Cox Log-Rank</strong> views across macOS, Android, and Linux/Windows GPUI Desktop, plus 1-click <strong>Witnessed ELN PDF</strong> &amp; <strong>Point-by-Point Referee Rebuttal PDF</strong> exports across macOS (<code>NSSavePanel</code>), iOS (<code>ShareLink</code>), Android (SAF), GPUI Desktop, and Rust CLI (<code>scientifica eln export-pdf</code>, <code>scientifica rebuttal export-pdf</code>, <code>scientifica stats power</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Browser PWA Publication SVG Downloads &amp; Drag-Drop Import</dt>
+              <dd>Added 1-click standalone <strong>Download SVG</strong> buttons on Forest Plot, ROC-AUC Curve, and Kaplan&ndash;Meier Survival charts (<code>exportForestPlotSVG</code>, <code>exportRocSVG</code>, <code>exportKaplanMeierSVG</code>) and direct drag-and-drop <code>.bib</code>, <code>.ris</code>, <code>.json</code> (CSL-JSON), and <code>.pdf</code> import onto the Library workspace.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Verification Across All 6 Runtimes</dt>
+              <dd>Verified <strong>142 / 142 automated tests</strong> across all 6 runtimes (<code>32</code> Rust, <code>30</code> SwiftPM + 0-error macOS &amp; iOS Simulator <code>swiftc -typecheck</code>, <code>41</code> Web, <code>19</code> Android, <code>11</code> Gateway DLP, <code>9</code> Collab Worker) plus real Headless Chrome E2E QA across desktop and mobile viewports (0 console/page/network/overflow errors). See <a href="/blog/scientifica-4-2-complete-native-studios-svg-plots-drag-drop-import.html">v4.2 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-1-0">
           <div class="entry-meta">
             <strong>v4.1.0</strong>
@@ -404,7 +427,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

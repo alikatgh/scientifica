@@ -25,9 +25,9 @@ use scientifica_core::pdf_pro::{
     apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, auto_toc_pdf,
     crop_pdf_margins, diff_pdf_files, embed_pdf_outlines, export_annotations_xfdf,
     export_diff_summary_markdown, export_referee_summary_markdown, merge_pdfs, optimize_pdf,
-    organize_pdf_pages, preflight_pdf, rotate_pdf_pages, split_pdf_pages,
-    strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp, PdfOutlineEntry,
-    PdfProAnnotation,
+    organize_pdf_pages, preflight_pdf, render_formatted_report_pdf, rotate_pdf_pages,
+    split_pdf_pages, strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp,
+    PdfOutlineEntry, PdfProAnnotation,
 };
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
@@ -864,6 +864,52 @@ impl ScientificaWorkbench {
         let _ = self.store.delete_lab_entry(&entry_id);
         self.lab_entries = self.store.list_lab_entries().unwrap_or_default();
         self.toast = Some("Deleted ELN entry".into());
+        cx.notify();
+    }
+
+    fn export_eln_pdf(&mut self, entry_id: String, cx: &mut Context<Self>) {
+        let Some(entry) = self.lab_entries.iter().find(|e| e.id == entry_id) else { return };
+        let digest = entry.sealed_sha256.clone().unwrap_or_else(|| entry.compute_digest());
+        let pdf = render_formatted_report_pdf(
+            &entry.title,
+            &format!("Electronic Lab Notebook · {}", entry.status),
+            &format!("SHA-256 Witness: {}...", digest.chars().take(40).collect::<String>()),
+            &[
+                ("1. Provenance".into(), format!("ID: {}\nStatus: {}\nSHA-256: {}", entry.id, entry.status, digest)),
+                ("2. Hypothesis".into(), entry.hypothesis.clone()),
+                ("3. Protocol & Methods".into(), entry.protocol.clone()),
+                ("4. Observations".into(), entry.observations.clone()),
+            ],
+        );
+        let dir = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(".")).join(".scientifica");
+        let _ = std::fs::create_dir_all(&dir);
+        let dest = dir.join(format!("{}-witnessed.pdf", entry.id));
+        if std::fs::write(&dest, &pdf).is_ok() {
+            self.toast = Some(format!("Exported Witnessed ELN PDF -> {}", dest.display()));
+        }
+        cx.notify();
+    }
+
+    fn export_rebuttal_pdf(&mut self, cx: &mut Context<Self>) {
+        let mut sections = vec![("Cover Letter".into(), "We thank the Editor and Reviewers for their constructive feedback.".into())];
+        for it in &self.rebuttals {
+            sections.push((
+                format!("{} ({} · {})", it.reviewer_code, it.severity, it.status),
+                format!("Reviewer Comment:\n{}\n\nAuthor Response:\n{}", it.comment, it.response),
+            ));
+        }
+        let pdf = render_formatted_report_pdf(
+            "Response to Reviewers",
+            &format!("Point-by-Point Referee Rebuttal · {} item(s)", self.rebuttals.len()),
+            "Generated locally by Scientifica",
+            &sections,
+        );
+        let dir = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(".")).join(".scientifica");
+        let _ = std::fs::create_dir_all(&dir);
+        let dest = dir.join("scientifica-rebuttal.pdf");
+        if std::fs::write(&dest, &pdf).is_ok() {
+            self.toast = Some(format!("Exported Rebuttal PDF -> {}", dest.display()));
+        }
         cx.notify();
     }
 
@@ -1867,6 +1913,7 @@ impl Render for ScientificaWorkbench {
                 |this, id, cx| this.seal_eln(id, cx),
                 |this, id, cx| this.delete_eln(id, cx),
                 |this, digest, cx| this.copy_text(digest, "SHA-256 witness digest", cx),
+                |this, id, cx| this.export_eln_pdf(id, cx),
             ),
             WorkspaceSection::Biostats => render_biostats_studio(
                 self.biostats_preset,
@@ -1885,6 +1932,7 @@ impl Render for ScientificaWorkbench {
                 |this, id, cx| this.cycle_rebuttal_status(id, cx),
                 |this, id, cx| this.delete_rebuttal(id, cx),
                 |this, tex, cx| this.copy_text(tex, "LaTeX Rebuttal", cx),
+                |this, cx| this.export_rebuttal_pdf(cx),
             ),
             WorkspaceSection::Toolkit => render_toolkit_studio(theme, cx, |this, query, cx| {
                 this.palette_query = query;

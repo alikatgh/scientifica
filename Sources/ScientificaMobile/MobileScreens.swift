@@ -571,10 +571,29 @@ struct MobileNotebookTab: View {
                     if !entry.observations.isEmpty {
                         Text(entry.observations).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
-                    if !entry.isWitnessed {
-                        Button("Seal SHA-256 Witness") { state.sealEntry(entry) }
+                    HStack(spacing: 8) {
+                        if !entry.isWitnessed {
+                            Button("Seal SHA-256 Witness") { state.sealEntry(entry) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                        }
+                        if let pdfData = try? PDFProEngine.renderFormattedReportPDF(
+                            title: "\(entry.projectCode): \(entry.title)",
+                            subtitle: "Electronic Lab Notebook · \(entry.hypothesisStatus.rawValue)",
+                            footer: entry.witnessSHA256.map { "SHA-256: \($0.prefix(40))..." } ?? "UNSEALED DRAFT",
+                            sections: [
+                                ("Hypothesis", entry.hypothesis.isEmpty ? "Not recorded." : entry.hypothesis),
+                                ("Observations", entry.observations.isEmpty ? "Not recorded." : entry.observations)
+                            ]
+                        ) {
+                            let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(entry.projectCode.lowercased())-witnessed.pdf")
+                            let _ = try? pdfData.write(to: tmpURL, options: .atomic)
+                            ShareLink(item: tmpURL) {
+                                Label("Export PDF", systemImage: "doc.richtext")
+                            }
                             .buttonStyle(.bordered)
                             .controlSize(.mini)
+                        }
                     }
                 }
             }

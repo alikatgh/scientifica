@@ -28,7 +28,7 @@
     <div class="topbar-inner">
       <a class="brand-id" href="/">
         <span>Scientifica</span>
-        <span class="brand-ver">v4.1.0</span>
+        <span class="brand-ver">v4.2.0</span>
       </a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
@@ -175,6 +175,9 @@ $ scientifica stats fdr "0.001,0.02,0.04,0.50"
 $ scientifica stats meta "TrialA:0.45:0.12;TrialB:0.62:0.15;TrialC:0.30:0.10"
 $ scientifica stats roc "0.95:1,0.88:1,0.72:1,0.61:0,0.42:0,0.12:0"
 $ scientifica stats survival "2:1,3:1,5:1,6:0,7:1" "12:1,15:0,18:1,22:0,25:1"
+$ scientifica stats power 0.50 --alpha 0.05 --power 0.80
+$ scientifica eln export-pdf latest ./witnessed-eln.pdf
+$ scientifica rebuttal export-pdf ./response-to-reviewers.pdf
 
 # Local PDF Pro binary engineering, journal preflight &amp; direct compiled-PDF auditing (PDF 1.4–1.7, zero GPL/AGPL)
 $ scientifica pdf text manuscript.pdf
@@ -362,7 +365,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
             <tr>
               <th>Component</th>
               <th>Test Command</th>
-              <th>Passing (v4.1.0)</th>
+              <th>Passing (v4.2.0)</th>
             </tr>
           </thead>
           <tbody>
@@ -404,7 +407,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
 <pre id="bibtexBlock"><code>@software{aulenor2026scientifica,
   author  = {Aulenor LLC},
   title   = {Scientifica: Local-First PDF Reader and Scientific Workbench},
-  version = {4.1.0},
+  version = {4.2.0},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/alikatgh/scientifica}
@@ -414,7 +417,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.2.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Home</a>
       <a href="https://app.scientifica.aulenor.com">PDF Workbench</a>

@@ -9,8 +9,11 @@ import {
   cohensKappa,
   computeROCAUC,
   derSimonianLaird,
+  exportForestPlotSVG,
+  exportKaplanMeierSVG,
   exportPrismaSVG,
   exportRebuttalLaTeX,
+  exportRocSVG,
   inverseStandardNormal,
   kaplanMeierLogRank,
   parseNumbers,
@@ -701,9 +704,19 @@ export function BiostatisticsStudio() {
                     <h3 className="text-[13px] font-semibold text-[var(--ink)]">Forest Plot</h3>
                     <p className="text-[11.5px] text-[var(--muted)]">DerSimonian–Laird random-effects model with 95% confidence intervals</p>
                   </div>
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                    k = {meta.studies.length} studies
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
+                      k = {meta.studies.length} studies
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => downloadTextFile("forest-plot.svg", exportForestPlotSVG(meta), "image/svg+xml")}
+                      className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>Download SVG</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <svg
@@ -977,9 +990,19 @@ export function BiostatisticsStudio() {
 
                 {roc && (
                   <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
-                    <div className="mb-2 flex items-center justify-between">
+                    <div className="mb-2 flex items-center justify-between gap-2">
                       <h3 className="text-[13px] font-semibold text-[var(--ink)]">Receiver Operating Characteristic</h3>
-                      <span className="font-mono text-[11px] text-[var(--muted)]">n+={roc.nPos} · n−={roc.nNeg}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] text-[var(--muted)]">n+={roc.nPos} · n−={roc.nNeg}</span>
+                        <button
+                          type="button"
+                          onClick={() => downloadTextFile("roc-curve.svg", exportRocSVG(roc), "image/svg+xml")}
+                          className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>SVG</span>
+                        </button>
+                      </div>
                     </div>
                     <svg viewBox="0 0 340 310" className="w-full max-w-[360px]" role="img" aria-label="ROC curve">
                       {(() => {
@@ -1050,11 +1073,19 @@ export function BiostatisticsStudio() {
                     <StatCard label="Approx HR (B / A)" value={km.hazardRatioApprox !== null ? km.hazardRatioApprox.toFixed(3) : "—"} />
                   </div>
                   <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
-                    <div className="mb-2 flex items-center justify-between">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-[13px] font-semibold text-[var(--ink)]">Kaplan–Meier Survival Curve</h3>
                       <div className="flex items-center gap-3 font-mono text-[10.5px]">
                         <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-xs bg-[#2563eb]" />Arm A</span>
                         {km.groupB && <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-xs bg-[#16a34a]" />Arm B</span>}
+                        <button
+                          type="button"
+                          onClick={() => downloadTextFile("kaplan-meier.svg", exportKaplanMeierSVG(km), "image/svg+xml")}
+                          className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>Download SVG</span>
+                        </button>
                       </div>
                     </div>
                     <svg viewBox="0 0 640 270" className="w-full" role="img" aria-label="Kaplan-Meier survival plot">

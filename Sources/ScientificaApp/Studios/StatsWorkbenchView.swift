@@ -25,6 +25,13 @@ struct StatsWorkbenchView: View {
     // Multiple testing state
     @State private var fdrInput: String = "Endpoint 1, 0.004\nEndpoint 2, 0.018\nEndpoint 3, 0.041\nEndpoint 4, 0.120\nEndpoint 5, 0.430"
 
+    // ROC-AUC state
+    @State private var rocInput: String = "0.96, 1\n0.91, 1\n0.84, 1\n0.77, 1\n0.68, 0\n0.62, 1\n0.51, 0\n0.44, 0\n0.33, 0\n0.19, 0"
+
+    // Kaplan-Meier Survival state
+    @State private var kmArmAInput: String = "2, 1\n3, 1\n5, 1\n6, 0\n7, 1\n9, 1\n11, 0"
+    @State private var kmArmBInput: String = "10, 1\n14, 0\n17, 1\n20, 0\n23, 1\n26, 0\n30, 0"
+
     // Power state
     @State private var powerEffectD: Double = 0.5
     @State private var powerAlpha: Double = 0.05
@@ -39,11 +46,13 @@ struct StatsWorkbenchView: View {
     @State private var molecularWeight: Double = 58.44
 
     enum StatsTab: String, CaseIterable, Identifiable {
-        case twoSample = "Two-Sample & Effect Size"
-        case metaAnalysis = "Meta-Analysis & Forest Plot"
-        case fdr = "Multiple Testing (FDR)"
-        case power = "Power & Sample Size"
-        case bench = "Bench Helpers"
+        case twoSample = "Two-Sample"
+        case metaAnalysis = "Meta-Analysis"
+        case fdr = "FDR"
+        case roc = "ROC-AUC"
+        case survival = "Survival (KM)"
+        case power = "Power & n"
+        case bench = "Bench"
         var id: String { rawValue }
     }
 
@@ -82,6 +91,8 @@ struct StatsWorkbenchView: View {
                     case .twoSample: twoSamplePane
                     case .metaAnalysis: metaAnalysisPane
                     case .fdr: fdrPane
+                    case .roc: rocPane
+                    case .survival: survivalPane
                     case .power: powerPane
                     case .bench: benchPane
                     }
@@ -284,6 +295,118 @@ struct StatsWorkbenchView: View {
                         .background(ScientificaTheme.secondarySurface)
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                     }
+                }
+            }
+        }
+    }
+
+    // MARK: - 3b. ROC-AUC & Optimal Youden Threshold
+
+    private var rocPane: some View {
+        let pairs: [(score: Double, isPositive: Bool)] = rocInput
+            .split(whereSeparator: \.isNewline)
+            .compactMap { line in
+                let parts = line.split(whereSeparator: { $0 == "," || $0 == ";" || $0.isWhitespace }).map(String.init)
+                guard parts.count >= 2, let s = Double(parts[0]) else { return nil }
+                let pos = ["1", "true", "pos", "+"].contains(parts[1].lowercased())
+                return (s, pos)
+            }
+        let roc = AdvancedBiostatisticsEngine.computeROCAUC(scoresAndLabels: pairs)
+
+        return HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Scores & Binary Labels (score, 1|0 per line)")
+                    .font(.caption.weight(.semibold))
+                TextEditor(text: $rocInput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(height: 170)
+                    .padding(6)
+                    .background(ScientificaTheme.secondarySurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                if let roc {
+                    HStack(spacing: 10) {
+                        statBox("ROC-AUC (95% CI)", String(format: "%.3f [%.2f, %.2f]", roc.auc, roc.ci95Low, roc.ci95High), accent: ScientificaTheme.accent)
+                        statBox("Hanley-McNeil SE", String(format: "%.4f", roc.seHanleyMcNeil))
+                    }
+                    HStack(spacing: 10) {
+                        statBox("Optimal Threshold (J=\(String(format: "%.2f", roc.optimalYoudenJ)))", String(format: "%.3f", roc.optimalThreshold))
+                        statBox("Sens / Spec", String(format: "%.0f%% / %.0f%%", roc.optimalSensitivity * 100, roc.optimalSpecificity * 100))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let roc {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("ROC Curve (n+ = \(roc.nPos), n− = \(roc.nNeg))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ROCCurveCanvasView(result: roc)
+                        .frame(width: 280, height: 260)
+                        .padding(10)
+                        .background(ScientificaTheme.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(ScientificaTheme.separator, lineWidth: 0.7))
+                }
+            }
+        }
+    }
+
+    // MARK: - 3c. Kaplan-Meier Survival & Mantel-Cox Log-Rank
+
+    private var survivalPane: some View {
+        func parseArm(_ raw: String, group: Int) -> [AdvancedBiostatisticsEngine.SurvivalObs] {
+            raw.split(whereSeparator: \.isNewline).compactMap { line in
+                let parts = line.split(whereSeparator: { $0 == "," || $0 == ";" || $0.isWhitespace }).map(String.init)
+                guard parts.count >= 2, let t = Double(parts[0]), t >= 0 else { return nil }
+                let ev = ["1", "true", "event", "e"].contains(parts[1].lowercased())
+                return .init(time: t, event: ev, group: group)
+            }
+        }
+        let km = AdvancedBiostatisticsEngine.kaplanMeierLogRank(parseArm(kmArmAInput, group: 0) + parseArm(kmArmBInput, group: 1))
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Control / Arm A (time, event 1|0)")
+                        .font(.caption.weight(.semibold))
+                    TextEditor(text: $kmArmAInput)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 110)
+                        .padding(6)
+                        .background(ScientificaTheme.secondarySurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Treatment / Arm B (time, event 1|0)")
+                        .font(.caption.weight(.semibold))
+                    TextEditor(text: $kmArmBInput)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 110)
+                        .padding(6)
+                        .background(ScientificaTheme.secondarySurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            }
+
+            if let km {
+                HStack(spacing: 12) {
+                    statBox("Arm A Median (n=\(km.groupA.n))", km.groupA.medianSurvival.map { String(format: "%.1f", $0) } ?? "NR")
+                    statBox("Arm B Median (n=\(km.groupB?.n ?? 0))", km.groupB?.medianSurvival.map { String(format: "%.1f", $0) } ?? "NR")
+                    statBox("Log-Rank χ² / p", km.logRankChi2 != nil && km.logRankP != nil ? String(format: "%.2f · p=%@", km.logRankChi2!, formatP(km.logRankP!)) : "1-arm", accent: ScientificaTheme.accent)
+                    statBox("Approx HR (B/A)", km.hazardRatioApprox.map { String(format: "%.3f", $0) } ?? "—")
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Kaplan-Meier Step Curve (Blue = Arm A · Green = Arm B · Ticks = Censored)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    KaplanMeierCanvasView(result: km)
+                        .frame(height: 220)
+                        .padding(12)
+                        .background(ScientificaTheme.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(ScientificaTheme.separator, lineWidth: 0.7))
                 }
             }
         }
@@ -503,6 +626,75 @@ private struct ForestPlotCanvasView: View {
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.primary)
             ctx.draw(pooledStat, at: CGPoint(x: size.width - 4, y: py), anchor: .trailing)
+        }
+    }
+}
+
+private struct ROCCurveCanvasView: View {
+    let result: AdvancedBiostatisticsEngine.RocAucResult
+
+    var body: some View {
+        Canvas { ctx, size in
+            let padL: CGFloat = 28, padB: CGFloat = 22, padT: CGFloat = 10, padR: CGFloat = 10
+            let w = max(40, size.width - padL - padR)
+            let h = max(40, size.height - padT - padB)
+            func pt(_ fpr: Double, _ tpr: Double) -> CGPoint {
+                CGPoint(x: padL + CGFloat(fpr) * w, y: padT + CGFloat(1.0 - tpr) * h)
+            }
+            ctx.stroke(Path(CGRect(x: padL, y: padT, width: w, height: h)), with: .color(.secondary.opacity(0.35)), lineWidth: 1)
+            var diag = Path()
+            diag.move(to: pt(0, 0)); diag.addLine(to: pt(1, 1))
+            ctx.stroke(diag, with: .color(.secondary.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+
+            var curve = Path()
+            if let first = result.curve.first {
+                curve.move(to: pt(first.fpr, first.tpr))
+                for p in result.curve.dropFirst() { curve.addLine(to: pt(p.fpr, p.tpr)) }
+            }
+            ctx.stroke(curve, with: .color(ScientificaTheme.accent), lineWidth: 2.2)
+
+            let opt = pt(1.0 - result.optimalSpecificity, result.optimalSensitivity)
+            ctx.fill(Path(ellipseIn: CGRect(x: opt.x - 4.5, y: opt.y - 4.5, width: 9, height: 9)), with: .color(.green))
+        }
+    }
+}
+
+private struct KaplanMeierCanvasView: View {
+    let result: AdvancedBiostatisticsEngine.KaplanMeierResult
+
+    var body: some View {
+        Canvas { ctx, size in
+            let padL: CGFloat = 34, padB: CGFloat = 22, padT: CGFloat = 10, padR: CGFloat = 12
+            let w = max(60, size.width - padL - padR)
+            let h = max(60, size.height - padT - padB)
+            let allT = (result.groupA.points + (result.groupB?.points ?? [])).map(\.time)
+            let maxT = max(1.0, allT.max() ?? 1.0)
+            func pt(_ t: Double, _ s: Double) -> CGPoint {
+                CGPoint(x: padL + CGFloat(t / maxT) * w, y: padT + CGFloat(1.0 - s) * h)
+            }
+            ctx.stroke(Path(CGRect(x: padL, y: padT, width: w, height: h)), with: .color(.secondary.opacity(0.35)), lineWidth: 1)
+            var mid = Path()
+            mid.move(to: pt(0, 0.5)); mid.addLine(to: pt(maxT, 0.5))
+            ctx.stroke(mid, with: .color(.secondary.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+
+            func drawArm(_ pts: [AdvancedBiostatisticsEngine.KmPoint], color: Color) {
+                guard let first = pts.first else { return }
+                var path = Path()
+                path.move(to: pt(first.time, first.survival))
+                for i in 1..<pts.count {
+                    path.addLine(to: pt(pts[i].time, pts[i - 1].survival))
+                    path.addLine(to: pt(pts[i].time, pts[i].survival))
+                }
+                ctx.stroke(path, with: .color(color), lineWidth: 2.2)
+                for p in pts where p.censored > 0 {
+                    let c = pt(p.time, p.survival)
+                    var tick = Path()
+                    tick.move(to: CGPoint(x: c.x, y: c.y - 4)); tick.addLine(to: CGPoint(x: c.x, y: c.y + 4))
+                    ctx.stroke(tick, with: .color(color), lineWidth: 1.5)
+                }
+            }
+            drawArm(result.groupA.points, color: .blue)
+            if let gb = result.groupB { drawArm(gb.points, color: .green) }
         }
     }
 }

@@ -13,6 +13,9 @@ import {
   derSimonianLaird,
   estimateTransformerVRAM,
   evaluateInlineConversion,
+  exportForestPlotSVG,
+  exportKaplanMeierSVG,
+  exportRocSVG,
   grimTest,
   kaplanMeierLogRank,
   needlemanWunsch,
@@ -155,5 +158,14 @@ describe("Scientifica Web 510+ Scientific Engines", () => {
     expect(km.logRankChi2).toBeGreaterThan(5);
     expect(km.logRankP).toBeLessThan(0.025);
     expect(km.hazardRatioApprox).toBeLessThan(0.4);
+
+    // Verify standalone publication-grade SVG plot exporters
+    const meta = derSimonianLaird([
+      { id: "1", label: "A", effect: 0.42, se: 0.14 },
+      { id: "2", label: "B", effect: 0.58, se: 0.18 },
+    ])!;
+    expect(exportForestPlotSVG(meta)).toContain("<svg");
+    expect(exportRocSVG(roc)).toContain("ROC Curve");
+    expect(exportKaplanMeierSVG(km)).toContain("Kaplan");
   });
 });

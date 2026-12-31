@@ -4422,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "scientifica-cli"
-version = "4.1.0"
+version = "4.2.0"
 dependencies = [
  "scientifica-core",
  "serde_json",
@@ -4430,7 +4430,7 @@ dependencies = [
 
 [[package]]
 name = "scientifica-core"
-version = "4.1.0"
+version = "4.2.0"
 dependencies = [
  "flate2",
  "pdfium-render",
@@ -4442,7 +4442,7 @@ dependencies = [
 
 [[package]]
 name = "scientifica-desktop"
-version = "4.1.0"
+version = "4.2.0"
 dependencies = [
  "chrono",
  "gpui",

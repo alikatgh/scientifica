@@ -326,6 +326,107 @@ export function kaplanMeierLogRank(observations: SurvivalObs[]): KaplanMeierResu
   return { groupA, groupB, logRankChi2, logRankP, hazardRatioApprox };
 }
 
+function escapeXmlSvg(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** Standalone publication-grade SVG exporter for DerSimonian-Laird Forest Plot. */
+export function exportForestPlotSVG(meta: NonNullable<ReturnType<typeof derSimonianLaird>>): string {
+  const rawMin = Math.min(0, meta.ciLow, ...meta.studies.map(s => s.effect - 1.96 * s.se));
+  const rawMax = Math.max(0, meta.ciHigh, ...meta.studies.map(s => s.effect + 1.96 * s.se));
+  const pad = Math.max(0.15, (rawMax - rawMin) * 0.12);
+  const minV = rawMin - pad;
+  const maxV = rawMax + pad;
+  const plotLeft = 185, plotWidth = 345;
+  const x = (v: number) => plotLeft + ((v - minV) / Math.max(0.01, maxV - minV)) * plotWidth;
+  const h = (meta.studies.length + 2) * 32 + 48;
+  const pooledY = 44 + meta.studies.length * 32 + 12;
+  const rows = meta.studies
+    .map((s, i) => {
+      const y = 44 + i * 32;
+      const lo = s.effect - 1.96 * s.se;
+      const hi = s.effect + 1.96 * s.se;
+      const wt = meta.weightsPct[i] ?? 0;
+      const sq = Math.max(6, Math.min(13, Math.sqrt(wt) * 1.9));
+      return `<text x="8" y="${y + 4}" font-size="11.5" fill="#111827">${escapeXmlSvg(s.label)}</text>` +
+        `<line x1="${x(lo).toFixed(1)}" y1="${y}" x2="${x(hi).toFixed(1)}" y2="${y}" stroke="#1f2937" stroke-width="1.5"/>` +
+        `<rect x="${(x(s.effect) - sq / 2).toFixed(1)}" y="${(y - sq / 2).toFixed(1)}" width="${sq.toFixed(1)}" height="${sq.toFixed(1)}" fill="#2563eb"/>` +
+        `<text x="665" y="${y + 4}" text-anchor="end" font-size="11" font-family="monospace" fill="#111827">${s.effect.toFixed(2)} [${lo.toFixed(2)}, ${hi.toFixed(2)}]</text>` +
+        `<text x="732" y="${y + 4}" text-anchor="end" font-size="11" font-family="monospace" fill="#4b5563">${wt.toFixed(0)}%</text>`;
+    })
+    .join("\n  ");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 ${h}" width="740" height="${h}" font-family="system-ui, sans-serif">
+  <rect width="740" height="${h}" fill="#ffffff"/>
+  <text x="8" y="20" font-size="11" font-weight="700" fill="#4b5563">Study</text>
+  <text x="${plotLeft + plotWidth / 2}" y="20" text-anchor="middle" font-size="11" font-weight="700" fill="#4b5563">Effect Size (95% CI)</text>
+  <text x="665" y="20" text-anchor="end" font-size="11" font-weight="700" fill="#4b5563">Estimate [95% CI]</text>
+  <text x="732" y="20" text-anchor="end" font-size="11" font-weight="700" fill="#4b5563">Wt</text>
+  <line x1="0" y1="28" x2="740" y2="28" stroke="#d1d5db"/>
+  <line x1="${x(0).toFixed(1)}" y1="28" x2="${x(0).toFixed(1)}" y2="${pooledY + 24}" stroke="#6b7280" stroke-dasharray="4 3"/>
+  ${rows}
+  <line x1="0" y1="${pooledY - 18}" x2="740" y2="${pooledY - 18}" stroke="#d1d5db"/>
+  <text x="8" y="${pooledY + 4}" font-size="12" font-weight="700" fill="#111827">Pooled (DL-RE)</text>
+  <polygon points="${x(meta.ciLow).toFixed(1)},${pooledY} ${x(meta.randomEffect).toFixed(1)},${pooledY - 7} ${x(meta.ciHigh).toFixed(1)},${pooledY} ${x(meta.randomEffect).toFixed(1)},${pooledY + 7}" fill="#2563eb"/>
+  <text x="665" y="${pooledY + 4}" text-anchor="end" font-size="11.5" font-weight="700" font-family="monospace" fill="#2563eb">${meta.randomEffect.toFixed(2)} [${meta.ciLow.toFixed(2)}, ${meta.ciHigh.toFixed(2)}]</text>
+  <text x="732" y="${pooledY + 4}" text-anchor="end" font-size="11" font-weight="700" font-family="monospace" fill="#111827">100%</text>
+</svg>`;
+}
+
+/** Standalone publication-grade SVG exporter for ROC-AUC Curve. */
+export function exportRocSVG(roc: RocAucResult): string {
+  const l = 52, t = 28, s = 260;
+  const px = (fpr: number) => l + fpr * s;
+  const py = (tpr: number) => t + (1 - tpr) * s;
+  const pts = roc.curve.map(pt => `${px(pt.fpr).toFixed(1)},${py(pt.tpr).toFixed(1)}`).join(" ");
+  const area = `${l},${t + s} ${pts} ${l + s},${t + s}`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 340" width="360" height="340" font-family="system-ui, sans-serif">
+  <rect width="360" height="340" fill="#ffffff"/>
+  <text x="${l}" y="18" font-size="11.5" font-weight="700" fill="#111827">ROC Curve · AUC = ${roc.auc.toFixed(3)} [${roc.ci95Low.toFixed(2)}, ${roc.ci95High.toFixed(2)}]</text>
+  <rect x="${l}" y="${t}" width="${s}" height="${s}" fill="#fafafa" stroke="#d1d5db"/>
+  <line x1="${l}" y1="${t + s}" x2="${l + s}" y2="${t}" stroke="#9ca3af" stroke-dasharray="4 3"/>
+  <polygon points="${area}" fill="#2563eb" fill-opacity="0.12"/>
+  <polyline points="${pts}" fill="none" stroke="#2563eb" stroke-width="2.4"/>
+  <circle cx="${px(1 - roc.optimalSpecificity).toFixed(1)}" cy="${py(roc.optimalSensitivity).toFixed(1)}" r="4.5" fill="#16a34a" stroke="#ffffff" stroke-width="1.5"/>
+  <text x="${l + s / 2}" y="${t + s + 32}" text-anchor="middle" font-size="11" fill="#4b5563">False Positive Rate (1 − Specificity)</text>
+  <text x="16" y="${t + s / 2}" text-anchor="middle" font-size="11" fill="#4b5563" transform="rotate(-90 16 ${t + s / 2})">True Positive Rate (Sensitivity)</text>
+</svg>`;
+}
+
+/** Standalone publication-grade SVG exporter for Kaplan-Meier Survival Plot. */
+export function exportKaplanMeierSVG(km: KaplanMeierResult): string {
+  const l = 52, t = 28, w = 560, h = 220;
+  const maxT = Math.max(1, ...[...km.groupA.points, ...(km.groupB?.points ?? [])].map(p => p.time));
+  const sx = (v: number) => l + (v / maxT) * w;
+  const sy = (s: number) => t + (1 - s) * h;
+  const stepPath = (pts: KmPoint[]) => {
+    if (pts.length === 0) return "";
+    let d = `M ${sx(pts[0]!.time).toFixed(1)} ${sy(pts[0]!.survival).toFixed(1)}`;
+    for (let i = 1; i < pts.length; i++) {
+      d += ` L ${sx(pts[i]!.time).toFixed(1)} ${sy(pts[i - 1]!.survival).toFixed(1)} L ${sx(pts[i]!.time).toFixed(1)} ${sy(pts[i]!.survival).toFixed(1)}`;
+    }
+    return d;
+  };
+  const ticks = (pts: KmPoint[], color: string) =>
+    pts
+      .filter(p => p.censored > 0)
+      .map(p => `<line x1="${sx(p.time).toFixed(1)}" y1="${(sy(p.survival) - 4).toFixed(1)}" x2="${sx(p.time).toFixed(1)}" y2="${(sy(p.survival) + 4).toFixed(1)}" stroke="${color}" stroke-width="1.6"/>`)
+      .join("");
+  const subtitle = km.logRankP !== null ? `Log-Rank χ² = ${(km.logRankChi2 ?? 0).toFixed(2)}, p = ${km.logRankP < 0.0001 ? "< 0.0001" : km.logRankP.toFixed(4)}` : "Single-Arm Cohort";
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 290" width="640" height="290" font-family="system-ui, sans-serif">
+  <rect width="640" height="290" fill="#ffffff"/>
+  <text x="${l}" y="18" font-size="11.5" font-weight="700" fill="#111827">Kaplan–Meier Survival Curve · ${escapeXmlSvg(subtitle)}</text>
+  <rect x="${l}" y="${t}" width="${w}" height="${h}" fill="#fafafa" stroke="#d1d5db"/>
+  <line x1="${l}" y1="${sy(0.5).toFixed(1)}" x2="${l + w}" y2="${sy(0.5).toFixed(1)}" stroke="#9ca3af" stroke-dasharray="4 3"/>
+  <path d="${stepPath(km.groupA.points)}" fill="none" stroke="#2563eb" stroke-width="2.4"/>
+  ${ticks(km.groupA.points, "#2563eb")}
+  ${km.groupB ? `<path d="${stepPath(km.groupB.points)}" fill="none" stroke="#16a34a" stroke-width="2.4"/>${ticks(km.groupB.points, "#16a34a")}` : ""}
+  <text x="${l + w / 2}" y="${t + h + 32}" text-anchor="middle" font-size="11" fill="#4b5563">Time (vertical ticks = right-censored)</text>
+</svg>`;
+}
+
 export function parseNumbers(raw: string): number[] {
   return raw
     .split(/[,;\s]+/)

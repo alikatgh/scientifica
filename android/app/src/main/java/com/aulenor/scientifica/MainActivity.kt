@@ -1,11 +1,15 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 package com.aulenor.scientifica
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,7 +20,10 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -25,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.aulenor.scientifica.core.CollabClient
 import com.aulenor.scientifica.core.JoinedLabRoom
 import com.aulenor.scientifica.core.LabNoteRecord
+import com.aulenor.scientifica.core.PdfBinaryProEngine
 import com.aulenor.scientifica.core.PersistedAndroidState
 import com.aulenor.scientifica.core.ScientificaEngine
 import com.aulenor.scientifica.core.ScientificaVault
@@ -147,7 +155,27 @@ fun ScientificaAndroidApp(
     var activeRoom by remember { mutableStateOf<JoinedLabRoom?>(null) }
     var roomBusy by remember { mutableStateOf(false) }
     var roomStatus by remember { mutableStateOf("Create or join a live Cloudflare Lab Room (blind PRISMA supported).") }
+    var pendingElnPdfBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var elnExportNotice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    val saveElnPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        val payload = pendingElnPdfBytes
+        pendingElnPdfBytes = null
+        if (uri != null && payload != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(payload) }
+                }.onSuccess {
+                    withContext(Dispatchers.Main) { elnExportNotice = "Saved Witnessed ELN PDF (${payload.size / 1024} KB)." }
+                }.onFailure { err ->
+                    withContext(Dispatchers.Main) { elnExportNotice = "PDF save failed: ${err.message}" }
+                }
+            }
+        }
+    }
 
     fun persistVault() {
         val state = PersistedAndroidState(
@@ -399,6 +427,26 @@ fun ScientificaAndroidApp(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = {
+                                                val pdf = PdfBinaryProEngine.renderFormattedReportPdf(
+                                                    title = "${entry.code}: ${entry.title}",
+                                                    subtitle = "Witnessed Electronic Lab Notebook · Android",
+                                                    footer = "SHA-256 Witness: ${entry.witnessSha256?.take(40) ?: "Unsealed"}",
+                                                    sections = listOf(
+                                                        "1. Hypothesis" to entry.hypothesis.ifBlank { "Not recorded." },
+                                                        "2. Observations & Results" to entry.observations.ifBlank { "Not recorded." }
+                                                    )
+                                                )
+                                                pendingElnPdfBytes = pdf
+                                                saveElnPdfLauncher.launch("${entry.code.lowercase(Locale.US)}-witnessed.pdf")
+                                            }) {
+                                                Text("Export Witnessed PDF")
+                                            }
+                                        }
+                                        if (!elnExportNotice.isNullOrBlank()) {
+                                            Text(elnExportNotice!!, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        }
                                     }
                                 }
                             }
@@ -407,6 +455,26 @@ fun ScientificaAndroidApp(
                     AndroidTab.TOOLKIT -> {
                         val welchDemo = remember {
                             ScientificaEngine.welchTTest(listOf(12.4, 13.1, 12.8, 14.0), listOf(9.8, 10.4, 10.1, 10.5))
+                        }
+                        val rocDemo = remember {
+                            ScientificaEngine.computeRocAuc(listOf(
+                                0.96 to true, 0.91 to true, 0.84 to true, 0.77 to true,
+                                0.68 to false, 0.62 to true, 0.51 to false, 0.44 to false, 0.33 to false, 0.19 to false
+                            ))
+                        }
+                        val kmDemo = remember {
+                            ScientificaEngine.kaplanMeierLogRank(listOf(
+                                ScientificaEngine.SurvivalObs(2.0, true, 0),
+                                ScientificaEngine.SurvivalObs(3.0, true, 0),
+                                ScientificaEngine.SurvivalObs(5.0, true, 0),
+                                ScientificaEngine.SurvivalObs(6.0, false, 0),
+                                ScientificaEngine.SurvivalObs(7.0, true, 0),
+                                ScientificaEngine.SurvivalObs(12.0, true, 1),
+                                ScientificaEngine.SurvivalObs(15.0, false, 1),
+                                ScientificaEngine.SurvivalObs(18.0, true, 1),
+                                ScientificaEngine.SurvivalObs(22.0, false, 1),
+                                ScientificaEngine.SurvivalObs(25.0, true, 1)
+                            ))
                         }
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             item(key = "tk-query") {
@@ -436,6 +504,66 @@ fun ScientificaAndroidApp(
                                                 fontFamily = FontFamily.Monospace,
                                                 style = MaterialTheme.typography.bodySmall
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                            if (rocDemo != null) {
+                                item(key = "tk-roc") {
+                                    val accentColor = MaterialTheme.colorScheme.primary
+                                    val outlineColor = MaterialTheme.colorScheme.outline
+                                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("ROC-AUC Classifier Evaluation", style = MaterialTheme.typography.labelSmall, color = accentColor)
+                                            Text(
+                                                String.format(Locale.US, "AUC = %.3f (95%% CI [%.2f, %.2f]) · Youden J = %.2f @ %.2f", rocDemo.auc, rocDemo.ci95Low, rocDemo.ci95High, rocDemo.optimalYoudenJ, rocDemo.optimalThreshold),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            Canvas(modifier = Modifier.fillMaxWidth().height(120.dp)) {
+                                                val w = size.width; val h = size.height
+                                                drawLine(outlineColor, Offset(0f, h), Offset(w, 0f), strokeWidth = 1.5f)
+                                                val path = Path()
+                                                rocDemo.curve.forEachIndexed { idx, pt ->
+                                                    val x = (pt.fpr * w).toFloat()
+                                                    val y = ((1.0 - pt.tpr) * h).toFloat()
+                                                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                                }
+                                                drawPath(path, accentColor, style = Stroke(width = 4f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (kmDemo != null) {
+                                item(key = "tk-km") {
+                                    val armAColor = Color(0xFF2563EB)
+                                    val armBColor = Color(0xFF16A34A)
+                                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("Kaplan–Meier Survival & Log-Rank", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                            Text(
+                                                String.format(Locale.US, "Medians: A = %.1f · B = %.1f | Log-Rank χ² = %.2f (p = %.4f) · HR = %.2f", kmDemo.groupA.medianSurvival ?: 0.0, kmDemo.groupB?.medianSurvival ?: 0.0, kmDemo.logRankChi2 ?: 0.0, kmDemo.logRankP ?: 1.0, kmDemo.hazardRatioApprox ?: 1.0),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            Canvas(modifier = Modifier.fillMaxWidth().height(120.dp)) {
+                                                val w = size.width; val h = size.height
+                                                val maxT = (kmDemo.groupA.points + (kmDemo.groupB?.points ?: emptyList())).maxOfOrNull { it.time }?.coerceAtLeast(1.0) ?: 1.0
+                                                fun drawStep(pts: List<ScientificaEngine.KmPoint>, col: Color) {
+                                                    if (pts.isEmpty()) return
+                                                    val path = Path()
+                                                    path.moveTo((pts[0].time / maxT * w).toFloat(), ((1.0 - pts[0].survival) * h).toFloat())
+                                                    for (i in 1 until pts.size) {
+                                                        val cx = (pts[i].time / maxT * w).toFloat()
+                                                        path.lineTo(cx, ((1.0 - pts[i - 1].survival) * h).toFloat())
+                                                        path.lineTo(cx, ((1.0 - pts[i].survival) * h).toFloat())
+                                                    }
+                                                    drawPath(path, col, style = Stroke(width = 4f))
+                                                }
+                                                drawStep(kmDemo.groupA.points, armAColor)
+                                                kmDemo.groupB?.let { drawStep(it.points, armBColor) }
+                                            }
                                         }
                                     }
                                 }

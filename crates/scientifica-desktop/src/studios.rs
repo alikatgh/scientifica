@@ -5,7 +5,10 @@
 
 use crate::theme::ArchivalTheme;
 use gpui::{div, prelude::*, px, AnyElement, MouseButton};
-use scientifica_core::biostats::{benjamini_hochberg_fdr, dersimonian_laird, welch_t_test, MetaStudy};
+use scientifica_core::biostats::{
+    benjamini_hochberg_fdr, compute_roc_auc, dersimonian_laird, kaplan_meier_log_rank,
+    welch_t_test, MetaStudy, SurvivalObs,
+};
 use scientifica_core::chemistry::{ELEMENTS, WET_LAB_BUFFERS};
 use scientifica_core::genomics::RESTRICTION_ENZYMES;
 use scientifica_core::integrity::{
@@ -226,6 +229,7 @@ pub fn render_eln_studio<V: 'static>(
     on_seal: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
     on_delete: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
     on_copy_digest: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
+    on_export_pdf: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
 ) -> AnyElement {
     let create_cb = cx.listener(move |this, _, _, cx| on_create(this, cx));
 
@@ -272,8 +276,10 @@ pub fn render_eln_studio<V: 'static>(
         };
         let eid = entry.id.clone();
         let eid_del = entry.id.clone();
+        let eid_pdf = entry.id.clone();
         let seal_cb = cx.listener(move |this, _, _, cx| on_seal(this, eid.clone(), cx));
         let del_cb = cx.listener(move |this, _, _, cx| on_delete(this, eid_del.clone(), cx));
+        let pdf_cb = cx.listener(move |this, _, _, cx| on_export_pdf(this, eid_pdf.clone(), cx));
         let digest = entry.sealed_sha256.clone().unwrap_or_else(|| entry.compute_digest());
         let short_digest: String = digest.chars().take(32).collect();
         let digest_copy = digest.clone();
@@ -313,6 +319,7 @@ pub fn render_eln_studio<V: 'static>(
                                         .child(badge_text),
                                 )
                                 .child(solid_btn(("eln-seal", idx), "Seal SHA-256", theme, seal_cb))
+                                .child(outline_btn(("eln-pdf", idx), "Export PDF", theme, pdf_cb))
                                 .child(outline_btn(("eln-copy", idx), "Copy Digest", theme, copy_cb))
                                 .child(outline_btn(("eln-del", idx), "Delete", theme, del_cb)),
                         ),
@@ -591,6 +598,79 @@ pub fn render_biostats_studio<V: 'static>(
             ),
     );
 
+    let roc_demo = compute_roc_auc(&[
+        (0.96, true), (0.91, true), (0.84, true), (0.77, true),
+        (0.68, false), (0.62, true), (0.51, false), (0.44, false), (0.33, false), (0.19, false),
+    ]);
+    let km_demo = kaplan_meier_log_rank(&[
+        SurvivalObs { time: 2.0, event: true, group: 0 },
+        SurvivalObs { time: 3.0, event: true, group: 0 },
+        SurvivalObs { time: 5.0, event: true, group: 0 },
+        SurvivalObs { time: 6.0, event: false, group: 0 },
+        SurvivalObs { time: 7.0, event: true, group: 0 },
+        SurvivalObs { time: 12.0, event: true, group: 1 },
+        SurvivalObs { time: 15.0, event: false, group: 1 },
+        SurvivalObs { time: 18.0, event: true, group: 1 },
+        SurvivalObs { time: 22.0, event: false, group: 1 },
+        SurvivalObs { time: 25.0, event: true, group: 1 },
+    ]);
+
+    if let (Some(roc), Some(km)) = (roc_demo, km_demo) {
+        root = root.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(280.0))
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.onyx)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(div().text_xs().text_color(theme.accent).child("ROC-AUC (HANLEY-MCNEIL SE & YOUDEN J)"))
+                        .child(div().text_xs().text_color(theme.snow).child(format!(
+                            "AUC = {:.3} (95% CI [{:.2}, {:.2}]) · SE = {:.4}",
+                            roc.auc, roc.ci95_low, roc.ci95_high, roc.se_hanley_mcneil
+                        )))
+                        .child(div().text_xs().text_color(theme.fog).child(format!(
+                            "Optimal Threshold = {:.2} (J = {:.2}, Sens = {:.0}%, Spec = {:.0}%)",
+                            roc.optimal_threshold, roc.optimal_youden_j, roc.optimal_sensitivity * 100.0, roc.optimal_specificity * 100.0
+                        ))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(280.0))
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.onyx)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(div().text_xs().text_color(theme.accent).child("KAPLAN-MEIER SURVIVAL & MANTEL-COX LOG-RANK"))
+                        .child(div().text_xs().text_color(theme.snow).child(format!(
+                            "Median A = {:.1} · Median B = {:.1} | χ² = {:.2}, p = {:.4}",
+                            km.group_a.median_survival.unwrap_or(0.0),
+                            km.group_b.as_ref().and_then(|g| g.median_survival).unwrap_or(0.0),
+                            km.log_rank_chi2.unwrap_or(0.0),
+                            km.log_rank_p.unwrap_or(1.0)
+                        )))
+                        .child(div().text_xs().text_color(theme.fog).child(format!(
+                            "Approx Hazard Ratio (Arm B / Arm A) = {:.3}",
+                            km.hazard_ratio_approx.unwrap_or(1.0)
+                        ))),
+                ),
+        );
+    }
+
     root.into_any_element()
 }
 
@@ -602,11 +682,13 @@ pub fn render_rebuttal_studio<V: 'static>(
     on_cycle_status: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
     on_delete: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
     on_copy_latex: impl Fn(&mut V, String, &mut gpui::Context<V>) + Copy + 'static,
+    on_export_pdf: impl Fn(&mut V, &mut gpui::Context<V>) + Copy + 'static,
 ) -> AnyElement {
     let latex_preview = export_rebuttal_latex("Manuscript Revision", items);
     let add_cb = cx.listener(move |this, _, _, cx| on_add(this, cx));
     let copy_tex = latex_preview.clone();
     let copy_cb = cx.listener(move |this, _, _, cx| on_copy_latex(this, copy_tex.clone(), cx));
+    let pdf_cb = cx.listener(move |this, _, _, cx| on_export_pdf(this, cx));
 
     let mut root = div()
         .id("rebuttal-studio-scroll")
@@ -644,6 +726,7 @@ pub fn render_rebuttal_studio<V: 'static>(
                         .flex()
                         .gap_2()
                         .child(solid_btn("reb-add", "+ Add Comment", theme, add_cb))
+                        .child(outline_btn("reb-pdf", "Export PDF", theme, pdf_cb))
                         .child(outline_btn("reb-copy-tex", "Copy LaTeX", theme, copy_cb)),
                 ),
         );

@@ -30,6 +30,9 @@ import {
   exportJournalClubBrief,
   formatCitation,
   formatCitationHTML,
+  parseBibTeX,
+  parseCSLJSON,
+  parseRIS,
 } from "../engines/parityEngines";
 import { mergeReadingPacketPdf } from "./pdf/pdfExporter";
 import { downloadTextFile, loadPDFBlob, savePDFBlob } from "../services/storage";
@@ -90,7 +93,63 @@ export function LibraryWorkspace({
   const [checkedIDs, setCheckedIDs] = useState<string[]>([]);
   const [buildingPacket, setBuildingPacket] = useState(false);
   const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
+  const [dragImportOver, setDragImportOver] = useState(false);
   const justAttachedRef = useRef<{ id: string; blob: Blob } | null>(null);
+
+  const handleLibraryFileDrop = async (files: FileList | null) => {
+    setDragImportOver(false);
+    if (!files || files.length === 0) return;
+    let importedPapers = 0;
+    let importedPdfs = 0;
+    for (const file of Array.from(files)) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".bib") || lower.endsWith(".ris") || lower.endsWith(".json")) {
+        const text = await file.text();
+        const parsed = lower.endsWith(".ris")
+          ? parseRIS(text)
+          : lower.endsWith(".json")
+            ? parseCSLJSON(text)
+            : parseBibTeX(text);
+        for (const p of parsed) {
+          onAddPub(p);
+          importedPapers++;
+        }
+      } else if (lower.endsWith(".pdf") || file.type === "application/pdf") {
+        const stem = file.name.replace(/\.pdf$/i, "");
+        const newPub: Publication = {
+          id: crypto.randomUUID(),
+          title: stem.replace(/[_-]+/g, " ").trim() || "Dropped PDF",
+          authors: "Local PDF",
+          year: new Date().getFullYear(),
+          venue: "Local PDF",
+          citekey: stem.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 24) || `pdf${Date.now()}`,
+          abstractText: "",
+          tags: ["local-pdf"],
+          isFavorite: false,
+          inReadingQueue: true,
+          integrityStatus: "unchecked",
+          integrityNote: "Imported via local PDF drag-and-drop.",
+          evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+          notes: "",
+          hasLocalPDF: true,
+          localPDFName: file.name,
+          createdAt: new Date().toISOString(),
+        };
+        await savePDFBlob(newPub.id, file);
+        justAttachedRef.current = { id: newPub.id, blob: file };
+        onAddPub(newPub);
+        onSelect(newPub.id);
+        importedPdfs++;
+      }
+    }
+    if (importedPapers > 0 || importedPdfs > 0) {
+      onToast(
+        `Imported ${importedPapers} reference(s)${importedPdfs > 0 ? ` and ${importedPdfs} local PDF(s)` : ""}.`
+      );
+    } else {
+      onToast("Drop .bib, .ris, .json (CSL-JSON), or .pdf files to import into your local library.");
+    }
+  };
 
   const activeCollection = filter.startsWith("col:")
     ? collections.find(c => c.id === filter.slice(4)) ?? null
@@ -685,8 +744,25 @@ export function LibraryWorkspace({
           </div>
         )}
 
-        {/* Workspace Content */}
-        <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg)]">
+        {/* Workspace Content (with drag-and-drop .bib / .ris / .json / .pdf library import in List/Matrix modes) */}
+        <div
+          className={`relative min-h-0 flex-1 overflow-auto bg-[var(--bg)] ${
+            dragImportOver && mode !== "pdf" ? "ring-2 ring-inset ring-[var(--accent)]" : ""
+          }`}
+          onDragOver={e => {
+            if (mode !== "pdf") {
+              e.preventDefault();
+              setDragImportOver(true);
+            }
+          }}
+          onDragLeave={() => setDragImportOver(false)}
+          onDrop={e => {
+            if (mode !== "pdf") {
+              e.preventDefault();
+              void handleLibraryFileDrop(e.dataTransfer?.files ?? null);
+            }
+          }}
+        >
           {mode === "list" &&
             (filtered.length === 0 ? (
               <div className="flex h-full min-h-[260px] flex-col items-center justify-center p-8 text-center">

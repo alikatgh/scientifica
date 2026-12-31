@@ -3,7 +3,8 @@
 
 use scientifica_core::biostats::{
     benjamini_hochberg_fdr, compute_roc_auc, dersimonian_laird, descriptive_stats,
-    kaplan_meier_log_rank, render_ascii_forest_plot, welch_t_test, MetaStudy, SurvivalObs,
+    kaplan_meier_log_rank, render_ascii_forest_plot, required_sample_size_two_sample,
+    welch_t_test, MetaStudy, SurvivalObs,
 };
 use scientifica_core::chemistry::formula_molar_mass;
 use scientifica_core::citations::{
@@ -112,6 +113,9 @@ fn print_usage() {
            scientifica stats meta <L:ES:SE;...>            DerSimonian-Laird meta-analysis + ASCII Forest Plot\n\
            scientifica stats roc <SCORE:0|1,...>           Exact tie-aware ROC-AUC, Hanley-McNeil 95% CI & Youden J\n\
            scientifica stats survival <A_T:E,...> [B_T:E]  Kaplan-Meier survival curve + Mantel-Cox Log-Rank test\n\
+           scientifica stats power <D> [--alpha 0.05] [--power 0.80] Required two-arm sample size per group\n\
+           scientifica eln export-pdf <ENTRY_ID> <OUT.pdf> Export stored SQLite ELN record to SHA-256 Witnessed PDF\n\
+           scientifica rebuttal export-pdf <OUT.pdf>       Export stored SQLite referee rebuttals to camera-ready PDF\n\
            scientifica sha256 <FILE>                       Compute RFC-6234 SHA-256 provenance digest",
         env!("CARGO_PKG_VERSION")
     );
@@ -568,6 +572,73 @@ fn main() {
                     process::exit(1);
                 }
             }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("power") && args.len() >= 3 => {
+            let d: f64 = args[2].parse().unwrap_or(f64::NAN);
+            let alpha: f64 = args.windows(2).find(|w| w[0] == "--alpha").and_then(|w| w[1].parse().ok()).unwrap_or(0.05);
+            let power: f64 = args.windows(2).find(|w| w[0] == "--power").and_then(|w| w[1].parse().ok()).unwrap_or(0.80);
+            match required_sample_size_two_sample(d, alpha, power) {
+                Some(r) => println!(
+                    "Two-sample power (d = {:.2}, two-sided alpha = {:.3}, power = {:.0}%): n = {} per arm ({} total)",
+                    r.effect_size_d, r.alpha, r.target_power * 100.0, r.n_per_group, r.total_sample_size
+                ),
+                None => {
+                    eprintln!("Invalid parameters. Usage: scientifica stats power <COHENS_D> [--alpha 0.05] [--power 0.80]");
+                    process::exit(1);
+                }
+            }
+        }
+        "eln" if args.get(1).map(String::as_str) == Some("export-pdf") && args.len() >= 4 => {
+            let store = open_store();
+            let entries = store.list_lab_entries().unwrap_or_default();
+            let target = entries
+                .iter()
+                .find(|e| e.id == args[2] || e.title.to_lowercase().contains(&args[2].to_lowercase()))
+                .or_else(|| if args[2] == "latest" { entries.first() } else { None });
+            let Some(entry) = target else {
+                eprintln!("ELN entry '{}' not found in {}.", args[2], default_db_path().display());
+                process::exit(1);
+            };
+            let digest = entry.sealed_sha256.clone().unwrap_or_else(|| entry.compute_digest());
+            let footer = format!("SHA-256 Witness: {}...", digest.chars().take(40).collect::<String>());
+            let sections = vec![
+                ("1. Provenance".into(), format!("ID: {}\nStatus: {}\nUpdated: {}\nSHA-256: {}", entry.id, entry.status, entry.updated_at, digest)),
+                ("2. Hypothesis".into(), entry.hypothesis.clone()),
+                ("3. Protocol & Methods".into(), entry.protocol.clone()),
+                ("4. Observations & Results".into(), entry.observations.clone()),
+                ("5. Parameters (JSON)".into(), entry.parameters_json.clone()),
+            ];
+            let pdf = render_formatted_report_pdf(
+                &entry.title,
+                &format!("Electronic Lab Notebook · {}", entry.status),
+                &footer,
+                &sections,
+            );
+            fs::write(&args[3], &pdf).unwrap_or_else(|e| { eprintln!("Write error: {}", e); process::exit(1); });
+            println!("Exported Witnessed ELN PDF -> {} ({} bytes)", args[3], pdf.len());
+        }
+        "rebuttal" if args.get(1).map(String::as_str) == Some("export-pdf") && args.len() >= 3 => {
+            let store = open_store();
+            let items = store.list_rebuttals().unwrap_or_default();
+            let mut sections = vec![(
+                "Cover Letter".into(),
+                "We thank the Editor and Reviewers for their constructive feedback. Point-by-point responses follow below.".into(),
+            )];
+            for it in &items {
+                let cites = if it.citekeys.is_empty() { String::new() } else { format!("\n\nSupporting References: {}", it.citekeys.join(", ")) };
+                sections.push((
+                    format!("{} ({} · {})", it.reviewer_code, it.severity, it.status),
+                    format!("Reviewer Comment:\n{}\n\nAuthor Response:\n{}{}", it.comment, it.response, cites),
+                ));
+            }
+            let pdf = render_formatted_report_pdf(
+                "Response to Reviewers",
+                &format!("Point-by-Point Referee Rebuttal · {} item(s)", items.len()),
+                "Generated locally by Scientifica",
+                &sections,
+            );
+            fs::write(&args[2], &pdf).unwrap_or_else(|e| { eprintln!("Write error: {}", e); process::exit(1); });
+            println!("Exported Rebuttal PDF ({} item(s)) -> {} ({} bytes)", items.len(), args[2], pdf.len());
         }
         "bib" if args.len() >= 2 => match args[1].as_str() {
             "check" if args.len() >= 3 => {

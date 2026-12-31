@@ -246,6 +246,92 @@ pub fn normal_two_tailed_p(z: f64) -> f64 {
     erfc_approx(z.abs() / std::f64::consts::SQRT_2).clamp(0.0, 1.0)
 }
 
+/// Acklam inverse standard normal CDF (accurate to ~1e-9).
+pub fn inverse_standard_normal(p: f64) -> f64 {
+    let c0 = p.clamp(1e-15, 1.0 - 1e-15);
+    const A: [f64; 6] = [
+        -39.696_830_286_653_76,
+        220.946_098_424_520_5,
+        -275.928_510_446_968_7,
+        138.357_751_867_269_0,
+        -30.664_798_066_147_16,
+        2.506_628_277_459_239,
+    ];
+    const B: [f64; 5] = [
+        -54.476_098_798_224_06,
+        161.585_836_858_040_9,
+        -155.698_979_859_886_6,
+        66.801_311_887_719_72,
+        -13.280_681_552_885_72,
+    ];
+    const C: [f64; 6] = [
+        -7.784_894_002_430_293e-3,
+        -0.322_396_458_041_136_5,
+        -2.400_758_277_161_838,
+        -2.549_732_539_343_734,
+        4.374_664_141_464_968,
+        2.938_163_982_698_783,
+    ];
+    const D: [f64; 4] = [
+        7.784_695_709_041_462e-3,
+        0.322_467_129_070_039_8,
+        2.445_134_137_142_996,
+        3.754_408_661_907_416,
+    ];
+    if c0 < 0.02425 {
+        let q = (-2.0 * c0.ln()).sqrt();
+        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    } else if c0 <= 1.0 - 0.02425 {
+        let q = c0 - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    } else {
+        let q = (-2.0 * (1.0 - c0).ln()).sqrt();
+        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PowerSampleSizeResult {
+    pub effect_size_d: f64,
+    pub alpha: f64,
+    pub target_power: f64,
+    pub n_per_group: usize,
+    pub total_sample_size: usize,
+}
+
+/// Two-sample continuous statistical power sample-size calculator (`n = ceil(2 * ((z_a + z_b) / d)^2)`).
+pub fn required_sample_size_two_sample(
+    effect_d: f64,
+    alpha: f64,
+    target_power: f64,
+) -> Option<PowerSampleSizeResult> {
+    if !effect_d.is_finite()
+        || !alpha.is_finite()
+        || !target_power.is_finite()
+        || effect_d.abs() < 1e-4
+        || alpha <= 0.0
+        || alpha >= 1.0
+        || target_power <= 0.0
+        || target_power >= 1.0
+    {
+        return None;
+    }
+    let z_a = inverse_standard_normal(1.0 - alpha / 2.0);
+    let z_b = inverse_standard_normal(target_power);
+    let n = (2.0 * ((z_a + z_b) / effect_d.abs()).powi(2)).ceil().max(2.0) as usize;
+    Some(PowerSampleSizeResult {
+        effect_size_d: effect_d.abs(),
+        alpha,
+        target_power,
+        n_per_group: n,
+        total_sample_size: n * 2,
+    })
+}
+
 /// Exact upper-tail p-value for the Snedecor-Fisher F(df1, df2) distribution.
 pub fn f_upper_tail_p(f: f64, df1: f64, df2: f64) -> f64 {
     if !f.is_finite() || !df1.is_finite() || !df2.is_finite() || df1 <= 0.0 || df2 <= 0.0 || f < 0.0 {
@@ -859,5 +945,9 @@ mod tests {
         assert!(km.log_rank_chi2.unwrap() > 5.0);
         assert!(km.log_rank_p.unwrap() < 0.025);
         assert!(km.hazard_ratio_approx.unwrap() < 0.4);
+
+        let pwr = required_sample_size_two_sample(0.5, 0.05, 0.80).unwrap();
+        assert_eq!(pwr.n_per_group, 63);
+        assert_eq!(pwr.total_sample_size, 126);
     }
 }
