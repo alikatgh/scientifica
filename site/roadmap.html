@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.5.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.6.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -84,43 +84,43 @@
               <td>Shared Rust Core &amp; CLI</td>
               <td><code>crates/scientifica-core</code> + <code>scientifica-cli</code> (SQLite WAL/FTS5, ISO 32000 PDF 1.4&ndash;1.7, C-ABI &amp; UDL)</td>
               <td>Quantitative engines, BibTeX/RIS/CSL-JSON, PDF Preflight/Optimizer/AcroForm/Outlines, air-gapped HPC CLI</td>
-              <td class="status-pass">Shipped (v4.5.0)</td>
+              <td class="status-pass">Shipped (v4.6.0)</td>
             </tr>
             <tr>
               <td>Linux &amp; Windows Desktop</td>
               <td><code>crates/scientifica-desktop</code> (Zed GPUI 0.3 + PDFium + <code>pdf_pro</code>)</td>
               <td>Native Vulkan/DX12 3-pane library, PDFium tile viewer, Pin Page Peek, binary PDF Pro &amp; offline studios</td>
-              <td class="status-pass">Shipped (v4.5.0)</td>
+              <td class="status-pass">Shipped (v4.6.0)</td>
             </tr>
             <tr>
               <td>macOS Native</td>
               <td>SwiftUI + AppKit + PDFKit/CoreGraphics + <code>ScientificaCore</code> + Keychain</td>
               <td>Native macOS PDF Pro studio, interactive Organize/Preflight/Fill &amp; Sign, Live <code>.bib</code> sync, PRISMA/ELN/Biostats</td>
-              <td class="status-pass">Shipped (v4.5.0)</td>
+              <td class="status-pass">Shipped (v4.6.0)</td>
             </tr>
             <tr>
               <td>Browser Workbench (PWA)</td>
               <td><code>web-app/</code> (TypeScript, React, IndexedDB, <code>pdfjs-dist</code>, lazy <code>pdf-lib</code>)</td>
               <td>Zero-install offline browser studio at <a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a></td>
-              <td class="status-pass">Live (v4.5.0)</td>
+              <td class="status-pass">Live (v4.6.0)</td>
             </tr>
             <tr>
               <td>Lab Rooms &amp; Gateway DLP</td>
               <td><code>collab-worker/</code> (SQLite DO + OA PDF relay) + <code>gateway-worker/</code></td>
               <td>Blind dual-reviewer PRISMA rooms, legal OA PDF relay &amp; institutional JSON PHI/secret redaction</td>
-              <td class="status-pass">Live (v4.5.0)</td>
+              <td class="status-pass">Live (v4.6.0)</td>
             </tr>
             <tr>
               <td>iOS &amp; iPadOS Companion</td>
               <td><code>Sources/ScientificaMobile/</code> sharing <code>ScientificaCore</code> (PDFKit + SwiftUI)</td>
               <td>Mobile PDF Pro studio (Fill &amp; Sign, Bulk Redact, Preflight, Optimizer, Audit), PRISMA &amp; ELN</td>
-              <td class="status-pass">Verified (v4.5.0)</td>
+              <td class="status-pass">Verified (v4.6.0)</td>
             </tr>
             <tr>
               <td>Android Companion</td>
               <td><code>android/</code> (Kotlin, Jetpack Compose, <code>PdfRenderer</code>, <code>PdfDocument</code>, <code>PdfBinaryProEngine</code>)</td>
               <td>Full-text PDF Search, Forensic Audit, On-Page Markup Canvas, Preflight, Optimizer, AcroForms &amp; Organize</td>
-              <td class="status-pass">Verified (v4.5.0)</td>
+              <td class="status-pass">Verified (v4.6.0)</td>
             </tr>
           </tbody>
         </table>
@@ -190,7 +190,12 @@
               <td class="status-pass">Shipped</td>
             </tr>
             <tr>
-              <td class="col-mono">v4.6+</td>
+              <td class="col-mono">v4.6.0</td>
+              <td>Exact 2&times;2 Fisher's Exact / Pearson &amp; Yates &chi;&sup2; (Woolf 95% OR &amp; Katz 95% RR CIs, Haldane +0.5, ARR/NNT) and Paired <em>t</em>-Test / Tie-Corrected Wilcoxon Signed-Rank / Bland&ndash;Altman Method Agreement (Canvas + publication SVG plots) across all 6 runtimes + full <code>scientifica_core.h</code> C-ABI sync (<code>153/153</code> tests).</td>
+              <td class="status-pass">Shipped</td>
+            </tr>
+            <tr>
+              <td class="col-mono">v4.7+</td>
               <td>Signed App Store Connect (macOS/iOS) &amp; Google Play Closed Testing store distributions, Linux <code>.deb</code>/<code>.rpm</code>/AppImage &amp; Windows Winget installers, Jupyter/Quarto/RStudio live citation bridge.</td>
               <td class="col-mono">Next</td>
             </tr>
@@ -201,7 +206,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.5.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.6.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

@@ -1266,6 +1266,302 @@ pub fn one_way_anova_tukey(groups: &[(String, Vec<f64>)]) -> Option<AnovaResult>
     })
 }
 
+// ---------------------------------------------------------------------------
+// Exact 2x2 Contingency Table (Fisher's Exact, Pearson/Yates Chi2, Woolf OR & Katz RR 95% CIs)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Contingency2x2ExactResult {
+    pub a: u64,
+    pub b: u64,
+    pub c: u64,
+    pub d: u64,
+    pub total_n: u64,
+    pub chi2_pearson: f64,
+    pub chi2_pearson_p: f64,
+    pub chi2_yates: f64,
+    pub chi2_yates_p: f64,
+    pub fisher_exact_p: f64,
+    pub odds_ratio: f64,
+    pub or_ci95_low: f64,
+    pub or_ci95_high: f64,
+    pub risk_ratio: f64,
+    pub rr_ci95_low: f64,
+    pub rr_ci95_high: f64,
+    pub risk_exposed: f64,
+    pub risk_unexposed: f64,
+    pub arr: f64,
+    pub nnt: Option<f64>,
+    pub sensitivity: f64,
+    pub specificity: f64,
+    pub ppv: f64,
+    pub npv: f64,
+    pub mcc: f64,
+    pub haldane_corrected: bool,
+}
+
+fn log_choose_u64(n: u64, k: u64) -> f64 {
+    if k > n {
+        return f64::NEG_INFINITY;
+    }
+    ln_gamma((n as f64) + 1.0) - ln_gamma((k as f64) + 1.0) - ln_gamma(((n - k) as f64) + 1.0)
+}
+
+/// Exact two-tailed Fisher's Exact test, Pearson/Yates Chi-Square, Woolf 95% OR CI,
+/// Katz 95% RR CI, ARR/NNT, and diagnostic accuracy metrics for a 2x2 table:
+/// row 1 (exposed/test+): [a, b], row 2 (unexposed/test-): [c, d].
+pub fn contingency_2x2_exact(a: u64, b: u64, c: u64, d: u64) -> Option<Contingency2x2ExactResult> {
+    let total_n = a.checked_add(b)?.checked_add(c)?.checked_add(d)?;
+    if total_n == 0 {
+        return None;
+    }
+    let r1 = a + b;
+    let r2 = c + d;
+    let c1 = a + c;
+    let c2 = b + d;
+    let nf = total_n as f64;
+    let af = a as f64;
+    let bf = b as f64;
+    let cf = c as f64;
+    let df_cell = d as f64;
+    let denom = (r1 as f64) * (r2 as f64) * (c1 as f64) * (c2 as f64);
+    let det = af * df_cell - bf * cf;
+
+    let (chi2_pearson, chi2_pearson_p, chi2_yates, chi2_yates_p, mcc) = if denom > 0.0 {
+        let cp = nf * det * det / denom;
+        let y_abs = (det.abs() - 0.5 * nf).max(0.0);
+        let cy = nf * y_abs * y_abs / denom;
+        (
+            cp,
+            chi_square_upper_tail_p(cp, 1.0),
+            cy,
+            chi_square_upper_tail_p(cy, 1.0),
+            det / denom.sqrt(),
+        )
+    } else {
+        (0.0, 1.0, 0.0, 1.0, 0.0)
+    };
+
+    let lo = c1.saturating_sub(r2);
+    let hi = r1.min(c1);
+    let fisher_exact_p = if hi >= lo && (hi - lo) <= 100_000 {
+        let log_den = log_choose_u64(total_n, c1);
+        let p_obs = (log_choose_u64(r1, a) + log_choose_u64(r2, c1 - a) - log_den).exp();
+        let mut p_sum = 0.0f64;
+        for k in lo..=hi {
+            let pk = (log_choose_u64(r1, k) + log_choose_u64(r2, c1 - k) - log_den).exp();
+            if pk <= p_obs * (1.0 + 1e-12) + 1e-15 {
+                p_sum += pk;
+            }
+        }
+        p_sum.clamp(0.0, 1.0)
+    } else {
+        chi2_pearson_p
+    };
+
+    let haldane_corrected = a == 0 || b == 0 || c == 0 || d == 0;
+    let (aa, bb, cc, dd) = if haldane_corrected {
+        (af + 0.5, bf + 0.5, cf + 0.5, df_cell + 0.5)
+    } else {
+        (af, bf, cf, df_cell)
+    };
+    let z = 1.959_963_984_54;
+    let odds_ratio = (aa * dd) / (bb * cc);
+    let se_ln_or = (1.0 / aa + 1.0 / bb + 1.0 / cc + 1.0 / dd).sqrt();
+    let or_ci95_low = (odds_ratio.ln() - z * se_ln_or).exp();
+    let or_ci95_high = (odds_ratio.ln() + z * se_ln_or).exp();
+
+    let p1c = aa / (aa + bb);
+    let p2c = cc / (cc + dd);
+    let risk_ratio = p1c / p2c;
+    let se_ln_rr = ((1.0 / aa - 1.0 / (aa + bb)) + (1.0 / cc - 1.0 / (cc + dd)))
+        .max(0.0)
+        .sqrt();
+    let rr_ci95_low = (risk_ratio.ln() - z * se_ln_rr).exp();
+    let rr_ci95_high = (risk_ratio.ln() + z * se_ln_rr).exp();
+
+    let risk_exposed = if r1 > 0 { af / (r1 as f64) } else { 0.0 };
+    let risk_unexposed = if r2 > 0 { cf / (r2 as f64) } else { 0.0 };
+    let arr = risk_unexposed - risk_exposed;
+    let nnt = if arr.abs() > 1e-12 {
+        Some(1.0 / arr)
+    } else {
+        None
+    };
+
+    Some(Contingency2x2ExactResult {
+        a,
+        b,
+        c,
+        d,
+        total_n,
+        chi2_pearson,
+        chi2_pearson_p,
+        chi2_yates,
+        chi2_yates_p,
+        fisher_exact_p,
+        odds_ratio,
+        or_ci95_low,
+        or_ci95_high,
+        risk_ratio,
+        rr_ci95_low,
+        rr_ci95_high,
+        risk_exposed,
+        risk_unexposed,
+        arr,
+        nnt,
+        sensitivity: if c1 > 0 { af / (c1 as f64) } else { 0.0 },
+        specificity: if c2 > 0 { df_cell / (c2 as f64) } else { 0.0 },
+        ppv: if r1 > 0 { af / (r1 as f64) } else { 0.0 },
+        npv: if r2 > 0 { df_cell / (r2 as f64) } else { 0.0 },
+        mcc,
+        haldane_corrected,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Paired Student's t-Test, Tie-Corrected Wilcoxon Signed-Rank & Bland-Altman
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairedAgreementResult {
+    pub n_pairs: usize,
+    pub mean_diff: f64,
+    pub sd_diff: f64,
+    pub sem_diff: f64,
+    pub df: f64,
+    pub t_stat: f64,
+    pub t_p_two_tailed: f64,
+    pub diff_ci95_low: f64,
+    pub diff_ci95_high: f64,
+    pub cohens_dz: f64,
+    pub wilcoxon_non_zero_n: usize,
+    pub wilcoxon_w_plus: f64,
+    pub wilcoxon_w_minus: f64,
+    pub wilcoxon_w: f64,
+    pub wilcoxon_z: f64,
+    pub wilcoxon_p: f64,
+    pub rank_biserial_r: f64,
+    pub ba_bias: f64,
+    pub ba_sd: f64,
+    pub ba_loa_low: f64,
+    pub ba_loa_high: f64,
+    pub proportional_bias_slope: Option<f64>,
+    pub proportional_bias_p: Option<f64>,
+}
+
+/// Paired Student's t-test (diff = post - pre), tie-corrected Wilcoxon signed-rank test,
+/// and Bland-Altman method agreement (bias, 95% Limits of Agreement, proportional bias).
+pub fn paired_t_wilcoxon_bland_altman(pre: &[f64], post: &[f64]) -> Option<PairedAgreementResult> {
+    let pairs: Vec<(f64, f64)> = pre
+        .iter()
+        .zip(post.iter())
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .map(|(&x, &y)| (x, y))
+        .collect();
+    let n = pairs.len();
+    if n < 2 {
+        return None;
+    }
+    let nf = n as f64;
+    let diffs: Vec<f64> = pairs.iter().map(|(x, y)| y - x).collect();
+    let means: Vec<f64> = pairs.iter().map(|(x, y)| 0.5 * (x + y)).collect();
+
+    let mean_diff = diffs.iter().sum::<f64>() / nf;
+    let var_diff = diffs.iter().map(|d| (d - mean_diff).powi(2)).sum::<f64>() / (nf - 1.0);
+    let sd_diff = var_diff.max(0.0).sqrt();
+    let sem_diff = sd_diff / nf.sqrt();
+    let df = (n - 1) as f64;
+    let t_stat = if sem_diff > 1e-15 {
+        mean_diff / sem_diff
+    } else {
+        0.0
+    };
+    let t_p_two_tailed = if sem_diff > 1e-15 {
+        student_t_two_tailed_p(t_stat, df)
+    } else if mean_diff.abs() > 1e-15 {
+        0.0
+    } else {
+        1.0
+    };
+    let t_crit = student_t_crit_95(df);
+    let diff_ci95_low = mean_diff - t_crit * sem_diff;
+    let diff_ci95_high = mean_diff + t_crit * sem_diff;
+    let cohens_dz = if sd_diff > 1e-15 {
+        mean_diff / sd_diff
+    } else {
+        0.0
+    };
+
+    // Wilcoxon signed-rank (exclude exact zero differences)
+    let nz: Vec<f64> = diffs.iter().copied().filter(|d| d.abs() > 1e-12).collect();
+    let m = nz.len();
+    let (wilcoxon_w_plus, wilcoxon_w_minus, wilcoxon_w, wilcoxon_z, wilcoxon_p, rank_biserial_r) =
+        if m == 0 {
+            (0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        } else {
+            let abs_d: Vec<f64> = nz.iter().map(|d| d.abs()).collect();
+            let (ranks, tie_cubic_sum) = average_ranks_and_ties(&abs_d);
+            let mut w_plus = 0.0f64;
+            let mut w_minus = 0.0f64;
+            for (&d, &r) in nz.iter().zip(ranks.iter()) {
+                if d > 0.0 {
+                    w_plus += r;
+                } else {
+                    w_minus += r;
+                }
+            }
+            let mf = m as f64;
+            let mean_w = mf * (mf + 1.0) / 4.0;
+            let var_w = ((mf * (mf + 1.0) * (2.0 * mf + 1.0)) - 0.5 * tie_cubic_sum) / 24.0;
+            let z_val = if var_w > 1e-15 {
+                let delta = w_plus - mean_w;
+                let mag = (delta.abs() - 0.5).max(0.0) / var_w.sqrt();
+                if delta >= 0.0 { mag } else { -mag }
+            } else {
+                0.0
+            };
+            let wp = if var_w > 1e-15 {
+                normal_two_tailed_p(z_val)
+            } else {
+                1.0
+            };
+            let rb = (w_plus - w_minus) / (mf * (mf + 1.0) / 2.0);
+            (w_plus, w_minus, w_plus.min(w_minus), z_val, wp, rb)
+        };
+
+    let z95 = 1.959_963_984_54;
+    let ba_loa_low = mean_diff - z95 * sd_diff;
+    let ba_loa_high = mean_diff + z95 * sd_diff;
+    let prop_reg = correlation_and_regression(&means, &diffs);
+
+    Some(PairedAgreementResult {
+        n_pairs: n,
+        mean_diff,
+        sd_diff,
+        sem_diff,
+        df,
+        t_stat,
+        t_p_two_tailed,
+        diff_ci95_low,
+        diff_ci95_high,
+        cohens_dz,
+        wilcoxon_non_zero_n: m,
+        wilcoxon_w_plus,
+        wilcoxon_w_minus,
+        wilcoxon_w,
+        wilcoxon_z,
+        wilcoxon_p,
+        rank_biserial_r,
+        ba_bias: mean_diff,
+        ba_sd: sd_diff,
+        ba_loa_low,
+        ba_loa_high,
+        proportional_bias_slope: prop_reg.as_ref().map(|r| r.slope),
+        proportional_bias_p: prop_reg.as_ref().map(|r| r.pearson_p),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1371,5 +1667,37 @@ mod tests {
         assert!(anova.p_value < 1e-6);
         assert_eq!(anova.pairwise.len(), 3);
         assert!(anova.pairwise.iter().all(|p| p.holm_p < 0.001));
+    }
+
+    #[test]
+    fn contingency_2x2_exact_and_paired_bland_altman_verify() {
+        // Classic Lady Tasting Tea / clinical 2x2: a=18, b=7, c=6, d=19
+        let c = contingency_2x2_exact(18, 7, 6, 19).unwrap();
+        assert_eq!(c.total_n, 50);
+        assert!((c.odds_ratio - 8.142857).abs() < 1e-4);
+        assert!(c.or_ci95_low > 2.2 && c.or_ci95_high < 30.0);
+        assert!((c.risk_ratio - 3.0).abs() < 1e-6);
+        assert!(c.fisher_exact_p < 0.002);
+        assert!(c.chi2_pearson > 10.0 && c.chi2_pearson_p < 0.002);
+        assert!(c.chi2_yates < c.chi2_pearson);
+        assert!(!c.haldane_corrected);
+
+        // Zero-cell table triggers Haldane-Anscombe +0.5 correction with finite CI
+        let z = contingency_2x2_exact(10, 0, 2, 8).unwrap();
+        assert!(z.haldane_corrected);
+        assert!(z.odds_ratio.is_finite() && z.or_ci95_high.is_finite());
+        assert!(z.fisher_exact_p < 0.001);
+
+        // Paired before/after with Bland-Altman LoA
+        let pre = [100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0];
+        let post = [104.0, 115.0, 126.0, 134.0, 146.0, 155.0, 166.0, 174.0];
+        let pa = paired_t_wilcoxon_bland_altman(&pre, &post).unwrap();
+        assert_eq!(pa.n_pairs, 8);
+        assert!((pa.mean_diff - 5.0).abs() < 1e-9);
+        assert!(pa.t_stat > 15.0 && pa.t_p_two_tailed < 1e-5);
+        assert!((pa.wilcoxon_w_plus - 36.0).abs() < 1e-9);
+        assert!(pa.wilcoxon_p < 0.02);
+        assert!((pa.rank_biserial_r - 1.0).abs() < 1e-9);
+        assert!(pa.ba_loa_low < pa.ba_bias && pa.ba_loa_high > pa.ba_bias);
     }
 }

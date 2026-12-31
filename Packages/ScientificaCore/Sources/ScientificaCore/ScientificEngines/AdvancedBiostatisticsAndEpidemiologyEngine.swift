@@ -699,4 +699,216 @@ public enum AdvancedBiostatisticsEngine {
         let hr: Double? = (o1 > 0 && e1 > 0 && e2 > 0) ? (o2 / e2) / (o1 / e1) : nil
         return KaplanMeierResult(groupA: groupA, groupB: groupB, logRankChi2: chi2, logRankP: pVal, hazardRatioApprox: hr)
     }
+
+    // MARK: - Exact 2x2 Contingency (Fisher's Exact, Pearson/Yates Chi2, Woolf OR & Katz RR 95% CIs)
+
+    public struct Contingency2x2ExactResult: Sendable, Equatable {
+        public let a: Int
+        public let b: Int
+        public let c: Int
+        public let d: Int
+        public let totalN: Int
+        public let chi2Pearson: Double
+        public let chi2PearsonP: Double
+        public let chi2Yates: Double
+        public let chi2YatesP: Double
+        public let fisherExactP: Double
+        public let oddsRatio: Double
+        public let orCI95Low: Double
+        public let orCI95High: Double
+        public let riskRatio: Double
+        public let rrCI95Low: Double
+        public let rrCI95High: Double
+        public let riskExposed: Double
+        public let riskUnexposed: Double
+        public let arr: Double
+        public let nnt: Double?
+        public let sensitivity: Double
+        public let specificity: Double
+        public let ppv: Double
+        public let npv: Double
+        public let mcc: Double
+        public let haldaneCorrected: Bool
+    }
+
+    public static func contingency2x2Exact(a: Int, b: Int, c: Int, d: Int) -> Contingency2x2ExactResult? {
+        guard a >= 0, b >= 0, c >= 0, d >= 0 else { return nil }
+        let totalN = a + b + c + d
+        guard totalN > 0 else { return nil }
+        let r1 = a + b, r2 = c + d, c1 = a + c, c2 = b + d
+        let nf = Double(totalN), af = Double(a), bf = Double(b), cf = Double(c), df = Double(d)
+        let denom = Double(r1) * Double(r2) * Double(c1) * Double(c2)
+        let det = af * df - bf * cf
+
+        let chi2Pearson: Double
+        let chi2PearsonP: Double
+        let chi2Yates: Double
+        let chi2YatesP: Double
+        let mcc: Double
+        if denom > 0 {
+            chi2Pearson = nf * det * det / denom
+            chi2PearsonP = chiSquareUpperTailP(chi2Pearson, df: 1.0)
+            let yAbs = max(0.0, abs(det) - 0.5 * nf)
+            chi2Yates = nf * yAbs * yAbs / denom
+            chi2YatesP = chiSquareUpperTailP(chi2Yates, df: 1.0)
+            mcc = det / sqrt(denom)
+        } else {
+            chi2Pearson = 0; chi2PearsonP = 1; chi2Yates = 0; chi2YatesP = 1; mcc = 0
+        }
+
+        let lo = max(0, c1 - r2)
+        let hi = min(r1, c1)
+        let fisherP: Double
+        if hi >= lo && (hi - lo) <= 100_000 {
+            let pObs = hypergeometricProb(k: a, r1: r1, r2: r2, c1: c1, n: totalN)
+            var sum = 0.0
+            for k in lo...hi {
+                let pk = hypergeometricProb(k: k, r1: r1, r2: r2, c1: c1, n: totalN)
+                if pk <= pObs * (1.0 + 1e-12) + 1e-15 { sum += pk }
+            }
+            fisherP = min(1.0, max(0.0, sum))
+        } else {
+            fisherP = chi2PearsonP
+        }
+
+        let haldane = (a == 0 || b == 0 || c == 0 || d == 0)
+        let aa = haldane ? af + 0.5 : af
+        let bb = haldane ? bf + 0.5 : bf
+        let cc = haldane ? cf + 0.5 : cf
+        let dd = haldane ? df + 0.5 : df
+        let z = 1.95996398454
+        let oddsRatio = (aa * dd) / (bb * cc)
+        let seLnOR = sqrt(1.0 / aa + 1.0 / bb + 1.0 / cc + 1.0 / dd)
+        let orLow = exp(log(oddsRatio) - z * seLnOR)
+        let orHigh = exp(log(oddsRatio) + z * seLnOR)
+
+        let p1c = aa / (aa + bb)
+        let p2c = cc / (cc + dd)
+        let riskRatio = p1c / p2c
+        let seLnRR = sqrt(max(0.0, (1.0 / aa - 1.0 / (aa + bb)) + (1.0 / cc - 1.0 / (cc + dd))))
+        let rrLow = exp(log(riskRatio) - z * seLnRR)
+        let rrHigh = exp(log(riskRatio) + z * seLnRR)
+
+        let riskExp = r1 > 0 ? af / Double(r1) : 0.0
+        let riskUnexp = r2 > 0 ? cf / Double(r2) : 0.0
+        let arr = riskUnexp - riskExp
+        let nnt: Double? = abs(arr) > 1e-12 ? 1.0 / arr : nil
+
+        return Contingency2x2ExactResult(
+            a: a, b: b, c: c, d: d, totalN: totalN,
+            chi2Pearson: chi2Pearson, chi2PearsonP: chi2PearsonP,
+            chi2Yates: chi2Yates, chi2YatesP: chi2YatesP,
+            fisherExactP: fisherP,
+            oddsRatio: oddsRatio, orCI95Low: orLow, orCI95High: orHigh,
+            riskRatio: riskRatio, rrCI95Low: rrLow, rrCI95High: rrHigh,
+            riskExposed: riskExp, riskUnexposed: riskUnexp,
+            arr: arr, nnt: nnt,
+            sensitivity: c1 > 0 ? af / Double(c1) : 0.0,
+            specificity: c2 > 0 ? df / Double(c2) : 0.0,
+            ppv: r1 > 0 ? af / Double(r1) : 0.0,
+            npv: r2 > 0 ? df / Double(r2) : 0.0,
+            mcc: mcc,
+            haldaneCorrected: haldane
+        )
+    }
+
+    // MARK: - Paired Student's t-Test, Tie-Corrected Wilcoxon Signed-Rank & Bland-Altman
+
+    public struct PairedAgreementResult: Sendable, Equatable {
+        public let nPairs: Int
+        public let meanDiff: Double
+        public let sdDiff: Double
+        public let semDiff: Double
+        public let df: Double
+        public let tStat: Double
+        public let tPTwoTailed: Double
+        public let diffCI95Low: Double
+        public let diffCI95High: Double
+        public let cohensDz: Double
+        public let wilcoxonNonZeroN: Int
+        public let wilcoxonWPlus: Double
+        public let wilcoxonWMinus: Double
+        public let wilcoxonW: Double
+        public let wilcoxonZ: Double
+        public let wilcoxonP: Double
+        public let rankBiserialR: Double
+        public let baBias: Double
+        public let baSd: Double
+        public let baLoaLow: Double
+        public let baLoaHigh: Double
+        public let proportionalBiasSlope: Double?
+        public let proportionalBiasP: Double?
+    }
+
+    public static func pairedTWilcoxonBlandAltman(pre: [Double], post: [Double]) -> PairedAgreementResult? {
+        let pairs = zip(pre, post).filter { $0.0.isFinite && $0.1.isFinite }
+        let n = pairs.count
+        guard n >= 2 else { return nil }
+        let nf = Double(n)
+        let diffs = pairs.map { $0.1 - $0.0 }
+        let means = pairs.map { 0.5 * ($0.0 + $0.1) }
+
+        let meanDiff = diffs.reduce(0, +) / nf
+        let varDiff = diffs.reduce(0.0) { $0 + pow($1 - meanDiff, 2) } / (nf - 1.0)
+        let sdDiff = sqrt(max(0.0, varDiff))
+        let semDiff = sdDiff / sqrt(nf)
+        let df = Double(n - 1)
+        let tStat = semDiff > 1e-15 ? meanDiff / semDiff : 0.0
+        let tP: Double = semDiff > 1e-15
+            ? StatsWorkbench.twoTailedStudentTPValue(t: abs(tStat), df: df)
+            : (abs(meanDiff) > 1e-15 ? 0.0 : 1.0)
+        let tCrit = studentTCrit95(df: df)
+        let ciLow = meanDiff - tCrit * semDiff
+        let ciHigh = meanDiff + tCrit * semDiff
+        let dz = sdDiff > 1e-15 ? meanDiff / sdDiff : 0.0
+
+        let nz = diffs.filter { abs($0) > 1e-12 }
+        let m = nz.count
+        var wPlus = 0.0, wMinus = 0.0, wStat = 0.0, wZ = 0.0, wP = 1.0, rbc = 0.0
+        if m > 0 {
+            let (ranks, tieCubic) = averageRanks(nz.map { abs($0) })
+            for i in 0..<m {
+                if nz[i] > 0 { wPlus += ranks[i] } else { wMinus += ranks[i] }
+            }
+            wStat = min(wPlus, wMinus)
+            let mf = Double(m)
+            let meanW = mf * (mf + 1.0) / 4.0
+            let varW = (mf * (mf + 1.0) * (2.0 * mf + 1.0) - 0.5 * tieCubic) / 24.0
+            if varW > 1e-15 {
+                let delta = wPlus - meanW
+                let mag = max(0.0, abs(delta) - 0.5) / sqrt(varW)
+                wZ = delta >= 0 ? mag : -mag
+                wP = min(1.0, max(0.0, erfc(abs(wZ) / sqrt(2.0))))
+            }
+            rbc = (wPlus - wMinus) / (mf * (mf + 1.0) / 2.0)
+        }
+
+        let z95 = 1.95996398454
+        let propReg = correlationAndRegression(x: means, y: diffs)
+        return PairedAgreementResult(
+            nPairs: n,
+            meanDiff: meanDiff,
+            sdDiff: sdDiff,
+            semDiff: semDiff,
+            df: df,
+            tStat: tStat,
+            tPTwoTailed: tP,
+            diffCI95Low: ciLow,
+            diffCI95High: ciHigh,
+            cohensDz: dz,
+            wilcoxonNonZeroN: m,
+            wilcoxonWPlus: wPlus,
+            wilcoxonWMinus: wMinus,
+            wilcoxonW: wStat,
+            wilcoxonZ: wZ,
+            wilcoxonP: wP,
+            rankBiserialR: rbc,
+            baBias: meanDiff,
+            baSd: sdDiff,
+            baLoaLow: meanDiff - z95 * sdDiff,
+            baLoaHigh: meanDiff + z95 * sdDiff,
+            proportionalBiasSlope: propReg?.slope,
+            proportionalBiasP: propReg?.pearsonPValue
+        )
+    }
 }

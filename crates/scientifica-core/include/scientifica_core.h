@@ -40,6 +40,14 @@ char *scientifica_pdf_embed_outlines_file(const char *in_path_utf8, const char *
 char *scientifica_pdf_auto_toc_file(const char *in_path_utf8, const char *out_path_utf8);
 char *scientifica_biostats_roc_json(const char *pairs_json);
 char *scientifica_biostats_km_json(const char *obs_json);
+char *scientifica_biostats_egger_json(const char *studies_json);
+char *scientifica_biostats_mann_whitney_json(const char *payload_utf8);
+char *scientifica_biostats_regression_json(const char *payload_utf8);
+char *scientifica_biostats_anova_json(const char *groups_json);
+char *scientifica_biostats_contingency_json(uint64_t a, uint64_t b, uint64_t c, uint64_t d);
+char *scientifica_biostats_paired_json(const char *payload_utf8);
+char *scientifica_pdf_refs_json(const char *path_utf8);
+char *scientifica_pdf_stats_json(const char *path_utf8);
 
 #ifdef __cplusplus
 }

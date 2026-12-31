@@ -36,6 +36,14 @@ struct StatsWorkbenchView: View {
     @State private var regInput: String = "1.0, 2.2\n2.0, 3.9\n3.0, 6.1\n4.0, 8.2\n5.0, 9.8\n6.0, 12.3\n7.0, 14.1"
     @State private var anovaInput: String = "Control: 10.1, 9.8, 10.4, 10.0, 9.9\nLow Dose: 12.3, 12.7, 11.9, 12.4, 12.1\nHigh Dose: 16.0, 15.6, 16.5, 16.2, 15.9"
 
+    // Paired / Bland-Altman & 2x2 Contingency state
+    @State private var pairedPreInput: String = "100, 110, 120, 130, 140, 150, 160, 170"
+    @State private var pairedPostInput: String = "104, 115, 126, 134, 146, 155, 166, 174"
+    @State private var cellA: Int = 18
+    @State private var cellB: Int = 7
+    @State private var cellC: Int = 6
+    @State private var cellD: Int = 19
+
     // Power state
     @State private var powerEffectD: Double = 0.5
     @State private var powerAlpha: Double = 0.05
@@ -51,6 +59,8 @@ struct StatsWorkbenchView: View {
 
     enum StatsTab: String, CaseIterable, Identifiable {
         case twoSample = "Two-Sample"
+        case paired = "Paired / B–A"
+        case contingency = "2×2 Fisher"
         case metaAnalysis = "Meta-Analysis"
         case regression = "Regression"
         case anova = "ANOVA"
@@ -95,6 +105,8 @@ struct StatsWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     switch activeTab {
                     case .twoSample: twoSamplePane
+                    case .paired: pairedPane
+                    case .contingency: contingencyPane
                     case .metaAnalysis: metaAnalysisPane
                     case .regression: regressionPane
                     case .anova: anovaPane
@@ -610,6 +622,79 @@ struct StatsWorkbenchView: View {
 
     // MARK: - 5. Bench Dilution & Molarity
 
+    private var pairedPane: some View {
+        let pre = StatsWorkbench.parseNumbers(pairedPreInput)
+        let post = StatsWorkbench.parseNumbers(pairedPostInput)
+        let res = AdvancedBiostatisticsEngine.pairedTWilcoxonBlandAltman(pre: pre, post: post)
+        let pairs = Array(zip(pre, post))
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Baseline / Method A").font(.caption.weight(.semibold))
+                    TextField("100, 110, 120...", text: $pairedPreInput).textFieldStyle(.roundedBorder)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Post / Method B").font(.caption.weight(.semibold))
+                    TextField("104, 115, 126...", text: $pairedPostInput).textFieldStyle(.roundedBorder)
+                }
+            }
+            if let res {
+                HStack(spacing: 10) {
+                    statBox("Mean Δ (95% CI)", String(format: "%+.3f [%+.2f, %+.2f]", res.meanDiff, res.diffCI95Low, res.diffCI95High), accent: ScientificaTheme.accent)
+                    statBox("Paired t (df=\(Int(res.df)))", String(format: "%.3f (p=%@)", res.tStat, formatP(res.tPTwoTailed)))
+                    statBox("Wilcoxon Signed-Rank", String(format: "W+=%.0f (p=%@, r=%+.2f)", res.wilcoxonWPlus, formatP(res.wilcoxonP), res.rankBiserialR))
+                    statBox("Bland–Altman 95% LoA", String(format: "[%+.2f, %+.2f]", res.baLoaLow, res.baLoaHigh))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Bland–Altman Agreement Plot (Bias ± 1.96 SD)").font(.caption.weight(.semibold))
+                    BlandAltmanCanvasView(pairs: pairs, result: res)
+                        .frame(height: 220)
+                        .background(ScientificaTheme.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(ScientificaTheme.separator, lineWidth: 0.7))
+                }
+            }
+        }
+    }
+
+    private var contingencyPane: some View {
+        let res = AdvancedBiostatisticsEngine.contingency2x2Exact(a: cellA, b: cellB, c: cellC, d: cellD)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Exposed + Event (a)").font(.caption)
+                    TextField("a", value: $cellA, format: .number).textFieldStyle(.roundedBorder).frame(width: 90)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Exposed + No Event (b)").font(.caption)
+                    TextField("b", value: $cellB, format: .number).textFieldStyle(.roundedBorder).frame(width: 90)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Unexposed + Event (c)").font(.caption)
+                    TextField("c", value: $cellC, format: .number).textFieldStyle(.roundedBorder).frame(width: 90)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Unexposed + No Event (d)").font(.caption)
+                    TextField("d", value: $cellD, format: .number).textFieldStyle(.roundedBorder).frame(width: 90)
+                }
+            }
+            if let res {
+                HStack(spacing: 10) {
+                    statBox("Fisher's Exact (2-tail)", "p = \(formatP(res.fisherExactP))", accent: ScientificaTheme.accent)
+                    statBox("Pearson / Yates χ²", String(format: "%.2f / %.2f (p=%@)", res.chi2Pearson, res.chi2Yates, formatP(res.chi2PearsonP)))
+                    statBox("Odds Ratio (95% CI)", String(format: "%.2f [%.2f, %.2f]", res.oddsRatio, res.orCI95Low, res.orCI95High))
+                    statBox("Risk Ratio (95% CI)", String(format: "%.2f [%.2f, %.2f]", res.riskRatio, res.rrCI95Low, res.rrCI95High))
+                }
+                HStack(spacing: 10) {
+                    statBox("Sensitivity / Specificity", String(format: "%.1f%% / %.1f%%", res.sensitivity * 100, res.specificity * 100))
+                    statBox("PPV / NPV", String(format: "%.1f%% / %.1f%%", res.ppv * 100, res.npv * 100))
+                    statBox("ARR / NNT", String(format: "%+.3f / %@", res.arr, res.nnt.map { String(format: "%.1f", $0) } ?? "∞"))
+                    statBox("Matthews MCC", String(format: "%+.3f", res.mcc))
+                }
+            }
+        }
+    }
+
     private var benchPane: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
@@ -913,6 +998,45 @@ private struct RegressionScatterCanvasView: View {
 
             for (x, y) in points {
                 let c = pt(x, y)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7)), with: .color(.primary))
+            }
+        }
+    }
+}
+
+private struct BlandAltmanCanvasView: View {
+    let pairs: [(Double, Double)]
+    let result: AdvancedBiostatisticsEngine.PairedAgreementResult
+
+    var body: some View {
+        Canvas { ctx, size in
+            let padL: CGFloat = 34, padR: CGFloat = 14, padT: CGFloat = 14, padB: CGFloat = 20
+            let w = max(60, size.width - padL - padR)
+            let h = max(60, size.height - padT - padB)
+            let means = pairs.map { 0.5 * ($0.0 + $0.1) }
+            let diffs = pairs.map { $0.1 - $0.0 }
+            let minX = (means.min() ?? 0) - 1, maxX = (means.max() ?? 1) + 1
+            let minY = min(result.baLoaLow, diffs.min() ?? 0) - max(0.5, result.baSd * 0.4)
+            let maxY = max(result.baLoaHigh, diffs.max() ?? 0) + max(0.5, result.baSd * 0.4)
+            let spanX = max(1e-6, maxX - minX), spanY = max(1e-6, maxY - minY)
+
+            func pt(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: padL + CGFloat((x - minX) / spanX) * w, y: padT + CGFloat(1.0 - (y - minY) / spanY) * h)
+            }
+            ctx.stroke(Path(CGRect(x: padL, y: padT, width: w, height: h)), with: .color(.secondary.opacity(0.35)), lineWidth: 1)
+
+            for (val, col, dash) in [
+                (result.baBias, ScientificaTheme.accent, [CGFloat]()),
+                (result.baLoaHigh, Color.orange, [4, 3]),
+                (result.baLoaLow, Color.orange, [4, 3]),
+            ] {
+                var ln = Path()
+                ln.move(to: pt(minX, val))
+                ln.addLine(to: pt(maxX, val))
+                ctx.stroke(ln, with: .color(col), style: StrokeStyle(lineWidth: 1.4, dash: dash))
+            }
+            for i in 0..<pairs.count {
+                let c = pt(means[i], diffs[i])
                 ctx.fill(Path(ellipseIn: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7)), with: .color(.primary))
             }
         }

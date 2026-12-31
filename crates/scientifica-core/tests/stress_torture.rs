@@ -423,7 +423,37 @@ fn cross_runtime_golden_biostats_parity_and_degenerate_edge_cases() {
     assert!((anova.eta_squared - 0.9902).abs() < 1e-3);
     assert!((anova.pairwise[0].tukey_q - 14.522).abs() < 1e-2);
 
+    let c2 = scientifica_core::biostats::contingency_2x2_exact(18, 7, 6, 19).unwrap();
+    assert!((c2.fisher_exact_p - 0.0015672).abs() < 1e-5);
+    assert!((c2.chi2_pearson - 11.5385).abs() < 1e-3);
+    assert!((c2.odds_ratio - 8.14286).abs() < 1e-3);
+    assert!((c2.or_ci95_low - 2.294).abs() < 1e-2);
+    assert!((c2.risk_ratio - 3.0).abs() < 1e-6);
+    assert!(!c2.haldane_corrected);
+
+    let pa = scientifica_core::biostats::paired_t_wilcoxon_bland_altman(
+        &[100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0],
+        &[104.0, 115.0, 126.0, 134.0, 146.0, 155.0, 166.0, 174.0],
+    ).unwrap();
+    assert!((pa.mean_diff - 5.0).abs() < 1e-9);
+    assert!((pa.t_stat - 15.27525).abs() < 1e-3);
+    assert!((pa.wilcoxon_w_plus - 36.0).abs() < 1e-9);
+    assert!((pa.wilcoxon_p - 0.013213).abs() < 1e-4);
+    assert!((pa.ba_loa_low - 3.1854).abs() < 1e-3);
+    assert!((pa.ba_loa_high - 6.8146).abs() < 1e-3);
+
+    unsafe {
+        let p = scientifica_core::ffi::scientifica_biostats_paired_json(std::ptr::null());
+        assert_eq!(CStr::from_ptr(p).to_str().unwrap(), "null");
+        scientifica_free_string(p);
+        let c0 = scientifica_core::ffi::scientifica_biostats_contingency_json(0, 0, 0, 0);
+        assert_eq!(CStr::from_ptr(c0).to_str().unwrap(), "null");
+        scientifica_free_string(c0);
+    }
+
     // Degenerate / adversarial inputs must return None cleanly (never panic or emit NaN)
+    assert!(scientifica_core::biostats::contingency_2x2_exact(0, 0, 0, 0).is_none());
+    assert!(scientifica_core::biostats::paired_t_wilcoxon_bland_altman(&[1.0], &[2.0]).is_none());
     assert!(egger_bias_test(&studies[..2]).is_none());
     assert!(egger_bias_test(&[
         MetaStudy { label: "A".into(), effect: 0.2, se: 0.1 },

@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.6.0 — 2026-12-31
+
+Clinical & Method-Agreement Biostatistics Parity + Full C-ABI Header Sync — exact two-tailed **2×2 Fisher's Exact Test & Pearson/Yates $\chi^2$ (with Woolf 95% OR CI, Haldane–Anscombe +0.5 zero-cell correction, Katz 95% RR CI, ARR/NNT, Sensitivity/Specificity/PPV/NPV/MCC)** and **Paired Student's $t$-Test + Tie-Corrected Wilcoxon Signed-Rank + Bland–Altman Method Agreement (Bias, 95% Limits of Agreement, Proportional Bias, Native Canvas & Publication SVG Plots)** across all 6 runtimes, plus 100% synchronized C-ABI header (`scientifica_core.h`) & UniFFI UDL (`153/153` automated tests passing).
+
+### Highlights
+- **Exact 2×2 Clinical Contingency Engine Across All 6 Runtimes:**
+  - Implemented log-gamma exact two-tailed **Fisher's Exact Test**, Pearson & Yates continuity-corrected $\chi^2$, Woolf 95% Odds Ratio CI (automatic Haldane–Anscombe `+0.5` on zero cells), Katz 95% Relative Risk CI, ARR, NNT, Sensitivity, Specificity, PPV, NPV, and Matthews MCC across Rust (`contingency_2x2_exact`, C-ABI `scientifica_biostats_contingency_json`, CLI `scientifica stats fisher <a> <b> <c> <d>`, GPUI Desktop), Apple (`AdvancedBiostatisticsEngine.contingency2x2Exact`, macOS **2×2 Fisher** tab), Android (`ScientificaEngine.contingency2x2Exact`), and Browser PWA (`contingency2x2Exact`, interactive **2×2 Fisher** tab in `BiostatisticsStudio`).
+- **Paired $t$-Test, Tie-Corrected Wilcoxon Signed-Rank & Bland–Altman Agreement Across All 6 Runtimes:**
+  - Implemented paired Student's $t$-test (exact 95% mean difference CI, Cohen's $d_z$), tie-corrected Wilcoxon signed-rank test ($W^+$, $W^-$, continuity-corrected $Z$, exact normal $p$, matched-pairs rank-biserial $r$), and Bland–Altman method agreement (bias, SD, 95% LoA $\bar{d} \pm 1.96 s_d$, proportional bias slope & $p$) across Rust (`paired_t_wilcoxon_bland_altman`, C-ABI `scientifica_biostats_paired_json`, CLI `scientifica stats paired <PRE> <POST>`, GPUI Desktop), Apple (native SwiftUI `BlandAltmanCanvasView`), Android, and Browser PWA (`exportBlandAltmanSVG` + interactive **Paired / B–A** tab with 1-click **Download Bland–Altman SVG**).
+- **Complete C-ABI Header Sync & Cross-Runtime Golden Parity:**
+  - Synchronized all 8 `v4.3`–`v4.6` C-ABI symbols into `crates/scientifica-core/include/scientifica_core.h` and `scientifica_core.udl`, and locked golden numerical parity benchmarks for both new engines across Rust, Swift, Kotlin, and TypeScript (`153/153` tests).
+
 ## 4.5.0 — 2026-12-31
 
 Golden Cross-Runtime Numerical Parity Suite, Offline PWA Hardening & Real-Browser E2E Bug-Hunt — synchronized cross-language golden numerical parity and degenerate edge-case torture tests across **Rust, Swift, Kotlin & TypeScript** (`152/152` automated tests passing), **Service Worker `v5` + `vite:preloadError` Lazy-Chunk Self-Heal + Enhanced PWA Manifest**, **C-ABI Null-Pointer Hardening** for all 8 new FFI entrypoints, and **3 Real-World PDF Studio P0 Fixes** caught & verified by a 9-gate isolated Headless Chrome E2E QA suite (`0` console/page/network errors, `0px` desktop & mobile overflow).

@@ -10,11 +10,13 @@ import {
   canonicalLabEntryHash,
   cohensKappa,
   computeROCAUC,
+  contingency2x2Exact,
   correlationAndRegression,
   derSimonianLaird,
   eggerBiasTest,
   estimateTransformerVRAM,
   evaluateInlineConversion,
+  exportBlandAltmanSVG,
   exportRebuttalLaTeX,
   grimTest,
   kaplanMeierLogRank,
@@ -22,6 +24,7 @@ import {
   needlemanWunsch,
   oneWayANOVA,
   oneWayANOVATukey,
+  pairedTWilcoxonBlandAltman,
   parseNumbers,
   searchOmniCatalog,
   welchTTest,
@@ -380,7 +383,34 @@ describe("Web PWA EXTREME stress, fuzzing & ReDoS suite", () => {
     expect(anova.eta2).toBeCloseTo(0.9902, 3);
     expect(anova.pairwise[0]!.tukeyQ).toBeCloseTo(14.522, 2);
 
+    // Exact 2x2 Fisher + Chi2 + Woolf OR / Katz RR 95% CIs
+    const c2 = contingency2x2Exact(18, 7, 6, 19)!;
+    expect(c2.fisherExactP).toBeCloseTo(0.0015672, 5);
+    expect(c2.chi2Pearson).toBeCloseTo(11.5385, 3);
+    expect(c2.oddsRatio).toBeCloseTo(8.14286, 3);
+    expect(c2.orCI95Low).toBeCloseTo(2.294, 2);
+    expect(c2.riskRatio).toBeCloseTo(3.0, 6);
+    expect(c2.haldaneCorrected).toBe(false);
+    const cz = contingency2x2Exact(10, 0, 2, 8)!;
+    expect(cz.haldaneCorrected).toBe(true);
+    expect(Number.isFinite(cz.orCI95High)).toBe(true);
+
+    // Paired t-test, Wilcoxon Signed-Rank & Bland-Altman (+ SVG export)
+    const pre = [100, 110, 120, 130, 140, 150, 160, 170];
+    const post = [104, 115, 126, 134, 146, 155, 166, 174];
+    const pa = pairedTWilcoxonBlandAltman(pre, post)!;
+    expect(pa.meanDiff).toBeCloseTo(5.0, 9);
+    expect(pa.tStat).toBeCloseTo(15.27525, 3);
+    expect(pa.wilcoxonWPlus).toBeCloseTo(36.0, 9);
+    expect(pa.wilcoxonP).toBeCloseTo(0.013213, 4);
+    expect(pa.baLoaLow).toBeCloseTo(3.1854, 3);
+    expect(pa.baLoaHigh).toBeCloseTo(6.8146, 3);
+    const baSvg = exportBlandAltmanSVG(pre.map((v, i) => ({ pre: v, post: post[i]! })), pa);
+    expect(baSvg).toContain("Bland–Altman Agreement");
+
     // Degenerate edge cases return null cleanly
+    expect(contingency2x2Exact(0, 0, 0, 0)).toBeNull();
+    expect(pairedTWilcoxonBlandAltman([1], [2])).toBeNull();
     expect(eggerBiasTest(studies.slice(0, 2))).toBeNull();
     expect(mannWhitneyU([5, 5], [5, 5])).toBeNull();
     expect(correlationAndRegression([1, 1, 1], [2, 3, 4])).toBeNull();

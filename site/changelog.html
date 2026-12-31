@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.5.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.6.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-6-0">v4.6.0</a> &middot;
         <a href="#v4-5-0">v4.5.0</a> &middot;
         <a href="#v4-4-0">v4.4.0</a> &middot;
         <a href="#v4-3-0">v4.3.0</a> &middot;
@@ -70,6 +71,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-6-0">
+          <div class="entry-meta">
+            <strong>v4.6.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>2&times;2 Fisher's Exact / Chi-Square (Woolf/Katz 95% CIs), Paired t / Wilcoxon Signed-Rank / Bland&ndash;Altman LoA &amp; Full C-ABI Sync</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Exact 2&times;2 Clinical Contingency Engine (All 6 Runtimes)</dt>
+              <dd>Shipped log-gamma exact two-tailed <strong>Fisher's Exact Test</strong>, Pearson &amp; Yates &chi;&sup2;, Woolf 95% Odds Ratio CI (with automatic Haldane&ndash;Anscombe +0.5 zero-cell correction), Katz 95% Relative Risk CI, ARR/NNT, Sensitivity/Specificity/PPV/NPV, and MCC across Rust (<code>scientifica stats fisher</code>, C-ABI <code>scientifica_biostats_contingency_json</code>, GPUI Desktop), Apple macOS (<strong>2&times;2 Fisher</strong> tab), Android Kotlin, and Browser PWA.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Paired Student's t, Tie-Corrected Wilcoxon Signed-Rank &amp; Bland&ndash;Altman Plots</dt>
+              <dd>Added paired <em>t</em>-test (95% &Delta; CI, Cohen's <em>d</em><sub>z</sub>), tie-corrected Wilcoxon signed-rank test, and Bland&ndash;Altman agreement analysis (bias, 95% LoA, proportional bias slope/<em>p</em>) with native SwiftUI <code>BlandAltmanCanvasView</code>, Browser PWA interactive SVG + 1-click <strong>Download Bland&ndash;Altman SVG</strong>, CLI <code>scientifica stats paired</code>, GPUI, and Android parity.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Complete C-ABI Header Sync &amp; Cross-Runtime Golden Parity</dt>
+              <dd>Synced all 8 <code>v4.3</code>&ndash;<code>v4.6</code> C-ABI symbols into <code>scientifica_core.h</code> &amp; <code>scientifica_core.udl</code> and locked golden numerical parity benchmarks across Rust, Swift, Kotlin, and TypeScript (<strong>153 / 153 tests</strong> passing). See <a href="/blog/scientifica-4-6-fisher-exact-paired-wilcoxon-bland-altman-c-abi.html">v4.6 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-5-0">
           <div class="entry-meta">
             <strong>v4.5.0</strong>
@@ -496,7 +519,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.5.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.6.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

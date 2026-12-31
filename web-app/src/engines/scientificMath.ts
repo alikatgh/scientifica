@@ -753,6 +753,240 @@ export function oneWayANOVATukey(groups: Array<{ label: string; values: number[]
   };
 }
 
+// MARK: - Exact 2x2 Contingency (Fisher's Exact, Pearson/Yates Chi2, Woolf OR & Katz RR 95% CIs)
+
+export interface Contingency2x2ExactResult {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  totalN: number;
+  chi2Pearson: number;
+  chi2PearsonP: number;
+  chi2Yates: number;
+  chi2YatesP: number;
+  fisherExactP: number;
+  oddsRatio: number;
+  orCI95Low: number;
+  orCI95High: number;
+  riskRatio: number;
+  rrCI95Low: number;
+  rrCI95High: number;
+  riskExposed: number;
+  riskUnexposed: number;
+  arr: number;
+  nnt: number | null;
+  sensitivity: number;
+  specificity: number;
+  ppv: number;
+  npv: number;
+  mcc: number;
+  haldaneCorrected: boolean;
+}
+
+function logChooseInt(n: number, k: number): number {
+  if (k < 0 || k > n) return -Infinity;
+  return lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1);
+}
+
+export function contingency2x2Exact(aIn: number, bIn: number, cIn: number, dIn: number): Contingency2x2ExactResult | null {
+  const a = Math.round(aIn), b = Math.round(bIn), c = Math.round(cIn), d = Math.round(dIn);
+  if (![a, b, c, d].every(v => Number.isFinite(v) && v >= 0)) return null;
+  const totalN = a + b + c + d;
+  if (totalN <= 0) return null;
+  const r1 = a + b, r2 = c + d, c1 = a + c, c2 = b + d;
+  const denom = r1 * r2 * c1 * c2;
+  const det = a * d - b * c;
+  let chi2Pearson = 0, chi2PearsonP = 1, chi2Yates = 0, chi2YatesP = 1, mcc = 0;
+  if (denom > 0) {
+    chi2Pearson = (totalN * det * det) / denom;
+    chi2PearsonP = chiSquareUpperTailP(chi2Pearson, 1);
+    const yAbs = Math.max(0, Math.abs(det) - 0.5 * totalN);
+    chi2Yates = (totalN * yAbs * yAbs) / denom;
+    chi2YatesP = chiSquareUpperTailP(chi2Yates, 1);
+    mcc = det / Math.sqrt(denom);
+  }
+
+  const lo = Math.max(0, c1 - r2);
+  const hi = Math.min(r1, c1);
+  let fisherExactP = chi2PearsonP;
+  if (hi >= lo && hi - lo <= 100_000) {
+    const logDen = logChooseInt(totalN, c1);
+    const pObs = Math.exp(logChooseInt(r1, a) + logChooseInt(r2, c1 - a) - logDen);
+    let sum = 0;
+    for (let k = lo; k <= hi; k++) {
+      const pk = Math.exp(logChooseInt(r1, k) + logChooseInt(r2, c1 - k) - logDen);
+      if (pk <= pObs * (1 + 1e-12) + 1e-15) sum += pk;
+    }
+    fisherExactP = Math.min(1, Math.max(0, sum));
+  }
+
+  const haldaneCorrected = a === 0 || b === 0 || c === 0 || d === 0;
+  const aa = haldaneCorrected ? a + 0.5 : a;
+  const bb = haldaneCorrected ? b + 0.5 : b;
+  const cc = haldaneCorrected ? c + 0.5 : c;
+  const dd = haldaneCorrected ? d + 0.5 : d;
+  const z = 1.95996398454;
+  const oddsRatio = (aa * dd) / (bb * cc);
+  const seLnOR = Math.sqrt(1 / aa + 1 / bb + 1 / cc + 1 / dd);
+  const orCI95Low = Math.exp(Math.log(oddsRatio) - z * seLnOR);
+  const orCI95High = Math.exp(Math.log(oddsRatio) + z * seLnOR);
+
+  const p1c = aa / (aa + bb), p2c = cc / (cc + dd);
+  const riskRatio = p1c / p2c;
+  const seLnRR = Math.sqrt(Math.max(0, (1 / aa - 1 / (aa + bb)) + (1 / cc - 1 / (cc + dd))));
+  const rrCI95Low = Math.exp(Math.log(riskRatio) - z * seLnRR);
+  const rrCI95High = Math.exp(Math.log(riskRatio) + z * seLnRR);
+
+  const riskExposed = r1 > 0 ? a / r1 : 0;
+  const riskUnexposed = r2 > 0 ? c / r2 : 0;
+  const arr = riskUnexposed - riskExposed;
+  const nnt = Math.abs(arr) > 1e-12 ? 1 / arr : null;
+
+  return {
+    a, b, c, d, totalN,
+    chi2Pearson, chi2PearsonP, chi2Yates, chi2YatesP, fisherExactP,
+    oddsRatio, orCI95Low, orCI95High,
+    riskRatio, rrCI95Low, rrCI95High,
+    riskExposed, riskUnexposed, arr, nnt,
+    sensitivity: c1 > 0 ? a / c1 : 0,
+    specificity: c2 > 0 ? d / c2 : 0,
+    ppv: r1 > 0 ? a / r1 : 0,
+    npv: r2 > 0 ? d / r2 : 0,
+    mcc, haldaneCorrected,
+  };
+}
+
+// MARK: - Paired Student's t-Test, Tie-Corrected Wilcoxon Signed-Rank & Bland-Altman
+
+export interface PairedAgreementResult {
+  nPairs: number;
+  meanDiff: number;
+  sdDiff: number;
+  semDiff: number;
+  df: number;
+  tStat: number;
+  tPTwoTailed: number;
+  diffCI95Low: number;
+  diffCI95High: number;
+  cohensDz: number;
+  wilcoxonNonZeroN: number;
+  wilcoxonWPlus: number;
+  wilcoxonWMinus: number;
+  wilcoxonW: number;
+  wilcoxonZ: number;
+  wilcoxonP: number;
+  rankBiserialR: number;
+  baBias: number;
+  baSd: number;
+  baLoaLow: number;
+  baLoaHigh: number;
+  proportionalBiasSlope: number | null;
+  proportionalBiasP: number | null;
+}
+
+export function pairedTWilcoxonBlandAltman(pre: number[], post: number[]): PairedAgreementResult | null {
+  const len = Math.min(pre.length, post.length);
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0; i < len; i++) {
+    const x = pre[i]!, y = post[i]!;
+    if (Number.isFinite(x) && Number.isFinite(y)) pairs.push([x, y]);
+  }
+  const n = pairs.length;
+  if (n < 2) return null;
+  const diffs = pairs.map(([x, y]) => y - x);
+  const means = pairs.map(([x, y]) => 0.5 * (x + y));
+  const meanDiff = diffs.reduce((s, v) => s + v, 0) / n;
+  const sdDiff = Math.sqrt(Math.max(0, diffs.reduce((s, v) => s + (v - meanDiff) ** 2, 0) / (n - 1)));
+  const semDiff = sdDiff / Math.sqrt(n);
+  const df = n - 1;
+  const tStat = semDiff > 1e-15 ? meanDiff / semDiff : 0;
+  const tPTwoTailed = semDiff > 1e-15 ? twoTailedStudentTPValue(Math.abs(tStat), df) : Math.abs(meanDiff) > 1e-15 ? 0 : 1;
+  const tCrit = studentTCrit95(df);
+  const cohensDz = sdDiff > 1e-15 ? meanDiff / sdDiff : 0;
+
+  const nz = diffs.filter(d => Math.abs(d) > 1e-12);
+  const m = nz.length;
+  let wPlus = 0, wMinus = 0, wStat = 0, wZ = 0, wP = 1, rbc = 0;
+  if (m > 0) {
+    const { ranks, tieCubicSum } = averageRanksAndTies(nz.map(d => Math.abs(d)));
+    for (let i = 0; i < m; i++) {
+      if (nz[i]! > 0) wPlus += ranks[i]!;
+      else wMinus += ranks[i]!;
+    }
+    wStat = Math.min(wPlus, wMinus);
+    const meanW = (m * (m + 1)) / 4;
+    const varW = (m * (m + 1) * (2 * m + 1) - 0.5 * tieCubicSum) / 24;
+    if (varW > 1e-15) {
+      const delta = wPlus - meanW;
+      const mag = Math.max(0, Math.abs(delta) - 0.5) / Math.sqrt(varW);
+      wZ = delta >= 0 ? mag : -mag;
+      wP = Math.min(1, Math.max(0, 1 - erf(Math.abs(wZ) / Math.SQRT2)));
+    }
+    rbc = (wPlus - wMinus) / ((m * (m + 1)) / 2);
+  }
+  const z95 = 1.95996398454;
+  const prop = correlationAndRegression(means, diffs);
+  return {
+    nPairs: n,
+    meanDiff,
+    sdDiff,
+    semDiff,
+    df,
+    tStat,
+    tPTwoTailed,
+    diffCI95Low: meanDiff - tCrit * semDiff,
+    diffCI95High: meanDiff + tCrit * semDiff,
+    cohensDz,
+    wilcoxonNonZeroN: m,
+    wilcoxonWPlus: wPlus,
+    wilcoxonWMinus: wMinus,
+    wilcoxonW: wStat,
+    wilcoxonZ: wZ,
+    wilcoxonP: wP,
+    rankBiserialR: rbc,
+    baBias: meanDiff,
+    baSd: sdDiff,
+    baLoaLow: meanDiff - z95 * sdDiff,
+    baLoaHigh: meanDiff + z95 * sdDiff,
+    proportionalBiasSlope: prop ? prop.slope : null,
+    proportionalBiasP: prop ? prop.pearsonP : null,
+  };
+}
+
+/** Standalone publication-grade SVG exporter for Bland–Altman Method Agreement Plot. */
+export function exportBlandAltmanSVG(
+  pairs: Array<{ pre: number; post: number }>,
+  res: PairedAgreementResult
+): string {
+  const l = 58, t = 30, w = 360, h = 220;
+  const means = pairs.map(p => 0.5 * (p.pre + p.post));
+  const diffs = pairs.map(p => p.post - p.pre);
+  const minX = Math.min(...means), maxX = Math.max(...means);
+  const padX = Math.max(0.5, (maxX - minX) * 0.1);
+  const x0 = minX - padX, x1 = maxX + padX;
+  const rawMinY = Math.min(res.baLoaLow, ...diffs);
+  const rawMaxY = Math.max(res.baLoaHigh, ...diffs);
+  const padY = Math.max(0.5, (rawMaxY - rawMinY) * 0.18);
+  const y0 = rawMinY - padY, y1 = rawMaxY + padY;
+  const sx = (v: number) => l + ((v - x0) / Math.max(1e-6, x1 - x0)) * w;
+  const sy = (v: number) => t + (1 - (v - y0) / Math.max(1e-6, y1 - y0)) * h;
+  const dots = means
+    .map((m, i) => `<circle cx="${sx(m).toFixed(1)}" cy="${sy(diffs[i]!).toFixed(1)}" r="4" fill="#111827"/>`)
+    .join("\n  ");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 300" width="460" height="300" font-family="system-ui, sans-serif">
+  <rect width="460" height="300" fill="#ffffff"/>
+  <text x="${l}" y="18" font-size="11.5" font-weight="700" fill="#111827">Bland–Altman Agreement · Bias = ${res.baBias >= 0 ? "+" : ""}${res.baBias.toFixed(3)} · 95% LoA [${res.baLoaLow.toFixed(2)}, ${res.baLoaHigh.toFixed(2)}]</text>
+  <rect x="${l}" y="${t}" width="${w}" height="${h}" fill="#fafafa" stroke="#d1d5db"/>
+  <line x1="${l}" y1="${sy(res.baBias).toFixed(1)}" x2="${l + w}" y2="${sy(res.baBias).toFixed(1)}" stroke="#2563eb" stroke-width="1.8"/>
+  <line x1="${l}" y1="${sy(res.baLoaHigh).toFixed(1)}" x2="${l + w}" y2="${sy(res.baLoaHigh).toFixed(1)}" stroke="#ea580c" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <line x1="${l}" y1="${sy(res.baLoaLow).toFixed(1)}" x2="${l + w}" y2="${sy(res.baLoaLow).toFixed(1)}" stroke="#ea580c" stroke-width="1.4" stroke-dasharray="5 3"/>
+  ${dots}
+  <text x="${l + w / 2}" y="${t + h + 30}" text-anchor="middle" font-size="11" fill="#4b5563">Mean of Method A &amp; Method B (n = ${res.nPairs})</text>
+</svg>`;
+}
+
 export function parseNumbers(raw: string): number[] {
   return raw
     .split(/[,;\s]+/)

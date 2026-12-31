@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 4.6: Exact 2&times;2 Fisher/Chi-Square, Paired t / Wilcoxon / Bland&ndash;Altman &amp; Full C-ABI Parity</title>
+  <meta name="description" content="Technical release notes for Scientifica 4.6: exact two-tailed Fisher's Exact and Pearson/Yates Chi-Square with Woolf/Katz 95% OR and RR CIs, paired t-test, tie-corrected Wilcoxon signed-rank, Bland-Altman method agreement Canvas and SVG plots across all 6 runtimes, and full scientifica_core.h C-ABI header synchronization.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.6.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 4.6: Exact 2&times;2 Fisher/Chi-Square, Paired <em>t</em> / Wilcoxon / Bland&ndash;Altman &amp; Full C-ABI Parity</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v4.6.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Clinical studies, diagnostic evaluations, and pre/post bench experiments routinely rely on 2&times;2 contingency inference and paired method-agreement plots. Scientifica 4.6 brings exact Fisher/Chi-Square inference with 95% Odds Ratio and Relative Risk confidence intervals, plus Paired <em>t</em>-test, tie-corrected Wilcoxon Signed-Rank, and Bland&ndash;Altman Limits-of-Agreement plots to all six runtimes with cross-language golden parity.
+      </p>
+
+      <h2>What Shipped in v4.6.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Exact 2&times;2 Clinical Contingency Engine (All 6 Runtimes)</dt>
+          <dd>Implemented log-gamma hypergeometric two-tailed <strong>Fisher's Exact Test</strong>, Pearson &amp; Yates continuity-corrected &chi;&sup2;, Woolf 95% Odds Ratio CI (with automatic Haldane&ndash;Anscombe +0.5 correction on zero cells), Katz 95% Relative Risk CI, ARR, NNT, Sensitivity, Specificity, PPV, NPV, and Matthews MCC identically in Rust (<code>contingency_2x2_exact</code>, CLI <code>scientifica stats fisher</code>, GPUI Desktop), Swift (macOS <strong>2&times;2 Fisher</strong> tab), Kotlin (Android Toolkit), and TypeScript (Browser PWA <strong>2&times;2 Fisher</strong> tab).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Paired Student's <em>t</em>, Tie-Corrected Wilcoxon Signed-Rank &amp; Bland&ndash;Altman Plots</dt>
+          <dd>Added paired <em>t</em>-test (exact 95% &Delta; CI, Cohen's <em>d</em><sub>z</sub>), tie-corrected Wilcoxon signed-rank test (<em>W</em><sup>+</sup>, <em>W</em><sup>&minus;</sup>, continuity-corrected <em>Z</em>, exact normal <em>p</em>, matched-pairs rank-biserial <em>r</em>), and Bland&ndash;Altman agreement (bias, SD, 95% LoA &plusmn;1.96 SD, proportional bias regression) with native SwiftUI <code>BlandAltmanCanvasView</code>, Browser PWA interactive SVG + 1-click <strong>Download Bland&ndash;Altman SVG</strong>, CLI <code>scientifica stats paired</code>, GPUI, and Android support.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Full C-ABI Header Sync &amp; Verification</dt>
+          <dd>Synchronized all 8 <code>v4.3</code>&ndash;<code>v4.6</code> FFI exports into <code>crates/scientifica-core/include/scientifica_core.h</code> and <code>scientifica_core.udl</code>, and verified <strong>153 / 153 automated tests</strong> across Rust (<code>35/35</code>), SwiftPM + macOS <code>swiftc -typecheck</code> (<code>33/33</code>), Web (<code>44/44</code>), Android (<code>21/21</code>), Gateway DLP (<code>11/11</code>), and Collab Worker (<code>9/9</code>).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v4.6.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

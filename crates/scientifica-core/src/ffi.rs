@@ -2,9 +2,9 @@
 // Stable C-ABI JSON FFI Bridge for Swift (macOS/iOS XCFramework) & Kotlin (Android JNI).
 
 use crate::biostats::{
-    benjamini_hochberg_fdr, compute_roc_auc, correlation_and_regression, dersimonian_laird,
-    egger_bias_test, kaplan_meier_log_rank, mann_whitney_u, one_way_anova_tukey, welch_t_test,
-    MetaStudy, SurvivalObs,
+    benjamini_hochberg_fdr, compute_roc_auc, contingency_2x2_exact, correlation_and_regression,
+    dersimonian_laird, egger_bias_test, kaplan_meier_log_rank, mann_whitney_u,
+    one_way_anova_tukey, paired_t_wilcoxon_bland_altman, welch_t_test, MetaStudy, SurvivalObs,
 };
 use crate::chemistry::formula_molar_mass;
 use crate::citations::audit_bibtex;
@@ -750,6 +750,47 @@ pub unsafe extern "C" fn scientifica_pdf_stats_json(path_utf8: *const c_char) ->
             Err(_) => "null".into(),
         },
         Err(_) => "null".into(),
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Compute exact 2x2 Fisher's Exact test, Pearson/Yates Chi2, Woolf OR 95% CI, and Katz RR 95% CI.
+#[no_mangle]
+pub extern "C" fn scientifica_biostats_contingency_json(
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+) -> *mut c_char {
+    let json = std::panic::catch_unwind(|| {
+        serde_json::to_string(&contingency_2x2_exact(a, b, c, d)).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Compute Paired Student's t-test, tie-corrected Wilcoxon signed-rank & Bland-Altman LoA from JSON `{"pre":[...],"post":[...]}`.
+///
+/// # Safety
+/// `payload_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_biostats_paired_json(
+    payload_utf8: *const c_char,
+) -> *mut c_char {
+    if payload_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Req {
+        pre: Vec<f64>,
+        post: Vec<f64>,
+    }
+    let raw = CStr::from_ptr(payload_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let parsed: Option<Req> = serde_json::from_str(&raw).ok();
+        let res = parsed.and_then(|r| paired_t_wilcoxon_bland_altman(&r.pre, &r.post));
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
     })
     .unwrap_or_else(|_| "null".into());
     to_c_string(json)

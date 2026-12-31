@@ -2,10 +2,10 @@
 // Clean-room Scientifica CLI — powered by shared scientifica-core (SQLite WAL+FTS5, BibTeX/RIS, Packs, Stats, Chemistry, Genomics).
 
 use scientifica_core::biostats::{
-    benjamini_hochberg_fdr, compute_roc_auc, correlation_and_regression, dersimonian_laird,
-    descriptive_stats, egger_bias_test, kaplan_meier_log_rank, mann_whitney_u,
-    one_way_anova_tukey, render_ascii_forest_plot, required_sample_size_two_sample, welch_t_test,
-    MetaStudy, SurvivalObs,
+    benjamini_hochberg_fdr, compute_roc_auc, contingency_2x2_exact, correlation_and_regression,
+    dersimonian_laird, descriptive_stats, egger_bias_test, kaplan_meier_log_rank, mann_whitney_u,
+    one_way_anova_tukey, paired_t_wilcoxon_bland_altman, render_ascii_forest_plot,
+    required_sample_size_two_sample, welch_t_test, MetaStudy, SurvivalObs,
 };
 use scientifica_core::chemistry::formula_molar_mass;
 use scientifica_core::citations::{
@@ -118,6 +118,8 @@ fn print_usage() {
            scientifica stats mann-whitney <A_CSV> <B_CSV>  Tie-corrected Mann-Whitney U test + rank-biserial r\n\
            scientifica stats regress <X_CSV> <Y_CSV>       Pearson r, Spearman rho & OLS linear regression (95% slope CI)\n\
            scientifica stats anova <G1_CSV> <G2_CSV>...    One-Way ANOVA + Tukey-Kramer q & Holm post-hoc pairwise comparisons\n\
+           scientifica stats fisher <A> <B> <C> <D>        Exact 2x2 Fisher's Exact, Pearson/Yates Chi2, OR/RR 95% CIs & NNT\n\
+           scientifica stats paired <PRE_CSV> <POST_CSV>   Paired t-test, tie-corrected Wilcoxon signed-rank & Bland-Altman LoA\n\
            scientifica stats roc <SCORE:0|1,...>           Exact tie-aware ROC-AUC, Hanley-McNeil 95% CI & Youden J\n\
            scientifica stats survival <A_T:E,...> [B_T:E]  Kaplan-Meier survival curve + Mantel-Cox Log-Rank test\n\
            scientifica stats power <D> [--alpha 0.05] [--power 0.80] Required two-arm sample size per group\n\
@@ -563,6 +565,70 @@ fn main() {
                 }
                 None => {
                     eprintln!("Provide >= 2 groups (each >= 2 finite values), e.g. Control:10,11,10.5 Treatment:14,15,14.5");
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("fisher") && args.len() >= 6 => {
+            let parse_u = |s: &str| -> u64 {
+                s.parse::<u64>().unwrap_or_else(|_| {
+                    eprintln!("Expected non-negative integer count, got '{}'", s);
+                    process::exit(1);
+                })
+            };
+            let (a, b, c, d) = (parse_u(&args[2]), parse_u(&args[3]), parse_u(&args[4]), parse_u(&args[5]));
+            match contingency_2x2_exact(a, b, c, d) {
+                Some(r) => {
+                    println!(
+                        "2x2 Table [a={}, b={}, c={}, d={}] (N={}{}):",
+                        r.a, r.b, r.c, r.d, r.total_n,
+                        if r.haldane_corrected { ", Haldane +0.5 CI" } else { "" }
+                    );
+                    println!(
+                        "  Fisher's Exact (2-tailed) p = {:.4e} | Pearson chi2 = {:.4} (p = {:.4e}) | Yates chi2 = {:.4} (p = {:.4e})",
+                        r.fisher_exact_p, r.chi2_pearson, r.chi2_pearson_p, r.chi2_yates, r.chi2_yates_p
+                    );
+                    println!(
+                        "  OR = {:.3} (95% CI [{:.3}, {:.3}]) | RR = {:.3} (95% CI [{:.3}, {:.3}]) | ARR = {:+.4} | NNT = {}",
+                        r.odds_ratio, r.or_ci95_low, r.or_ci95_high, r.risk_ratio, r.rr_ci95_low, r.rr_ci95_high,
+                        r.arr,
+                        r.nnt.map(|v| format!("{v:.1}")).unwrap_or_else(|| "inf".into())
+                    );
+                    println!(
+                        "  Sens = {:.1}% | Spec = {:.1}% | PPV = {:.1}% | NPV = {:.1}% | MCC = {:+.3}",
+                        r.sensitivity * 100.0, r.specificity * 100.0, r.ppv * 100.0, r.npv * 100.0, r.mcc
+                    );
+                }
+                None => {
+                    eprintln!("2x2 table must have total N > 0.");
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("paired") && args.len() >= 4 => {
+            let pre = parse_csv_strict(&args[2]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            let post = parse_csv_strict(&args[3]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(1); });
+            match paired_t_wilcoxon_bland_altman(&pre, &post) {
+                Some(r) => {
+                    println!(
+                        "Paired t-test (n={}, df={:.0}): mean diff = {:+.4} (95% CI [{:+.4}, {:+.4}]), t = {:+.3}, p = {:.4e}, Cohen's dz = {:+.3}",
+                        r.n_pairs, r.df, r.mean_diff, r.diff_ci95_low, r.diff_ci95_high, r.t_stat, r.t_p_two_tailed, r.cohens_dz
+                    );
+                    println!(
+                        "Wilcoxon Signed-Rank (n_nz={}): W+ = {:.1}, W- = {:.1}, Z = {:+.3}, p = {:.4e}, rank-biserial r = {:+.3}",
+                        r.wilcoxon_non_zero_n, r.wilcoxon_w_plus, r.wilcoxon_w_minus, r.wilcoxon_z, r.wilcoxon_p, r.rank_biserial_r
+                    );
+                    println!(
+                        "Bland-Altman Agreement: bias = {:+.4} (SD = {:.4}) | 95% LoA = [{:+.4}, {:+.4}]{}",
+                        r.ba_bias, r.ba_sd, r.ba_loa_low, r.ba_loa_high,
+                        match (r.proportional_bias_slope, r.proportional_bias_p) {
+                            (Some(s), Some(p)) => format!(" | prop. bias slope = {:+.4} (p = {:.4})", s, p),
+                            _ => String::new(),
+                        }
+                    );
+                }
+                None => {
+                    eprintln!("Provide >= 2 paired finite values in PRE_CSV and POST_CSV.");
                     process::exit(1);
                 }
             }

@@ -8,9 +8,11 @@ import {
   canonicalLabEntryHash,
   cohensKappa,
   computeROCAUC,
+  contingency2x2Exact,
   correlationAndRegression,
   derSimonianLaird,
   eggerBiasTest,
+  exportBlandAltmanSVG,
   exportForestPlotSVG,
   exportFunnelPlotSVG,
   exportKaplanMeierSVG,
@@ -22,6 +24,7 @@ import {
   kaplanMeierLogRank,
   mannWhitneyU,
   oneWayANOVATukey,
+  pairedTWilcoxonBlandAltman,
   parseNumbers,
   welchTTest,
   type MetaStudyInput,
@@ -591,9 +594,15 @@ export function LabNotebookStudio({
 // MARK: - 3. Biostatistics & SVG Forest Plot Studio
 
 export function BiostatisticsStudio() {
-  const [tab, setTab] = useState<"welch" | "meta" | "regress" | "anova" | "fdr" | "roc" | "km" | "power">("meta");
+  const [tab, setTab] = useState<"welch" | "paired" | "contingency" | "meta" | "regress" | "anova" | "fdr" | "roc" | "km" | "power">("meta");
   const [gA, setGA] = useState("12.4, 13.1, 11.8, 14.0, 12.9, 13.5, 12.2");
   const [gB, setGB] = useState("10.2, 9.8, 11.1, 10.5, 9.9, 10.8, 10.1");
+  const [pairedPre, setPairedPre] = useState("100, 110, 120, 130, 140, 150, 160, 170");
+  const [pairedPost, setPairedPost] = useState("104, 115, 126, 134, 146, 155, 166, 174");
+  const [cellA, setCellA] = useState(18);
+  const [cellB, setCellB] = useState(7);
+  const [cellC, setCellC] = useState(6);
+  const [cellD, setCellD] = useState(19);
   const [studies, setStudies] = useState<MetaStudyInput[]>([
     { id: "1", label: "Chen et al. (2022)", effect: 0.42, se: 0.14 },
     { id: "2", label: "Patel et al. (2023)", effect: 0.58, se: 0.18 },
@@ -619,6 +628,14 @@ export function BiostatisticsStudio() {
   const valsB = parseNumbers(gB);
   const welch = welchTTest(valsA, valsB);
   const mannWhitney = mannWhitneyU(valsA, valsB);
+  const preVals = parseNumbers(pairedPre);
+  const postVals = parseNumbers(pairedPost);
+  const pairedPairs = Array.from({ length: Math.min(preVals.length, postVals.length) }, (_, i) => ({
+    pre: preVals[i]!,
+    post: postVals[i]!,
+  }));
+  const pairedRes = pairedTWilcoxonBlandAltman(preVals, postVals);
+  const c2x2 = contingency2x2Exact(cellA, cellB, cellC, cellD);
   const meta = derSimonianLaird(studies);
   const egger = eggerBiasTest(studies);
   const regPoints = regRaw
@@ -694,6 +711,8 @@ export function BiostatisticsStudio() {
             [
               ["meta", "Meta-Analysis"],
               ["welch", "Two-Sample"],
+              ["paired", "Paired / B–A"],
+              ["contingency", "2×2 Fisher"],
               ["regress", "Regression"],
               ["anova", "ANOVA"],
               ["fdr", "Multiple Testing"],
@@ -1392,6 +1411,163 @@ export function BiostatisticsStudio() {
                         );
                       })()}
                     </svg>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {tab === "paired" && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <label className="text-xs font-semibold text-[var(--ink)]">Baseline / Method A (comma or space separated)</label>
+                  <textarea
+                    value={pairedPre}
+                    onChange={e => setPairedPre(e.target.value)}
+                    rows={3}
+                    className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <label className="text-xs font-semibold text-[var(--ink)]">Post / Method B (paired 1-to-1 with A)</label>
+                  <textarea
+                    value={pairedPost}
+                    onChange={e => setPairedPost(e.target.value)}
+                    rows={3}
+                    className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+              {pairedRes && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <StatCard
+                      label={`Mean Δ (95% CI · n=${pairedRes.nPairs})`}
+                      value={`${pairedRes.meanDiff >= 0 ? "+" : ""}${pairedRes.meanDiff.toFixed(3)} [${pairedRes.diffCI95Low.toFixed(2)}, ${pairedRes.diffCI95High.toFixed(2)}]`}
+                      accent
+                    />
+                    <StatCard
+                      label={`Paired t(df=${pairedRes.df.toFixed(0)}) = ${pairedRes.tStat.toFixed(2)}`}
+                      value={pairedRes.tPTwoTailed < 0.0001 ? "p < 0.0001" : `p = ${pairedRes.tPTwoTailed.toFixed(4)}`}
+                    />
+                    <StatCard
+                      label={`Wilcoxon W+ = ${pairedRes.wilcoxonWPlus.toFixed(0)} (r=${pairedRes.rankBiserialR >= 0 ? "+" : ""}${pairedRes.rankBiserialR.toFixed(2)})`}
+                      value={pairedRes.wilcoxonP < 0.0001 ? "p < 0.0001" : `p = ${pairedRes.wilcoxonP.toFixed(4)}`}
+                    />
+                    <StatCard
+                      label={`Bland–Altman 95% LoA (SD=${pairedRes.baSd.toFixed(2)})`}
+                      value={`[${pairedRes.baLoaLow.toFixed(2)}, ${pairedRes.baLoaHigh.toFixed(2)}]`}
+                    />
+                  </div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-[13px] font-semibold text-[var(--ink)]">Bland–Altman Method Agreement Plot</h3>
+                        <p className="text-[11px] text-[var(--muted)]">
+                          Cohen&apos;s d<sub>z</sub> = {pairedRes.cohensDz.toFixed(3)}
+                          {pairedRes.proportionalBiasSlope !== null && pairedRes.proportionalBiasP !== null
+                            ? ` · Proportional bias slope = ${pairedRes.proportionalBiasSlope.toFixed(4)} (p = ${pairedRes.proportionalBiasP.toFixed(4)})`
+                            : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => downloadTextFile("bland-altman.svg", exportBlandAltmanSVG(pairedPairs, pairedRes), "image/svg+xml")}
+                        className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Download Bland–Altman SVG</span>
+                      </button>
+                    </div>
+                    <svg viewBox="0 0 460 260" className="w-full max-w-[560px]" role="img" aria-label="Bland-Altman agreement plot">
+                      {(() => {
+                        const l = 52, t = 16, w = 380, h = 200;
+                        const means = pairedPairs.map(p => 0.5 * (p.pre + p.post));
+                        const diffs = pairedPairs.map(p => p.post - p.pre);
+                        const minX = Math.min(...means), maxX = Math.max(...means);
+                        const padX = Math.max(0.5, (maxX - minX) * 0.1);
+                        const x0 = minX - padX, x1 = maxX + padX;
+                        const rawMinY = Math.min(pairedRes.baLoaLow, ...diffs);
+                        const rawMaxY = Math.max(pairedRes.baLoaHigh, ...diffs);
+                        const padY = Math.max(0.5, (rawMaxY - rawMinY) * 0.18);
+                        const y0 = rawMinY - padY, y1 = rawMaxY + padY;
+                        const sx = (v: number) => l + ((v - x0) / Math.max(1e-6, x1 - x0)) * w;
+                        const sy = (v: number) => t + (1 - (v - y0) / Math.max(1e-6, y1 - y0)) * h;
+                        return (
+                          <>
+                            <rect x={l} y={t} width={w} height={h} fill="var(--bg)" stroke="var(--border)" />
+                            <line x1={l} y1={sy(pairedRes.baBias)} x2={l + w} y2={sy(pairedRes.baBias)} stroke="var(--accent)" strokeWidth="1.8" />
+                            <line x1={l} y1={sy(pairedRes.baLoaHigh)} x2={l + w} y2={sy(pairedRes.baLoaHigh)} stroke="#ea580c" strokeWidth="1.3" strokeDasharray="5 3" />
+                            <line x1={l} y1={sy(pairedRes.baLoaLow)} x2={l + w} y2={sy(pairedRes.baLoaLow)} stroke="#ea580c" strokeWidth="1.3" strokeDasharray="5 3" />
+                            {means.map((m, idx) => (
+                              <circle key={idx} cx={sx(m)} cy={sy(diffs[idx]!)} r="4" fill="var(--ink)" />
+                            ))}
+                            <text x={l + w / 2} y={t + h + 26} textAnchor="middle" fontSize="10.5" fill="var(--muted)">Mean of A &amp; B</text>
+                            <text x={l - 6} y={sy(pairedRes.baBias) + 3} textAnchor="end" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fill="var(--accent)">{pairedRes.baBias.toFixed(1)}</text>
+                            <text x={l - 6} y={sy(pairedRes.baLoaHigh) + 3} textAnchor="end" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fill="#ea580c">{pairedRes.baLoaHigh.toFixed(1)}</text>
+                            <text x={l - 6} y={sy(pairedRes.baLoaLow) + 3} textAnchor="end" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fill="#ea580c">{pairedRes.baLoaLow.toFixed(1)}</text>
+                          </>
+                        );
+                      })()}
+                    </svg>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {tab === "contingency" && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                <h3 className="mb-3 text-[13px] font-semibold text-[var(--ink)]">2×2 Clinical Contingency Table (Exact Fisher&apos;s, χ², OR &amp; RR 95% CIs)</h3>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {[
+                    ["Exposed + Event (a / TP)", cellA, setCellA],
+                    ["Exposed + No Event (b / FP)", cellB, setCellB],
+                    ["Unexposed + Event (c / FN)", cellC, setCellC],
+                    ["Unexposed + No Event (d / TN)", cellD, setCellD],
+                  ].map(([lbl, val, setter]) => (
+                    <div key={lbl as string}>
+                      <label className="text-[11px] font-medium text-[var(--muted)]">{lbl as string}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={val as number}
+                        onChange={e => (setter as (n: number) => void)(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                        className="mt-1 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              {c2x2 && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <StatCard
+                      label={`Fisher's Exact (2-tail · N=${c2x2.totalN})`}
+                      value={c2x2.fisherExactP < 0.0001 ? "p < 0.0001" : `p = ${c2x2.fisherExactP.toFixed(4)}`}
+                      accent
+                    />
+                    <StatCard
+                      label={`Pearson χ²=${c2x2.chi2Pearson.toFixed(2)} (Yates ${c2x2.chi2Yates.toFixed(2)})`}
+                      value={c2x2.chi2PearsonP < 0.0001 ? "p < 0.0001" : `p = ${c2x2.chi2PearsonP.toFixed(4)}`}
+                    />
+                    <StatCard
+                      label={`Odds Ratio (Woolf 95% CI${c2x2.haldaneCorrected ? " · +0.5" : ""})`}
+                      value={`${c2x2.oddsRatio.toFixed(2)} [${c2x2.orCI95Low.toFixed(2)}, ${c2x2.orCI95High.toFixed(2)}]`}
+                    />
+                    <StatCard
+                      label="Risk Ratio (Katz 95% CI)"
+                      value={`${c2x2.riskRatio.toFixed(2)} [${c2x2.rrCI95Low.toFixed(2)}, ${c2x2.rrCI95High.toFixed(2)}]`}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <StatCard label="Sensitivity / Specificity" value={`${(c2x2.sensitivity * 100).toFixed(1)}% / ${(c2x2.specificity * 100).toFixed(1)}%`} />
+                    <StatCard label="PPV / NPV" value={`${(c2x2.ppv * 100).toFixed(1)}% / ${(c2x2.npv * 100).toFixed(1)}%`} />
+                    <StatCard label="ARR / NNT" value={`${c2x2.arr >= 0 ? "+" : ""}${c2x2.arr.toFixed(3)} / ${c2x2.nnt !== null ? c2x2.nnt.toFixed(1) : "∞"}`} />
+                    <StatCard label="Matthews MCC" value={`${c2x2.mcc >= 0 ? "+" : ""}${c2x2.mcc.toFixed(3)}`} />
                   </div>
                 </>
               )}

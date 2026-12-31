@@ -173,6 +173,30 @@ class StressTortureTest {
         assertEquals(0.9902, anova.etaSquared, 1e-3)
         assertEquals(14.522, anova.pairwise[0].tukeyQ, 1e-2)
 
+        val c2 = ScientificaEngine.contingency2x2Exact(18, 7, 6, 19)!!
+        assertEquals(0.0015672, c2.fisherExactP, 1e-5)
+        assertEquals(11.5385, c2.chi2Pearson, 1e-3)
+        assertEquals(8.14286, c2.oddsRatio, 1e-3)
+        assertEquals(2.294, c2.orCi95Low, 1e-2)
+        assertEquals(3.0, c2.riskRatio, 1e-6)
+        assertFalse(c2.haldaneCorrected)
+        val cz = ScientificaEngine.contingency2x2Exact(10, 0, 2, 8)!!
+        assertTrue(cz.haldaneCorrected)
+        assertTrue(cz.orCi95High.isFinite())
+
+        val pa = ScientificaEngine.pairedTWilcoxonBlandAltman(
+            listOf(100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0),
+            listOf(104.0, 115.0, 126.0, 134.0, 146.0, 155.0, 166.0, 174.0)
+        )!!
+        assertEquals(5.0, pa.meanDiff, 1e-9)
+        assertEquals(15.27525, pa.tStat, 1e-3)
+        assertEquals(36.0, pa.wilcoxonWPlus, 1e-9)
+        assertEquals(0.013213, pa.wilcoxonP, 1e-4)
+        assertEquals(3.1854, pa.baLoaLow, 1e-3)
+        assertEquals(6.8146, pa.baLoaHigh, 1e-3)
+
+        assertNull(ScientificaEngine.contingency2x2Exact(0, 0, 0, 0))
+        assertNull(ScientificaEngine.pairedTWilcoxonBlandAltman(listOf(1.0), listOf(2.0)))
         assertNull(ScientificaEngine.eggerBiasTest(studies.take(2)))
         assertNull(ScientificaEngine.mannWhitneyU(listOf(5.0, 5.0), listOf(5.0, 5.0)))
         assertNull(ScientificaEngine.correlationAndRegression(listOf(1.0, 1.0, 1.0), listOf(2.0, 3.0, 4.0)))

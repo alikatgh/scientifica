@@ -631,6 +631,27 @@ fun ScientificaAndroidApp(
                                                 style = MaterialTheme.typography.bodySmall
                                             )
                                         }
+                                        val c2x2Demo = remember { ScientificaEngine.contingency2x2Exact(18, 7, 6, 19) }
+                                        val pairedDemo = remember {
+                                            ScientificaEngine.pairedTWilcoxonBlandAltman(
+                                                listOf(100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0),
+                                                listOf(104.0, 115.0, 126.0, 134.0, 146.0, 155.0, 166.0, 174.0)
+                                            )
+                                        }
+                                        c2x2Demo?.let {
+                                            Text(
+                                                String.format(Locale.US, "2×2 Fisher p = %.4f · χ² = %.2f · OR = %.2f [%.2f, %.2f] · RR = %.2f", it.fisherExactP, it.chi2Pearson, it.oddsRatio, it.orCi95Low, it.orCi95High, it.riskRatio),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        pairedDemo?.let {
+                                            Text(
+                                                String.format(Locale.US, "Paired t = %.2f (p = %.2e) · Wilcoxon W+ = %.0f (p = %.4f) · B–A LoA [%+.2f, %+.2f]", it.tStat, it.tPTwoTailed, it.wilcoxonWPlus, it.wilcoxonP, it.baLoaLow, it.baLoaHigh),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
                                     }
                                 }
                             }

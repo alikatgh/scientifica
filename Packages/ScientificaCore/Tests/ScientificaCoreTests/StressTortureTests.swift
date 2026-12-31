@@ -237,7 +237,33 @@ final class StressTortureTests: XCTestCase {
         XCTAssertEqual(anova.etaSquared, 0.9902, accuracy: 1e-3)
         XCTAssertEqual(anova.pairwise[0].tukeyQ, 14.522, accuracy: 1e-2)
 
+        // Exact 2x2 Fisher + Chi2 + Woolf OR / Katz RR 95% CIs
+        let c2 = try XCTUnwrap(AdvancedBiostatisticsEngine.contingency2x2Exact(a: 18, b: 7, c: 6, d: 19))
+        XCTAssertEqual(c2.fisherExactP, 0.0015672, accuracy: 1e-5)
+        XCTAssertEqual(c2.chi2Pearson, 11.5385, accuracy: 1e-3)
+        XCTAssertEqual(c2.oddsRatio, 8.14286, accuracy: 1e-3)
+        XCTAssertEqual(c2.orCI95Low, 2.294, accuracy: 1e-2)
+        XCTAssertEqual(c2.riskRatio, 3.0, accuracy: 1e-6)
+        XCTAssertFalse(c2.haldaneCorrected)
+        let cz = try XCTUnwrap(AdvancedBiostatisticsEngine.contingency2x2Exact(a: 10, b: 0, c: 2, d: 8))
+        XCTAssertTrue(cz.haldaneCorrected)
+        XCTAssertTrue(cz.orCI95High.isFinite)
+
+        // Paired t-test, Wilcoxon Signed-Rank & Bland-Altman
+        let pa = try XCTUnwrap(AdvancedBiostatisticsEngine.pairedTWilcoxonBlandAltman(
+            pre: [100, 110, 120, 130, 140, 150, 160, 170],
+            post: [104, 115, 126, 134, 146, 155, 166, 174]
+        ))
+        XCTAssertEqual(pa.meanDiff, 5.0, accuracy: 1e-9)
+        XCTAssertEqual(pa.tStat, 15.27525, accuracy: 1e-3)
+        XCTAssertEqual(pa.wilcoxonWPlus, 36.0, accuracy: 1e-9)
+        XCTAssertEqual(pa.wilcoxonP, 0.013213, accuracy: 1e-4)
+        XCTAssertEqual(pa.baLoaLow, 3.1854, accuracy: 1e-3)
+        XCTAssertEqual(pa.baLoaHigh, 6.8146, accuracy: 1e-3)
+
         // Degenerate / adversarial edge cases
+        XCTAssertNil(AdvancedBiostatisticsEngine.contingency2x2Exact(a: 0, b: 0, c: 0, d: 0))
+        XCTAssertNil(AdvancedBiostatisticsEngine.pairedTWilcoxonBlandAltman(pre: [1.0], post: [2.0]))
         XCTAssertNil(AdvancedBiostatisticsEngine.eggerBiasTest(Array(studies.prefix(2))))
         XCTAssertNil(AdvancedBiostatisticsEngine.mannWhitneyU(groupA: [5, 5], groupB: [5, 5]))
         XCTAssertNil(AdvancedBiostatisticsEngine.correlationAndRegression(x: [1, 1, 1], y: [2, 3, 4]))

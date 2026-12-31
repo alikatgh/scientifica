@@ -6,9 +6,9 @@
 use crate::theme::ArchivalTheme;
 use gpui::{div, prelude::*, px, AnyElement, MouseButton};
 use scientifica_core::biostats::{
-    benjamini_hochberg_fdr, compute_roc_auc, correlation_and_regression, dersimonian_laird,
-    egger_bias_test, kaplan_meier_log_rank, mann_whitney_u, one_way_anova_tukey, welch_t_test,
-    MetaStudy, SurvivalObs,
+    benjamini_hochberg_fdr, compute_roc_auc, contingency_2x2_exact, correlation_and_regression,
+    dersimonian_laird, egger_bias_test, kaplan_meier_log_rank, mann_whitney_u,
+    one_way_anova_tukey, paired_t_wilcoxon_bland_altman, welch_t_test, MetaStudy, SurvivalObs,
 };
 use scientifica_core::chemistry::{ELEMENTS, WET_LAB_BUFFERS};
 use scientifica_core::genomics::RESTRICTION_ENZYMES;
@@ -664,6 +664,66 @@ pub fn render_biostats_studio<V: 'static>(
                         .child(div().text_xs().text_color(theme.fog).child(format!(
                             "η² = {:.3} · ω² = {:.3} · {} pairwise tests",
                             anova.eta_squared, anova.omega_squared, anova.pairwise.len()
+                        ))),
+                ),
+        );
+    }
+
+    if let (Some(c2x2), Some(pa)) = (
+        contingency_2x2_exact(18, 7, 6, 19),
+        paired_t_wilcoxon_bland_altman(
+            &[100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0],
+            &[104.0, 115.0, 126.0, 134.0, 146.0, 155.0, 166.0, 174.0],
+        ),
+    ) {
+        root = root.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(260.0))
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.onyx)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme.accent).child("2×2 FISHER'S EXACT & CHI-SQUARE"))
+                        .child(div().text_xs().text_color(theme.snow).child(format!(
+                            "Fisher p = {:.4} · χ² = {:.2} (Yates {:.2})",
+                            c2x2.fisher_exact_p, c2x2.chi2_pearson, c2x2.chi2_yates
+                        )))
+                        .child(div().text_xs().text_color(theme.fog).child(format!(
+                            "OR = {:.2} [{:.2}, {:.2}] · RR = {:.2} [{:.2}, {:.2}]",
+                            c2x2.odds_ratio, c2x2.or_ci95_low, c2x2.or_ci95_high,
+                            c2x2.risk_ratio, c2x2.rr_ci95_low, c2x2.rr_ci95_high
+                        ))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(260.0))
+                        .p_4()
+                        .rounded_sm()
+                        .bg(theme.onyx)
+                        .border_1()
+                        .border_color(theme.smoke)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme.accent).child("PAIRED T / WILCOXON / BLAND-ALTMAN"))
+                        .child(div().text_xs().text_color(theme.snow).child(format!(
+                            "Δ = {:+.2} [{:+.2}, {:+.2}] · t = {:.2} (p = {:.4e})",
+                            pa.mean_diff, pa.diff_ci95_low, pa.diff_ci95_high, pa.t_stat, pa.t_p_two_tailed
+                        )))
+                        .child(div().text_xs().text_color(theme.fog).child(format!(
+                            "Wilcoxon W+ = {:.0} (p = {:.4}) · 95% LoA [{:+.2}, {:+.2}]",
+                            pa.wilcoxon_w_plus, pa.wilcoxon_p, pa.ba_loa_low, pa.ba_loa_high
                         ))),
                 ),
         );

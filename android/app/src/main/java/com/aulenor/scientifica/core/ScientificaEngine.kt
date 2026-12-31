@@ -848,4 +848,182 @@ object ScientificaEngine {
         val pairwise = raw.mapIndexed { idx, r -> AnovaPairwise(r.a, r.b, r.diff, r.q, r.p, holm[idx]) }
         return AnovaResult(k, totalN, dfB, dfW, fStat, pVal, eta2, omega2, pairwise)
     }
+
+    // MARK: - Exact 2x2 Contingency (Fisher's Exact, Pearson/Yates Chi2, Woolf OR & Katz RR 95% CIs)
+
+    data class Contingency2x2ExactResult(
+        val a: Int,
+        val b: Int,
+        val c: Int,
+        val d: Int,
+        val totalN: Int,
+        val chi2Pearson: Double,
+        val chi2PearsonP: Double,
+        val chi2Yates: Double,
+        val chi2YatesP: Double,
+        val fisherExactP: Double,
+        val oddsRatio: Double,
+        val orCi95Low: Double,
+        val orCi95High: Double,
+        val riskRatio: Double,
+        val rrCi95Low: Double,
+        val rrCi95High: Double,
+        val riskExposed: Double,
+        val riskUnexposed: Double,
+        val arr: Double,
+        val nnt: Double?,
+        val sensitivity: Double,
+        val specificity: Double,
+        val ppv: Double,
+        val npv: Double,
+        val mcc: Double,
+        val haldaneCorrected: Boolean
+    )
+
+    private fun logChoose(n: Int, k: Int): Double {
+        if (k < 0 || k > n) return Double.NEGATIVE_INFINITY
+        return lgamma(n + 1.0) - lgamma(k + 1.0) - lgamma((n - k) + 1.0)
+    }
+
+    fun contingency2x2Exact(a: Int, b: Int, c: Int, d: Int): Contingency2x2ExactResult? {
+        if (a < 0 || b < 0 || c < 0 || d < 0) return null
+        val totalN = a + b + c + d
+        if (totalN <= 0) return null
+        val r1 = a + b; val r2 = c + d; val c1 = a + c; val c2 = b + d
+        val nf = totalN.toDouble(); val af = a.toDouble(); val bf = b.toDouble(); val cf = c.toDouble(); val df = d.toDouble()
+        val denom = r1.toDouble() * r2.toDouble() * c1.toDouble() * c2.toDouble()
+        val det = af * df - bf * cf
+        val chi2P: Double; val chi2PP: Double; val chi2Y: Double; val chi2YP: Double; val mcc: Double
+        if (denom > 0.0) {
+            chi2P = nf * det * det / denom
+            chi2PP = chiSquareUpperTailP(chi2P, 1.0)
+            val yAbs = max(0.0, abs(det) - 0.5 * nf)
+            chi2Y = nf * yAbs * yAbs / denom
+            chi2YP = chiSquareUpperTailP(chi2Y, 1.0)
+            mcc = det / sqrt(denom)
+        } else {
+            chi2P = 0.0; chi2PP = 1.0; chi2Y = 0.0; chi2YP = 1.0; mcc = 0.0
+        }
+        val lo = max(0, c1 - r2)
+        val hi = min(r1, c1)
+        val fisherP = if (hi >= lo && (hi - lo) <= 100_000) {
+            val logDen = logChoose(totalN, c1)
+            val pObs = exp(logChoose(r1, a) + logChoose(r2, c1 - a) - logDen)
+            var sum = 0.0
+            for (k in lo..hi) {
+                val pk = exp(logChoose(r1, k) + logChoose(r2, c1 - k) - logDen)
+                if (pk <= pObs * (1.0 + 1e-12) + 1e-15) sum += pk
+            }
+            sum.coerceIn(0.0, 1.0)
+        } else chi2PP
+
+        val haldane = (a == 0 || b == 0 || c == 0 || d == 0)
+        val aa = if (haldane) af + 0.5 else af
+        val bb = if (haldane) bf + 0.5 else bf
+        val cc = if (haldane) cf + 0.5 else cf
+        val dd = if (haldane) df + 0.5 else df
+        val z = 1.95996398454
+        val orVal = (aa * dd) / (bb * cc)
+        val seLnOr = sqrt(1.0 / aa + 1.0 / bb + 1.0 / cc + 1.0 / dd)
+        val orLo = exp(ln(orVal) - z * seLnOr)
+        val orHi = exp(ln(orVal) + z * seLnOr)
+
+        val p1c = aa / (aa + bb); val p2c = cc / (cc + dd)
+        val rrVal = p1c / p2c
+        val seLnRr = sqrt(((1.0 / aa - 1.0 / (aa + bb)) + (1.0 / cc - 1.0 / (cc + dd))).coerceAtLeast(0.0))
+        val rrLo = exp(ln(rrVal) - z * seLnRr)
+        val rrHi = exp(ln(rrVal) + z * seLnRr)
+
+        val riskExp = if (r1 > 0) af / r1 else 0.0
+        val riskUnexp = if (r2 > 0) cf / r2 else 0.0
+        val arr = riskUnexp - riskExp
+        val nnt = if (abs(arr) > 1e-12) 1.0 / arr else null
+
+        return Contingency2x2ExactResult(
+            a, b, c, d, totalN,
+            chi2P, chi2PP, chi2Y, chi2YP, fisherP,
+            orVal, orLo, orHi, rrVal, rrLo, rrHi,
+            riskExp, riskUnexp, arr, nnt,
+            if (c1 > 0) af / c1 else 0.0,
+            if (c2 > 0) df / c2 else 0.0,
+            if (r1 > 0) af / r1 else 0.0,
+            if (r2 > 0) df / r2 else 0.0,
+            mcc, haldane
+        )
+    }
+
+    // MARK: - Paired Student's t-Test, Tie-Corrected Wilcoxon Signed-Rank & Bland-Altman
+
+    data class PairedAgreementResult(
+        val nPairs: Int,
+        val meanDiff: Double,
+        val sdDiff: Double,
+        val semDiff: Double,
+        val df: Double,
+        val tStat: Double,
+        val tPTwoTailed: Double,
+        val diffCi95Low: Double,
+        val diffCi95High: Double,
+        val cohensDz: Double,
+        val wilcoxonNonZeroN: Int,
+        val wilcoxonWPlus: Double,
+        val wilcoxonWMinus: Double,
+        val wilcoxonW: Double,
+        val wilcoxonZ: Double,
+        val wilcoxonP: Double,
+        val rankBiserialR: Double,
+        val baBias: Double,
+        val baSd: Double,
+        val baLoaLow: Double,
+        val baLoaHigh: Double,
+        val proportionalBiasSlope: Double?,
+        val proportionalBiasP: Double?
+    )
+
+    fun pairedTWilcoxonBlandAltman(pre: List<Double>, post: List<Double>): PairedAgreementResult? {
+        val pairs = pre.zip(post).filter { it.first.isFinite() && it.second.isFinite() }
+        val n = pairs.size
+        if (n < 2) return null
+        val nf = n.toDouble()
+        val diffs = pairs.map { it.second - it.first }
+        val means = pairs.map { 0.5 * (it.first + it.second) }
+        val meanDiff = diffs.average()
+        val sdDiff = sqrt((diffs.sumOf { (it - meanDiff).pow(2) } / (nf - 1.0)).coerceAtLeast(0.0))
+        val semDiff = sdDiff / sqrt(nf)
+        val df = (n - 1).toDouble()
+        val tStat = if (semDiff > 1e-15) meanDiff / semDiff else 0.0
+        val tP = if (semDiff > 1e-15) studentTTwoTailedP(abs(tStat), df) else if (abs(meanDiff) > 1e-15) 0.0 else 1.0
+        val tCrit = studentTCrit95(df)
+        val dz = if (sdDiff > 1e-15) meanDiff / sdDiff else 0.0
+
+        val nz = diffs.filter { abs(it) > 1e-12 }
+        val m = nz.size
+        var wPlus = 0.0; var wMinus = 0.0; var wStat = 0.0; var wZ = 0.0; var wP = 1.0; var rbc = 0.0
+        if (m > 0) {
+            val (ranks, tieCubic) = averageRanksAndTies(nz.map { abs(it) })
+            for (i in 0 until m) {
+                if (nz[i] > 0.0) wPlus += ranks[i] else wMinus += ranks[i]
+            }
+            wStat = min(wPlus, wMinus)
+            val mf = m.toDouble()
+            val meanW = mf * (mf + 1.0) / 4.0
+            val varW = (mf * (mf + 1.0) * (2.0 * mf + 1.0) - 0.5 * tieCubic) / 24.0
+            if (varW > 1e-15) {
+                val delta = wPlus - meanW
+                val mag = max(0.0, abs(delta) - 0.5) / sqrt(varW)
+                wZ = if (delta >= 0.0) mag else -mag
+                wP = erfcApprox(abs(wZ) / sqrt(2.0)).coerceIn(0.0, 1.0)
+            }
+            rbc = (wPlus - wMinus) / (mf * (mf + 1.0) / 2.0)
+        }
+        val z95 = 1.95996398454
+        val prop = correlationAndRegression(means, diffs)
+        return PairedAgreementResult(
+            n, meanDiff, sdDiff, semDiff, df, tStat, tP,
+            meanDiff - tCrit * semDiff, meanDiff + tCrit * semDiff, dz,
+            m, wPlus, wMinus, wStat, wZ, wP, rbc,
+            meanDiff, sdDiff, meanDiff - z95 * sdDiff, meanDiff + z95 * sdDiff,
+            prop?.slope, prop?.pearsonP
+        )
+    }
 }
