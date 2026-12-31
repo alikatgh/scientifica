@@ -569,5 +569,15 @@ describe("Acrobat Pro binary PDF exporter, forms, redaction, Bates & sanitizer",
     expect(stats.tableCount).toBe(1);
     expect(stats.doiCount).toBe(2);
     expect(stats.headingCount).toBeGreaterThanOrEqual(2);
+
+    // Regression guard: PDFs whose text objects omit hasEOL (single-line References block)
+    const inlineRefs = parseBibliographyFromPages([
+      {
+        page: 3,
+        text: "References [1] Vaswani, A. et al. (2017). Attention Is All You Need. NeurIPS. arXiv:1706.03762 [2] Nuijten, M. B. et al. (2016). Statcheck prevalence in psychology. Behav Res Methods. 10.3758/s13428-015-0664-2",
+      },
+    ]);
+    expect(inlineRefs).toHaveLength(2);
+    expect(inlineRefs[1]!.doi).toBe("10.3758/s13428-015-0664-2");
   });
 });

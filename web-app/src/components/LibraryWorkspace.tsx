@@ -55,7 +55,7 @@ interface Props {
   isActive?: boolean;
   researcherName?: string;
   onSelect: (id: string | null) => void;
-  onAddPub: (pub: Publication) => void;
+  onAddPub: (pub: Publication, select?: boolean) => void;
   onUpdatePub: (pub: Publication) => void;
   onDeletePub: (id: string) => void;
   onMergeDuplicates?: (merged: Publication, removedIDs: string[]) => void;
@@ -193,9 +193,12 @@ export function LibraryWorkspace({
     }
   }, [openPdfNonce]);
 
+  const onReadingPdfChangeRef = useRef(onReadingPdfChange);
+  onReadingPdfChangeRef.current = onReadingPdfChange;
+
   useEffect(() => {
-    onReadingPdfChange?.(mode === "pdf");
-  }, [mode, onReadingPdfChange]);
+    onReadingPdfChangeRef.current?.(mode === "pdf");
+  }, [mode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -524,7 +527,7 @@ export function LibraryWorkspace({
             <Suspense fallback={<div className="p-3 font-mono text-[11px] text-[var(--muted)]">Loading lineage…</div>}>
               <CitationLineagePanel
                 publication={selected}
-                onAddPublication={onAddPub}
+                onAddPublication={pub => onAddPub(pub, false)}
                 onUpdatePublication={onUpdatePub}
                 onToast={onToast}
               />
@@ -988,7 +991,7 @@ export function LibraryWorkspace({
                   }}
                   onBackToLibrary={() => setMode("list")}
                   onSelectPublication={onSelect}
-                  onImportPublication={onAddPub}
+                  onImportPublication={pub => onAddPub(pub, false)}
                   paperInspectorNode={inspectorBody}
                   onToast={onToast}
                 />

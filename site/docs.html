@@ -28,7 +28,7 @@
     <div class="topbar-inner">
       <a class="brand-id" href="/">
         <span>Scientifica</span>
-        <span class="brand-ver">v4.4.0</span>
+        <span class="brand-ver">v4.5.0</span>
       </a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
@@ -365,29 +365,29 @@ void  scientifica_free_string(char *ptr);</code></pre>
             <tr>
               <th>Component</th>
               <th>Test Command</th>
-              <th>Passing (v4.4.0)</th>
+              <th>Passing (v4.5.0)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><code>scientifica-core</code>, CLI &amp; GPUI</td>
               <td class="col-mono">cargo test --workspace &amp;&amp; cargo check -p scientifica-desktop</td>
-              <td class="status-pass">33 / 33</td>
+              <td class="status-pass">34 / 34</td>
             </tr>
             <tr>
               <td><code>ScientificaCore</code> + macOS/iOS</td>
               <td class="col-mono">swift test + macOS &amp; iOS swiftc -typecheck</td>
-              <td class="status-pass">32 / 32</td>
+              <td class="status-pass">33 / 33</td>
             </tr>
             <tr>
               <td><code>web-app</code> (Browser PWA + Headless E2E)</td>
               <td class="col-mono">tsc --noEmit &amp;&amp; vitest run &amp;&amp; vite build + Chromium E2E</td>
-              <td class="status-pass">43 / 43</td>
+              <td class="status-pass">44 / 44</td>
             </tr>
             <tr>
               <td><code>android</code> (Kotlin)</td>
               <td class="col-mono">gradle testDebugUnitTest</td>
-              <td class="status-pass">20 / 20</td>
+              <td class="status-pass">21 / 21</td>
             </tr>
             <tr>
               <td><code>gateway-worker</code> (DLP)</td>
@@ -407,7 +407,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
 <pre id="bibtexBlock"><code>@software{aulenor2026scientifica,
   author  = {Aulenor LLC},
   title   = {Scientifica: Local-First PDF Reader and Scientific Workbench},
-  version = {4.4.0},
+  version = {4.5.0},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/alikatgh/scientifica}
@@ -417,7 +417,7 @@ void  scientifica_free_string(char *ptr);</code></pre>
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.4.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.5.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Home</a>
       <a href="https://app.scientifica.aulenor.com">PDF Workbench</a>

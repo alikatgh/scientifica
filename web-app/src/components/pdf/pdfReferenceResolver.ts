@@ -63,7 +63,11 @@ export function parseBibliographyFromPages(
   let refStartIdx = -1;
   for (let i = pages.length - 1; i >= 0; i--) {
     const t = pages[i]!.text;
-    if (REF_HEADING_RE.test(t) || /\bREFERENCES\b/.test(t)) {
+    if (
+      REF_HEADING_RE.test(t) ||
+      /\bREFERENCES\b/.test(t) ||
+      /(?:^|\n)\s*(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\b/i.test(t)
+    ) {
       refStartIdx = i;
       break;
     }
@@ -77,7 +81,7 @@ export function parseBibliographyFromPages(
     const pg = pages[pi]!;
     let body = pg.text;
     if (pi === refStartIdx) {
-      const m = body.match(/(?:^|\n)\s*(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\b[^\n]*/i);
+      const m = body.match(/(?:^|\n)\s*(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\b[:\s]*/i);
       if (m && m.index !== undefined) {
         body = body.slice(m.index + m[0].length);
       }

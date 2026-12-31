@@ -197,4 +197,53 @@ final class StressTortureTests: XCTestCase {
         let clean = ResearchIntegrityEngine.auditDoubleBlind(text: "Code at https://anonymous.4open.science/r/test-123.", customDenyTerms: ["Stanford"])
         XCTAssertTrue(clean.isEmpty)
     }
+
+    func testCrossRuntimeGoldenBiostatsParityAndDegenerateEdges() throws {
+        let studies = [
+            MetaStudyInput(studyLabel: "Chen", effectSize: 0.42, standardError: 0.14),
+            MetaStudyInput(studyLabel: "Patel", effectSize: 0.58, standardError: 0.18),
+            MetaStudyInput(studyLabel: "Lindqvist", effectSize: 0.25, standardError: 0.12),
+            MetaStudyInput(studyLabel: "Okonkwo", effectSize: 0.61, standardError: 0.16)
+        ]
+        let eg = try XCTUnwrap(AdvancedBiostatisticsEngine.eggerBiasTest(studies))
+        XCTAssertEqual(eg.intercept, 6.39634, accuracy: 1e-3)
+        XCTAssertEqual(eg.se, 1.65054, accuracy: 1e-3)
+        XCTAssertEqual(eg.tStat, 3.87530, accuracy: 1e-3)
+        XCTAssertEqual(eg.twoTailedPValue, 0.06060, accuracy: 1e-3)
+
+        let mw = try XCTUnwrap(AdvancedBiostatisticsEngine.mannWhitneyU(groupA: [12, 14, 14, 18, 21], groupB: [7, 9, 10, 14, 11]))
+        XCTAssertEqual(mw.uStatistic, 2.0, accuracy: 1e-9)
+        XCTAssertEqual(mw.zScore, 2.22026, accuracy: 1e-3)
+        XCTAssertEqual(mw.twoTailedPValue, 0.02640, accuracy: 1e-3)
+        XCTAssertEqual(mw.rankBiserialR, 0.84, accuracy: 1e-6)
+        XCTAssertEqual(mw.tieCorrection, 0.97576, accuracy: 1e-4)
+
+        let reg = try XCTUnwrap(AdvancedBiostatisticsEngine.correlationAndRegression(
+            x: [1, 2, 3, 4, 5, 6],
+            y: [2.1, 3.9, 6.2, 8.1, 9.8, 12.2]
+        ))
+        XCTAssertEqual(reg.slope, 2.00286, accuracy: 1e-4)
+        XCTAssertEqual(reg.intercept, 0.04000, accuracy: 1e-4)
+        XCTAssertEqual(reg.slopeCI95Low, 1.88103, accuracy: 1e-3)
+        XCTAssertEqual(reg.slopeCI95High, 2.12468, accuracy: 1e-3)
+        XCTAssertEqual(reg.pearsonR, 0.99904, accuracy: 1e-4)
+
+        let anova = try XCTUnwrap(AdvancedBiostatisticsEngine.oneWayANOVATukey([
+            ("Control", [10.0, 10.5, 9.8, 10.2]),
+            ("Low", [12.1, 12.5, 11.9, 12.3]),
+            ("High", [16.2, 15.8, 16.5, 16.0])
+        ]))
+        XCTAssertEqual(anova.fStatistic, 454.7857, accuracy: 1e-2)
+        XCTAssertEqual(anova.etaSquared, 0.9902, accuracy: 1e-3)
+        XCTAssertEqual(anova.pairwise[0].tukeyQ, 14.522, accuracy: 1e-2)
+
+        // Degenerate / adversarial edge cases
+        XCTAssertNil(AdvancedBiostatisticsEngine.eggerBiasTest(Array(studies.prefix(2))))
+        XCTAssertNil(AdvancedBiostatisticsEngine.mannWhitneyU(groupA: [5, 5], groupB: [5, 5]))
+        XCTAssertNil(AdvancedBiostatisticsEngine.correlationAndRegression(x: [1, 1, 1], y: [2, 3, 4]))
+        XCTAssertNil(AdvancedBiostatisticsEngine.computeROCAUC(scoresAndLabels: [(0.9, true), (0.8, true)]))
+        XCTAssertNil(AdvancedBiostatisticsEngine.kaplanMeierLogRank([.init(time: -1, event: true, group: 0)]))
+        XCTAssertTrue(PDFProEngine.extractReferences(data: Data()).isEmpty)
+        XCTAssertEqual(PDFProEngine.computeDocumentStats(data: Data("not a pdf".utf8)).pageCount, 0)
+    }
 }

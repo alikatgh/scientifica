@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 4.5: Golden Cross-Runtime Numerical Parity, Offline PWA Hardening &amp; Real-Browser E2E Bug-Hunt</title>
+  <meta name="description" content="Technical release notes for Scientifica 4.5: synchronized cross-runtime numerical parity torture tests across Rust, Swift, Kotlin, and TypeScript (152/152 tests), Service Worker v5 and lazy-chunk self-healing, and three real PDF Studio P0 bugs caught and fixed through isolated Headless Chrome E2E QA.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.5.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 4.5: Golden Cross-Runtime Numerical Parity, Offline PWA Hardening &amp; Real-Browser E2E Bug-Hunt</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v4.5.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Shipping statistical methods and interactive PDF workflows across four programming languages (Rust, Swift, Kotlin, and TypeScript) only stays trustworthy when every runtime agrees to tight numerical tolerances and every UI path is exercised in a real browser. Scientifica 4.5 locks in a synchronized cross-runtime golden parity suite, hardens offline PWA updates, and ships three real-world PDF Studio fixes caught by our 9-gate isolated Headless Chrome E2E suite.
+      </p>
+
+      <h2>What Shipped in v4.5.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Golden Cross-Runtime Numerical Parity Suite (Rust, Swift, Kotlin, TypeScript)</dt>
+          <dd>Added identical canonical datasets across <code>crates/scientifica-core/tests/stress_torture.rs</code>, <code>StressTortureTests.swift</code>, <code>StressTortureTest.kt</code>, and <code>web-app/src/engines/stress.test.ts</code> asserting exact cross-engine agreement on Egger's funnel asymmetry test (<code>intercept = 6.39634</code>, <code>SE = 1.65054</code>, <code>t = 3.87530</code>, <code>p = 0.06060</code>), Tie-Corrected Mann&ndash;Whitney U (<code>U = 2.0</code>, <code>Z = 2.22026</code>, <code>p = 0.02640</code>, <code>r_rb = 0.84</code>), OLS Regression + Student-<em>t</em> 95% Slope CI (<code>slope = 2.00286</code>, <code>CI = [1.88103, 2.12468]</code>, <code>r = 0.99904</code>, <code>&rho; = 1.0</code>), One-Way ANOVA + Tukey&ndash;Kramer <em>q</em> (<code>F(2,9) = 454.7857</code>, <code>&eta;&sup2; = 0.9902</code>, <code>q = 14.522</code>), ROC-AUC, and Kaplan&ndash;Meier Survival — plus finite/zero-NaN guards on degenerate inputs and null-pointer C-ABI tests for all 8 new FFI functions.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Three Real PDF Studio P0 Fixes Caught by Headless Chrome E2E</dt>
+          <dd>
+            <strong>1. PDF.js Y-Coordinate Line-Break Recovery:</strong> Reconstructed geometric line breaks from <code>item.transform[5]</code> baseline shifts whenever a PDF omits <code>hasEOL</code> (common in LaTeX, IEEE, and <code>pdf-lib</code> documents) and hardened <code>parseBibliographyFromPages</code> against inline <code>References [1] &hellip;</code> blocks.<br>
+            <strong>2. In-Place Reference Library Import:</strong> Clicking <strong>+ Library</strong> or <strong>Import All</strong> inside the PDF <strong>Refs</strong> drawer or Citation Lineage panel now saves cited papers in the background without closing or navigating away from the active PDF.<br>
+            <strong>3. Unblocked Navigation Rail in PDF Mode:</strong> Memoized <code>handleReadingPdfChange</code> and stored the callback in a ref in <code>LibraryWorkspace</code> so opening the left navigation rail while reading a PDF never triggers an immediate auto-collapse.
+          </dd>
+        </div>
+        <div class="def-row">
+          <dt>Offline PWA v5 &amp; Automatic Lazy-Chunk Recovery</dt>
+          <dd>Upgraded the Service Worker cache namespace to <code>scientifica-web-v5</code>, added a <code>vite:preloadError</code> listener in <code>src/main.tsx</code> to automatically recover stale code-split chunks after deploys, and enriched <code>manifest.webmanifest</code> with explicit <code>id</code>, <code>scope</code>, <code>categories</code>, and <code>maskable</code> icon metadata.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Verification Across All 6 Runtimes &amp; Real Chromium</dt>
+          <dd>Verified <strong>152 / 152 automated tests</strong> across Rust Core/CLI/GPUI (<code>34/34</code>), Apple SwiftPM + macOS/iOS <code>swiftc -typecheck</code> (<code>33/33</code>), Browser PWA (<code>44/44</code>), Android Kotlin (<code>21/21</code>), Gateway DLP (<code>11/11</code>), and Collab Worker (<code>9/9</code>), plus all 9 isolated Headless Chrome E2E gates across desktop (<code>1440&times;900</code>) and mobile (<code>390&times;844</code>) viewports with <code>0</code> console errors, <code>0</code> page errors, <code>0</code> failed requests, and <code>0px</code> horizontal overflow.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v4.5.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

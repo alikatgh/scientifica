@@ -132,4 +132,51 @@ class StressTortureTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun crossRuntimeGoldenBiostatsParityAndDegenerateEdgesHold() {
+        val studies = listOf(
+            ScientificaEngine.MetaStudy("Chen", 0.42, 0.14),
+            ScientificaEngine.MetaStudy("Patel", 0.58, 0.18),
+            ScientificaEngine.MetaStudy("Lindqvist", 0.25, 0.12),
+            ScientificaEngine.MetaStudy("Okonkwo", 0.61, 0.16)
+        )
+        val eg = ScientificaEngine.eggerBiasTest(studies)!!
+        assertEquals(6.39634, eg.intercept, 1e-3)
+        assertEquals(1.65054, eg.se, 1e-3)
+        assertEquals(3.87530, eg.tStat, 1e-3)
+        assertEquals(0.06060, eg.pTwoTailed, 1e-3)
+
+        val mw = ScientificaEngine.mannWhitneyU(listOf(12.0, 14.0, 14.0, 18.0, 21.0), listOf(7.0, 9.0, 10.0, 14.0, 11.0))!!
+        assertEquals(2.0, mw.uStat, 1e-9)
+        assertEquals(2.22026, mw.zScore, 1e-3)
+        assertEquals(0.02640, mw.pTwoTailed, 1e-3)
+        assertEquals(0.84, mw.rankBiserialR, 1e-6)
+        assertEquals(0.97576, mw.tieCorrection, 1e-4)
+
+        val reg = ScientificaEngine.correlationAndRegression(
+            listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+            listOf(2.1, 3.9, 6.2, 8.1, 9.8, 12.2)
+        )!!
+        assertEquals(2.00286, reg.slope, 1e-4)
+        assertEquals(0.04000, reg.intercept, 1e-4)
+        assertEquals(1.88103, reg.slopeCi95Low, 1e-3)
+        assertEquals(2.12468, reg.slopeCi95High, 1e-3)
+        assertEquals(0.99904, reg.pearsonR, 1e-4)
+
+        val anova = ScientificaEngine.oneWayAnovaTukey(listOf(
+            "Control" to listOf(10.0, 10.5, 9.8, 10.2),
+            "Low" to listOf(12.1, 12.5, 11.9, 12.3),
+            "High" to listOf(16.2, 15.8, 16.5, 16.0)
+        ))!!
+        assertEquals(454.7857, anova.fStat, 1e-2)
+        assertEquals(0.9902, anova.etaSquared, 1e-3)
+        assertEquals(14.522, anova.pairwise[0].tukeyQ, 1e-2)
+
+        assertNull(ScientificaEngine.eggerBiasTest(studies.take(2)))
+        assertNull(ScientificaEngine.mannWhitneyU(listOf(5.0, 5.0), listOf(5.0, 5.0)))
+        assertNull(ScientificaEngine.correlationAndRegression(listOf(1.0, 1.0, 1.0), listOf(2.0, 3.0, 4.0)))
+        assertNull(ScientificaEngine.computeRocAuc(listOf(0.9 to true, 0.8 to true)))
+        assertNull(ScientificaEngine.kaplanMeierLogRank(listOf(ScientificaEngine.SurvivalObs(-1.0, true, 0))))
+    }
 }

@@ -1,16 +1,20 @@
 {
-  "name": "Scientifica — Scientific Research Workbench",
+  "id": "com.aulenor.scientifica.pwa",
+  "name": "Scientifica — Local-First PDF Reader & Scientific Workbench",
   "short_name": "Scientifica",
-  "description": "Local-first scientific research environment with 510+ offline tools, PRISMA 2020, SHA-256 ELN, Biostatistics & Forest Plots, Rebuttals, and Lab Rooms.",
+  "description": "Local-first, offline-capable PDF Studio, reference manager, OpenAlex/arXiv/PubMed search, PRISMA 2020, SHA-256 ELN, Biostatistics (Forest/Funnel/ROC/KM/OLS/ANOVA), Rebuttals, and Lab Rooms.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#f6f5f0",
-  "theme_color": "#284b7a",
+  "background_color": "#fbfbf8",
+  "theme_color": "#1c447c",
+  "categories": ["education", "productivity", "utilities"],
   "icons": [
     {
       "src": "/favicon.svg",
       "sizes": "any",
-      "type": "image/svg+xml"
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
     }
   ]
 }

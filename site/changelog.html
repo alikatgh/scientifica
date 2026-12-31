@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.4.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.5.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-5-0">v4.5.0</a> &middot;
         <a href="#v4-4-0">v4.4.0</a> &middot;
         <a href="#v4-3-0">v4.3.0</a> &middot;
         <a href="#v4-2-0">v4.2.0</a> &middot;
@@ -69,6 +70,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-5-0">
+          <div class="entry-meta">
+            <strong>v4.5.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Golden Cross-Runtime Numerical Parity, Offline PWA Hardening &amp; Real-Browser E2E Bug-Hunt</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Cross-Runtime Golden Numerical Parity &amp; C-ABI Hardening</dt>
+              <dd>Added identical canonical datasets across Rust (<code>stress_torture.rs</code>), Swift (<code>StressTortureTests.swift</code>), Kotlin (<code>StressTortureTest.kt</code>), and TypeScript (<code>stress.test.ts</code>) asserting cross-language parity for Egger's asymmetry test, Tie-Corrected Mann&ndash;Whitney U, OLS Regression + exact Student-<em>t</em> 95% Slope CI, One-Way ANOVA + Tukey&ndash;Kramer <em>q</em>, ROC-AUC, and Kaplan&ndash;Meier Survival, plus degenerate edge-case guards and C-ABI null-pointer safety tests across all 8 new FFI entrypoints (<strong>152 / 152 tests</strong> passing across all 6 runtimes).</dd>
+            </div>
+            <div class="def-row">
+              <dt>3 Real-World PDF Studio P0 Fixes Verified in Headless Chrome E2E</dt>
+              <dd>Fixed PDF.js Y-coordinate line-break recovery for PDFs omitting <code>hasEOL</code> (ensuring reliable headings, bibliography extraction, and caption lookups), fixed in-place background Library import from the PDF <strong>Refs</strong> drawer and Citation Lineage panel so clicking <strong>+ Library</strong> never switches away from the active PDF, and fixed navigation-rail auto-collapse while reading a PDF by stabilizing <code>handleReadingPdfChange</code>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Offline PWA v5 &amp; Lazy-Chunk Self-Heal</dt>
+              <dd>Upgraded Service Worker cache namespace to <code>scientifica-web-v5</code>, added automatic <code>vite:preloadError</code> chunk recovery across deploys, enriched <code>manifest.webmanifest</code>, and passed all 9 real isolated Headless Chrome E2E QA gates (desktop <code>1440&times;900</code> &amp; mobile <code>390&times;844</code>, <code>0</code> console/page/network errors, <code>0px</code> overflow). See <a href="/blog/scientifica-4-5-offline-pwa-cross-runtime-parity-e2e-verification.html">v4.5 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-4-0">
           <div class="entry-meta">
             <strong>v4.4.0</strong>
@@ -473,7 +496,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.4.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.5.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

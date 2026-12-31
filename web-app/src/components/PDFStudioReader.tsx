@@ -766,13 +766,28 @@ export function PDFStudioReader({
           if (cancelled) return;
 
           const parts: string[] = [];
+          let lastY: number | null = null;
           for (const item of content.items) {
             if ("str" in item && typeof item.str === "string") {
+              const tr = "transform" in item && Array.isArray(item.transform) ? item.transform : null;
+              const curY = tr && typeof tr[5] === "number" ? tr[5] : null;
+              const fontH =
+                (tr && typeof tr[3] === "number" ? Math.abs(tr[3]) : 0) ||
+                ("height" in item && typeof item.height === "number" ? item.height : 10) ||
+                10;
+              if (lastY !== null && curY !== null && Math.abs(curY - lastY) > Math.max(3, fontH * 0.45)) {
+                if (parts.length > 0 && parts[parts.length - 1] !== "\n") {
+                  parts.push("\n");
+                }
+              }
               parts.push(item.str);
               if ("hasEOL" in item && item.hasEOL) {
                 parts.push("\n");
               } else {
                 parts.push(" ");
+              }
+              if (curY !== null && item.str.trim().length > 0) {
+                lastY = curY;
               }
             }
           }

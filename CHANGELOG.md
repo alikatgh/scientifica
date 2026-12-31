@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.5.0 — 2026-12-31
+
+Golden Cross-Runtime Numerical Parity Suite, Offline PWA Hardening & Real-Browser E2E Bug-Hunt — synchronized cross-language golden numerical parity and degenerate edge-case torture tests across **Rust, Swift, Kotlin & TypeScript** (`152/152` automated tests passing), **Service Worker `v5` + `vite:preloadError` Lazy-Chunk Self-Heal + Enhanced PWA Manifest**, **C-ABI Null-Pointer Hardening** for all 8 new FFI entrypoints, and **3 Real-World PDF Studio P0 Fixes** caught & verified by a 9-gate isolated Headless Chrome E2E QA suite (`0` console/page/network errors, `0px` desktop & mobile overflow).
+
+### Highlights
+- **Golden Cross-Runtime Numerical Parity & Degenerate Edge-Case Torture Suite (Rust, Swift, Kotlin, TypeScript):**
+  - Added identical canonical datasets asserting bit-consistent agreement across `crates/scientifica-core/tests/stress_torture.rs`, `Packages/ScientificaCore/Tests/ScientificaCoreTests/StressTortureTests.swift`, `android/app/src/test/java/com/aulenor/scientifica/core/StressTortureTest.kt`, and `web-app/src/engines/stress.test.ts` for Egger's regression intercept (`6.39634`, `SE=1.65054`, `t=3.87530`, `p=0.06060`), Tie-Corrected Mann–Whitney U (`U=2.0`, `Z=2.22026`, `p=0.02640`, `r_rb=0.84`), OLS Regression + exact Student-$t$ 95% Slope CI (`slope=2.00286`, `CI=[1.88103, 2.12468]`, `r=0.99904`, `rho=1.0`), One-Way ANOVA + Tukey–Kramer $q$ (`F(2,9)=454.7857`, `eta2=0.9902`, `q=14.522`), ROC-AUC, and Kaplan–Meier Survival — plus finite/zero-NaN/zero-panic guards on degenerate inputs and null-pointer C-ABI checks for all 8 new FFI functions.
+- **3 Real-World PDF Studio Fixes Caught via Isolated Headless Chrome E2E QA:**
+  - **PDF.js Y-Coordinate Line-Break Recovery (`PDFStudioReader.tsx`, `pdfReferenceResolver.ts`):** Reconstructed geometric line breaks from PDF.js `item.transform[5]` baseline deltas whenever a PDF omits `hasEOL` (common in LaTeX, IEEE, and `pdf-lib` PDFs) and hardened `parseBibliographyFromPages` against inline `References [1] ...` blocks, ensuring reliable heading detection, bibliography extraction, and caption lookups.
+  - **In-Place Cited Reference Library Import (`App.tsx`, `LibraryWorkspace.tsx`):** Clicking `+ Library` or `Import All` inside the PDF `Refs` drawer or Citation Lineage panel now adds cited papers in the background without closing or switching away from the active PDF.
+  - **Unblock Navigation Rail in PDF Reading Mode (`App.tsx`, `LibraryWorkspace.tsx`):** Memoized `handleReadingPdfChange` and stored the callback in a ref so opening the left navigation rail while reading a PDF never re-triggers the auto-collapse effect.
+- **Offline PWA & Lazy-Chunk Reliability (`web-app/public/sw.js`, `manifest.webmanifest`, `src/main.tsx`):**
+  - Bumped Service Worker cache namespace to `scientifica-web-v5`, added `vite:preloadError` automatic reload recovery for stale lazy chunks across deploys, and enriched `manifest.webmanifest` (`id`, `scope`, `categories`, `maskable` icon purpose).
+
 ## 4.4.0 — 2026-12-31
 
 In-PDF Bibliography Extraction & 1-Click Library Import, PDF Document Telemetry, Batch Range & Heading Split, Annotation Search, Reading Progress & Interactive Duplicate Merge — deterministic offline **PDF Reference Extraction (DOIs, arXiv IDs, years, titles → `.bib` & 1-Click Library Import)** and **Document Telemetry (words, reading time, headings, figures, tables, DOIs)** across all 6 runtimes, **Batch PDF Split by Custom Ranges (`1-2; 3-5`) or Detected Headings** in `PDFOrganizeModal`, **On-Page Marks Text Search & `%` Reading Progress** in `PDFStudioReader`, and an **Interactive Side-by-Side Lossless Duplicate Merge Modal** in `LibraryWorkspace` (`148/148` automated tests passing).

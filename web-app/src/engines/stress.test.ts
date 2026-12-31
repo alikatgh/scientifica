@@ -9,13 +9,19 @@ import {
   analyzeProtein,
   canonicalLabEntryHash,
   cohensKappa,
+  computeROCAUC,
+  correlationAndRegression,
   derSimonianLaird,
+  eggerBiasTest,
   estimateTransformerVRAM,
   evaluateInlineConversion,
   exportRebuttalLaTeX,
   grimTest,
+  kaplanMeierLogRank,
+  mannWhitneyU,
   needlemanWunsch,
   oneWayANOVA,
+  oneWayANOVATukey,
   parseNumbers,
   searchOmniCatalog,
   welchTTest,
@@ -336,5 +342,49 @@ describe("Web PWA EXTREME stress, fuzzing & ReDoS suite", () => {
     });
     expect(h1).toBe(h2);
     expect(h1).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("matches golden cross-runtime biostats parity benchmarks (Rust/Swift/Kotlin/TS) and guards degenerate edge cases", () => {
+    const studies = [
+      { id: "1", label: "Chen", effect: 0.42, se: 0.14 },
+      { id: "2", label: "Patel", effect: 0.58, se: 0.18 },
+      { id: "3", label: "Lindqvist", effect: 0.25, se: 0.12 },
+      { id: "4", label: "Okonkwo", effect: 0.61, se: 0.16 },
+    ];
+    const eg = eggerBiasTest(studies)!;
+    expect(eg.intercept).toBeCloseTo(6.39634, 3);
+    expect(eg.se).toBeCloseTo(1.65054, 3);
+    expect(eg.tStat).toBeCloseTo(3.8753, 3);
+    expect(eg.pTwoTailed).toBeCloseTo(0.0606, 3);
+
+    const mw = mannWhitneyU([12, 14, 14, 18, 21], [7, 9, 10, 14, 11])!;
+    expect(mw.uStat).toBeCloseTo(2.0, 6);
+    expect(mw.zScore).toBeCloseTo(2.22026, 3);
+    expect(mw.pTwoTailed).toBeCloseTo(0.0264, 3);
+    expect(mw.rankBiserialR).toBeCloseTo(0.84, 5);
+    expect(mw.tieCorrection).toBeCloseTo(0.97576, 4);
+
+    const reg = correlationAndRegression([1, 2, 3, 4, 5, 6], [2.1, 3.9, 6.2, 8.1, 9.8, 12.2])!;
+    expect(reg.slope).toBeCloseTo(2.00286, 4);
+    expect(reg.intercept).toBeCloseTo(0.04, 4);
+    expect(reg.slopeCI95Low).toBeCloseTo(1.88103, 3);
+    expect(reg.slopeCI95High).toBeCloseTo(2.12468, 3);
+    expect(reg.pearsonR).toBeCloseTo(0.99904, 4);
+
+    const anova = oneWayANOVATukey([
+      { label: "Control", values: [10.0, 10.5, 9.8, 10.2] },
+      { label: "Low", values: [12.1, 12.5, 11.9, 12.3] },
+      { label: "High", values: [16.2, 15.8, 16.5, 16.0] },
+    ])!;
+    expect(anova.f).toBeCloseTo(454.7857, 2);
+    expect(anova.eta2).toBeCloseTo(0.9902, 3);
+    expect(anova.pairwise[0]!.tukeyQ).toBeCloseTo(14.522, 2);
+
+    // Degenerate edge cases return null cleanly
+    expect(eggerBiasTest(studies.slice(0, 2))).toBeNull();
+    expect(mannWhitneyU([5, 5], [5, 5])).toBeNull();
+    expect(correlationAndRegression([1, 1, 1], [2, 3, 4])).toBeNull();
+    expect(computeROCAUC([{ score: 0.9, positive: true }, { score: 0.8, positive: true }])).toBeNull();
+    expect(kaplanMeierLogRank([{ time: -1, event: true, group: 0 }])).toBeNull();
   });
 });

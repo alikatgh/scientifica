@@ -67,6 +67,18 @@ try {
   // ignore storage errors
 }
 
+// Auto-recover if a code-split lazy chunk hash was superseded by a fresh Cloudflare deploy
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  try {
+    if (sessionStorage.getItem("scientifica_chunk_recover")) return;
+    sessionStorage.setItem("scientifica_chunk_recover", "1");
+  } catch {
+    // ignore storage errors
+  }
+  window.location.reload();
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <WorkbenchErrorBoundary>

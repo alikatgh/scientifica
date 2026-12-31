@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Star,
@@ -252,6 +252,11 @@ export default function App() {
       setSidebarOpen(false);
     }
   };
+
+  const handleReadingPdfChange = useCallback((isPdf: boolean) => {
+    setReadingPdf(isPdf);
+    if (isPdf) setSidebarOpen(false);
+  }, []);
 
   const handleResolveDOI = async () => {
     if (!doiInput.trim()) return;
@@ -563,7 +568,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
-            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.4.0</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.5.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -752,9 +757,9 @@ export default function App() {
               isActive={isLibraryView}
               researcherName={researcherName}
               onSelect={setSelectedPubID}
-              onAddPub={pub => {
+              onAddPub={(pub, select = true) => {
                 setPublications(prev => [pub, ...prev]);
-                setSelectedPubID(pub.id);
+                if (select) setSelectedPubID(pub.id);
               }}
               onUpdatePub={pub => setPublications(prev => prev.map(p => (p.id === pub.id ? pub : p)))}
               onDeletePub={id => {
@@ -788,10 +793,7 @@ export default function App() {
               }}
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               openPdfNonce={openPdfNonce}
-              onReadingPdfChange={isPdf => {
-                setReadingPdf(isPdf);
-                if (isPdf) setSidebarOpen(false);
-              }}
+              onReadingPdfChange={handleReadingPdfChange}
               onToast={notify}
             />
           </div>

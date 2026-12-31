@@ -2,8 +2,9 @@
 // Extreme multi-domain stress, fuzzing, concurrency, FFI & adversarial torture suite for scientifica-core.
 
 use scientifica_core::biostats::{
-    benjamini_hochberg_fdr, clinical_2x2, dersimonian_laird, descriptive_stats,
-    render_ascii_forest_plot, welch_t_test, MetaStudy,
+    benjamini_hochberg_fdr, clinical_2x2, compute_roc_auc, correlation_and_regression,
+    dersimonian_laird, descriptive_stats, egger_bias_test, kaplan_meier_log_rank, mann_whitney_u,
+    one_way_anova_tukey, render_ascii_forest_plot, welch_t_test, MetaStudy, SurvivalObs,
 };
 use scientifica_core::chemistry::{
     beer_lambert_conc, dilution_v1, exponential_decay, formula_molar_mass, henderson_hasselbalch,
@@ -14,10 +15,13 @@ use scientifica_core::citations::{
     parse_bibtex, parse_ris, CitationStyle, Publication,
 };
 use scientifica_core::ffi::{
-    scientifica_audit_bibtex_json, scientifica_core_version, scientifica_dna_json,
+    scientifica_audit_bibtex_json, scientifica_biostats_anova_json,
+    scientifica_biostats_egger_json, scientifica_biostats_km_json,
+    scientifica_biostats_mann_whitney_json, scientifica_biostats_regression_json,
+    scientifica_biostats_roc_json, scientifica_core_version, scientifica_dna_json,
     scientifica_eval_omni_json, scientifica_fdr_json, scientifica_free_string,
     scientifica_grim_json, scientifica_meta_json, scientifica_molar_mass_json,
-    scientifica_welch_json,
+    scientifica_pdf_refs_json, scientifica_pdf_stats_json, scientifica_welch_json,
 };
 use scientifica_core::genomics::{dna_summary, needleman_wunsch};
 use scientifica_core::integrity::{
@@ -351,6 +355,14 @@ fn citations_research_pack_and_c_abi_ffi_survive_adversarial_inputs() {
             scientifica_grim_json(f64::NAN, 0, 99),
             scientifica_fdr_json(std::ptr::null()),
             scientifica_audit_bibtex_json(std::ptr::null()),
+            scientifica_biostats_roc_json(std::ptr::null()),
+            scientifica_biostats_km_json(std::ptr::null()),
+            scientifica_biostats_egger_json(std::ptr::null()),
+            scientifica_biostats_mann_whitney_json(std::ptr::null()),
+            scientifica_biostats_regression_json(std::ptr::null()),
+            scientifica_biostats_anova_json(std::ptr::null()),
+            scientifica_pdf_refs_json(std::ptr::null()),
+            scientifica_pdf_stats_json(std::ptr::null()),
         ] {
             assert!(!ptr.is_null());
             let _ = CStr::from_ptr(ptr).to_str().unwrap();
@@ -368,4 +380,62 @@ fn citations_research_pack_and_c_abi_ffi_survive_adversarial_inputs() {
         assert!(CStr::from_ptr(m).to_str().unwrap().contains("error"));
         scientifica_free_string(m);
     }
+}
+
+#[test]
+fn cross_runtime_golden_biostats_parity_and_degenerate_edge_cases() {
+    // Golden reference benchmarks locked across Rust, Swift, Kotlin, and TypeScript (<= 1e-4)
+    let studies = vec![
+        MetaStudy { label: "Chen".into(), effect: 0.42, se: 0.14 },
+        MetaStudy { label: "Patel".into(), effect: 0.58, se: 0.18 },
+        MetaStudy { label: "Lindqvist".into(), effect: 0.25, se: 0.12 },
+        MetaStudy { label: "Okonkwo".into(), effect: 0.61, se: 0.16 },
+    ];
+    let eg = egger_bias_test(&studies).unwrap();
+    assert!((eg.intercept - 6.39634).abs() < 1e-3);
+    assert!((eg.se - 1.65054).abs() < 1e-3);
+    assert!((eg.t_stat - 3.87530).abs() < 1e-3);
+    assert!((eg.p_two_tailed - 0.06060).abs() < 1e-3);
+
+    let mw = mann_whitney_u(&[12.0, 14.0, 14.0, 18.0, 21.0], &[7.0, 9.0, 10.0, 14.0, 11.0]).unwrap();
+    assert!((mw.u_stat - 2.0).abs() < 1e-9);
+    assert!((mw.z_score - 2.22026).abs() < 1e-3);
+    assert!((mw.p_two_tailed - 0.02640).abs() < 1e-3);
+    assert!((mw.rank_biserial_r - 0.84).abs() < 1e-6);
+    assert!((mw.tie_correction - 0.97576).abs() < 1e-4);
+
+    let reg = correlation_and_regression(
+        &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        &[2.1, 3.9, 6.2, 8.1, 9.8, 12.2],
+    ).unwrap();
+    assert!((reg.slope - 2.00286).abs() < 1e-4);
+    assert!((reg.intercept - 0.04000).abs() < 1e-4);
+    assert!((reg.slope_ci95_low - 1.88103).abs() < 1e-3);
+    assert!((reg.slope_ci95_high - 2.12468).abs() < 1e-3);
+    assert!((reg.pearson_r - 0.99904).abs() < 1e-4);
+
+    let anova = one_way_anova_tukey(&[
+        ("Control".into(), vec![10.0, 10.5, 9.8, 10.2]),
+        ("Low".into(), vec![12.1, 12.5, 11.9, 12.3]),
+        ("High".into(), vec![16.2, 15.8, 16.5, 16.0]),
+    ]).unwrap();
+    assert!((anova.f_stat - 454.7857).abs() < 1e-2);
+    assert!((anova.eta_squared - 0.9902).abs() < 1e-3);
+    assert!((anova.pairwise[0].tukey_q - 14.522).abs() < 1e-2);
+
+    // Degenerate / adversarial inputs must return None cleanly (never panic or emit NaN)
+    assert!(egger_bias_test(&studies[..2]).is_none());
+    assert!(egger_bias_test(&[
+        MetaStudy { label: "A".into(), effect: 0.2, se: 0.1 },
+        MetaStudy { label: "B".into(), effect: 0.3, se: 0.1 },
+        MetaStudy { label: "C".into(), effect: 0.4, se: 0.1 },
+    ]).is_none()); // identical SE => precision variance 0
+    assert!(mann_whitney_u(&[5.0, 5.0], &[5.0, 5.0]).is_none()); // all tied => zero variance
+    assert!(mann_whitney_u(&[f64::NAN], &[1.0]).is_none());
+    assert!(correlation_and_regression(&[1.0, 1.0, 1.0], &[2.0, 3.0, 4.0]).is_none());
+    assert!(one_way_anova_tukey(&[("A".into(), vec![1.0, 1.0]), ("B".into(), vec![1.0, 1.0])]).is_none());
+    assert!(compute_roc_auc(&[(0.9, true), (0.8, true)]).is_none());
+    assert!(kaplan_meier_log_rank(&[SurvivalObs { time: -1.0, event: true, group: 0 }]).is_none());
+    assert!(scientifica_core::pdf_pro::extract_pdf_references(b"").is_err());
+    assert!(scientifica_core::pdf_pro::compute_pdf_stats(b"not a pdf").is_err());
 }
