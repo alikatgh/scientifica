@@ -12,14 +12,22 @@ import {
   applyWatermarkToPdf,
   createPdfFromImages,
   cropPdfPages,
+  embedOutlinesIntoPdf,
   exportAnnotatedPdf,
   fillAcroFormPdf,
   inspectAcroFormFields,
   mergePdfDocuments,
+  optimizePdfDocument,
   organizePdfPages,
+  preflightPdfDocument,
   readPdfMetadata,
   updatePdfMetadata,
 } from "../components/pdf/pdfExporter";
+import {
+  parseBibliographyFromPages,
+  resolveFigureOrTableMention,
+  resolveInlineCitations,
+} from "../components/pdf/pdfReferenceResolver";
 import {
   exportAnnotationsXfdf,
   exportRefereeSummaryMarkdown,
@@ -380,5 +388,78 @@ describe("Acrobat Pro binary PDF exporter, forms, redaction, Bates & sanitizer",
     ]);
     const loadedImg = await PDFDocument.load(fromImg);
     expect(loadedImg.getPageCount()).toBe(2);
+  });
+
+  it("embeds ISO 32000 /Outlines bookmarks, optimizes PDFs, and runs Journal Preflight (IEEE/Blind)", async () => {
+    const doc = await PDFDocument.create();
+    doc.setAuthor("Dr. Jane Doe");
+    doc.setTitle("Experimental Preprint");
+    doc.addPage([612, 792]);
+    doc.addPage([612, 792]);
+    const src = await doc.save();
+
+    const outlined = await embedOutlinesIntoPdf(src, [
+      { title: "1. Introduction", page: 1 },
+      { title: "2. Results", page: 2 },
+    ]);
+    const reloaded = await PDFDocument.load(outlined);
+    expect(reloaded.catalog.get(PDFName.of("Outlines"))).toBeDefined();
+    expect(reloaded.catalog.get(PDFName.of("PageMode"))?.toString()).toBe("/UseOutlines");
+
+    const preFail = await preflightPdfDocument(
+      outlined,
+      [{ page: 1, text: "Treatment yielded t(28) = 1.20, p = 0.012. Code at github.com/lab/repo." }],
+      "blind"
+    );
+    expect(preFail.passed).toBe(false);
+    expect(preFail.failCount).toBeGreaterThanOrEqual(2);
+
+    const opt = await optimizePdfDocument(outlined, true);
+    expect(opt.bytes.byteLength).toBeGreaterThan(200);
+    const optDoc = await PDFDocument.load(opt.bytes);
+    expect(optDoc.getPageCount()).toBe(2);
+    expect(optDoc.getAuthor() || "").toBe("");
+
+    const prePass = await preflightPdfDocument(
+      opt.bytes,
+      [{ page: 1, text: "Anonymous trial yielded t(28) = 2.41, p = 0.023." }],
+      "blind"
+    );
+    expect(prePass.passed).toBe(true);
+  });
+
+  it("parses numbered & author-year PDF bibliographies and resolves inline citations & Figure/Table mentions", () => {
+    const pages = [
+      {
+        page: 1,
+        text: "Transformers [1] outperform RNNs as shown in Figure 2 and Table 1 (see also Vaswani et al., 2017).",
+      },
+      {
+        page: 2,
+        text: "Figure 2: Attention weights across heads.\nTable 1: Benchmark F1 scores across datasets.",
+      },
+      {
+        page: 5,
+        text: "References\n[1] Vaswani, A., Shazeer, N., et al. (2017). Attention Is All You Need. NeurIPS. 10.48550/arXiv.1706.03762\n[2] Nuijten, M. B., et al. (2016). Statcheck prevalence in psychology. Behav Res Methods. 10.3758/s13428-015-0664-2",
+      },
+    ];
+    const refs = parseBibliographyFromPages(pages);
+    expect(refs).toHaveLength(2);
+    expect(refs[0]!.doi).toBe("10.48550/arXiv.1706.03762");
+
+    const byNum = resolveInlineCitations("see [1, 2]", refs);
+    expect(byNum).toHaveLength(2);
+
+    const byAy = resolveInlineCitations("(Vaswani et al., 2017)", refs);
+    expect(byAy).toHaveLength(1);
+    expect(byAy[0]!.index).toBe(1);
+
+    const fig = resolveFigureOrTableMention("as shown in Figure 2", pages);
+    expect(fig?.page).toBe(2);
+    expect(fig?.label).toBe("Figure 2");
+
+    const tbl = resolveFigureOrTableMention("summarized in Table 1", pages);
+    expect(tbl?.page).toBe(2);
+    expect(tbl?.label).toBe("Table 1");
   });
 });

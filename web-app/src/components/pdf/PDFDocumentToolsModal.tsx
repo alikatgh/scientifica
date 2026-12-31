@@ -30,14 +30,18 @@ import {
   cropPdfPages,
   fillAcroFormPdf,
   inspectAcroFormFields,
+  optimizePdfDocument,
+  preflightPdfDocument,
   readPdfMetadata,
   updatePdfMetadata,
   type AcroFormFieldInfo,
   type PdfMetadataFields,
+  type PdfPreflightReport,
+  type PreflightProfile,
 } from "./pdfExporter";
 import { parsePageRange } from "./pdfGeometry";
 
-export type DocumentToolTab = "watermark" | "bates" | "crop" | "metadata" | "forms" | "export";
+export type DocumentToolTab = "watermark" | "bates" | "crop" | "metadata" | "forms" | "preflight" | "export";
 
 interface PDFDocumentToolsModalProps {
   doc: PDFDocumentProxy;
@@ -170,6 +174,28 @@ export function PDFDocumentToolsModal({
   const [exportDpi, setExportDpi] = useState<150 | 300>(300);
   const [exportRange, setExportRange] = useState("1");
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Journal Preflight & Optimizer state
+  const [preflightProfile, setPreflightProfile] = useState<PreflightProfile>("ieee");
+  const [preflightReport, setPreflightReport] = useState<PdfPreflightReport | null>(null);
+  const [optimizeStripMeta, setOptimizeStripMeta] = useState(false);
+
+  useEffect(() => {
+    if (tab !== "preflight") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const bytes = new Uint8Array(await pdfBlob.arrayBuffer());
+        const rep = await preflightPdfDocument(bytes, extractedPages, preflightProfile);
+        if (!cancelled) setPreflightReport(rep);
+      } catch {
+        // ignore preflight errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, pdfBlob, extractedPages, preflightProfile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -336,6 +362,7 @@ export function PDFDocumentToolsModal({
               ["crop", "Crop Margins", Crop],
               ["metadata", "Metadata & Blind", ShieldCheck],
               ["forms", `Forms (${formFields.length})`, FileSpreadsheet],
+              ["preflight", "Preflight & Opt", ShieldAlert],
               ["export", "Export / Images→PDF", FileImage],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -817,6 +844,128 @@ export function PDFDocumentToolsModal({
                   </div>
                 </>
               )}
+            </div>
+          )}
+
+          {tab === "preflight" && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-[var(--ink)]">Journal Submission PDF Preflight</div>
+                <div className="flex flex-wrap gap-1 font-mono text-[10.5px]">
+                  {(
+                    [
+                      ["ieee", "IEEE PDF eXpress"],
+                      ["nih", "NIH eRA"],
+                      ["nature", "Nature / Science"],
+                      ["blind", "Double-Blind"],
+                      ["general", "General"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setPreflightProfile(id)}
+                      className={`rounded border px-2 py-0.5 ${
+                        preflightProfile === id
+                          ? "border-[var(--accent)] bg-[var(--accent)] font-medium text-white"
+                          : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--ink)] hover:border-[var(--accent)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {preflightReport ? (
+                <div className="space-y-2 rounded border border-[var(--border-strong)] bg-[var(--surface-alt)] p-3">
+                  <div className="flex items-center justify-between font-mono text-[11px]">
+                    <span
+                      className={`font-semibold ${
+                        preflightReport.passed ? "text-[var(--ok)]" : "text-[var(--danger)]"
+                      }`}
+                    >
+                      {preflightReport.passed
+                        ? `PREFLIGHT PASS (${preflightReport.warnCount} warning(s))`
+                        : `PREFLIGHT FAIL — ${preflightReport.failCount} blocker(s), ${preflightReport.warnCount} warning(s)`}
+                    </span>
+                    <span className="text-[var(--muted)]">
+                      {preflightReport.pageCount} pp. · {(preflightReport.fileBytes / 1024).toFixed(1)} KB
+                    </span>
+                  </div>
+                  <div className="divide-y divide-[var(--border)]">
+                    {preflightReport.checks.map(c => (
+                      <div key={c.code} className="flex items-start gap-2.5 py-1.5">
+                        <span
+                          className={`mt-0.5 inline-block w-11 shrink-0 rounded px-1 py-0.5 text-center font-mono text-[9.5px] font-bold uppercase ${
+                            c.severity === "fail"
+                              ? "bg-red-100 text-red-700"
+                              : c.severity === "warn"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {c.severity}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-[var(--ink)]">{c.title}</div>
+                          <div className="text-[11px] text-[var(--muted)]">{c.detail}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-[var(--muted)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Running binary PDF preflight checks…</span>
+                </div>
+              )}
+
+              <div className="space-y-2.5 rounded border border-[var(--border)] bg-[var(--surface-alt)] p-3">
+                <div className="font-semibold text-[var(--ink)]">Optimize &amp; Compress PDF (PDF 1.5 Object Streams)</div>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Clones reachable pages into a fresh PDF 1.5 compressed object-stream container, removing stale incremental revisions and orphan objects locally.
+                </p>
+                <label className="inline-flex items-center gap-2 text-[11px] text-[var(--ink)]">
+                  <input
+                    type="checkbox"
+                    checked={optimizeStripMeta}
+                    onChange={e => setOptimizeStripMeta(e.target.checked)}
+                  />
+                  <span>Also strip PDF Info metadata (Author / Creator / Producer)</span>
+                </label>
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  {(["download", "replace"] as const).map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const src = new Uint8Array(await pdfBlob.arrayBuffer());
+                          const res = await optimizePdfDocument(src, optimizeStripMeta);
+                          const msg = `Optimized PDF: ${(res.originalBytes / 1024).toFixed(1)} KB → ${(res.optimizedBytes / 1024).toFixed(1)} KB (${res.savedPercent >= 0 ? `saved ${res.savedPercent.toFixed(1)}%` : "repacked"}).`;
+                          await finalizeBytes(res.bytes, "optimized", mode, msg);
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : "Optimization failed.");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className={
+                        mode === "replace"
+                          ? "inline-flex h-8 items-center gap-1.5 rounded bg-[var(--accent)] px-3 font-mono text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                          : "inline-flex h-8 items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-3 font-mono text-[11px] text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
+                      }
+                    >
+                      {mode === "replace" ? <Check className="h-3 w-3" /> : <Download className="h-3 w-3" />}
+                      <span>{mode === "replace" ? "Optimize Active PDF" : "Download Optimized PDF"}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 

@@ -19,6 +19,7 @@ interface PDFThumbnailsAndOutlineProps {
   onSelectPage: (page: number) => void;
   onAddBookmark: (page: number, label: string) => void;
   onDeleteBookmark: (id: string) => void;
+  onSaveBookmarksToPdfOutlines?: () => void;
   onClose: () => void;
 }
 
@@ -212,6 +213,7 @@ export function PDFThumbnailsAndOutline({
   onSelectPage,
   onAddBookmark,
   onDeleteBookmark,
+  onSaveBookmarksToPdfOutlines,
   onClose,
 }: PDFThumbnailsAndOutlineProps) {
   const [tab, setTab] = useState<"thumbs" | "outline" | "bookmarks">(
@@ -343,6 +345,16 @@ export function PDFThumbnailsAndOutline({
               <Plus className="h-3 w-3" />
               <span>Bookmark p. {currentPage}</span>
             </button>
+            {bookmarks.length > 0 && onSaveBookmarksToPdfOutlines && (
+              <button
+                type="button"
+                onClick={onSaveBookmarksToPdfOutlines}
+                className="inline-flex h-7 w-full items-center justify-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[10px] font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                <ListTree className="h-3 w-3" />
+                <span>Embed TOC into PDF (/Outlines)</span>
+              </button>
+            )}
           </form>
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
             {bookmarks.length === 0 ? (

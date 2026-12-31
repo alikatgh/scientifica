@@ -9,9 +9,10 @@ use crate::integrity::grim_test;
 use crate::manuscript::{audit_double_blind, grimmer_test, statcheck_text};
 use crate::omni::evaluate_omni_query;
 use crate::pdf_pro::{
-    audit_pdf_bytes, diff_page_text, diff_pdf_files, export_annotations_xfdf,
+    audit_pdf_bytes, diff_page_text, diff_pdf_files, embed_pdf_outlines, export_annotations_xfdf,
     extract_pdf_pages_text, extract_table_from_text_boxes, import_annotations_xfdf,
-    strip_pdf_metadata_double_blind, NormRect, PdfProAnnotation, RawTextGlyphBox,
+    inspect_acroform_fields, optimize_pdf, preflight_pdf, read_pdf_outlines,
+    strip_pdf_metadata_double_blind, NormRect, PdfOutlineEntry, PdfProAnnotation, RawTextGlyphBox,
 };
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -434,6 +435,121 @@ pub unsafe extern "C" fn scientifica_pdf_diff_files_json(
     to_c_string(json)
 }
 
+/// Run Journal Submission PDF Preflight (`ieee`, `nih`, `nature`, `blind`, `general`) on a local PDF file.
+///
+/// # Safety
+/// Both pointers must be valid NUL-terminated UTF-8 C strings (`profile_utf8` may be null -> `"general"`).
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_preflight_file_json(
+    path_utf8: *const c_char,
+    profile_utf8: *const c_char,
+) -> *mut c_char {
+    if path_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    let p = CStr::from_ptr(path_utf8).to_string_lossy().into_owned();
+    let prof = if profile_utf8.is_null() {
+        "general".to_string()
+    } else {
+        CStr::from_ptr(profile_utf8).to_string_lossy().into_owned()
+    };
+    let json = std::panic::catch_unwind(|| match std::fs::read(&p) {
+        Ok(bytes) => match preflight_pdf(&bytes, &prof) {
+            Ok(rep) => serde_json::to_string(&rep).unwrap_or_else(|_| "null".into()),
+            Err(_) => "null".into(),
+        },
+        Err(_) => "null".into(),
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Optimize & Flate-compress a local PDF file, writing output to `out_path_utf8` and returning JSON `PdfOptimizeSummary`.
+///
+/// # Safety
+/// Both paths must be valid NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_optimize_file_json(
+    in_path_utf8: *const c_char,
+    out_path_utf8: *const c_char,
+    strip_metadata: bool,
+) -> *mut c_char {
+    if in_path_utf8.is_null() || out_path_utf8.is_null() {
+        return to_c_string("null".into());
+    }
+    let in_p = CStr::from_ptr(in_path_utf8).to_string_lossy().into_owned();
+    let out_p = CStr::from_ptr(out_path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match std::fs::read(&in_p) {
+        Ok(bytes) => match optimize_pdf(&bytes, strip_metadata) {
+            Ok((out, summary)) => match std::fs::write(&out_p, &out) {
+                Ok(()) => serde_json::to_string(&summary).unwrap_or_else(|_| "null".into()),
+                Err(_) => "null".into(),
+            },
+            Err(_) => "null".into(),
+        },
+        Err(_) => "null".into(),
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Inspect embedded AcroForm fields or PDF `/Outlines` bookmarks on a local PDF file.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_forms_and_outlines_json(
+    path_utf8: *const c_char,
+) -> *mut c_char {
+    if path_utf8.is_null() {
+        return to_c_string(r#"{"forms":[],"outlines":[]}"#.into());
+    }
+    let p = CStr::from_ptr(path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match std::fs::read(&p) {
+        Ok(bytes) => {
+            let forms = inspect_acroform_fields(&bytes).unwrap_or_default();
+            let outlines = read_pdf_outlines(&bytes).unwrap_or_default();
+            serde_json::json!({ "forms": forms, "outlines": outlines }).to_string()
+        }
+        Err(_) => r#"{"forms":[],"outlines":[]}"#.into(),
+    })
+    .unwrap_or_else(|_| r#"{"forms":[],"outlines":[]}"#.into());
+    to_c_string(json)
+}
+
+/// Embed JSON array of `PdfOutlineEntry` (`[{"title":"...","page":1}]`) into a PDF's `/Outlines` TOC.
+///
+/// # Safety
+/// All pointers must be valid NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_embed_outlines_file(
+    in_path_utf8: *const c_char,
+    out_path_utf8: *const c_char,
+    outlines_json: *const c_char,
+) -> *mut c_char {
+    if in_path_utf8.is_null() || out_path_utf8.is_null() || outlines_json.is_null() {
+        return to_c_string(r#"{"ok":false,"error":"null argument"}"#.into());
+    }
+    let in_p = CStr::from_ptr(in_path_utf8).to_string_lossy().into_owned();
+    let out_p = CStr::from_ptr(out_path_utf8).to_string_lossy().into_owned();
+    let raw = CStr::from_ptr(outlines_json).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let entries: Vec<PdfOutlineEntry> = serde_json::from_str(&raw).unwrap_or_default();
+        match std::fs::read(&in_p) {
+            Ok(bytes) => match embed_pdf_outlines(&bytes, &entries) {
+                Ok(out) => match std::fs::write(&out_p, &out) {
+                    Ok(()) => serde_json::json!({"ok": true, "count": entries.len(), "bytes": out.len()}).to_string(),
+                    Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+                },
+                Err(e) => serde_json::json!({"ok": false, "error": e}).to_string(),
+            },
+            Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        }
+    })
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"panic"}"#.into());
+    to_c_string(json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,7 +558,7 @@ mod tests {
     fn c_abi_bridge_round_trips_cleanly() {
         unsafe {
             let ver_ptr = scientifica_core_version();
-            assert_eq!(CStr::from_ptr(ver_ptr).to_str().unwrap(), "2.5.0");
+            assert_eq!(CStr::from_ptr(ver_ptr).to_str().unwrap(), env!("CARGO_PKG_VERSION"));
             scientifica_free_string(ver_ptr);
 
             let q = CString::new("532 nm to eV").unwrap();

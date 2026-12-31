@@ -171,4 +171,66 @@ class PdfProEngineTest {
         assertEquals(2, diffs.size)
         assertTrue(diffs[0].changedNumbers.any { it.before.contains("0.012") && it.after.contains("0.240") })
     }
+
+    @Test
+    fun handlesPngPredictorAscii85FormXObjectAcroFormOutlinesOptimizerAndPreflight() {
+        // 1. PNG Up Predictor (12) + ASCII85
+        val plain = "ABCD1234".toByteArray(StandardCharsets.ISO_8859_1)
+        val pred = byteArrayOf(0, plain[0], plain[1], plain[2], plain[3], 2,
+            (plain[4] - plain[0]).toByte(), (plain[5] - plain[1]).toByte(), (plain[6] - plain[2]).toByte(), (plain[7] - plain[3]).toByte())
+        val deflater = java.util.zip.Deflater()
+        deflater.setInput(pred); deflater.finish()
+        val cOut = java.io.ByteArrayOutputStream(); val buf = ByteArray(512)
+        while (!deflater.finished()) { val n = deflater.deflate(buf); cOut.write(buf, 0, n) }
+        deflater.end()
+        val decoded = PdfBinaryProEngine.decodeStreamBytes("<< /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >> >>", cOut.toByteArray())!!
+        assertEquals("ABCD1234", String(decoded, StandardCharsets.ISO_8859_1))
+
+        val a85 = PdfBinaryProEngine.decodeStreamBytes("<< /Filter /ASCII85Decode >>", "9jqo^~>".toByteArray(StandardCharsets.ISO_8859_1))!!
+        assertEquals("Man ", String(a85, StandardCharsets.ISO_8859_1))
+
+        // 2. Form XObject + AcroForm + Uncompressed big stream + Orphan object
+        val bigStream = "BT /F1 12 Tf 72 720 Td (Main Body ${"repeated scientific text ".repeat(25)}) Tj ET /Fm1 Do"
+        val formStream = "BT /F1 10 Tf (Inside Form XObject) Tj ET"
+        val rawPdf = buildString {
+            append("%PDF-1.4\n")
+            append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm 9 0 R >>\nendobj\n")
+            append("2 0 obj\n<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>\nendobj\n")
+            append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm1 6 0 R >> >> /Contents 4 0 R /Annots [ 10 0 R ] >>\nendobj\n")
+            append("4 0 obj\n<< /Length ${bigStream.length} >>\nstream\n$bigStream\nendstream\nendobj\n")
+            append("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+            append("6 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length ${formStream.length} >>\nstream\n$formStream\nendstream\nendobj\n")
+            append("7 0 obj\n<< /Title (Clean Paper) /Author () >>\nendobj\n")
+            append("8 0 obj\n<< /UnusedOrphan (orphan garbage) >>\nendobj\n")
+            append("9 0 obj\n<< /Fields [ 10 0 R ] >>\nendobj\n")
+            append("10 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (grant_id) /V () >>\nendobj\n")
+            append("trailer\n<< /Size 11 /Root 1 0 R /Info 7 0 R >>\nstartxref\n0\n%%EOF\n")
+        }.toByteArray(StandardCharsets.ISO_8859_1)
+
+        val extracted = PdfBinaryProEngine.extractPagesText(rawPdf)
+        assertTrue(extracted[0].second.contains("Main Body"))
+        assertTrue(extracted[0].second.contains("Inside Form XObject"))
+
+        val fields = PdfBinaryProEngine.inspectAcroFormFields(rawPdf)
+        assertEquals(1, fields.size)
+        assertEquals("grant_id", fields[0].name)
+        val filled = PdfBinaryProEngine.fillAcroForm(rawPdf, mapOf("grant_id" to "NIH-R01-2026"), flatten = true)
+        val fields2 = PdfBinaryProEngine.inspectAcroFormFields(filled)
+        assertEquals("NIH-R01-2026", fields2[0].value)
+        assertTrue(fields2[0].readOnly)
+
+        val outlined = PdfBinaryProEngine.embedOutlines(filled, listOf(PdfBinaryProEngine.PdfOutlineEntry("1. Abstract", 1), PdfBinaryProEngine.PdfOutlineEntry("2. Methods", 1)))
+        val toc = PdfBinaryProEngine.readOutlines(outlined)
+        assertEquals(2, toc.size)
+        assertEquals("1. Abstract", toc[0].title)
+
+        val (optBytes, optSum) = PdfBinaryProEngine.optimizePdf(outlined, stripMetadata = false)
+        assertTrue(optSum.removedObjects >= 1)
+        assertTrue(optSum.compressedStreams >= 1)
+        assertTrue(optSum.optimizedBytes < optSum.originalBytes)
+        assertTrue(PdfBinaryProEngine.extractPagesText(optBytes)[0].second.contains("Inside Form XObject"))
+
+        assertTrue(!PdfBinaryProEngine.preflightPdf(rawPdf, "nih").passed)
+        assertTrue(PdfBinaryProEngine.preflightPdf(optBytes, "ieee").passed)
+    }
 }

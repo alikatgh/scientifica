@@ -785,7 +785,25 @@ struct PDFReaderView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .padding(8)
+                    .padding([.horizontal, .top], 8)
+                    if !bookmarkedPages.isEmpty {
+                        Button {
+                            guard let src = currentPDFData() else { return }
+                            let entries = bookmarkedPages.map { PDFProEngine.PDFOutlineEntry(title: "Bookmark — Page \($0)", page: $0) }
+                            do {
+                                let out = try PDFProEngine.embedOutlines(data: src, entries: entries)
+                                let stem = (attachment.filename as NSString).deletingPathExtension
+                                saveExportedData(out, defaultName: "\(stem)-outlined.pdf", contentType: .pdf, successMessage: "Embedded \(entries.count) bookmark(s) into PDF /Outlines TOC.")
+                            } catch { proStatusBanner = "Outline export error: \(error.localizedDescription)" }
+                        } label: {
+                            Label("Save Bookmarks into PDF TOC…", systemImage: "list.bullet.rectangle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    }
                     Divider()
                     if bookmarkedPages.isEmpty {
                         ContentUnavailableView("No Bookmarks", systemImage: "bookmark", description: Text("Bookmark key figures or tables for instant jump."))

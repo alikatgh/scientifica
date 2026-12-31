@@ -107,9 +107,15 @@ import { PDFDiffModal } from "./pdf/PDFDiffModal";
 import { PDFDocumentToolsModal, type DocumentToolTab } from "./pdf/PDFDocumentToolsModal";
 import {
   applyForensicRedactionsToPdf,
+  embedOutlinesIntoPdf,
   exportAnnotatedPdf,
   type PageOperation,
 } from "./pdf/pdfExporter";
+import {
+  parseBibliographyFromPages,
+  resolveFigureOrTableMention,
+  resolveInlineCitations,
+} from "./pdf/pdfReferenceResolver";
 import {
   canonicalToScreenRect,
   mergeSelectionRects,
@@ -1693,6 +1699,15 @@ export function PDFStudioReader({
   );
 
   const pdfAudit = useMemo(() => auditPdfPages(extractedPages), [extractedPages]);
+  const parsedBibRefs = useMemo(() => parseBibliographyFromPages(extractedPages), [extractedPages]);
+  const popoverResolvedRefs = useMemo(
+    () => (selectionPopover ? resolveInlineCitations(selectionPopover.text, parsedBibRefs) : []),
+    [selectionPopover, parsedBibRefs]
+  );
+  const popoverFigRef = useMemo(
+    () => (selectionPopover ? resolveFigureOrTableMention(selectionPopover.text, extractedPages) : null),
+    [selectionPopover, extractedPages]
+  );
   const pdfAuditAlertCount = useMemo(
     () => pdfAudit.stats.filter(s => s.status !== "consistent").length,
     [pdfAudit.stats]
@@ -2403,6 +2418,7 @@ export function PDFStudioReader({
                 <div className="space-y-0.5 pt-1.5">
                   <MenuRow icon={<Layers className="h-3.5 w-3.5" />} label="Organize Pages (Rotate / Merge)…" onClick={() => { setOrganizeOpen(true); setViewMenuOpen(false); }} />
                   <MenuRow icon={<SlidersHorizontal className="h-3.5 w-3.5" />} label="PDF Tools (Watermark / Bates / Crop / Forms)…" onClick={() => { setDocToolsTab("watermark"); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<ShieldAlert className="h-3.5 w-3.5" />} label="Journal PDF Preflight &amp; Optimizer…" onClick={() => { setDocToolsTab("preflight"); setViewMenuOpen(false); }} />
                   <MenuRow icon={<ShieldAlert className="h-3.5 w-3.5" />} label="Double-Blind Metadata Sanitizer…" onClick={() => { setDocToolsTab("metadata"); setViewMenuOpen(false); }} />
                   <MenuRow icon={<GitCompare className="h-3.5 w-3.5" />} label="Compare Revisions (v1 vs v2 Diff)…" onClick={() => { setDiffModalOpen(true); setViewMenuOpen(false); }} />
                   <MenuRow icon={<PenLine className="h-3.5 w-3.5" />} label="Fill & Sign Signature…" onClick={() => { setSignatureModalOpen(true); setViewMenuOpen(false); }} />
@@ -2884,6 +2900,30 @@ export function PDFStudioReader({
             onSelectPage={goToPage}
             onAddBookmark={handleAddBookmark}
             onDeleteBookmark={handleDeleteBookmark}
+            onSaveBookmarksToPdfOutlines={async () => {
+              if (!pdfBlob || bookmarks.length === 0) return;
+              try {
+                const src = new Uint8Array(await pdfBlob.arrayBuffer());
+                const out = await embedOutlinesIntoPdf(
+                  src,
+                  bookmarks.map(b => ({ title: b.label, page: b.page }))
+                );
+                const copy = new Uint8Array(out.byteLength);
+                copy.set(out);
+                const cleanStem = (publication.localPDFName || `${publication.citekey || "paper"}.pdf`).replace(/\.pdf$/i, "");
+                const url = URL.createObjectURL(new Blob([copy.buffer], { type: "application/pdf" }));
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${cleanStem}-outlined.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                onToast(`Embedded ${bookmarks.length} bookmark(s) into standard PDF /Outlines TOC.`);
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : "Failed to embed PDF /Outlines.");
+              }
+            }}
             onClose={() => setLeftRailOpen(false)}
           />
         )}
@@ -3905,8 +3945,9 @@ export function PDFStudioReader({
             top: `${selectionPopover.y}px`,
             transform: "translate(-50%, -100%)",
           }}
-          className="z-50 flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 shadow-xl"
+          className="z-50 flex max-w-md flex-col gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 shadow-xl"
         >
+          <div className="flex items-center gap-1.5">
           <span className="font-mono text-[10px] text-[var(--muted)]">p.{selectionPopover.page}</span>
           {HIGHLIGHT_COLORS.map(c => (
             <button
@@ -4014,6 +4055,74 @@ export function PDFStudioReader({
           >
             <X className="h-3 w-3" />
           </button>
+          </div>
+          {(popoverResolvedRefs.length > 0 || popoverFigRef) && (
+            <div className="space-y-1.5 border-t border-[var(--border)] pt-1.5 text-[11px]">
+              {popoverFigRef && (
+                <div className="flex items-start justify-between gap-2 rounded bg-[var(--surface-alt)] px-2 py-1">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-[10px] font-semibold text-[var(--accent)]">
+                      {popoverFigRef.label} · p.{popoverFigRef.page}
+                    </div>
+                    <div className="line-clamp-2 text-[10.5px] text-[var(--muted)]">{popoverFigRef.caption}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPinnedPage(popoverFigRef.page);
+                        setSelectionPopover(null);
+                        onToast(`Pinned ${popoverFigRef.label} (p. ${popoverFigRef.page}) for side-by-side peek.`);
+                      }}
+                      className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+                    >
+                      Pin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        goToPage(popoverFigRef.page);
+                        setSelectionPopover(null);
+                      }}
+                      className="rounded bg-[var(--accent)] px-1.5 py-0.5 font-mono text-[10px] text-white"
+                    >
+                      Jump
+                    </button>
+                  </div>
+                </div>
+              )}
+              {popoverResolvedRefs.slice(0, 2).map(ref => (
+                <div key={ref.id} className="flex items-start justify-between gap-2 rounded bg-[var(--surface-alt)] px-2 py-1">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-[10px] font-semibold text-[var(--accent)]">
+                      {ref.index !== undefined ? `Ref [${ref.index}]` : "Citation"} · p.{ref.page}
+                      {ref.doi && (
+                        <a
+                          href={`https://doi.org/${ref.doi}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ml-2 underline hover:opacity-80"
+                        >
+                          DOI
+                        </a>
+                      )}
+                    </div>
+                    <div className="line-clamp-2 text-[10.5px] leading-snug text-[var(--ink)]">{ref.rawText}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      goToPage(ref.page);
+                      setSelectionPopover(null);
+                    }}
+                    className="shrink-0 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+                  >
+                    p.{ref.page}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

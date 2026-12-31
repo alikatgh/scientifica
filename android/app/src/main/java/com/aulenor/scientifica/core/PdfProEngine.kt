@@ -649,7 +649,7 @@ object PdfBinaryProEngine {
             var payloadEnd = endIdx
             while (payloadEnd > payloadStart && (body[payloadEnd - 1] == '\r' || body[payloadEnd - 1] == '\n')) payloadEnd--
             val rawPayload = body.substring(payloadStart, payloadEnd).toByteArray(latin1)
-            val decodedBytes = if (header.contains("/FlateDecode")) inflateZlib(rawPayload) ?: continue else rawPayload
+            val decodedBytes = decodeStreamBytes(header, rawPayload) ?: continue
             val decodedStr = String(decodedBytes, latin1)
             if (firstOff > decodedStr.length) continue
             val nums = decodedStr.substring(0, firstOff).trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
@@ -1017,6 +1017,152 @@ object PdfBinaryProEngine {
         val metadataLeaks: List<String>
     )
 
+    private fun decodeAsciiHex(raw: ByteArray): ByteArray {
+        val s = String(raw, latin1)
+        val end = s.indexOf('>').let { if (it < 0) s.length else it }
+        return hexToBytes(s.substring(0, end))
+    }
+
+    private fun decodeAscii85(raw: ByteArray): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val tuple = LongArray(5)
+        var count = 0
+        var i = 0
+        while (i < raw.size) {
+            val b = raw[i].toInt() and 0xFF
+            if (b == 32 || b == 9 || b == 10 || b == 13 || b == 12) { i++; continue }
+            if (b == '~'.code && i + 1 < raw.size && (raw[i + 1].toInt() and 0xFF) == '>'.code) break
+            if (b == 'z'.code && count == 0) {
+                out.write(byteArrayOf(0, 0, 0, 0)); i++; continue
+            }
+            if (b !in '!'.code..'u'.code) { i++; continue }
+            tuple[count++] = (b - '!'.code).toLong()
+            if (count == 5) {
+                var v = 0L
+                for (k in 0..4) v = v * 85L + tuple[k]
+                if (v > 0xFFFFFFFFL) return null
+                out.write(((v shr 24) and 0xFF).toInt())
+                out.write(((v shr 16) and 0xFF).toInt())
+                out.write(((v shr 8) and 0xFF).toInt())
+                out.write((v and 0xFF).toInt())
+                count = 0
+            }
+            i++
+        }
+        if (count >= 2) {
+            for (k in count..4) tuple[k] = 84L
+            var v = 0L
+            for (k in 0..4) v = v * 85L + tuple[k]
+            val bytes = byteArrayOf(
+                ((v shr 24) and 0xFF).toByte(),
+                ((v shr 16) and 0xFF).toByte(),
+                ((v shr 8) and 0xFF).toByte(),
+                (v and 0xFF).toByte()
+            )
+            out.write(bytes, 0, count - 1)
+        }
+        return out.toByteArray()
+    }
+
+    private fun paeth(a: Int, b: Int, c: Int): Int {
+        val p = a + b - c
+        val pa = abs(p - a)
+        val pb = abs(p - b)
+        val pc = abs(p - c)
+        return when {
+            pa <= pb && pa <= pc -> a
+            pb <= pc -> b
+            else -> c
+        }
+    }
+
+    private fun unpredictStream(data: ByteArray, predictor: Int, columns: Int, colors: Int, bpc: Int): ByteArray {
+        if (predictor <= 1 || columns <= 0) return data
+        val bpp = (colors.coerceAtLeast(1) * bpc.coerceAtLeast(1) + 7) / 8
+        val rowBytes = (columns * colors.coerceAtLeast(1) * bpc.coerceAtLeast(1) + 7) / 8
+        if (rowBytes <= 0) return data
+        if (predictor == 2) {
+            val out = data.copyOf()
+            var row = 0
+            while (row < out.size) {
+                val end = min(out.size, row + rowBytes)
+                for (j in (row + bpp) until end) {
+                    out[j] = ((out[j].toInt() and 0xFF) + (out[j - bpp].toInt() and 0xFF)).toByte()
+                }
+                row += rowBytes
+            }
+            return out
+        }
+        if (predictor in 10..15) {
+            val stride = rowBytes + 1
+            val out = ByteArrayOutputStream(data.size)
+            val prev = ByteArray(rowBytes)
+            var off = 0
+            while (off < data.size) {
+                val filter = data[off].toInt() and 0xFF
+                val end = min(data.size, off + stride)
+                val len = (end - (off + 1)).coerceAtLeast(0)
+                val cur = ByteArray(len)
+                for (j in 0 until len) {
+                    val rawB = data[off + 1 + j].toInt() and 0xFF
+                    val left = if (j >= bpp) (cur[j - bpp].toInt() and 0xFF) else 0
+                    val up = if (j < prev.size) (prev[j].toInt() and 0xFF) else 0
+                    val upLeft = if (j >= bpp && j - bpp < prev.size) (prev[j - bpp].toInt() and 0xFF) else 0
+                    val v = when (filter) {
+                        0 -> rawB
+                        1 -> rawB + left
+                        2 -> rawB + up
+                        3 -> rawB + ((left + up) / 2)
+                        4 -> rawB + paeth(left, up, upLeft)
+                        else -> rawB
+                    }
+                    cur[j] = (v and 0xFF).toByte()
+                }
+                out.write(cur)
+                prev.fill(0)
+                System.arraycopy(cur, 0, prev, 0, min(cur.size, prev.size))
+                off += stride
+            }
+            return out.toByteArray()
+        }
+        return data
+    }
+
+    internal fun decodeStreamBytes(dictHead: String, raw: ByteArray): ByteArray? {
+        val fIdx = dictHead.indexOf("/Filter")
+        val chain = mutableListOf<String>()
+        if (fIdx >= 0) {
+            val after = dictHead.substring(fIdx + 7).trimStart()
+            val slice = if (after.startsWith("[")) after.substring(1, after.indexOf(']').let { if (it < 0) after.length else it })
+            else after.takeWhile { !it.isWhitespace() && it != '>' && it != '[' && it != ']' }
+            Regex("/([A-Za-z0-9]+)").findAll(slice).forEach { m ->
+                when (m.groupValues[1]) {
+                    "FlateDecode", "Fl" -> chain.add("FlateDecode")
+                    "ASCII85Decode", "A85" -> chain.add("ASCII85Decode")
+                    "ASCIIHexDecode", "AHx" -> chain.add("ASCIIHexDecode")
+                    "DCTDecode", "JPXDecode", "JBIG2Decode", "CCITTFaxDecode", "LZWDecode" -> return null
+                }
+            }
+        }
+        var cur = raw
+        for (f in chain) {
+            cur = when (f) {
+                "ASCIIHexDecode" -> decodeAsciiHex(cur)
+                "ASCII85Decode" -> decodeAscii85(cur) ?: return null
+                "FlateDecode" -> {
+                    val inflated = inflateZlib(cur) ?: return null
+                    val pred = Regex("/Predictor\\s+(\\d+)").find(dictHead)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val cols = Regex("/Columns\\s+(\\d+)").find(dictHead)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val colors = Regex("/Colors\\s+(\\d+)").find(dictHead)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val bpc = Regex("/BitsPerComponent\\s+(\\d+)").find(dictHead)?.groupValues?.get(1)?.toIntOrNull() ?: 8
+                    unpredictStream(inflated, pred, cols, colors, bpc)
+                }
+                else -> cur
+            }
+        }
+        return cur
+    }
+
     private fun decompressStream(body: String): ByteArray? {
         var search = 0
         var kwPos = -1
@@ -1033,9 +1179,6 @@ object PdfBinaryProEngine {
         }
         if (kwPos < 0) return null
         val dictHead = body.substring(0, kwPos)
-        if (dictHead.contains("/DCTDecode") || dictHead.contains("/JPXDecode") ||
-            dictHead.contains("/JBIG2Decode") || dictHead.contains("/CCITTFaxDecode") || dictHead.contains("/LZWDecode")
-        ) return null
         var start = kwPos + 6
         if (start + 1 < body.length && body[start] == '\r' && body[start + 1] == '\n') start += 2
         else if (start < body.length && (body[start] == '\n' || body[start] == '\r')) start += 1
@@ -1044,12 +1187,7 @@ object PdfBinaryProEngine {
         var end = endIdx
         if (end > start && body[end - 1] == '\n') end--
         if (end > start && body[end - 1] == '\r') end--
-        val raw = body.substring(start, end).toByteArray(latin1)
-        return if (dictHead.contains("/FlateDecode") || dictHead.contains("/Fl ") || dictHead.contains("/Fl]")) {
-            inflateZlib(raw)
-        } else {
-            raw
-        }
+        return decodeStreamBytes(dictHead, body.substring(start, end).toByteArray(latin1))
     }
 
     private fun hexToBytes(hex: String): ByteArray {
@@ -1336,7 +1474,54 @@ object PdfBinaryProEngine {
         return listOf(cid)
     }
 
-    /** Extracts UTF-8 page-by-page text from any PDF 1.4–1.7 binary (FlateDecode, /ObjStm & /ToUnicode CMap safe). */
+    private fun collectXObjectRefs(objs: Map<Int, String>, holderBody: String): Map<String, Int> {
+        val map = mutableMapOf<String, Int>()
+        val resStr = parseRef(holderBody, "/Resources")?.let { objs[it] } ?: holderBody
+        val xStr = parseRef(resStr, "/XObject")?.let { objs[it] } ?: run {
+            val pos = resStr.indexOf("/XObject")
+            if (pos < 0) return map
+            val after = resStr.substring(pos + 8)
+            after.substring(0, after.indexOf(">>").let { if (it < 0) after.length else it })
+        }
+        Regex("(/[A-Za-z0-9_.-]+)\\s+(\\d+)\\s+0\\s+R").findAll(xStr).forEach { m ->
+            m.groupValues[2].toIntOrNull()?.let { map[m.groupValues[1]] = it }
+        }
+        return map
+    }
+
+    private fun extractStreamAndForms(
+        objs: Map<Int, String>,
+        holderBody: String,
+        content: ByteArray,
+        cmap: Map<Int, String>,
+        visited: MutableSet<Int>,
+        depth: Int
+    ): String {
+        val parts = mutableListOf<String>()
+        val main = extractTextFromStream(content, cmap)
+        if (main.isNotEmpty()) parts.add(main)
+        if (depth < 8) {
+            val xobjs = collectXObjectRefs(objs, holderBody)
+            if (xobjs.isNotEmpty()) {
+                val cs = String(content, latin1)
+                Regex("(/[A-Za-z0-9_.-]+)\\s+Do\\b").findAll(cs).forEach { m ->
+                    val xid = xobjs[m.groupValues[1]] ?: return@forEach
+                    if (!visited.add(xid)) return@forEach
+                    val xbody = objs[xid] ?: return@forEach
+                    if (xbody.take(320).contains("/Form")) {
+                        decompressStream(xbody)?.let { xc ->
+                            val xcmap = cmap.toMutableMap().apply { putAll(collectPageCMap(objs, xbody)) }
+                            val sub = extractStreamAndForms(objs, xbody, xc, xcmap, visited, depth + 1)
+                            if (sub.isNotEmpty()) parts.add(sub)
+                        }
+                    }
+                }
+            }
+        }
+        return parts.joinToString("\n")
+    }
+
+    /** Extracts UTF-8 page-by-page text from any PDF 1.4–1.7 binary (FlateDecode + PNG Predictor, ASCII85, /ObjStm, /ToUnicode & Form XObjects). */
     fun extractPagesText(bytes: ByteArray): List<Pair<Int, String>> {
         val objs = parseObjects(bytes)
         val pageIds = findPageIds(objs)
@@ -1348,14 +1533,25 @@ object PdfBinaryProEngine {
                 val cbody = objs[cid] ?: continue
                 decompressStream(cbody)?.let { combined.write(it); combined.write('\n'.code) }
             }
-            (idx + 1) to extractTextFromStream(combined.toByteArray(), cmap)
+            (idx + 1) to extractStreamAndForms(objs, pbody, combined.toByteArray(), cmap, mutableSetOf(), 0)
         }
     }
 
     private fun extractInfoField(dict: String, key: String): String {
-        val idx = dict.indexOf(key)
-        if (idx < 0) return ""
-        var i = idx + key.length
+        var search = 0
+        var matchedPos = -1
+        while (true) {
+            val idx = dict.indexOf(key, search)
+            if (idx < 0) break
+            val after = dict.getOrNull(idx + key.length)
+            if (after != null && (after.isWhitespace() || after == '(' || after == '<')) {
+                matchedPos = idx
+                break
+            }
+            search = idx + key.length
+        }
+        if (matchedPos < 0) return ""
+        var i = matchedPos + key.length
         while (i < dict.length && dict[i].isWhitespace()) i++
         return when (dict.getOrNull(i)) {
             '(' -> decodeLiteralString(dict, i).first
@@ -1422,5 +1618,292 @@ object PdfBinaryProEngine {
         val metaLeaks = mutableListOf<String>()
         if (meta.author.isNotBlank()) metaLeaks.add("PDF /Author metadata populated: '${meta.author.trim()}'")
         return PdfAuditReport(pages.size, meta, stats, decErrs, leaks, metaLeaks)
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. Pure-Kotlin AcroForms, PDF /Outlines Bookmarks, Optimizer & Preflight
+    // -----------------------------------------------------------------------
+
+    data class PdfAcroFormField(
+        val objectId: Int,
+        val name: String,
+        val fieldType: String,
+        val value: String,
+        val readOnly: Boolean
+    )
+
+    data class PdfOutlineEntry(val title: String, val page: Int)
+
+    data class PdfOptimizeSummary(
+        val originalBytes: Int,
+        val optimizedBytes: Int,
+        val savedBytes: Int,
+        val savedPercent: Double,
+        val removedObjects: Int,
+        val compressedStreams: Int
+    )
+
+    data class PdfPreflightCheck(val code: String, val title: String, val severity: String, val detail: String)
+
+    data class PdfPreflightReport(
+        val profile: String,
+        val passed: Boolean,
+        val failCount: Int,
+        val warnCount: Int,
+        val pageCount: Int,
+        val fileBytes: Int,
+        val checks: List<PdfPreflightCheck>
+    )
+
+    fun inspectAcroFormFields(bytes: ByteArray): List<PdfAcroFormField> {
+        val objs = parseObjects(bytes)
+        val out = mutableListOf<PdfAcroFormField>()
+        val seen = mutableSetOf<String>()
+        for ((oid, body) in objs) {
+            val h = body.take(1024)
+            if (!h.contains("/FT") && !h.contains("/Widget")) continue
+            val name = extractInfoField(body, "/T")
+            if (name.isEmpty() || !seen.add(name)) continue
+            val fType = when {
+                h.contains("/Tx") -> "text"
+                h.contains("/Btn") -> "checkbox"
+                h.contains("/Ch") -> "choice"
+                else -> "unknown"
+            }
+            val value = if (fType == "checkbox") {
+                if (h.contains("/V /Yes") || h.contains("/V/Yes") || h.contains("/AS /Yes") || h.contains("/V /On")) "true" else "false"
+            } else {
+                extractInfoField(body, "/V")
+            }
+            val ff = Regex("/Ff\\s+(\\d+)").find(h)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            out.add(PdfAcroFormField(oid, name, fType, value, (ff and 1) != 0))
+        }
+        return out
+    }
+
+    fun fillAcroForm(bytes: ByteArray, values: Map<String, String>, flatten: Boolean = false): ByteArray {
+        val objs = parseObjects(bytes)
+        val rootId = findCatalogId(objs)
+        val maxId = objs.keys.maxOrNull() ?: 1
+        val fields = inspectAcroFormFields(bytes)
+        val updates = mutableMapOf<Int, String>()
+        for (f in fields) {
+            val body = objs[f.objectId] ?: continue
+            val newVal = values[f.name]
+            var next = if (newVal != null) {
+                if (f.fieldType == "checkbox") {
+                    val on = newVal.lowercase(Locale.US) in setOf("true", "1", "yes", "on")
+                    val st = if (on) "/Yes" else "/Off"
+                    injectEntry(injectEntry(body, "/V", st), "/AS", st)
+                } else {
+                    injectEntry(body, "/V", "(${escPdf(newVal)})")
+                }
+            } else {
+                if (!flatten) continue
+                body
+            }
+            if (flatten) {
+                val ff = (Regex("/Ff\\s+(\\d+)").find(next)?.groupValues?.get(1)?.toIntOrNull() ?: 0) or 1
+                next = injectEntry(next, "/Ff", ff.toString())
+            }
+            updates[f.objectId] = next
+        }
+        objs[rootId]?.let { cat ->
+            parseRef(cat, "/AcroForm")?.let { afId ->
+                objs[afId]?.let { af -> updates[afId] = injectEntry(af, "/NeedAppearances", "true") }
+            }
+        }
+        return finalizeUpdates(bytes, objs, updates, rootId, null, maxId + 1)
+    }
+
+    fun readOutlines(bytes: ByteArray): List<PdfOutlineEntry> {
+        val objs = parseObjects(bytes)
+        val rootId = findCatalogId(objs)
+        val pageMap = findPageIds(objs).mapIndexed { idx, pid -> pid to (idx + 1) }.toMap()
+        val outlinesId = objs[rootId]?.let { parseRef(it, "/Outlines") } ?: return emptyList()
+        var cur = objs[outlinesId]?.let { parseRef(it, "/First") }
+        val visited = mutableSetOf<Int>()
+        val entries = mutableListOf<PdfOutlineEntry>()
+        while (cur != null && visited.add(cur)) {
+            val body = objs[cur] ?: break
+            val title = extractInfoField(body, "/Title")
+            var pageNum = 1
+            val destPos = body.indexOf("/Dest").let { if (it >= 0) it else body.indexOf("/D ") }
+            if (destPos >= 0) {
+                val slice = body.substring(destPos, min(body.length, destPos + 96))
+                for (m in Regex("(\\d+)\\s+0\\s+R").findAll(slice)) {
+                    val pid = m.groupValues[1].toIntOrNull() ?: continue
+                    val p = pageMap[pid]
+                    if (p != null) { pageNum = p; break }
+                }
+            }
+            if (title.isNotEmpty()) entries.add(PdfOutlineEntry(title, pageNum))
+            cur = parseRef(body, "/Next")
+        }
+        return entries
+    }
+
+    fun embedOutlines(bytes: ByteArray, entries: List<PdfOutlineEntry>): ByteArray {
+        require(entries.isNotEmpty()) { "Provide at least one bookmark entry." }
+        val objs = parseObjects(bytes)
+        val rootId = findCatalogId(objs)
+        val pageIds = findPageIds(objs)
+        require(pageIds.isNotEmpty()) { "No /Page objects found." }
+        var nextId = (objs.keys.maxOrNull() ?: 1) + 1
+        val outlinesRootId = nextId++
+        val itemIds = entries.map { nextId++ }
+        val updates = mutableMapOf<Int, String>()
+        entries.forEachIndexed { idx, entry ->
+            val pIdx = (entry.page - 1).coerceIn(0, pageIds.lastIndex)
+            val prevPart = if (idx > 0) " /Prev ${itemIds[idx - 1]} 0 R" else ""
+            val nextPart = if (idx + 1 < entries.size) " /Next ${itemIds[idx + 1]} 0 R" else ""
+            updates[itemIds[idx]] = "<< /Title (${escPdf(entry.title)}) /Parent $outlinesRootId 0 R$prevPart$nextPart /Dest [ ${pageIds[pIdx]} 0 R /Fit ] >>"
+        }
+        updates[outlinesRootId] = "<< /Type /Outlines /First ${itemIds.first()} 0 R /Last ${itemIds.last()} 0 R /Count ${entries.size} >>"
+        val cat = objs.getValue(rootId)
+        updates[rootId] = injectEntry(injectEntry(cat, "/Outlines", "$outlinesRootId 0 R"), "/PageMode", "/UseOutlines")
+        return finalizeUpdates(bytes, objs, updates, rootId, null, nextId)
+    }
+
+    fun optimizePdf(bytes: ByteArray, stripMetadata: Boolean = false): Pair<ByteArray, PdfOptimizeSummary> {
+        val originalBytes = bytes.size
+        val objs = parseObjects(bytes)
+        val rootId = findCatalogId(objs)
+        val tail = String(bytes, max(0, bytes.size - 4096), min(bytes.size, 4096), latin1)
+        val infoId = if (stripMetadata) null else tail.lastIndexOf("/Info").takeIf { it >= 0 }?.let { parseRef(tail.substring(it), "/Info") }
+        val reachable = mutableSetOf<Int>()
+        val queue = ArrayDeque<Int>().apply {
+            addLast(rootId)
+            if (infoId != null) addLast(infoId)
+        }
+        val refRe = Regex("(\\d+)\\s+0\\s+R")
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            if (!reachable.add(id)) continue
+            val body = objs[id] ?: continue
+            val head = body.indexOf("stream").let { if (it >= 0) body.substring(0, it) else body }
+            refRe.findAll(head).forEach { m ->
+                val child = m.groupValues[1].toIntOrNull() ?: return@forEach
+                if (child in objs && child !in reachable) queue.addLast(child)
+            }
+        }
+        val removed = (objs.size - reachable.size).coerceAtLeast(0)
+        val outObjs = sortedMapOf<Int, ByteArray>()
+        var compressedStreams = 0
+        for (id in reachable) {
+            val body = objs[id] ?: continue
+            val h = body.take(300)
+            if (h.contains("/ObjStm") || h.contains("/XRef")) continue
+            val stIdx = body.indexOf("stream")
+            if (stIdx >= 0 && !(stIdx >= 3 && body.substring(stIdx - 3, stIdx) == "end")) {
+                val dictPart = body.substring(0, stIdx)
+                if (!dictPart.contains("/Filter")) {
+                    var start = stIdx + 6
+                    if (start + 1 < body.length && body[start] == '\r' && body[start + 1] == '\n') start += 2
+                    else if (start < body.length && (body[start] == '\n' || body[start] == '\r')) start += 1
+                    val endIdx = body.indexOf("endstream", start)
+                    if (endIdx > start + 128) {
+                        var end = endIdx
+                        if (end > start && body[end - 1] == '\n') end--
+                        if (end > start && body[end - 1] == '\r') end--
+                        val payload = body.substring(start, end).toByteArray(latin1)
+                        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.BEST_COMPRESSION)
+                        deflater.setInput(payload); deflater.finish()
+                        val compOut = ByteArrayOutputStream()
+                        val buf = ByteArray(2048)
+                        while (!deflater.finished()) { val n = deflater.deflate(buf); compOut.write(buf, 0, n) }
+                        deflater.end()
+                        val comp = compOut.toByteArray()
+                        if (comp.size + 24 < payload.size) {
+                            val d2 = injectEntry(injectEntry(dictPart, "/Filter", "/FlateDecode"), "/Length", comp.size.toString())
+                            val rebuilt = ByteArrayOutputStream()
+                            rebuilt.write(d2.toByteArray(latin1))
+                            rebuilt.write("\nstream\n".toByteArray(latin1))
+                            rebuilt.write(comp)
+                            rebuilt.write("\nendstream".toByteArray(latin1))
+                            outObjs[id] = rebuilt.toByteArray()
+                            compressedStreams++
+                            continue
+                        }
+                    }
+                }
+            }
+            outObjs[id] = body.toByteArray(latin1)
+        }
+        val outBytes = serializeObjects(outObjs, rootId, infoId?.takeIf { it in outObjs })
+        val saved = originalBytes - outBytes.size
+        val pct = if (originalBytes > 0) saved * 100.0 / originalBytes else 0.0
+        return outBytes to PdfOptimizeSummary(originalBytes, outBytes.size, saved, pct, removed, compressedStreams)
+    }
+
+    private val standard14Fonts = setOf(
+        "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
+        "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+        "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
+        "Symbol", "ZapfDingbats"
+    )
+
+    fun preflightPdf(bytes: ByteArray, profile: String = "general"): PdfPreflightReport {
+        val prof = profile.trim().lowercase(Locale.US).ifEmpty { "general" }
+        val objs = parseObjects(bytes)
+        val pageIds = findPageIds(objs)
+        val checks = mutableListOf<PdfPreflightCheck>()
+
+        val encrypted = String(bytes, latin1).contains("/Encrypt")
+        checks.add(PdfPreflightCheck("ENCRYPT", "No PDF Encryption", if (encrypted) "fail" else "pass", if (encrypted) "Contains /Encrypt dictionary." else "Unencrypted PDF."))
+
+        val activeKws = listOf("/JavaScript", "/JS ", "/Launch", "/OpenAction", "/AA ")
+        val activeHits = objs.values.flatMap { b -> val h = b.take(512); activeKws.filter { h.contains(it) } }.distinct()
+        checks.add(PdfPreflightCheck("ACTIVE_CONTENT", "No JavaScript / OpenAction", if (activeHits.isEmpty()) "pass" else "fail", if (activeHits.isEmpty()) "Zero active triggers." else "Found: ${activeHits.joinToString()}"))
+
+        val unembedded = mutableListOf<String>()
+        var fontCount = 0
+        for (body in objs.values) {
+            val h = body.take(800)
+            if (!h.contains("/Type /Font") && !h.contains("/Type/Font")) continue
+            fontCount++
+            val bf = Regex("/BaseFont\\s*/([A-Za-z0-9_+.-]+)").find(h)?.groupValues?.get(1) ?: ""
+            if (bf.isEmpty() || bf in standard14Fonts) continue
+            val fdId = parseRef(h, "/FontDescriptor")
+            val embedded = (fdId != null && (objs[fdId]?.contains("/FontFile") == true)) || h.contains("/FontFile") || h.contains("/DescendantFonts")
+            if (!embedded) unembedded.add(bf)
+        }
+        checks.add(PdfPreflightCheck(
+            "FONTS_EMBEDDED",
+            "Font Embedding Compliance",
+            if (unembedded.isEmpty()) "pass" else if (prof == "ieee") "fail" else "warn",
+            if (unembedded.isEmpty()) "All $fontCount font(s) Standard-14 or embedded." else "Unembedded: ${unembedded.joinToString()}"
+        ))
+
+        val editableForms = inspectAcroFormFields(bytes).count { !it.readOnly }
+        checks.add(PdfPreflightCheck(
+            "ACROFORM_FLATTENED",
+            "Interactive Forms Flattened",
+            if (editableForms == 0) "pass" else if (prof == "nih" || prof == "ieee") "fail" else "warn",
+            if (editableForms == 0) "No editable AcroForm fields." else "$editableForms editable field(s) should be flattened."
+        ))
+
+        val maxMb = when (prof) { "nih" -> 10; "nature" -> 30; "ieee" -> 40; else -> 25 }
+        val sizeOk = bytes.size <= maxMb * 1024 * 1024
+        checks.add(PdfPreflightCheck("FILE_SIZE_BUDGET", "File Size ≤ $maxMb MB", if (sizeOk) "pass" else "fail", String.format(Locale.US, "%.2f MB (%d B)", bytes.size / 1048576.0, bytes.size)))
+
+        val audit = auditPdfBytes(bytes)
+        val blindCount = audit.blindLeaks.size + audit.metadataLeaks.size
+        checks.add(PdfPreflightCheck(
+            "DOUBLE_BLIND",
+            "Double-Blind Identity Hygiene",
+            if (blindCount == 0) "pass" else if (prof == "blind") "fail" else "warn",
+            "$blindCount text/metadata identity leak(s)."
+        ))
+        checks.add(PdfPreflightCheck(
+            "STATCHECK",
+            "In-PDF Statistical Reporting (statcheck)",
+            if (audit.decisionErrors == 0) "pass" else if (prof == "nature" || prof == "blind") "fail" else "warn",
+            "${audit.statcheckFindings.size} test(s) checked, ${audit.decisionErrors} decision error(s)."
+        ))
+
+        val fails = checks.count { it.severity == "fail" }
+        val warns = checks.count { it.severity == "warn" }
+        return PdfPreflightReport(prof, fails == 0, fails, warns, pageIds.size, bytes.size, checks)
     }
 }

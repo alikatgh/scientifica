@@ -226,6 +226,7 @@ enum MacDocToolTab: String, CaseIterable, Identifiable {
     case crop = "Crop Margins"
     case metadata = "Metadata & Blind"
     case forms = "Forms"
+    case preflight = "Preflight & Opt"
     var id: String { rawValue }
 }
 
@@ -274,6 +275,11 @@ struct MacPDFDocumentToolsSheet: View {
     @State private var formChecks: [String: Bool] = [:]
     @State private var flattenForm = false
 
+    // Preflight & Optimizer
+    @State private var preflightProfile = "ieee"
+    @State private var preflightReport: PDFProEngine.PDFPreflightReport? = nil
+    @State private var optimizeStripMeta = false
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -304,6 +310,7 @@ struct MacPDFDocumentToolsSheet: View {
                     case .crop: cropTab
                     case .metadata: metadataTab
                     case .forms: formsTab
+                    case .preflight: preflightTab
                     }
 
                     if let st = statusText {
@@ -322,7 +329,55 @@ struct MacPDFDocumentToolsSheet: View {
                 formChecks[f.name] = f.isChecked
             }
             refreshBlindScan()
+            preflightReport = PDFProEngine.preflightPDF(data: sourceData, profile: preflightProfile)
         }
+    }
+
+    @ViewBuilder
+    private var preflightTab: some View {
+        HStack {
+            Text("Journal Profile:").font(.caption.weight(.semibold))
+            Picker("", selection: $preflightProfile) {
+                Text("IEEE PDF eXpress").tag("ieee")
+                Text("NIH eRA").tag("nih")
+                Text("Nature / Science").tag("nature")
+                Text("Double-Blind").tag("blind")
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: preflightProfile) { _, next in
+                preflightReport = PDFProEngine.preflightPDF(data: sourceData, profile: next)
+            }
+        }
+        if let rep = preflightReport {
+            HStack {
+                Text(rep.passed ? "PREFLIGHT PASS (\(rep.warnCount) warnings)" : "PREFLIGHT FAIL: \(rep.failCount) blockers, \(rep.warnCount) warnings")
+                    .font(.caption.monospaced().weight(.semibold))
+                    .foregroundStyle(rep.passed ? .green : .red)
+                Spacer()
+                Text("\(rep.pageCount) pp. · \(rep.fileBytes / 1024) KB").font(.caption2.monospaced()).foregroundStyle(.secondary)
+            }
+            ForEach(Array(rep.checks.enumerated()), id: \.offset) { _, c in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(c.severity.uppercased())
+                        .font(.caption2.monospaced().weight(.bold))
+                        .foregroundStyle(c.severity == "fail" ? .red : (c.severity == "warn" ? .orange : .green))
+                        .frame(width: 38, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(c.title).font(.caption.weight(.medium))
+                        Text(c.detail).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        Divider()
+        Toggle("Strip Author/Creator metadata when optimizing", isOn: $optimizeStripMeta)
+        Button("Optimize & Compact PDF Locally…") {
+            do {
+                let res = try PDFProEngine.optimizePDF(data: sourceData, stripMetadata: optimizeStripMeta)
+                onProducedPDF(res.data, "optimized", String(format: "Optimized PDF: %d KB → %d KB (%.1f%%)", res.originalBytes / 1024, res.optimizedBytes / 1024, res.savedPercent))
+                dismiss()
+            } catch { statusText = error.localizedDescription }
+        }.buttonStyle(.borderedProminent)
     }
 
     @ViewBuilder

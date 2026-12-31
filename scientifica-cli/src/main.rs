@@ -22,10 +22,13 @@ use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_engine::PdfEngine;
 use scientifica_core::pdf_pro::{
     apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, crop_pdf_margins,
-    diff_page_text, diff_pdf_files, export_diff_summary_markdown, extract_pdf_pages_text,
-    import_annotations_xfdf, merge_pdfs, organize_pdf_pages, read_pdf_metadata, rotate_pdf_pages,
-    split_pdf_pages, strip_pdf_metadata_double_blind, update_pdf_metadata, PageRemapOp,
+    diff_page_text, diff_pdf_files, embed_pdf_outlines, export_diff_summary_markdown,
+    extract_pdf_pages_text, fill_acroform_pdf, import_annotations_xfdf, inspect_acroform_fields,
+    merge_pdfs, optimize_pdf, organize_pdf_pages, preflight_pdf, read_pdf_metadata,
+    read_pdf_outlines, rotate_pdf_pages, split_pdf_pages, strip_pdf_metadata_double_blind,
+    update_pdf_metadata, PageRemapOp, PdfOutlineEntry, PreflightSeverity,
 };
+use std::collections::BTreeMap;
 use scientifica_core::physics::convert_units;
 use scientifica_core::storage::ScientificaStore;
 use std::env;
@@ -85,6 +88,10 @@ fn print_usage() {
            scientifica pdf inspect <FILE.pdf>              Inspect PDF page count, size & backend\n\
            scientifica pdf text <FILE.pdf>                 Extract page-by-page UTF-8 text from PDF 1.4–1.7\n\
            scientifica pdf audit <FILE.pdf> [--deny A,B]   In-PDF statcheck + double-blind text & metadata audit (exits 2 on issues)\n\
+           scientifica pdf preflight <FILE.pdf> [--profile ieee|nih|nature|blind|general] Journal submission PDF preflight (exits 2 on FAIL)\n\
+           scientifica pdf optimize <IN.pdf> <OUT.pdf> [--strip-meta] Compress streams & remove orphan objects\n\
+           scientifica pdf forms <FILE.pdf> [--set k=v ...] [--flatten] [--out OUT.pdf] Inspect, fill & flatten AcroForms\n\
+           scientifica pdf outlines <FILE.pdf> [--set \"Title:1,Methods:2\" --out OUT.pdf] Read or embed PDF /Outlines TOC\n\
            scientifica pdf metadata <FILE.pdf> [--title T --author A --out OUT.pdf] Inspect or update PDF Info metadata\n\
            scientifica pdf blind-sanitize <IN.pdf> <OUT.pdf> Strip Info/XMP metadata & OpenAction for double-blind submission\n\
            scientifica pdf watermark <IN.pdf> <OUT.pdf> <TEXT> [--pages all] Stamp diagonal watermark onto PDF\n\
@@ -946,6 +953,132 @@ fn main() {
                     }
                     if rep.decision_errors > 0 || !rep.blind_leaks.is_empty() || !rep.metadata_leaks.is_empty() {
                         process::exit(2);
+                    }
+                }
+                "preflight" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let profile = args
+                        .windows(2)
+                        .find(|w| w[0] == "--profile")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or("general");
+                    let rep = preflight_pdf(&bytes, profile).unwrap_or_else(|e| {
+                        eprintln!("Preflight error: {}", e);
+                        process::exit(1);
+                    });
+                    println!(
+                        "PDF Preflight [{}] ({} pages, {:.1} KB): {} FAIL · {} WARN",
+                        rep.profile.to_uppercase(),
+                        rep.page_count,
+                        rep.file_bytes as f64 / 1024.0,
+                        rep.fail_count,
+                        rep.warn_count
+                    );
+                    for c in &rep.checks {
+                        let tag = match c.severity {
+                            PreflightSeverity::Pass => "PASS",
+                            PreflightSeverity::Warn => "WARN",
+                            PreflightSeverity::Fail => "FAIL",
+                        };
+                        println!("  [{tag}] {}: {}", c.title, c.detail);
+                    }
+                    if !rep.passed {
+                        process::exit(2);
+                    }
+                }
+                "optimize" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let strip_meta = args.iter().any(|a| a == "--strip-meta");
+                    let (out, sum) = optimize_pdf(&bytes, strip_meta).unwrap_or_else(|e| {
+                        eprintln!("Optimize error: {}", e);
+                        process::exit(1);
+                    });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!(
+                        "Optimized PDF -> {} ({} B → {} B, saved {:.1}%, removed {} orphan obj, compressed {} stream(s))",
+                        args[3],
+                        sum.original_bytes,
+                        sum.optimized_bytes,
+                        sum.saved_percent,
+                        sum.removed_objects,
+                        sum.compressed_streams
+                    );
+                }
+                "forms" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let out_path = args.windows(2).find(|w| w[0] == "--out").map(|w| w[1].clone());
+                    if let Some(op) = out_path {
+                        let mut vals = BTreeMap::new();
+                        for w in args.windows(2) {
+                            if w[0] == "--set" {
+                                if let Some((k, v)) = w[1].split_once('=') {
+                                    vals.insert(k.trim().to_string(), v.trim().to_string());
+                                }
+                            }
+                        }
+                        let flatten = args.iter().any(|a| a == "--flatten");
+                        let out = fill_acroform_pdf(&bytes, &vals, flatten).unwrap_or_else(|e| {
+                            eprintln!("Fill form error: {}", e);
+                            process::exit(1);
+                        });
+                        fs::write(&op, &out).unwrap_or_else(|e| {
+                            eprintln!("Write error: {}", e);
+                            process::exit(1);
+                        });
+                        println!("Updated {} AcroForm field(s) (flatten={}) -> {}", vals.len(), flatten, op);
+                    } else {
+                        let fields = inspect_acroform_fields(&bytes).unwrap_or_else(|e| {
+                            eprintln!("Form inspect error: {}", e);
+                            process::exit(1);
+                        });
+                        println!("{}", serde_json::to_string_pretty(&fields).unwrap_or_else(|_| "[]".into()));
+                    }
+                }
+                "outlines" if args.len() >= 3 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let out_path = args.windows(2).find(|w| w[0] == "--out").map(|w| w[1].clone());
+                    let spec = args.windows(2).find(|w| w[0] == "--set").map(|w| w[1].clone());
+                    if let (Some(op), Some(sp)) = (out_path, spec) {
+                        let entries: Vec<PdfOutlineEntry> = sp
+                            .split(',')
+                            .filter_map(|tok| {
+                                let (title, pg) = tok.rsplit_once(':')?;
+                                Some(PdfOutlineEntry {
+                                    title: title.trim().to_string(),
+                                    page: pg.trim().parse::<usize>().ok()?,
+                                })
+                            })
+                            .collect();
+                        let out = embed_pdf_outlines(&bytes, &entries).unwrap_or_else(|e| {
+                            eprintln!("Embed outlines error: {}", e);
+                            process::exit(1);
+                        });
+                        fs::write(&op, &out).unwrap_or_else(|e| {
+                            eprintln!("Write error: {}", e);
+                            process::exit(1);
+                        });
+                        println!("Embedded {} PDF /Outlines bookmark(s) -> {}", entries.len(), op);
+                    } else {
+                        let toc = read_pdf_outlines(&bytes).unwrap_or_else(|e| {
+                            eprintln!("Read outlines error: {}", e);
+                            process::exit(1);
+                        });
+                        println!("{}", serde_json::to_string_pretty(&toc).unwrap_or_else(|_| "[]".into()));
                     }
                 }
                 "metadata" if args.len() >= 3 => {

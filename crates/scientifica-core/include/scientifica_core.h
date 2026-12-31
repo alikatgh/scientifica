@@ -4,6 +4,7 @@
 #ifndef SCIENTIFICA_CORE_H
 #define SCIENTIFICA_CORE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -32,6 +33,10 @@ char *scientifica_pdf_blind_sanitize_file(const char *in_path_utf8, const char *
 char *scientifica_pdf_extract_text_json(const char *path_utf8);
 char *scientifica_pdf_audit_file_json(const char *path_utf8, const char *deny_csv_utf8);
 char *scientifica_pdf_diff_files_json(const char *v1_path_utf8, const char *v2_path_utf8);
+char *scientifica_pdf_preflight_file_json(const char *path_utf8, const char *profile_utf8);
+char *scientifica_pdf_optimize_file_json(const char *in_path_utf8, const char *out_path_utf8, bool strip_metadata);
+char *scientifica_pdf_forms_and_outlines_json(const char *path_utf8);
+char *scientifica_pdf_embed_outlines_file(const char *in_path_utf8, const char *out_path_utf8, const char *outlines_json);
 
 #ifdef __cplusplus
 }

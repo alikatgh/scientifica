@@ -860,5 +860,23 @@ final class ScientificaCoreTests: XCTestCase {
         let tblPdf = try PDFProEngine.createMinimalPDF(pageTexts: ["Model  F1\nOurs  94.2%"])
         let extractedTbl = PDFProEngine.extractTableFromPage(data: tblPdf, pageIndex: 0)
         XCTAssertFalse(extractedTbl.rows.isEmpty)
+
+        // Verify PDF /Outlines round-trip, Optimizer & Journal Preflight
+        let outlined = try PDFProEngine.embedOutlines(data: base, entries: [
+            PDFProEngine.PDFOutlineEntry(title: "1. Introduction", page: 1),
+            PDFProEngine.PDFOutlineEntry(title: "2. Methods", page: 2)
+        ])
+        let readToc = PDFProEngine.readOutlines(data: outlined)
+        XCTAssertEqual(readToc.count, 2)
+        XCTAssertEqual(readToc[0].title, "1. Introduction")
+        XCTAssertEqual(readToc[1].page, 2)
+
+        let opt = try PDFProEngine.optimizePDF(data: outlined, stripMetadata: true)
+        XCTAssertEqual(PDFDocument(data: opt.data)?.pageCount, 2)
+
+        let preBlindFail = PDFProEngine.preflightPDF(data: base, profile: "blind")
+        XCTAssertFalse(preBlindFail.passed) // has Dr. Jane Doe author metadata
+        let preBlindPass = PDFProEngine.preflightPDF(data: sanitized, profile: "blind")
+        XCTAssertTrue(preBlindPass.passed)
     }
 }

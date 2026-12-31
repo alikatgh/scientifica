@@ -648,6 +648,11 @@ fun NativePdfReaderScreen(
     var extractedPages by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
     var auditReport by remember { mutableStateOf<PdfBinaryProEngine.PdfAuditReport?>(null) }
     var showAuditDialog by remember { mutableStateOf(false) }
+    var showPreflightDialog by remember { mutableStateOf(false) }
+    var preflightProfile by remember { mutableStateOf("ieee") }
+    var preflightReport by remember { mutableStateOf<PdfBinaryProEngine.PdfPreflightReport?>(null) }
+    var showFormsDialog by remember { mutableStateOf(false) }
+    var acroFormFields by remember { mutableStateOf<List<PdfBinaryProEngine.PdfAcroFormField>>(emptyList()) }
     var showOrganizeDialog by remember { mutableStateOf(false) }
     var diffResults by remember { mutableStateOf<List<PdfPageTextDiff>>(emptyList()) }
     var diffComparedName by remember { mutableStateOf("") }
@@ -824,6 +829,19 @@ fun NativePdfReaderScreen(
                     "bates" -> "${stem}-bates.pdf" to PdfBinaryProEngine.applyBates(srcBytes, prefix = customBatesPrefix, start = 1, digits = 4)
                     "crop" -> "${stem}-cropped.pdf" to PdfBinaryProEngine.cropMargins(srcBytes, customCropPct.toDouble(), customCropPct.toDouble(), customCropPct.toDouble(), customCropPct.toDouble(), "all")
                     "blind" -> "${stem}-blinded.pdf" to PdfBinaryProEngine.stripMetadataDoubleBlind(srcBytes)
+                    "optimize" -> {
+                        val (optBytes, sum) = PdfBinaryProEngine.optimizePdf(srcBytes, stripMetadata = false)
+                        withContext(Dispatchers.Main) {
+                            proBanner = "Optimized: ${sum.originalBytes / 1024} KB → ${sum.optimizedBytes / 1024} KB (saved ${"%.1f".format(sum.savedPercent)}%, ${sum.compressedStreams} stream(s))."
+                        }
+                        "${stem}-optimized.pdf" to optBytes
+                    }
+                    "embedOutlines" -> {
+                        val entries = state.ledger.sortedAnnotations().map { a ->
+                            PdfBinaryProEngine.PdfOutlineEntry(a.note.ifBlank { a.excerpt }.take(48).ifBlank { "Page ${a.pageNumber}" }, a.pageNumber)
+                        }.ifEmpty { listOf(PdfBinaryProEngine.PdfOutlineEntry("Page ${state.currentPageIndex + 1}", state.currentPageIndex + 1)) }
+                        "${stem}-outlined.pdf" to PdfBinaryProEngine.embedOutlines(srcBytes, entries)
+                    }
                     "burnExport" -> "${stem}-annotated-redacted.pdf" to state.exportBurnedAndRedactedPdf(pageMarkups.toList(), pageSignatures.mapValues { it.value.toList() })
                     else -> error("Unknown action")
                 }
@@ -1170,8 +1188,42 @@ fun NativePdfReaderScreen(
                         modifier = Modifier.weight(1f)
                     ) { Text("In-PDF Audit") }
                 }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            showProToolsSheet = false
+                            val srcUri = state.activeUri ?: return@OutlinedButton
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                    PdfBinaryProEngine.preflightPdf(b, preflightProfile)
+                                }.onSuccess { rep ->
+                                    withContext(Dispatchers.Main) { preflightReport = rep; showPreflightDialog = true }
+                                }.onFailure { err -> withContext(Dispatchers.Main) { proBanner = "Preflight error: ${err.message}" } }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Journal Preflight") }
+                    OutlinedButton(
+                        onClick = {
+                            showProToolsSheet = false
+                            val srcUri = state.activeUri ?: return@OutlinedButton
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                    PdfBinaryProEngine.inspectAcroFormFields(b)
+                                }.onSuccess { f ->
+                                    withContext(Dispatchers.Main) { acroFormFields = f; showFormsDialog = true }
+                                }.onFailure { err -> withContext(Dispatchers.Main) { proBanner = "Forms inspect error: ${err.message}" } }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Fill AcroForms") }
+                }
                 listOf(
                     "burnExport" to "Burn ${pageMarkups.size} Marks & Forensic Redactions (PdfDocument)",
+                    "optimize" to "Optimize & Compress PDF (Flate + Purge Orphans)",
+                    "embedOutlines" to "Save Notes/Pages as PDF /Outlines TOC",
                     "rotate" to "Rotate Page ${state.currentPageIndex + 1} (90° CW)",
                     "blankCover" to "Insert Blank Cover Page",
                     "watermark" to "Apply Watermark (“$customWatermarkText”)",
@@ -1396,6 +1448,115 @@ fun NativePdfReaderScreen(
                 }) { Text("Share Diff .md") }
             },
             dismissButton = { TextButton(onClick = { showDiffDialog = false }) { Text("Close") } }
+        )
+    }
+
+    if (showPreflightDialog && state.hasOpenDocument) {
+        val rep = preflightReport
+        AlertDialog(
+            onDismissRequest = { showPreflightDialog = false },
+            title = { Text("Journal PDF Preflight") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("ieee" to "IEEE", "nih" to "NIH", "nature" to "Nature", "blind" to "Blind").forEach { (id, lbl) ->
+                            FilterChip(
+                                selected = preflightProfile == id,
+                                onClick = {
+                                    preflightProfile = id
+                                    val srcUri = state.activeUri ?: return@FilterChip
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching {
+                                            val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                            PdfBinaryProEngine.preflightPdf(b, id)
+                                        }.onSuccess { r -> withContext(Dispatchers.Main) { preflightReport = r } }
+                                    }
+                                },
+                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    if (rep != null) {
+                        Text(
+                            if (rep.passed) "PASSED (${rep.warnCount} warning(s))" else "FAILED: ${rep.failCount} blocker(s), ${rep.warnCount} warning(s)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (rep.passed) ReaderTeal else MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        rep.checks.forEach { c ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "[${c.severity.uppercase()}] ${c.title}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = when (c.severity) {
+                                        "fail" -> MaterialTheme.colorScheme.error
+                                        "warn" -> Color(0xFFB45309)
+                                        else -> ReaderTeal
+                                    }
+                                )
+                                Text(c.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showPreflightDialog = false }) { Text("Done") } }
+        )
+    }
+
+    if (showFormsDialog && state.hasOpenDocument) {
+        val draftVals = remember(acroFormFields, showFormsDialog) {
+            mutableStateMapOf<String, String>().apply { acroFormFields.forEach { put(it.name, it.value) } }
+        }
+        var flattenOnSave by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showFormsDialog = false },
+            title = { Text("Fill AcroForm Fields (${acroFormFields.size})") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (acroFormFields.isEmpty()) {
+                        Text("No embedded interactive AcroForm fields detected in this PDF.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        acroFormFields.forEach { f ->
+                            OutlinedTextField(
+                                value = draftVals[f.name] ?: f.value,
+                                onValueChange = { draftVals[f.name] = it },
+                                label = { Text("${f.name} (${f.fieldType})") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = flattenOnSave, onCheckedChange = { flattenOnSave = it })
+                            Text("Flatten / Lock fields (ReadOnly)", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(enabled = acroFormFields.isNotEmpty(), onClick = {
+                    val srcUri = state.activeUri ?: return@Button
+                    val stem = state.documentTitle.removeSuffix(".pdf").ifBlank { "paper" }
+                    val vals = draftVals.toMap()
+                    val flat = flattenOnSave
+                    showFormsDialog = false
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                            PdfBinaryProEngine.fillAcroForm(b, vals, flat)
+                        }.onSuccess { out ->
+                            withContext(Dispatchers.Main) {
+                                pendingSaveBytes = out
+                                savePdfLauncher.launch("${stem}-filled.pdf")
+                            }
+                        }.onFailure { err -> withContext(Dispatchers.Main) { proBanner = "Form fill error: ${err.message}" } }
+                    }
+                }) { Text("Save Filled PDF") }
+            },
+            dismissButton = { TextButton(onClick = { showFormsDialog = false }) { Text("Cancel") } }
         )
     }
 

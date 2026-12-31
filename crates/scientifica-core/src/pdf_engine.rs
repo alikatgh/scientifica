@@ -113,6 +113,29 @@ impl PdfEngine {
             }
         }
 
+        // PDF 1.4–1.7 /ObjStm-aware metadata & page count for normal PDFs (<= 32 MiB),
+        // with bounded streaming structural fallback for giant multi-hundred-MB books.
+        if meta.len() <= 32 * 1024 * 1024 {
+            if let Ok(bytes) = std::fs::read(path) {
+                if let Ok(info) = crate::pdf_pro::read_pdf_metadata(&bytes) {
+                    if info.page_count > 0 {
+                        let title = if !info.title.trim().is_empty() {
+                            Some(info.title)
+                        } else {
+                            path.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string())
+                        };
+                        return Ok(PdfDocumentMeta {
+                            path: path.display().to_string(),
+                            page_count: info.page_count,
+                            title,
+                            backend: self.backend_label(),
+                            file_bytes: meta.len(),
+                        });
+                    }
+                }
+            }
+        }
+
         // Bounded streaming structural PDF page counter (reads max 8 MiB to prevent OOM on huge books)
         let page_count = count_pdf_pages_file_bounded(path).max(1);
         Ok(PdfDocumentMeta {

@@ -1361,4 +1361,208 @@ public enum PDFProEngine {
         }
         return lines.joined(separator: "\n")
     }
+
+    // MARK: - PDF /Outlines Bookmarks, Optimizer & Journal Preflight (v4.0)
+
+    public struct PDFOutlineEntry: Sendable, Equatable {
+        public let title: String
+        public let page: Int
+        public init(title: String, page: Int) {
+            self.title = title
+            self.page = page
+        }
+    }
+
+    public struct PDFOptimizeResult: Sendable {
+        public let data: Data
+        public let originalBytes: Int
+        public let optimizedBytes: Int
+        public let savedPercent: Double
+    }
+
+    public struct PDFPreflightCheck: Sendable, Equatable {
+        public let code: String
+        public let title: String
+        public let severity: String // "pass" | "warn" | "fail"
+        public let detail: String
+    }
+
+    public struct PDFPreflightReport: Sendable {
+        public let profile: String
+        public let passed: Bool
+        public let failCount: Int
+        public let warnCount: Int
+        public let pageCount: Int
+        public let fileBytes: Int
+        public let checks: [PDFPreflightCheck]
+    }
+
+    /// Embeds structured bookmarks into the PDF's native ISO 32000 `/Outlines` TOC tree via PDFKit.
+    public static func embedOutlines(data: Data, entries: [PDFOutlineEntry]) throws -> Data {
+        guard let doc = PDFDocument(data: data), doc.pageCount > 0 else { throw PDFProError.invalidPDF }
+        let root = PDFOutline()
+        for (idx, entry) in entries.enumerated() {
+            let pIdx = max(0, min(doc.pageCount - 1, entry.page - 1))
+            guard let page = doc.page(at: pIdx) else { continue }
+            let node = PDFOutline()
+            node.label = entry.title
+            let box = page.bounds(for: .cropBox)
+            node.destination = PDFDestination(page: page, at: CGPoint(x: box.minX, y: box.maxY))
+            root.insertChild(node, at: idx)
+        }
+        doc.outlineRoot = root
+        guard let out = doc.dataRepresentation() else { throw PDFProError.renderFailed }
+        return out
+    }
+
+    /// Reads top-level embedded PDF `/Outlines` bookmarks back as 1-indexed entries.
+    public static func readOutlines(data: Data) -> [PDFOutlineEntry] {
+        guard let doc = PDFDocument(data: data), let root = doc.outlineRoot else { return [] }
+        var out: [PDFOutlineEntry] = []
+        for i in 0..<root.numberOfChildren {
+            guard let child = root.child(at: i) else { continue }
+            let label = child.label ?? "Section \(i + 1)"
+            let pNum: Int
+            if let page = child.destination?.page {
+                pNum = doc.index(for: page) + 1
+            } else {
+                pNum = 1
+            }
+            out.append(PDFOutlineEntry(title: label, page: max(1, pNum)))
+        }
+        return out
+    }
+
+    /// Rebuilds & compacts a PDF via CoreGraphics vector replay (flattening stale incremental bloat & optional metadata).
+    public static func optimizePDF(data: Data, stripMetadata: Bool = false) throws -> PDFOptimizeResult {
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgDoc = CGPDFDocument(provider),
+              cgDoc.numberOfPages > 0 else {
+            throw PDFProError.invalidPDF
+        }
+        let outData = NSMutableData()
+        guard let consumer = CGDataConsumer(data: outData as CFMutableData) else { throw PDFProError.renderFailed }
+        var defaultBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let auxInfo: [CFString: Any] = stripMetadata
+            ? [kCGPDFContextTitle: "", kCGPDFContextAuthor: "", kCGPDFContextCreator: ""]
+            : [:]
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultBox, auxInfo as CFDictionary) else {
+            throw PDFProError.renderFailed
+        }
+        for p in 1...cgDoc.numberOfPages {
+            guard let page = cgDoc.page(at: p) else { continue }
+            var box = page.getBoxRect(.cropBox)
+            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            var pageBox = CGRect(origin: .zero, size: box.size)
+            let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+            ctx.saveGState()
+            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
+            ctx.drawPDFPage(page)
+            ctx.restoreGState()
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        let finalBytes = outData as Data
+        let saved = Double(data.count - finalBytes.count) / Double(max(1, data.count)) * 100.0
+        return PDFOptimizeResult(data: finalBytes, originalBytes: data.count, optimizedBytes: finalBytes.count, savedPercent: saved)
+    }
+
+    /// Runs Journal Submission PDF Preflight (`ieee`, `nih`, `nature`, `blind`, `general`) natively via PDFKit + ResearchIntegrityEngine.
+    public static func preflightPDF(data: Data, profile: String = "general") -> PDFPreflightReport {
+        let prof = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let activeProf = prof.isEmpty ? "general" : prof
+        let doc = PDFDocument(data: data)
+        let pageCount = doc?.pageCount ?? 0
+        var checks: [PDFPreflightCheck] = []
+
+        let lockedOrEncrypted = (doc?.isEncrypted ?? false) || (doc?.isLocked ?? false)
+        checks.append(PDFPreflightCheck(
+            code: "ENCRYPT",
+            title: "No PDF Encryption / Password Lock",
+            severity: lockedOrEncrypted ? "fail" : "pass",
+            detail: lockedOrEncrypted ? "PDF is encrypted or password-protected." : "Unencrypted portal-ready PDF."
+        ))
+
+        let rawLatin = String(data: data.prefix(min(data.count, 512_000)), encoding: .isoLatin1) ?? ""
+        let activeKws = ["/JavaScript", "/JS ", "/Launch", "/OpenAction", "/AA "]
+        let activeHits = activeKws.filter { rawLatin.contains($0) }
+        checks.append(PDFPreflightCheck(
+            code: "ACTIVE_CONTENT",
+            title: "No JavaScript / Launch / OpenAction",
+            severity: activeHits.isEmpty ? "pass" : "fail",
+            detail: activeHits.isEmpty ? "Zero active scripts or auto-actions detected." : "Disallowed active triggers: \(activeHits.joined(separator: ", "))"
+        ))
+
+        let forms = (try? inspectAcroFormFields(data: data)) ?? []
+        let editable = forms.filter { !$0.isReadOnly }.count
+        checks.append(PDFPreflightCheck(
+            code: "ACROFORM_FLATTENED",
+            title: "Interactive Forms Flattened",
+            severity: editable == 0 ? "pass" : (activeProf == "nih" || activeProf == "ieee" ? "fail" : "warn"),
+            detail: editable == 0 ? "No editable AcroForm fields." : "\(editable) editable field(s) should be flattened."
+        ))
+
+        var sizes = Set<String>()
+        if let doc {
+            for i in 0..<doc.pageCount {
+                if let b = doc.page(at: i)?.bounds(for: .cropBox) {
+                    sizes.insert("\(Int(b.width.rounded()))×\(Int(b.height.rounded()))")
+                }
+            }
+        }
+        checks.append(PDFPreflightCheck(
+            code: "PAGE_GEOMETRY",
+            title: "Consistent Page Geometry",
+            severity: sizes.count <= 1 ? "pass" : "warn",
+            detail: sizes.count <= 1 ? "\(pageCount) page(s), uniform \(sizes.first ?? "612×792") pt." : "\(sizes.count) distinct page sizes across \(pageCount) pages."
+        ))
+
+        let maxMB: Int = switch activeProf {
+        case "nih": 10
+        case "nature": 30
+        case "ieee": 40
+        default: 25
+        }
+        let sizeOK = data.count <= maxMB * 1024 * 1024
+        checks.append(PDFPreflightCheck(
+            code: "FILE_SIZE_BUDGET",
+            title: "Portal File-Size Cap (≤ \(maxMB) MB)",
+            severity: sizeOK ? "pass" : "fail",
+            detail: String(format: "%.2f MB (%d bytes).", Double(data.count) / 1_048_576.0, data.count)
+        ))
+
+        let meta = (try? readMetadata(data: data)) ?? PDFMetadataFields()
+        let pages = extractAllPagesText(data: data)
+        let fullText = pages.map(\.text).joined(separator: "\n")
+        let leaks = ResearchIntegrityEngine.auditDoubleBlind(text: fullText)
+        let blindTotal = leaks.count + (meta.author.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
+        checks.append(PDFPreflightCheck(
+            code: "DOUBLE_BLIND",
+            title: "Double-Blind Metadata & Text Hygiene",
+            severity: blindTotal == 0 ? "pass" : (activeProf == "blind" ? "fail" : "warn"),
+            detail: blindTotal == 0 ? "0 author metadata or text identity leaks." : "\(leaks.count) text leak(s) · Author: \(meta.author.isEmpty ? "empty" : meta.author)"
+        ))
+
+        let statFindings = pages.flatMap { ResearchIntegrityEngine.runStatCheck(on: $0.text) }
+        let decErrs = statFindings.filter { $0.status == .decisionError }.count
+        checks.append(PDFPreflightCheck(
+            code: "STATCHECK",
+            title: "In-PDF Statistical Reporting (statcheck)",
+            severity: decErrs == 0 ? "pass" : (activeProf == "nature" || activeProf == "blind" ? "fail" : "warn"),
+            detail: "\(statFindings.count) test(s) audited, \(decErrs) gross decision error(s)."
+        ))
+
+        let fails = checks.filter { $0.severity == "fail" }.count
+        let warns = checks.filter { $0.severity == "warn" }.count
+        return PDFPreflightReport(
+            profile: activeProf,
+            passed: fails == 0,
+            failCount: fails,
+            warnCount: warns,
+            pageCount: pageCount,
+            fileBytes: data.count,
+            checks: checks
+        )
+    }
 }

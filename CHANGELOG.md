@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.0.0 — 2026-12-31
+
+Flagship Scientific PDF Intelligence & Acrobat Pro Milestone — **Journal Submission PDF Preflight** (IEEE PDF eXpress / NIH eRA / Nature / Double-Blind), **PDF Stream Optimizer & Compressor**, **ISO 32000 `/Outlines` Bookmark TOC Embedding**, **Pure-Rust & Pure-Kotlin AcroForm Fill/Flatten**, **PNG Predictor (10–15) + `/ASCII85Decode` + Form XObject (`Do`) Decoding**, **In-PDF Inline Citation & Figure/Table Popover**, synchronized `v4.0.0` manifests across all 6 runtimes, and **15-gate Cross-Engine PDF 1.5 Interop Verification** (`pdf-lib` ↔ Rust CLI ↔ `PDF.js` ↔ Apple `PDFKit`).
+
+### Highlights
+- **Hardened Real-World ISO 32000 Engine in Pure Rust & Pure Kotlin (`crates/scientifica-core/src/pdf_pro.rs`, `pdf_engine.rs`, `android/.../core/PdfProEngine.kt`):**
+  - Added full filter-chain decoding (`FlateDecode` with TIFF Predictor 2 & PNG Predictors 10–15 None/Sub/Up/Average/Paeth, `/ASCII85Decode`, `/ASCIIHexDecode`), recursive Form XObject (`/Subtype /Form` via `/Name Do`) text extraction, `/ObjStm`-aware accurate page counting in `PdfEngine::inspect`, and delimiter-safe PDF dictionary key lookup.
+  - Added **Pure-Rust & Pure-Kotlin AcroForm Engine** (`inspect_acroform_fields` / `fill_acroform_pdf`), **PDF `/Outlines` TOC Writer & Reader** (`embed_pdf_outlines` / `read_pdf_outlines`), **PDF Optimizer & Stream Compressor** (BFS orphan garbage collection + best-level Flate stream compression), and **Journal Submission PDF Preflight** (`ieee`, `nih`, `nature`, `blind`, `general`: encryption, active `/JS`/`/OpenAction`, non-Standard-14 font embedding, unflattened AcroForms, page geometry, file-size budgets, double-blind metadata/text hygiene, and in-PDF `statcheck`).
+  - Exported 4 new C-ABI symbols (`scientifica_pdf_preflight_file_json`, `scientifica_pdf_optimize_file_json`, `scientifica_pdf_forms_and_outlines_json`, `scientifica_pdf_embed_outlines_file`), refreshed `scientifica_core.udl`, added CLI commands `scientifica pdf preflight|optimize|forms|outlines`, and wired `Optimize PDF`, `Preflight`, and `Save TOC` into Linux/Windows GPUI Desktop (`29/29` Rust tests passing, 0 warnings).
+- **Browser PWA Inline Citation Intelligence, `/Outlines` TOC, Preflight & Optimizer (`web-app/src/components/pdf/`):**
+  - Built deterministic offline `pdfReferenceResolver.ts` parsing numbered (`[1]`, `1.`) and Author-Year bibliographies so selecting `[12]`, `(Vaswani et al., 2017)`, `Figure 2`, or `Table 1` inside `PDFStudioReader` surfaces an inline **Reference / Figure Preview Card** with DOI link, 1-click **Jump**, and 1-click **Pin Figure** directly inside the selection popover.
+  - Added `embedOutlinesIntoPdf` (1-click **Embed TOC into PDF (`/Outlines`)** in the Bookmarks rail), `optimizePdfDocument` (PDF 1.5 compressed object streams), and `preflightPdfDocument` in a dedicated **Preflight & Opt** tab inside `PDFDocumentToolsModal.tsx` (`39/39` web tests passing).
+- **Apple Native (macOS & iOS/iPadOS) & Android Native Parity (`PDFProEngine.swift`, `PDFProSheets.swift`, `PDFReaderView.swift`, `MobileScreens.swift`, `NativePdfReaderScreen.kt`):**
+  - Added `embedOutlines`, `readOutlines`, `optimizePDF`, and `preflightPDF` to `ScientificaCore` (`30/30` SwiftPM tests + 0-error `swiftc -typecheck` on both `MacOSX.sdk` and `iPhoneSimulator.sdk`), wired **Preflight & Opt** tab + **Save Bookmarks into PDF TOC** on macOS and **Journal Preflight + Optimize** on iOS/iPadOS.
+  - Wired **Journal PDF Preflight Dialog**, **1-Tap Optimize & Compress PDF**, **Fill AcroForms Dialog**, and **Save Notes/Pages as PDF `/Outlines` TOC** into Android `NativePdfReaderScreen.kt` (`17/17` Kotlin JUnit tests, 0 warnings).
+- **Cross-Engine Binary Torture Verification & Complete Portal Sync:**
+  - Verified **135 / 135 automated tests passing** across all 6 runtimes plus **15 / 15 real PDF 1.5 (`/ObjStm` + `/XRef`) cross-engine binary interop gates** (`pdf-lib` → Rust CLI → `pdf-lib` + `PDF.js` + Apple `PDFKit`), and refreshed all `scientifica.aulenor.com` pages (`index`, `docs`, `changelog`, `roadmap`, `privacy`, `404`, and `v4.0` release notes).
+
 ## 3.4.0 — 2026-12-31
 
 Complete Acrobat Pro & Scientific PDF Intelligence Parity — clean-room ISO 32000 PDF 1.4–1.7 content-stream text extraction (`FlateDecode` + `/ObjStm` + `/ToUnicode` CMap) in pure Rust and pure Kotlin, direct compiled-PDF forensic auditing & diffing across CLI/Desktop/Android, Acrobat Pro **Bulk Search & Redact** across Browser/macOS/iOS, universal object drag/resize & right-click menus in Browser PWA, password-protected PDF unlock & on-page drawing overlays on Apple native, and full iOS Simulator + macOS compiler verification.

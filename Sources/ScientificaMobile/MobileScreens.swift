@@ -323,6 +323,13 @@ struct MobilePDFStudioView: View {
                         }
                     }
                     Section("Acrobat Pro Document Engineering (100% Local)") {
+                        Button("Run Journal Preflight (IEEE / Blind)") {
+                            guard let src = documentData ?? (try? Data(contentsOf: url)) else { return }
+                            let rep = PDFProEngine.preflightPDF(data: src, profile: "ieee")
+                            statusBanner = "IEEE Preflight (\(rep.pageCount) pp.): \(rep.failCount) FAIL · \(rep.warnCount) WARN"
+                            showToolsSheet = false
+                        }
+                        Button("Optimize & Compact PDF") { applyTool("optimize") }
                         Button("Rotate Current Page 90° CW") { applyTool("rotate") }
                         Button("Insert Blank Cover Page") { applyTool("blankCover") }
                         Button("Apply Watermark (“\(customWatermark)”)") { applyTool("watermark") }
@@ -391,6 +398,11 @@ struct MobilePDFStudioView: View {
             case "blind":
                 out = try PDFProEngine.updateMetadata(data: src, fields: PDFMetadataFields(), sanitizeForDoubleBlind: true)
                 filename = "\(citekey)-blinded.pdf"
+            case "optimize":
+                let res = try PDFProEngine.optimizePDF(data: src, stripMetadata: false)
+                out = res.data
+                documentData = out
+                filename = "\(citekey)-optimized.pdf"
             case "bulkRedact":
                 let terms = redactSearchTerms.split(separator: ",").map { String($0) }
                 let rects = PDFProEngine.findMatchRedactionRects(data: src, terms: terms)

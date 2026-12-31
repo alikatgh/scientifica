@@ -23,10 +23,10 @@ use scientifica_core::manuscript::{audit_double_blind, statcheck_text, StatCheck
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_pro::{
     apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, crop_pdf_margins,
-    diff_pdf_files, export_annotations_xfdf, export_diff_summary_markdown,
-    export_referee_summary_markdown, merge_pdfs, organize_pdf_pages, rotate_pdf_pages,
-    split_pdf_pages, strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp,
-    PdfProAnnotation,
+    diff_pdf_files, embed_pdf_outlines, export_annotations_xfdf, export_diff_summary_markdown,
+    export_referee_summary_markdown, merge_pdfs, optimize_pdf, organize_pdf_pages, preflight_pdf,
+    rotate_pdf_pages, split_pdf_pages, strip_pdf_metadata_double_blind, AnnotationKind,
+    MarkupColor, PageRemapOp, PdfOutlineEntry, PdfProAnnotation,
 };
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
@@ -493,6 +493,87 @@ impl ScientificaWorkbench {
                 self.toast = Some(format!("Split {} page(s) into {}/", written, out_dir.file_name().and_then(|s| s.to_str()).unwrap_or("pages")));
             }
             Err(e) => self.toast = Some(format!("Split PDF error: {}", e)),
+        }
+        cx.notify();
+    }
+
+    fn run_optimize_pdf(&mut self, cx: &mut Context<Self>) {
+        let Some(pdf_path_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first to optimize.".into());
+            cx.notify();
+            return;
+        };
+        let src = PathBuf::from(&pdf_path_str);
+        match std::fs::read(&src).map_err(|e| e.to_string()).and_then(|b| optimize_pdf(&b, false)) {
+            Ok((out, sum)) => {
+                let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("paper");
+                let dest = src.with_file_name(format!("{stem}-optimized.pdf"));
+                if std::fs::write(&dest, &out).is_ok() {
+                    self.toast = Some(format!(
+                        "Optimized -> {} ({:.1} KB → {:.1} KB, saved {:.1}%, {} stream(s) compressed).",
+                        dest.file_name().and_then(|s| s.to_str()).unwrap_or("optimized.pdf"),
+                        sum.original_bytes as f64 / 1024.0,
+                        sum.optimized_bytes as f64 / 1024.0,
+                        sum.saved_percent,
+                        sum.compressed_streams
+                    ));
+                }
+            }
+            Err(e) => self.toast = Some(format!("Optimize error: {}", e)),
+        }
+        cx.notify();
+    }
+
+    fn run_preflight_pdf(&mut self, cx: &mut Context<Self>) {
+        let Some(pdf_path_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first to run journal preflight.".into());
+            cx.notify();
+            return;
+        };
+        match std::fs::read(&pdf_path_str).map_err(|e| e.to_string()).and_then(|b| preflight_pdf(&b, "ieee")) {
+            Ok(rep) => {
+                let lines: Vec<String> = rep
+                    .checks
+                    .iter()
+                    .map(|c| format!("[{:?}] {}: {}", c.severity, c.title, c.detail))
+                    .collect();
+                cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+                self.toast = Some(format!(
+                    "IEEE Preflight ({} pp.): {} FAIL · {} WARN (full report copied).",
+                    rep.page_count, rep.fail_count, rep.warn_count
+                ));
+            }
+            Err(e) => self.toast = Some(format!("Preflight error: {}", e)),
+        }
+        cx.notify();
+    }
+
+    fn run_save_bookmarks_outlines(&mut self, cx: &mut Context<Self>) {
+        let Some(pdf_path_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first.".into());
+            cx.notify();
+            return;
+        };
+        if self.bookmarked_pages.is_empty() {
+            self.toast = Some("Bookmark at least one page first before embedding PDF /Outlines.".into());
+            cx.notify();
+            return;
+        }
+        let entries: Vec<PdfOutlineEntry> = self
+            .bookmarked_pages
+            .iter()
+            .map(|&p| PdfOutlineEntry { title: format!("Bookmark — Page {}", p + 1), page: p + 1 })
+            .collect();
+        let src = PathBuf::from(&pdf_path_str);
+        match std::fs::read(&src).map_err(|e| e.to_string()).and_then(|b| embed_pdf_outlines(&b, &entries)) {
+            Ok(out) => {
+                let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("paper");
+                let dest = src.with_file_name(format!("{stem}-outlined.pdf"));
+                if std::fs::write(&dest, &out).is_ok() {
+                    self.toast = Some(format!("Embedded {} bookmark(s) into PDF /Outlines TOC.", entries.len()));
+                }
+            }
+            Err(e) => self.toast = Some(format!("Outline embed error: {}", e)),
         }
         cx.notify();
     }
@@ -1425,7 +1506,10 @@ impl ScientificaWorkbench {
                             .child(tool_btn("pro-bates", "Bates", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("bates", window, cx))))
                             .child(tool_btn("pro-crop", "Crop 6%", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("crop", window, cx))))
                             .child(tool_btn("pro-blind", "Blind Sanitize", theme, cx.listener(|this, _, window, cx| this.run_pdf_pro_transform("blind", window, cx))))
+                            .child(tool_btn("pro-opt", "Optimize PDF", theme, cx.listener(|this, _, _, cx| this.run_optimize_pdf(cx))))
+                            .child(tool_btn("pro-pre", "Preflight", theme, cx.listener(|this, _, _, cx| this.run_preflight_pdf(cx))))
                             .child(tool_btn("pro-audit", "Audit PDF", theme, cx.listener(|this, _, _, cx| this.run_live_pdf_audit(cx))))
+                            .child(tool_btn("pro-toc", "Save TOC", theme, cx.listener(|this, _, _, cx| this.run_save_bookmarks_outlines(cx))))
                             .child(tool_btn("pro-bm", if self.bookmarked_pages.contains(&self.pdf_page_index) { "★ Bookmarked" } else { "☆ Bookmark" }, theme, cx.listener(|this, _, _, cx| {
                                 let p = this.pdf_page_index;
                                 if let Some(pos) = this.bookmarked_pages.iter().position(|&x| x == p) {

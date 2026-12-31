@@ -8,9 +8,11 @@
 //   Diagonal Watermarks, Sequential Bates Numbering, CropBox Margin Trim, Page Rotation & PDF Merge.
 
 use flate2::read::{DeflateDecoder, ZlibDecoder};
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::io::{Read, Write};
 
 // ---------------------------------------------------------------------------
 // 1. Canonical PDF Coordinate Geometry (1:1 parity with Web & Swift/Kotlin)
@@ -1360,15 +1362,9 @@ fn unpack_object_streams(objs: &mut BTreeMap<usize, Vec<u8>>) -> bool {
         let Some(first_off) = parse_int_entry(&header_str, "/First") else { continue };
         let Some(raw_stream) = extract_stream_payload(&body) else { continue };
 
-        let decoded: Vec<u8> = if header_str.contains("/FlateDecode") {
-            let mut dec = ZlibDecoder::new(raw_stream);
-            let mut buf = Vec::new();
-            if dec.read_to_end(&mut buf).is_err() {
-                continue;
-            }
-            buf
-        } else {
-            raw_stream.to_vec()
+        let decoded: Vec<u8> = match decode_pdf_stream_bytes(&header_str, raw_stream) {
+            Some(buf) => buf,
+            None => continue,
         };
 
         if first_off > decoded.len() {
@@ -2457,6 +2453,240 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+fn decode_ascii_hex(raw: &[u8]) -> Vec<u8> {
+    let mut digits = Vec::with_capacity(raw.len());
+    for &b in raw {
+        if b == b'>' {
+            break;
+        }
+        if let Some(v) = hex_val(b) {
+            digits.push(v);
+        }
+    }
+    let mut out = Vec::with_capacity(digits.len().div_ceil(2));
+    let mut i = 0;
+    while i < digits.len() {
+        let hi = digits[i];
+        let lo = if i + 1 < digits.len() { digits[i + 1] } else { 0 };
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    out
+}
+
+fn decode_ascii85(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut tuple: [u32; 5] = [0; 5];
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < raw.len() {
+        let b = raw[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'~' && raw.get(i + 1) == Some(&b'>') {
+            break;
+        }
+        if b == b'z' && count == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            i += 1;
+            continue;
+        }
+        if !(b'!'..=b'u').contains(&b) {
+            i += 1;
+            continue;
+        }
+        tuple[count] = (b - b'!') as u32;
+        count += 1;
+        if count == 5 {
+            let mut val: u64 = 0;
+            for &t in &tuple {
+                val = val * 85 + t as u64;
+            }
+            if val > u32::MAX as u64 {
+                return None;
+            }
+            out.extend_from_slice(&(val as u32).to_be_bytes());
+            count = 0;
+        }
+        i += 1;
+    }
+    if count >= 2 {
+        for slot in tuple.iter_mut().skip(count) {
+            *slot = 84;
+        }
+        let mut val: u64 = 0;
+        for &t in &tuple {
+            val = val * 85 + t as u64;
+        }
+        let bytes = (val as u32).to_be_bytes();
+        out.extend_from_slice(&bytes[..(count - 1)]);
+    }
+    Some(out)
+}
+
+fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
+    let p = a as i32 + b as i32 - c as i32;
+    let pa = (p - a as i32).abs();
+    let pb = (p - b as i32).abs();
+    let pc = (p - c as i32).abs();
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+/// Applies ISO 32000 §7.4.4.4 TIFF Predictor 2 or PNG Predictor 10–15 inverse filtering.
+fn unpredict_pdf_stream(
+    data: &[u8],
+    predictor: usize,
+    columns: usize,
+    colors: usize,
+    bpc: usize,
+) -> Vec<u8> {
+    if predictor <= 1 || columns == 0 {
+        return data.to_vec();
+    }
+    let bpp = ((colors.max(1) * bpc.max(1)) + 7) / 8;
+    let row_bytes = ((columns * colors.max(1) * bpc.max(1)) + 7) / 8;
+    if row_bytes == 0 {
+        return data.to_vec();
+    }
+    if predictor == 2 {
+        let mut out = data.to_vec();
+        for row in out.chunks_mut(row_bytes) {
+            for i in bpp..row.len() {
+                row[i] = row[i].wrapping_add(row[i - bpp]);
+            }
+        }
+        return out;
+    }
+    if (10..=15).contains(&predictor) {
+        let stride = row_bytes + 1;
+        let mut out = Vec::with_capacity(data.len());
+        let mut prev_row = vec![0u8; row_bytes];
+        let mut offset = 0usize;
+        while offset < data.len() {
+            let filter = data[offset];
+            let end = (offset + stride).min(data.len());
+            let src = &data[offset + 1..end];
+            let mut cur = vec![0u8; src.len()];
+            match filter {
+                0 => cur.copy_from_slice(src),
+                1 => {
+                    for i in 0..src.len() {
+                        let left = if i >= bpp { cur[i - bpp] } else { 0 };
+                        cur[i] = src[i].wrapping_add(left);
+                    }
+                }
+                2 => {
+                    for i in 0..src.len() {
+                        let up = prev_row.get(i).copied().unwrap_or(0);
+                        cur[i] = src[i].wrapping_add(up);
+                    }
+                }
+                3 => {
+                    for i in 0..src.len() {
+                        let left = if i >= bpp { cur[i - bpp] as u16 } else { 0 };
+                        let up = prev_row.get(i).copied().unwrap_or(0) as u16;
+                        cur[i] = src[i].wrapping_add(((left + up) / 2) as u8);
+                    }
+                }
+                4 => {
+                    for i in 0..src.len() {
+                        let left = if i >= bpp { cur[i - bpp] } else { 0 };
+                        let up = prev_row.get(i).copied().unwrap_or(0);
+                        let up_left = if i >= bpp { prev_row.get(i - bpp).copied().unwrap_or(0) } else { 0 };
+                        cur[i] = src[i].wrapping_add(paeth_predictor(left, up, up_left));
+                    }
+                }
+                _ => cur.copy_from_slice(src),
+            }
+            out.extend_from_slice(&cur);
+            if cur.len() == row_bytes {
+                prev_row.copy_from_slice(&cur);
+            } else {
+                prev_row.fill(0);
+                prev_row[..cur.len()].copy_from_slice(&cur);
+            }
+            offset += stride;
+        }
+        return out;
+    }
+    data.to_vec()
+}
+
+fn parse_filter_chain(dict_header: &str) -> Vec<&'static str> {
+    let Some(pos) = dict_header.find("/Filter") else {
+        return Vec::new();
+    };
+    let after = dict_header[pos + "/Filter".len()..].trim_start();
+    let slice = if let Some(rest) = after.strip_prefix('[') {
+        let end = rest.find(']').unwrap_or(rest.len());
+        &rest[..end]
+    } else {
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '>' | '[' | ']'))
+            .unwrap_or(after.len());
+        &after[..end]
+    };
+    let mut chain = Vec::new();
+    for tok in slice.split('/').skip(1) {
+        let name = tok
+            .trim()
+            .trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        match name {
+            "FlateDecode" | "Fl" => chain.push("FlateDecode"),
+            "ASCII85Decode" | "A85" => chain.push("ASCII85Decode"),
+            "ASCIIHexDecode" | "AHx" => chain.push("ASCIIHexDecode"),
+            "DCTDecode" | "JPXDecode" | "JBIG2Decode" | "CCITTFaxDecode" | "LZWDecode" => {
+                chain.push("UNSUPPORTED")
+            }
+            _ => {}
+        }
+    }
+    chain
+}
+
+fn decode_pdf_stream_bytes(dict_header: &str, raw: &[u8]) -> Option<Vec<u8>> {
+    let filters = parse_filter_chain(dict_header);
+    if filters.contains(&"UNSUPPORTED") {
+        return None;
+    }
+    let mut cur = raw.to_vec();
+    for f in filters {
+        match f {
+            "ASCIIHexDecode" => cur = decode_ascii_hex(&cur),
+            "ASCII85Decode" => cur = decode_ascii85(&cur)?,
+            "FlateDecode" => {
+                let mut out = Vec::new();
+                if ZlibDecoder::new(cur.as_slice()).read_to_end(&mut out).is_ok() && !out.is_empty() {
+                    cur = out;
+                } else {
+                    out.clear();
+                    if DeflateDecoder::new(cur.as_slice()).read_to_end(&mut out).is_ok() && !out.is_empty() {
+                        cur = out;
+                    } else {
+                        return None;
+                    }
+                }
+                if let Some(predictor) = parse_int_entry(dict_header, "/Predictor") {
+                    let columns = parse_int_entry(dict_header, "/Columns").unwrap_or(1);
+                    let colors = parse_int_entry(dict_header, "/Colors").unwrap_or(1);
+                    let bpc = parse_int_entry(dict_header, "/BitsPerComponent").unwrap_or(8);
+                    cur = unpredict_pdf_stream(&cur, predictor, columns, colors, bpc);
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(cur)
+}
+
 fn decompress_pdf_stream(body: &[u8]) -> Option<Vec<u8>> {
     let mut search = 0usize;
     let mut stream_kw = None;
@@ -2472,14 +2702,6 @@ fn decompress_pdf_stream(body: &[u8]) -> Option<Vec<u8>> {
     }
     let kw_pos = stream_kw?;
     let dict_header = String::from_utf8_lossy(&body[..kw_pos]);
-    if dict_header.contains("/DCTDecode")
-        || dict_header.contains("/JPXDecode")
-        || dict_header.contains("/JBIG2Decode")
-        || dict_header.contains("/CCITTFaxDecode")
-        || dict_header.contains("/LZWDecode")
-    {
-        return None;
-    }
     let mut data_start = kw_pos + 6;
     if body.get(data_start) == Some(&b'\r') && body.get(data_start + 1) == Some(&b'\n') {
         data_start += 2;
@@ -2494,20 +2716,7 @@ fn decompress_pdf_stream(body: &[u8]) -> Option<Vec<u8>> {
     if data_end > data_start && body[data_end - 1] == b'\r' {
         data_end -= 1;
     }
-    let raw = &body[data_start..data_end];
-    if dict_header.contains("/FlateDecode") || dict_header.contains("/Fl ") || dict_header.contains("/Fl]") {
-        let mut out = Vec::new();
-        if ZlibDecoder::new(raw).read_to_end(&mut out).is_ok() && !out.is_empty() {
-            return Some(out);
-        }
-        out.clear();
-        if DeflateDecoder::new(raw).read_to_end(&mut out).is_ok() && !out.is_empty() {
-            return Some(out);
-        }
-        None
-    } else {
-        Some(raw.to_vec())
-    }
+    decode_pdf_stream_bytes(&dict_header, &body[data_start..data_end])
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -3031,8 +3240,90 @@ fn collect_page_content_ids(objs: &BTreeMap<usize, Vec<u8>>, page_body: &[u8]) -
     Vec::new()
 }
 
-/// Extracts UTF-8 page-by-page text from any PDF 1.4–1.7 binary (including FlateDecode streams,
-/// PDF 1.5+ `/ObjStm` compressed pages, indirect `/Contents` arrays, and `/ToUnicode` CMaps).
+fn collect_xobject_refs(objs: &BTreeMap<usize, Vec<u8>>, holder_body: &[u8]) -> BTreeMap<String, usize> {
+    let mut map = BTreeMap::new();
+    let s = String::from_utf8_lossy(holder_body);
+    let res_str = if let Some(res_id) = parse_ref_after(&s, "/Resources") {
+        objs.get(&res_id).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
+    } else {
+        s.into_owned()
+    };
+    let xobj_str = if let Some(xid) = parse_ref_after(&res_str, "/XObject") {
+        objs.get(&xid).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
+    } else if let Some(pos) = res_str.find("/XObject") {
+        let after = &res_str[pos + "/XObject".len()..];
+        let end = after.find(">>").unwrap_or(after.len());
+        after[..end].to_string()
+    } else {
+        return map;
+    };
+    let toks: Vec<&str> = xobj_str
+        .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '[' | ']'))
+        .filter(|t| !t.is_empty())
+        .collect();
+    for w in toks.windows(4) {
+        if w[0].starts_with('/') && w[2] == "0" && w[3] == "R" {
+            if let Ok(id) = w[1].parse::<usize>() {
+                map.insert(w[0].to_string(), id);
+            }
+        }
+    }
+    map
+}
+
+fn extract_stream_and_forms_text(
+    objs: &BTreeMap<usize, Vec<u8>>,
+    holder_body: &[u8],
+    content: &[u8],
+    cmap: &BTreeMap<u32, String>,
+    visited: &mut BTreeSet<usize>,
+    depth: usize,
+) -> String {
+    let mut parts = Vec::new();
+    let main_txt = extract_text_from_content_stream(content, cmap);
+    if !main_txt.is_empty() {
+        parts.push(main_txt);
+    }
+    if depth < 8 {
+        let xobjs = collect_xobject_refs(objs, holder_body);
+        if !xobjs.is_empty() {
+            let cs = String::from_utf8_lossy(content);
+            let toks: Vec<&str> = cs.split_whitespace().collect();
+            for w in toks.windows(2) {
+                if w[1] == "Do" && w[0].starts_with('/') {
+                    if let Some(&xid) = xobjs.get(w[0]) {
+                        if visited.insert(xid) {
+                            if let Some(xbody) = objs.get(&xid) {
+                                let head = String::from_utf8_lossy(&xbody[..xbody.len().min(320)]);
+                                if head.contains("/Form") {
+                                    if let Some(xcontent) = decompress_pdf_stream(xbody) {
+                                        let mut xcmap = cmap.clone();
+                                        xcmap.extend(collect_page_tounicode_map(objs, xbody));
+                                        let sub = extract_stream_and_forms_text(
+                                            objs,
+                                            xbody,
+                                            &xcontent,
+                                            &xcmap,
+                                            visited,
+                                            depth + 1,
+                                        );
+                                        if !sub.is_empty() {
+                                            parts.push(sub);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    parts.join("\n")
+}
+
+/// Extracts UTF-8 page-by-page text from any PDF 1.4–1.7 binary (including FlateDecode + PNG Predictor 10–15,
+/// ASCII85/ASCIIHex, PDF 1.5+ `/ObjStm`, indirect `/Contents` arrays, `/ToUnicode` CMaps, and nested Form XObjects).
 pub fn extract_pdf_pages_text(bytes: &[u8]) -> Result<Vec<(usize, String)>, String> {
     let objs = parse_indirect_objects(bytes)?;
     let page_ids = find_page_object_ids(&objs);
@@ -3053,17 +3344,30 @@ pub fn extract_pdf_pages_text(bytes: &[u8]) -> Result<Vec<(usize, String)>, Stri
                 }
             }
         }
-        let text = extract_text_from_content_stream(&combined, &cmap);
+        let mut visited = BTreeSet::new();
+        let text = extract_stream_and_forms_text(&objs, page_body, &combined, &cmap, &mut visited, 0);
         pages.push((idx + 1, text));
     }
     Ok(pages)
 }
 
 fn extract_pdf_info_field(dict_bytes: &[u8], key: &str) -> String {
-    let Some(pos) = find_subslice(dict_bytes, key.as_bytes()) else {
+    let kb = key.as_bytes();
+    let mut search = 0usize;
+    let mut matched_pos = None;
+    while let Some(rel) = find_subslice(&dict_bytes[search..], kb) {
+        let pos = search + rel;
+        let after = dict_bytes.get(pos + kb.len()).copied();
+        if matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'(' | b'<')) {
+            matched_pos = Some(pos);
+            break;
+        }
+        search = pos + kb.len();
+    }
+    let Some(pos) = matched_pos else {
         return String::new();
     };
-    let mut i = pos + key.len();
+    let mut i = pos + kb.len();
     while i < dict_bytes.len() && dict_bytes[i].is_ascii_whitespace() {
         i += 1;
     }
@@ -3201,6 +3505,641 @@ pub fn audit_pdf_bytes(bytes: &[u8], deny_terms: &[String]) -> Result<PdfAuditRe
         decision_errors,
         blind_leaks,
         metadata_leaks,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 7. Pure-Rust AcroForm Engine, PDF /Outlines Bookmarks, Stream Optimizer &
+//    Journal Submission PDF Preflight (IEEE / NIH / Nature / Double-Blind)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfAcroFormField {
+    pub object_id: usize,
+    pub name: String,
+    pub field_type: String, // "text" | "checkbox" | "choice" | "unknown"
+    pub value: String,
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfOutlineEntry {
+    pub title: String,
+    pub page: usize, // 1-indexed
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfOptimizeSummary {
+    pub original_bytes: usize,
+    pub optimized_bytes: usize,
+    pub saved_bytes: isize,
+    pub saved_percent: f64,
+    pub removed_objects: usize,
+    pub compressed_streams: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreflightSeverity {
+    Pass,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreflightCheck {
+    pub code: String,
+    pub title: String,
+    pub severity: PreflightSeverity,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfPreflightReport {
+    pub profile: String,
+    pub passed: bool,
+    pub fail_count: usize,
+    pub warn_count: usize,
+    pub page_count: usize,
+    pub file_bytes: usize,
+    pub checks: Vec<PreflightCheck>,
+}
+
+/// Inspects embedded interactive AcroForm fields (`/FT` + `/T` + `/V` + `/Ff`) in pure Rust.
+pub fn inspect_acroform_fields(bytes: &[u8]) -> Result<Vec<PdfAcroFormField>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let mut fields = Vec::new();
+    let mut seen_names = BTreeSet::new();
+    for (&oid, body) in &objs {
+        let s = String::from_utf8_lossy(&body[..body.len().min(1024)]);
+        if !s.contains("/T ") && !s.contains("/T(") && !s.contains("/T<") {
+            continue;
+        }
+        if !s.contains("/FT") && !s.contains("/Widget") {
+            continue;
+        }
+        let name = extract_pdf_info_field(body, "/T");
+        if name.is_empty() || !seen_names.insert(name.clone()) {
+            continue;
+        }
+        let field_type = if s.contains("/Tx") {
+            "text"
+        } else if s.contains("/Btn") {
+            "checkbox"
+        } else if s.contains("/Ch") {
+            "choice"
+        } else {
+            "unknown"
+        }
+        .to_string();
+        let value = if field_type == "checkbox" {
+            if s.contains("/V /Yes") || s.contains("/V/Yes") || s.contains("/AS /Yes") || s.contains("/V /On") {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        } else {
+            extract_pdf_info_field(body, "/V")
+        };
+        let ff = parse_int_entry(&s, "/Ff").unwrap_or(0);
+        let read_only = (ff & 1) != 0;
+        fields.push(PdfAcroFormField {
+            object_id: oid,
+            name,
+            field_type,
+            value,
+            read_only,
+        });
+    }
+    Ok(fields)
+}
+
+/// Fills AcroForm text/checkbox/choice fields by name and optionally locks/flattens them (`/Ff` ReadOnly bit).
+pub fn fill_acroform_pdf(
+    bytes: &[u8],
+    values: &BTreeMap<String, String>,
+    flatten: bool,
+) -> Result<Vec<u8>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or_else(|| "Missing /Catalog object.".to_string())?;
+    let max_id = objs.keys().copied().max().unwrap_or(1);
+    let fields = inspect_acroform_fields(bytes)?;
+    let mut updates: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+
+    for f in &fields {
+        let Some(new_val) = values.get(&f.name) else {
+            if !flatten {
+                continue;
+            }
+            let Some(body) = objs.get(&f.object_id) else { continue };
+            let s = String::from_utf8_lossy(body);
+            let ff = parse_int_entry(&s, "/Ff").unwrap_or(0) | 1;
+            updates.insert(f.object_id, inject_dict_entry(body, "/Ff", &ff.to_string()));
+            continue;
+        };
+        let Some(body) = objs.get(&f.object_id) else { continue };
+        let mut next = if f.field_type == "checkbox" {
+            let checked = matches!(new_val.to_lowercase().as_str(), "true" | "1" | "yes" | "on");
+            let state = if checked { "/Yes" } else { "/Off" };
+            let b1 = inject_dict_entry(body, "/V", state);
+            inject_dict_entry(&b1, "/AS", state)
+        } else {
+            inject_dict_entry(body, "/V", &format!("({})", pdf_escape_literal(new_val)))
+        };
+        if flatten {
+            let s = String::from_utf8_lossy(&next);
+            let ff = parse_int_entry(&s, "/Ff").unwrap_or(0) | 1;
+            next = inject_dict_entry(&next, "/Ff", &ff.to_string());
+        }
+        updates.insert(f.object_id, next);
+    }
+
+    if let Some(cat_body) = objs.get(&root_id) {
+        let cs = String::from_utf8_lossy(cat_body);
+        if let Some(af_id) = parse_ref_after(&cs, "/AcroForm") {
+            if let Some(af_body) = objs.get(&af_id) {
+                updates.insert(af_id, inject_dict_entry(af_body, "/NeedAppearances", "true"));
+            }
+        }
+    }
+
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, None, max_id + 1))
+}
+
+/// Reads top-level ISO 32000 `/Outlines` PDF bookmarks into `(title, 1-indexed page)` entries.
+pub fn read_pdf_outlines(bytes: &[u8]) -> Result<Vec<PdfOutlineEntry>, String> {
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or_else(|| "Missing /Catalog object.".to_string())?;
+    let page_ids = find_page_object_ids(&objs);
+    let page_to_num: HashMap<usize, usize> = page_ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i + 1))
+        .collect();
+
+    let Some(cat_body) = objs.get(&root_id) else {
+        return Ok(Vec::new());
+    };
+    let cat_s = String::from_utf8_lossy(cat_body);
+    let Some(outlines_id) = parse_ref_after(&cat_s, "/Outlines") else {
+        return Ok(Vec::new());
+    };
+    let Some(outlines_body) = objs.get(&outlines_id) else {
+        return Ok(Vec::new());
+    };
+    let mut cur = parse_ref_after(&String::from_utf8_lossy(outlines_body), "/First");
+    let mut visited = BTreeSet::new();
+    let mut entries = Vec::new();
+    while let Some(item_id) = cur {
+        if !visited.insert(item_id) {
+            break;
+        }
+        let Some(ibody) = objs.get(&item_id) else { break };
+        let is = String::from_utf8_lossy(ibody);
+        let title = extract_pdf_info_field(ibody, "/Title");
+        let mut page_num = 1usize;
+        if let Some(dpos) = is.find("/Dest").or_else(|| is.find("/D ")) {
+            let slice = &is[dpos..is.len().min(dpos + 96)];
+            let toks: Vec<&str> = slice
+                .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '<' | '>'))
+                .filter(|t| !t.is_empty())
+                .collect();
+            for w in toks.windows(3) {
+                if w[1] == "0" && w[2] == "R" {
+                    if let Ok(pid) = w[0].parse::<usize>() {
+                        if let Some(&p) = page_to_num.get(&pid) {
+                            page_num = p;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !title.is_empty() {
+            entries.push(PdfOutlineEntry { title, page: page_num });
+        }
+        cur = parse_ref_after(&is, "/Next");
+    }
+    Ok(entries)
+}
+
+/// Embeds structured bookmarks as a spec-compliant ISO 32000 §12.3.3 `/Outlines` TOC tree inside the PDF.
+pub fn embed_pdf_outlines(bytes: &[u8], entries: &[PdfOutlineEntry]) -> Result<Vec<u8>, String> {
+    if entries.is_empty() {
+        return Err("Provide at least one bookmark entry to embed into /Outlines.".into());
+    }
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or_else(|| "Missing /Catalog object.".to_string())?;
+    let page_ids = find_page_object_ids(&objs);
+    if page_ids.is_empty() {
+        return Err("No /Page objects found in PDF.".into());
+    }
+    let mut next_id = objs.keys().copied().max().unwrap_or(1) + 1;
+    let outlines_root_id = next_id;
+    next_id += 1;
+
+    let item_ids: Vec<usize> = (0..entries.len())
+        .map(|_| {
+            let id = next_id;
+            next_id += 1;
+            id
+        })
+        .collect();
+
+    let mut updates: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    for (idx, entry) in entries.iter().enumerate() {
+        let item_id = item_ids[idx];
+        let page_idx = entry.page.saturating_sub(1).min(page_ids.len() - 1);
+        let page_ref = page_ids[page_idx];
+        let prev_part = if idx > 0 {
+            format!(" /Prev {} 0 R", item_ids[idx - 1])
+        } else {
+            String::new()
+        };
+        let next_part = if idx + 1 < entries.len() {
+            format!(" /Next {} 0 R", item_ids[idx + 1])
+        } else {
+            String::new()
+        };
+        let body = format!(
+            "<< /Title ({}) /Parent {} 0 R{}{} /Dest [ {} 0 R /Fit ] >>",
+            pdf_escape_literal(&entry.title),
+            outlines_root_id,
+            prev_part,
+            next_part,
+            page_ref
+        );
+        updates.insert(item_id, body.into_bytes());
+    }
+
+    updates.insert(
+        outlines_root_id,
+        format!(
+            "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>",
+            item_ids[0],
+            item_ids[item_ids.len() - 1],
+            entries.len()
+        )
+        .into_bytes(),
+    );
+
+    let cat_body = objs.get(&root_id).ok_or_else(|| "Catalog missing.".to_string())?;
+    let mut next_cat = inject_dict_entry(cat_body, "/Outlines", &format!("{outlines_root_id} 0 R"));
+    next_cat = inject_dict_entry(&next_cat, "/PageMode", "/UseOutlines");
+    updates.insert(root_id, next_cat);
+
+    Ok(finalize_pdf_updates(bytes, &objs, &updates, root_id, None, next_id))
+}
+
+fn collect_referenced_object_ids(body: &[u8]) -> Vec<usize> {
+    let head_len = find_subslice(body, b"stream").unwrap_or(body.len());
+    let head = String::from_utf8_lossy(&body[..head_len]);
+    let toks: Vec<&str> = head
+        .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '[' | ']' | '(' | ')'))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let mut refs = Vec::new();
+    for w in toks.windows(3) {
+        if w[1] == "0" && w[2] == "R" {
+            if let Ok(id) = w[0].parse::<usize>() {
+                refs.push(id);
+            }
+        }
+    }
+    refs
+}
+
+/// Optimizes & compresses a PDF locally: garbage-collects unreachable objects, Flate-compresses
+/// uncompressed streams with `Compression::best()`, strips optional metadata, and compacts object IDs.
+pub fn optimize_pdf(bytes: &[u8], strip_metadata: bool) -> Result<(Vec<u8>, PdfOptimizeSummary), String> {
+    let original_bytes = bytes.len();
+    let objs = parse_indirect_objects(bytes)?;
+    let root_id = find_catalog_id(&objs).ok_or_else(|| "Missing /Catalog object.".to_string())?;
+
+    let tail_str = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
+    let info_id = if strip_metadata {
+        None
+    } else {
+        tail_str
+            .rfind("/Info")
+            .and_then(|pos| parse_ref_after(&tail_str[pos..], "/Info"))
+    };
+
+    // BFS reachability from Catalog (+ optional Info)
+    let mut reachable: BTreeSet<usize> = BTreeSet::new();
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    queue.push_back(root_id);
+    if let Some(iid) = info_id {
+        queue.push_back(iid);
+    }
+    while let Some(id) = queue.pop_front() {
+        if !reachable.insert(id) {
+            continue;
+        }
+        if let Some(body) = objs.get(&id) {
+            for child in collect_referenced_object_ids(body) {
+                if objs.contains_key(&child) && !reachable.contains(&child) {
+                    queue.push_back(child);
+                }
+            }
+        }
+    }
+
+    let removed_objects = objs.len().saturating_sub(reachable.len());
+    let mut out_objs: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let mut compressed_streams = 0usize;
+
+    for &id in &reachable {
+        let Some(body) = objs.get(&id) else { continue };
+        let head_str = String::from_utf8_lossy(&body[..body.len().min(300)]);
+        if head_str.contains("/ObjStm") || head_str.contains("/XRef") {
+            continue;
+        }
+        // Compress uncompressed streams (> 128 bytes) using best FlateDecode
+        if let Some(kw_pos) = find_subslice(body, b"stream") {
+            let is_end = kw_pos >= 3 && &body[kw_pos - 3..kw_pos] == b"end";
+            if !is_end {
+                let dict_part = &body[..kw_pos];
+                let dict_str = String::from_utf8_lossy(dict_part);
+                if !dict_str.contains("/Filter") {
+                    if let Some(payload) = extract_stream_payload(body) {
+                        if payload.len() > 128 {
+                            let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
+                            if enc.write_all(payload).is_ok() {
+                                if let Ok(comp) = enc.finish() {
+                                    if comp.len() + 24 < payload.len() {
+                                        let d1 = inject_dict_entry(dict_part, "/Filter", "/FlateDecode");
+                                        let d2 = inject_dict_entry(&d1, "/Length", &comp.len().to_string());
+                                        let mut rebuilt = d2;
+                                        rebuilt.extend_from_slice(b"\nstream\n");
+                                        rebuilt.extend_from_slice(&comp);
+                                        rebuilt.extend_from_slice(b"\nendstream");
+                                        out_objs.insert(id, rebuilt);
+                                        compressed_streams += 1;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out_objs.insert(id, body.clone());
+    }
+
+    let out_bytes = serialize_pdf_objects(&out_objs, root_id, info_id.filter(|id| out_objs.contains_key(id)));
+    let optimized_bytes = out_bytes.len();
+    let saved_bytes = original_bytes as isize - optimized_bytes as isize;
+    let saved_percent = if original_bytes > 0 {
+        (saved_bytes as f64 / original_bytes as f64) * 100.0
+    } else {
+        0.0
+    };
+    Ok((
+        out_bytes,
+        PdfOptimizeSummary {
+            original_bytes,
+            optimized_bytes,
+            saved_bytes,
+            saved_percent,
+            removed_objects,
+            compressed_streams,
+        },
+    ))
+}
+
+fn is_standard_14_font(base_font: &str) -> bool {
+    let clean = base_font.trim_start_matches('/');
+    matches!(
+        clean,
+        "Courier"
+            | "Courier-Bold"
+            | "Courier-Oblique"
+            | "Courier-BoldOblique"
+            | "Helvetica"
+            | "Helvetica-Bold"
+            | "Helvetica-Oblique"
+            | "Helvetica-BoldOblique"
+            | "Times-Roman"
+            | "Times-Bold"
+            | "Times-Italic"
+            | "Times-BoldItalic"
+            | "Symbol"
+            | "ZapfDingbats"
+    )
+}
+
+/// Runs a deterministic Journal Submission PDF Preflight compliance audit (`ieee`, `nih`, `nature`, `blind`, `general`).
+pub fn preflight_pdf(bytes: &[u8], profile: &str) -> Result<PdfPreflightReport, String> {
+    let prof = profile.trim().to_lowercase();
+    let objs = parse_indirect_objects(bytes)?;
+    let page_ids = find_page_object_ids(&objs);
+    let page_count = page_ids.len();
+    let file_bytes = bytes.len();
+    let mut checks: Vec<PreflightCheck> = Vec::new();
+
+    // 1. Encryption check
+    let encrypted = find_subslice(bytes, b"/Encrypt").is_some();
+    checks.push(PreflightCheck {
+        code: "ENCRYPT".into(),
+        title: "No PDF Encryption / Password Lock".into(),
+        severity: if encrypted { PreflightSeverity::Fail } else { PreflightSeverity::Pass },
+        detail: if encrypted {
+            "PDF contains /Encrypt dictionary — rejected by IEEE PDF eXpress, NIH eRA Commons, arXiv & journal portals.".into()
+        } else {
+            "Unencrypted PDF (portal-compatible).".into()
+        },
+    });
+
+    // 2. Active scripts / auto-actions
+    let mut active_hits = Vec::new();
+    for body in objs.values() {
+        let head = String::from_utf8_lossy(&body[..body.len().min(512)]);
+        for kw in ["/JavaScript", "/JS ", "/Launch", "/OpenAction", "/AA "] {
+            if head.contains(kw) && !active_hits.contains(&kw) {
+                active_hits.push(kw);
+            }
+        }
+    }
+    checks.push(PreflightCheck {
+        code: "ACTIVE_CONTENT".into(),
+        title: "No Embedded JavaScript / Launch / OpenAction".into(),
+        severity: if active_hits.is_empty() {
+            PreflightSeverity::Pass
+        } else {
+            PreflightSeverity::Fail
+        },
+        detail: if active_hits.is_empty() {
+            "Zero active scripts or auto-actions detected.".into()
+        } else {
+            format!("Found disallowed active triggers: {}", active_hits.join(", "))
+        },
+    });
+
+    // 3. Font embedding check (non-Standard-14 fonts must embed /FontFile[2|3])
+    let mut unembedded_fonts = Vec::new();
+    let mut font_total = 0usize;
+    for body in objs.values() {
+        let s = String::from_utf8_lossy(&body[..body.len().min(800)]);
+        if !s.contains("/Type /Font") && !s.contains("/Type/Font") {
+            continue;
+        }
+        if s.contains("/FontDescriptor") && !s.contains("/Subtype") {
+            continue;
+        }
+        font_total += 1;
+        let base_font = s
+            .find("/BaseFont")
+            .map(|p| {
+                s[p + 9..]
+                    .trim_start()
+                    .split(|c: char| c.is_whitespace() || matches!(c, '/' | '>' | '<' | '[' | ']'))
+                    .nth(1)
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        if base_font.is_empty() || is_standard_14_font(&base_font) {
+            continue;
+        }
+        let has_embed = if let Some(fd_id) = parse_ref_after(&s, "/FontDescriptor") {
+            objs.get(&fd_id)
+                .map(|fd| {
+                    let fds = String::from_utf8_lossy(fd);
+                    fds.contains("/FontFile")
+                })
+                .unwrap_or(false)
+        } else {
+            s.contains("/FontFile") || s.contains("/DescendantFonts")
+        };
+        if !has_embed {
+            unembedded_fonts.push(base_font);
+        }
+    }
+    checks.push(PreflightCheck {
+        code: "FONTS_EMBEDDED".into(),
+        title: "Font Embedding Compliance".into(),
+        severity: if unembedded_fonts.is_empty() {
+            PreflightSeverity::Pass
+        } else if prof == "ieee" {
+            PreflightSeverity::Fail
+        } else {
+            PreflightSeverity::Warn
+        },
+        detail: if unembedded_fonts.is_empty() {
+            format!("All {} font object(s) are Standard-14 or properly embedded.", font_total)
+        } else {
+            format!("Non-embedded custom font(s): {}", unembedded_fonts.join(", "))
+        },
+    });
+
+    // 4. Interactive AcroForm fields check
+    let form_fields = inspect_acroform_fields(bytes).unwrap_or_default();
+    let editable_forms = form_fields.iter().filter(|f| !f.read_only).count();
+    checks.push(PreflightCheck {
+        code: "ACROFORM_FLATTENED".into(),
+        title: "Interactive Form Fields Flattened".into(),
+        severity: if editable_forms == 0 {
+            PreflightSeverity::Pass
+        } else if prof == "nih" || prof == "ieee" {
+            PreflightSeverity::Fail
+        } else {
+            PreflightSeverity::Warn
+        },
+        detail: if editable_forms == 0 {
+            "No unflattened editable AcroForm fields.".into()
+        } else {
+            format!("{editable_forms} editable AcroForm field(s) should be flattened before submission.")
+        },
+    });
+
+    // 5. Page geometry consistency
+    let mut dims = BTreeSet::new();
+    for &pid in &page_ids {
+        if let Some(body) = objs.get(&pid) {
+            let mb = parse_mediabox(body);
+            dims.insert((mb.width.round() as i32, mb.height.round() as i32));
+        }
+    }
+    checks.push(PreflightCheck {
+        code: "PAGE_GEOMETRY".into(),
+        title: "Consistent Page Geometry".into(),
+        severity: if dims.len() <= 1 {
+            PreflightSeverity::Pass
+        } else {
+            PreflightSeverity::Warn
+        },
+        detail: if dims.len() <= 1 {
+            let (w, h) = dims.iter().next().copied().unwrap_or((612, 792));
+            format!("{page_count} page(s), uniform {w}×{h} pt.")
+        } else {
+            format!("Detected {} distinct page sizes across {} pages.", dims.len(), page_count)
+        },
+    });
+
+    // 6. File size & page budget
+    let max_mb: usize = match prof.as_str() {
+        "nih" => 10,
+        "nature" => 30,
+        "ieee" => 40,
+        _ => 25,
+    };
+    let size_ok = file_bytes <= max_mb * 1024 * 1024;
+    checks.push(PreflightCheck {
+        code: "FILE_SIZE_BUDGET".into(),
+        title: format!("Portal File-Size Cap (≤ {max_mb} MB)"),
+        severity: if size_ok { PreflightSeverity::Pass } else { PreflightSeverity::Fail },
+        detail: format!("{:.2} MB ({} bytes).", file_bytes as f64 / (1024.0 * 1024.0), file_bytes),
+    });
+
+    // 7. Forensic double-blind & statcheck audit
+    if let Ok(audit) = audit_pdf_bytes(bytes, &[]) {
+        let blind_total = audit.blind_leaks.len() + audit.metadata_leaks.len();
+        checks.push(PreflightCheck {
+            code: "DOUBLE_BLIND".into(),
+            title: "Double-Blind Metadata & Identity Hygiene".into(),
+            severity: if blind_total == 0 {
+                PreflightSeverity::Pass
+            } else if prof == "blind" {
+                PreflightSeverity::Fail
+            } else {
+                PreflightSeverity::Warn
+            },
+            detail: if blind_total == 0 {
+                "0 author metadata or text identity leaks detected.".into()
+            } else {
+                format!("{} text leak(s) + {} binary metadata leak(s).", audit.blind_leaks.len(), audit.metadata_leaks.len())
+            },
+        });
+        checks.push(PreflightCheck {
+            code: "STATCHECK".into(),
+            title: "In-PDF Statistical Reporting (statcheck)".into(),
+            severity: if audit.decision_errors == 0 {
+                PreflightSeverity::Pass
+            } else if prof == "nature" || prof == "blind" {
+                PreflightSeverity::Fail
+            } else {
+                PreflightSeverity::Warn
+            },
+            detail: format!(
+                "{} inline test(s) checked, {} gross decision error(s).",
+                audit.statcheck_findings.len(),
+                audit.decision_errors
+            ),
+        });
+    }
+
+    let fail_count = checks.iter().filter(|c| c.severity == PreflightSeverity::Fail).count();
+    let warn_count = checks.iter().filter(|c| c.severity == PreflightSeverity::Warn).count();
+    Ok(PdfPreflightReport {
+        profile: if prof.is_empty() { "general".into() } else { prof },
+        passed: fail_count == 0,
+        fail_count,
+        warn_count,
+        page_count,
+        file_bytes,
+        checks,
     })
 }
 
@@ -3454,5 +4393,94 @@ mod tests {
             .changed_numbers
             .iter()
             .any(|c| c.before.contains("0.012") && c.after.contains("0.240")));
+    }
+
+    #[test]
+    fn handles_png_predictor_ascii85_form_xobject_acroform_outlines_optimizer_and_preflight() {
+        // 1. PNG Up Predictor (12) + /ASCII85Decode stream decoding
+        let row_w = 4usize;
+        let plain = b"ABCD1234"; // 2 rows of 4 bytes
+        let mut pred_encoded = Vec::new();
+        pred_encoded.push(0u8); // Row 0 filter = None
+        pred_encoded.extend_from_slice(&plain[0..row_w]);
+        pred_encoded.push(2u8); // Row 1 filter = Up
+        for i in 0..row_w {
+            pred_encoded.push(plain[row_w + i].wrapping_sub(plain[i]));
+        }
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&pred_encoded).unwrap();
+        let flated = enc.finish().unwrap();
+        let decoded = decode_pdf_stream_bytes(
+            "<< /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >> >>",
+            &flated,
+        )
+        .unwrap();
+        assert_eq!(decoded, plain);
+
+        // ASCII85 "Man " -> "9jqo^~>"
+        let a85 = decode_pdf_stream_bytes("<< /Filter /ASCII85Decode >>", b"9jqo^~>").unwrap();
+        assert_eq!(a85, b"Man ");
+
+        // 2. Form XObject recursive text extraction (`/Fm1 Do`) + AcroForm + Uncompressed stream + Orphan obj
+        let mut objs: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+        objs.insert(1, b"<< /Type /Catalog /Pages 2 0 R /AcroForm 9 0 R >>".to_vec());
+        objs.insert(2, b"<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>".to_vec());
+        objs.insert(3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm1 6 0 R >> >> /Contents 4 0 R /Annots [ 10 0 R ] >>".to_vec());
+        let big_page_stream = format!(
+            "BT /F1 12 Tf 72 720 Td (Main Body {}) Tj ET /Fm1 Do",
+            "repeated scientific text ".repeat(25)
+        );
+        objs.insert(4, format!("<< /Length {} >>\nstream\n{}\nendstream", big_page_stream.len(), big_page_stream).into_bytes());
+        objs.insert(5, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+        let form_stm = b"BT /F1 10 Tf (Inside Form XObject) Tj ET";
+        objs.insert(6, format!("<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length {} >>\nstream\n{}\nendstream", form_stm.len(), String::from_utf8_lossy(form_stm)).into_bytes());
+        objs.insert(7, b"<< /Title (Clean Paper) /Author () >>".to_vec());
+        objs.insert(8, b"<< /UnusedOrphan (garbage data that optimizer removes) >>".to_vec());
+        objs.insert(9, b"<< /Fields [ 10 0 R ] >>".to_vec());
+        objs.insert(10, b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (grant_id) /V () >>".to_vec());
+        let pdf = serialize_pdf_objects(&objs, 1, Some(7));
+
+        let extracted = extract_pdf_pages_text(&pdf).unwrap();
+        assert!(extracted[0].1.contains("Main Body"));
+        assert!(extracted[0].1.contains("Inside Form XObject"));
+
+        // 3. AcroForm inspect + fill + flatten
+        let fields = inspect_acroform_fields(&pdf).unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].name, "grant_id");
+        assert!(!fields[0].read_only);
+        let mut fill_vals = BTreeMap::new();
+        fill_vals.insert("grant_id".into(), "NIH-R01-2026".into());
+        let filled = fill_acroform_pdf(&pdf, &fill_vals, true).unwrap();
+        let fields2 = inspect_acroform_fields(&filled).unwrap();
+        assert_eq!(fields2[0].value, "NIH-R01-2026");
+        assert!(fields2[0].read_only);
+
+        // 4. Outlines embed + read round-trip
+        let outlined = embed_pdf_outlines(
+            &filled,
+            &[
+                PdfOutlineEntry { title: "1. Abstract".into(), page: 1 },
+                PdfOutlineEntry { title: "2. Methods".into(), page: 1 },
+            ],
+        )
+        .unwrap();
+        let toc = read_pdf_outlines(&outlined).unwrap();
+        assert_eq!(toc.len(), 2);
+        assert_eq!(toc[0].title, "1. Abstract");
+        assert_eq!(toc[1].title, "2. Methods");
+
+        // 5. Optimizer removes orphan object #8 and Flate-compresses big uncompressed stream #4!
+        let (opt_bytes, opt_rep) = optimize_pdf(&outlined, false).unwrap();
+        assert!(opt_rep.removed_objects >= 1);
+        assert!(opt_rep.compressed_streams >= 1);
+        assert!(opt_rep.optimized_bytes < opt_rep.original_bytes);
+        assert!(extract_pdf_pages_text(&opt_bytes).unwrap()[0].1.contains("Inside Form XObject"));
+
+        // 6. Preflight: raw unflattened fails NIH, optimized flattened passes IEEE & blind!
+        let pre_fail = preflight_pdf(&pdf, "nih").unwrap();
+        assert!(!pre_fail.passed);
+        let pre_pass = preflight_pdf(&opt_bytes, "ieee").unwrap();
+        assert!(pre_pass.passed);
     }
 }

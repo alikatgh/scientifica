@@ -879,3 +879,230 @@ export async function createPdfFromImages(
   }
   return await outDoc.save();
 }
+
+export interface PdfOutlineItemSpec {
+  title: string;
+  page: number; // 1-indexed
+}
+
+export interface PdfOptimizeResult {
+  bytes: Uint8Array;
+  originalBytes: number;
+  optimizedBytes: number;
+  savedPercent: number;
+}
+
+export type PreflightProfile = "ieee" | "nih" | "nature" | "blind" | "general";
+
+export interface PdfPreflightCheck {
+  code: string;
+  title: string;
+  severity: "pass" | "warn" | "fail";
+  detail: string;
+}
+
+export interface PdfPreflightReport {
+  profile: PreflightProfile;
+  passed: boolean;
+  failCount: number;
+  warnCount: number;
+  pageCount: number;
+  fileBytes: number;
+  checks: PdfPreflightCheck[];
+}
+
+/**
+ * Embeds structured bookmarks directly into the PDF's standard ISO 32000 §12.3.3 `/Outlines` TOC tree
+ * so Adobe Reader, macOS Preview, Chrome, and Zotero display clickable TOC bookmarks offline.
+ */
+export async function embedOutlinesIntoPdf(
+  sourceBytes: Uint8Array,
+  entries: PdfOutlineItemSpec[]
+): Promise<Uint8Array> {
+  if (entries.length === 0) {
+    throw new Error("Add at least one bookmark before saving PDF /Outlines.");
+  }
+  const { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber } = await import("pdf-lib");
+  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const pages = pdfDoc.getPages();
+  if (pages.length === 0) throw new Error("PDF has zero pages.");
+
+  const ctx = pdfDoc.context;
+  const outlinesRef = ctx.nextRef();
+  const itemRefs = entries.map(() => ctx.nextRef());
+
+  entries.forEach((entry, idx) => {
+    const pIdx = Math.max(0, Math.min(pages.length - 1, entry.page - 1));
+    const pageRef = pages[pIdx]!.ref;
+    const dest = PDFArray.withContext(ctx);
+    dest.push(pageRef);
+    dest.push(PDFName.of("Fit"));
+
+    const itemDict = PDFDict.withContext(ctx);
+    itemDict.set(PDFName.of("Title"), PDFHexString.fromText(entry.title));
+    itemDict.set(PDFName.of("Parent"), outlinesRef);
+    itemDict.set(PDFName.of("Dest"), dest);
+    if (idx > 0) itemDict.set(PDFName.of("Prev"), itemRefs[idx - 1]!);
+    if (idx + 1 < entries.length) itemDict.set(PDFName.of("Next"), itemRefs[idx + 1]!);
+    ctx.assign(itemRefs[idx]!, itemDict);
+  });
+
+  const outlinesDict = PDFDict.withContext(ctx);
+  outlinesDict.set(PDFName.of("Type"), PDFName.of("Outlines"));
+  outlinesDict.set(PDFName.of("First"), itemRefs[0]!);
+  outlinesDict.set(PDFName.of("Last"), itemRefs[itemRefs.length - 1]!);
+  outlinesDict.set(PDFName.of("Count"), PDFNumber.of(entries.length));
+  ctx.assign(outlinesRef, outlinesDict);
+
+  pdfDoc.catalog.set(PDFName.of("Outlines"), outlinesRef);
+  pdfDoc.catalog.set(PDFName.of("PageMode"), PDFName.of("UseOutlines"));
+  return await pdfDoc.save();
+}
+
+/**
+ * Optimizes & compresses a PDF locally by cloning reachable pages into a fresh PDF 1.5
+ * object-stream document (purging stale incremental revisions & unreachable orphan objects).
+ */
+export async function optimizePdfDocument(
+  sourceBytes: Uint8Array,
+  stripMetadata = false
+): Promise<PdfOptimizeResult> {
+  const { PDFDocument } = await import("pdf-lib");
+  const src = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const out = await PDFDocument.create();
+  const copied = await out.copyPages(src, src.getPageIndices());
+  for (const p of copied) out.addPage(p);
+
+  if (!stripMetadata) {
+    if (src.getTitle()) out.setTitle(src.getTitle()!);
+    if (src.getAuthor()) out.setAuthor(src.getAuthor()!);
+    if (src.getSubject()) out.setSubject(src.getSubject()!);
+  } else {
+    out.setTitle("");
+    out.setAuthor("");
+    out.setSubject("");
+    out.setKeywords([]);
+    out.setCreator("");
+    out.setProducer("");
+  }
+
+  const bytes = await out.save({ useObjectStreams: true, addDefaultPage: false });
+  const originalBytes = sourceBytes.byteLength;
+  const optimizedBytes = bytes.byteLength;
+  const savedPercent = originalBytes > 0 ? ((originalBytes - optimizedBytes) / originalBytes) * 100 : 0;
+  return { bytes, originalBytes, optimizedBytes, savedPercent };
+}
+
+/**
+ * Runs a local Journal Submission PDF Preflight compliance audit (IEEE PDF eXpress, NIH eRA,
+ * Nature/Science, Double-Blind, or General) directly on the binary PDF + extracted pages.
+ */
+export async function preflightPdfDocument(
+  sourceBytes: Uint8Array,
+  extractedPages: Array<{ page: number; text: string }>,
+  profile: PreflightProfile = "ieee"
+): Promise<PdfPreflightReport> {
+  const { PDFDocument } = await import("pdf-lib");
+  const { auditDoubleBlind, auditPdfPages } = await import("../../engines/manuscriptEngine");
+
+  const checks: PdfPreflightCheck[] = [];
+  const rawSlice = new TextDecoder("latin1").decode(sourceBytes.subarray(0, Math.min(sourceBytes.byteLength, 512_000)));
+  const tailSlice =
+    sourceBytes.byteLength > 65_536
+      ? new TextDecoder("latin1").decode(sourceBytes.subarray(sourceBytes.byteLength - 65_536))
+      : rawSlice;
+  const combinedRaw = rawSlice + "\n" + tailSlice;
+
+  const encrypted = /\/Encrypt\b/.test(combinedRaw);
+  checks.push({
+    code: "ENCRYPT",
+    title: "No PDF Encryption / Password Lock",
+    severity: encrypted ? "fail" : "pass",
+    detail: encrypted
+      ? "Contains /Encrypt dictionary — rejected by IEEE PDF eXpress, NIH eRA Commons & arXiv."
+      : "Unencrypted PDF (portal-compatible).",
+  });
+
+  const activeHits = ["/JavaScript", "/JS ", "/Launch", "/OpenAction", "/AA "].filter(k => combinedRaw.includes(k));
+  checks.push({
+    code: "ACTIVE_CONTENT",
+    title: "No Embedded JavaScript / Launch / OpenAction",
+    severity: activeHits.length === 0 ? "pass" : "fail",
+    detail:
+      activeHits.length === 0
+        ? "Zero active scripts or auto-actions detected."
+        : `Found disallowed active triggers: ${activeHits.join(", ")}`,
+  });
+
+  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const pages = pdfDoc.getPages();
+  const pageCount = pages.length;
+
+  const forms = await inspectAcroFormFields(sourceBytes);
+  const editableForms = forms.filter(f => !f.readOnly).length;
+  checks.push({
+    code: "ACROFORM_FLATTENED",
+    title: "Interactive Forms Flattened",
+    severity: editableForms === 0 ? "pass" : profile === "nih" || profile === "ieee" ? "fail" : "warn",
+    detail:
+      editableForms === 0
+        ? "No unflattened editable AcroForm fields."
+        : `${editableForms} editable form field(s) should be flattened in the Forms tab before submission.`,
+  });
+
+  const dims = new Set(pages.map(p => `${Math.round(p.getWidth())}×${Math.round(p.getHeight())}`));
+  checks.push({
+    code: "PAGE_GEOMETRY",
+    title: "Consistent Page Geometry",
+    severity: dims.size <= 1 ? "pass" : "warn",
+    detail:
+      dims.size <= 1
+        ? `${pageCount} page(s), uniform ${Array.from(dims)[0] ?? "612×792"} pt.`
+        : `${dims.size} distinct page sizes across ${pageCount} pages.`,
+  });
+
+  const maxMb = profile === "nih" ? 10 : profile === "nature" ? 30 : profile === "ieee" ? 40 : 25;
+  const sizeOk = sourceBytes.byteLength <= maxMb * 1024 * 1024;
+  checks.push({
+    code: "FILE_SIZE_BUDGET",
+    title: `Portal File-Size Cap (≤ ${maxMb} MB)`,
+    severity: sizeOk ? "pass" : "fail",
+    detail: `${(sourceBytes.byteLength / (1024 * 1024)).toFixed(2)} MB (${sourceBytes.byteLength.toLocaleString()} bytes).`,
+  });
+
+  const meta = await readPdfMetadata(sourceBytes);
+  const fullText = extractedPages.map(p => p.text).join("\n\n");
+  const textLeaks = auditDoubleBlind(fullText);
+  const hasAuthorMeta = Boolean(meta.author.trim());
+  const blindIssues = textLeaks.length + (hasAuthorMeta ? 1 : 0);
+  checks.push({
+    code: "DOUBLE_BLIND",
+    title: "Double-Blind Metadata & Text Hygiene",
+    severity: blindIssues === 0 ? "pass" : profile === "blind" ? "fail" : "warn",
+    detail:
+      blindIssues === 0
+        ? "0 author metadata or text identity leaks detected."
+        : `${textLeaks.length} text leak(s) · Binary /Author: ${meta.author || "empty"}`,
+  });
+
+  const pdfAudit = auditPdfPages(extractedPages);
+  const decErrors = pdfAudit.stats.filter(f => f.status === "decisionError").length;
+  checks.push({
+    code: "STATCHECK",
+    title: "In-PDF Statistical Reporting (statcheck)",
+    severity: decErrors === 0 ? "pass" : profile === "nature" || profile === "blind" ? "fail" : "warn",
+    detail: `${pdfAudit.stats.length} inline statistic(s) verified, ${decErrors} gross decision error(s).`,
+  });
+
+  const failCount = checks.filter(c => c.severity === "fail").length;
+  const warnCount = checks.filter(c => c.severity === "warn").length;
+  return {
+    profile,
+    passed: failCount === 0,
+    failCount,
+    warnCount,
+    pageCount,
+    fileBytes: sourceBytes.byteLength,
+    checks,
+  };
+}
