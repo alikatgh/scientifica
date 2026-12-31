@@ -2,8 +2,8 @@
 // Clean-room Scientifica CLI — powered by shared scientifica-core (SQLite WAL+FTS5, BibTeX/RIS, Packs, Stats, Chemistry, Genomics).
 
 use scientifica_core::biostats::{
-    benjamini_hochberg_fdr, dersimonian_laird, descriptive_stats, render_ascii_forest_plot,
-    welch_t_test, MetaStudy,
+    benjamini_hochberg_fdr, compute_roc_auc, dersimonian_laird, descriptive_stats,
+    kaplan_meier_log_rank, render_ascii_forest_plot, welch_t_test, MetaStudy, SurvivalObs,
 };
 use scientifica_core::chemistry::formula_molar_mass;
 use scientifica_core::citations::{
@@ -21,12 +21,13 @@ use scientifica_core::manuscript::{
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_engine::PdfEngine;
 use scientifica_core::pdf_pro::{
-    apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, crop_pdf_margins,
-    diff_page_text, diff_pdf_files, embed_pdf_outlines, export_diff_summary_markdown,
-    extract_pdf_pages_text, fill_acroform_pdf, import_annotations_xfdf, inspect_acroform_fields,
-    merge_pdfs, optimize_pdf, organize_pdf_pages, preflight_pdf, read_pdf_metadata,
-    read_pdf_outlines, rotate_pdf_pages, split_pdf_pages, strip_pdf_metadata_double_blind,
-    update_pdf_metadata, PageRemapOp, PdfOutlineEntry, PreflightSeverity,
+    apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, auto_toc_pdf,
+    crop_pdf_margins, diff_page_text, diff_pdf_files, embed_pdf_outlines,
+    export_diff_summary_markdown, extract_pdf_pages_text, fill_acroform_pdf,
+    import_annotations_xfdf, inspect_acroform_fields, merge_pdfs, optimize_pdf, organize_pdf_pages,
+    preflight_pdf, read_pdf_metadata, read_pdf_outlines, render_formatted_report_pdf,
+    rotate_pdf_pages, split_pdf_pages, strip_pdf_metadata_double_blind, update_pdf_metadata,
+    PageRemapOp, PdfOutlineEntry, PreflightSeverity,
 };
 use std::collections::BTreeMap;
 use scientifica_core::physics::convert_units;
@@ -92,6 +93,8 @@ fn print_usage() {
            scientifica pdf optimize <IN.pdf> <OUT.pdf> [--strip-meta] Compress streams & remove orphan objects\n\
            scientifica pdf forms <FILE.pdf> [--set k=v ...] [--flatten] [--out OUT.pdf] Inspect, fill & flatten AcroForms\n\
            scientifica pdf outlines <FILE.pdf> [--set \"Title:1,Methods:2\" --out OUT.pdf] Read or embed PDF /Outlines TOC\n\
+           scientifica pdf auto-toc <IN.pdf> <OUT.pdf>     Auto-detect scholarly headings & embed PDF /Outlines TOC\n\
+           scientifica pdf report-pdf <OUT.pdf> --title T --body FILE.md Render camera-ready multi-page PDF report\n\
            scientifica pdf metadata <FILE.pdf> [--title T --author A --out OUT.pdf] Inspect or update PDF Info metadata\n\
            scientifica pdf blind-sanitize <IN.pdf> <OUT.pdf> Strip Info/XMP metadata & OpenAction for double-blind submission\n\
            scientifica pdf watermark <IN.pdf> <OUT.pdf> <TEXT> [--pages all] Stamp diagonal watermark onto PDF\n\
@@ -107,6 +110,8 @@ fn print_usage() {
            scientifica stats welch <A_CSV> <B_CSV>         Welch's t-test (exact p), Cohen's d & Hedges' g\n\
            scientifica stats fdr <P_CSV>                   Benjamini-Hochberg FDR adjusted q-values\n\
            scientifica stats meta <L:ES:SE;...>            DerSimonian-Laird meta-analysis + ASCII Forest Plot\n\
+           scientifica stats roc <SCORE:0|1,...>           Exact tie-aware ROC-AUC, Hanley-McNeil 95% CI & Youden J\n\
+           scientifica stats survival <A_T:E,...> [B_T:E]  Kaplan-Meier survival curve + Mantel-Cox Log-Rank test\n\
            scientifica sha256 <FILE>                       Compute RFC-6234 SHA-256 provenance digest",
         env!("CARGO_PKG_VERSION")
     );
@@ -482,6 +487,84 @@ fn main() {
                 Some(res) => print!("{}", render_ascii_forest_plot(&studies, &res)),
                 None => {
                     eprintln!("Provide >= 2 studies as Label:Effect:SE (separated by ';' or ',')");
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("roc") && args.len() >= 3 => {
+            let pairs: Vec<(f64, bool)> = args[2]
+                .split(',')
+                .filter_map(|tok| {
+                    let (s, l) = tok.trim().split_once(':')?;
+                    let score = s.trim().parse::<f64>().ok()?;
+                    let pos = matches!(l.trim(), "1" | "true" | "T" | "pos" | "+");
+                    Some((score, pos))
+                })
+                .collect();
+            match compute_roc_auc(&pairs) {
+                Some(r) => println!(
+                    "ROC-AUC = {:.4} (SE = {:.4}, 95% CI [{:.4}, {:.4}]) | Optimal threshold = {:.4} (Youden J = {:.3}, Sens = {:.1}%, Spec = {:.1}%) | n+ = {}, n- = {}",
+                    r.auc,
+                    r.se_hanley_mcneil,
+                    r.ci95_low,
+                    r.ci95_high,
+                    r.optimal_threshold,
+                    r.optimal_youden_j,
+                    r.optimal_sensitivity * 100.0,
+                    r.optimal_specificity * 100.0,
+                    r.n_pos,
+                    r.n_neg
+                ),
+                None => {
+                    eprintln!("Provide >= 1 positive and >= 1 negative as score:1,score:0,...");
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" if args.get(1).map(String::as_str) == Some("survival") && args.len() >= 3 => {
+            let parse_grp = |raw: &str, grp: usize| -> Vec<SurvivalObs> {
+                raw.split(',')
+                    .filter_map(|tok| {
+                        let (t_s, e_s) = tok.trim().split_once(':')?;
+                        Some(SurvivalObs {
+                            time: t_s.trim().parse().ok()?,
+                            event: matches!(e_s.trim(), "1" | "true" | "event" | "E"),
+                            group: grp,
+                        })
+                    })
+                    .collect()
+            };
+            let mut obs = parse_grp(&args[2], 0);
+            if args.len() >= 4 {
+                obs.extend(parse_grp(&args[3], 1));
+            }
+            match kaplan_meier_log_rank(&obs) {
+                Some(r) => {
+                    println!(
+                        "Group A (n={}, events={}): median = {}",
+                        r.group_a.n,
+                        r.group_a.events,
+                        r.group_a.median_survival.map(|m| format!("{m:.2}")).unwrap_or_else(|| "NR".into())
+                    );
+                    if let Some(gb) = &r.group_b {
+                        println!(
+                            "Group B (n={}, events={}): median = {}",
+                            gb.n,
+                            gb.events,
+                            gb.median_survival.map(|m| format!("{m:.2}")).unwrap_or_else(|| "NR".into())
+                        );
+                    }
+                    if let (Some(chi2), Some(p)) = (r.log_rank_chi2, r.log_rank_p) {
+                        println!(
+                            "Mantel-Cox Log-Rank: chi2 = {:.4}, p = {:.4e}{}",
+                            chi2,
+                            p,
+                            r.hazard_ratio_approx.map(|hr| format!(" | approx HR (B/A) = {:.3}", hr)).unwrap_or_default()
+                        );
+                    }
+                }
+                None => {
+                    eprintln!("Provide survival data as time:1,time:0,... (1=event, 0=censored)");
                     process::exit(1);
                 }
             }
@@ -1080,6 +1163,74 @@ fn main() {
                         });
                         println!("{}", serde_json::to_string_pretty(&toc).unwrap_or_else(|_| "[]".into()));
                     }
+                }
+                "auto-toc" if args.len() >= 4 => {
+                    let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+                        eprintln!("Read error: {}", e);
+                        process::exit(1);
+                    });
+                    let (out, headings) = auto_toc_pdf(&bytes).unwrap_or_else(|e| {
+                        eprintln!("Auto-TOC error: {}", e);
+                        process::exit(1);
+                    });
+                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!(
+                        "Auto-detected & embedded {} PDF /Outlines heading(s) -> {} ({} bytes)",
+                        headings.len(),
+                        args[3],
+                        out.len()
+                    );
+                }
+                "report-pdf" if args.len() >= 3 => {
+                    let title = args
+                        .windows(2)
+                        .find(|w| w[0] == "--title")
+                        .map(|w| w[1].clone())
+                        .unwrap_or_else(|| "Scientifica Report".into());
+                    let subtitle = args
+                        .windows(2)
+                        .find(|w| w[0] == "--subtitle")
+                        .map(|w| w[1].clone())
+                        .unwrap_or_else(|| "Generated offline by Scientifica".into());
+                    let footer = args
+                        .windows(2)
+                        .find(|w| w[0] == "--footer")
+                        .map(|w| w[1].clone())
+                        .unwrap_or_default();
+                    let body_path = args.windows(2).find(|w| w[0] == "--body").map(|w| w[1].clone());
+                    let body_raw = match body_path {
+                        Some(p) => fs::read_to_string(&p).unwrap_or_else(|e| {
+                            eprintln!("Read body error: {}", e);
+                            process::exit(1);
+                        }),
+                        None => String::new(),
+                    };
+                    let mut sections: Vec<(String, String)> = Vec::new();
+                    let mut cur_h = String::new();
+                    let mut cur_b = Vec::new();
+                    for line in body_raw.lines() {
+                        if let Some(h) = line.strip_prefix("## ").or_else(|| line.strip_prefix("# ")) {
+                            if !cur_h.is_empty() || !cur_b.is_empty() {
+                                sections.push((cur_h, cur_b.join("\n")));
+                                cur_b.clear();
+                            }
+                            cur_h = h.trim().to_string();
+                        } else {
+                            cur_b.push(line.to_string());
+                        }
+                    }
+                    if !cur_h.is_empty() || !cur_b.is_empty() {
+                        sections.push((cur_h, cur_b.join("\n")));
+                    }
+                    let pdf_bytes = render_formatted_report_pdf(&title, &subtitle, &footer, &sections);
+                    fs::write(&args[2], &pdf_bytes).unwrap_or_else(|e| {
+                        eprintln!("Write error: {}", e);
+                        process::exit(1);
+                    });
+                    println!("Rendered camera-ready PDF report -> {} ({} bytes)", args[2], pdf_bytes.len());
                 }
                 "metadata" if args.len() >= 3 => {
                     let bytes = fs::read(&args[2]).unwrap_or_else(|e| {

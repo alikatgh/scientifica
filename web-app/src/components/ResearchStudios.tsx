@@ -7,14 +7,18 @@ import {
   adjustPValues,
   canonicalLabEntryHash,
   cohensKappa,
+  computeROCAUC,
   derSimonianLaird,
   exportPrismaSVG,
   exportRebuttalLaTeX,
   inverseStandardNormal,
+  kaplanMeierLogRank,
   parseNumbers,
   welchTTest,
   type MetaStudyInput,
+  type SurvivalObs,
 } from "../engines/scientificMath";
+import { renderLabEntryPdf, renderRebuttalPdf } from "./pdf/pdfExporter";
 import type { LabEntry, Publication, RebuttalProject, ScreeningDecision, ScreeningRecord } from "../engines/types";
 import { downloadTextFile } from "../services/storage";
 
@@ -443,6 +447,30 @@ export function LabNotebookStudio({
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <button
+                      onClick={async () => {
+                        try {
+                          const bytes = await renderLabEntryPdf(selected);
+                          const copy = new Uint8Array(bytes.byteLength);
+                          copy.set(bytes);
+                          const url = URL.createObjectURL(new Blob([copy.buffer], { type: "application/pdf" }));
+                          const a = document.createElement("a");
+                          a.href = url;
+                          a.download = `${selected.projectCode.toLowerCase().replace(/[^a-z0-9_-]/g, "-") || "eln"}-witnessed.pdf`;
+                          document.body.appendChild(a);
+                          a.click();
+                          a.remove();
+                          setTimeout(() => URL.revokeObjectURL(url), 1000);
+                          onToast(`Exported camera-ready ELN PDF (${selected.projectCode}).`);
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : "ELN PDF export failed.");
+                        }
+                      }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+                      <span>Export PDF</span>
+                    </button>
+                    <button
                       onClick={() => seal(selected)}
                       className="h-8 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
                     >
@@ -554,7 +582,7 @@ export function LabNotebookStudio({
 // MARK: - 3. Biostatistics & SVG Forest Plot Studio
 
 export function BiostatisticsStudio() {
-  const [tab, setTab] = useState<"welch" | "meta" | "fdr" | "power">("meta");
+  const [tab, setTab] = useState<"welch" | "meta" | "fdr" | "roc" | "km" | "power">("meta");
   const [gA, setGA] = useState("12.4, 13.1, 11.8, 14.0, 12.9, 13.5, 12.2");
   const [gB, setGB] = useState("10.2, 9.8, 11.1, 10.5, 9.9, 10.8, 10.1");
   const [studies, setStudies] = useState<MetaStudyInput[]>([
@@ -567,6 +595,9 @@ export function BiostatisticsStudio() {
   const [newES, setNewES] = useState("");
   const [newSE, setNewSE] = useState("");
   const [fdrRaw, setFdrRaw] = useState("Endpoint 1, 0.004\nEndpoint 2, 0.018\nEndpoint 3, 0.041\nEndpoint 4, 0.120\nEndpoint 5, 0.430");
+  const [rocRaw, setRocRaw] = useState("0.96, 1\n0.91, 1\n0.84, 1\n0.77, 1\n0.68, 0\n0.62, 1\n0.51, 0\n0.44, 0\n0.33, 0\n0.19, 0");
+  const [kmArmA, setKmArmA] = useState("2, 1\n3, 1\n5, 1\n6, 0\n7, 1\n9, 1\n11, 0");
+  const [kmArmB, setKmArmB] = useState("10, 1\n14, 0\n17, 1\n20, 0\n23, 1\n26, 0\n30, 0");
   const [dPower, setDPower] = useState(0.5);
   const [alpha, setAlpha] = useState(0.05);
   const [power, setPower] = useState(0.8);
@@ -583,6 +614,30 @@ export function BiostatisticsStudio() {
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x))
   );
+  const roc = computeROCAUC(
+    rocRaw
+      .split(/\r?\n/)
+      .map(l => {
+        const parts = l.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+        if (parts.length < 2) return null;
+        const score = Number(parts[0]);
+        const positive = ["1", "true", "pos", "+"].includes(parts[1]!.toLowerCase());
+        return Number.isFinite(score) ? { score, positive } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+  );
+  const parseKmArm = (raw: string, group: 0 | 1): SurvivalObs[] =>
+    raw
+      .split(/\r?\n/)
+      .map(l => {
+        const parts = l.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+        if (parts.length < 2) return null;
+        const time = Number(parts[0]);
+        const event = ["1", "true", "event", "e"].includes(parts[1]!.toLowerCase());
+        return Number.isFinite(time) && time >= 0 ? { time, event, group } : null;
+      })
+      .filter((x): x is SurvivalObs => Boolean(x));
+  const km = kaplanMeierLogRank([...parseKmArm(kmArmA, 0), ...parseKmArm(kmArmB, 1)]);
   const nPerGroup = Math.max(
     2,
     Math.ceil(2 * ((inverseStandardNormal(1 - alpha / 2) + inverseStandardNormal(power)) / Math.max(0.05, dPower)) ** 2)
@@ -601,6 +656,8 @@ export function BiostatisticsStudio() {
               ["meta", "Meta-Analysis"],
               ["welch", "Welch t-Test"],
               ["fdr", "Multiple Testing"],
+              ["roc", "ROC-AUC"],
+              ["km", "Survival (KM)"],
               ["power", "Power & n"],
             ] as const
           ).map(([k, lbl]) => (
@@ -895,6 +952,165 @@ export function BiostatisticsStudio() {
             </div>
           )}
 
+          {tab === "roc" && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
+                  <label className="text-xs font-semibold text-[var(--ink)]">
+                    Classifier scores &amp; ground-truth labels (score, 1|0 per line)
+                  </label>
+                  <textarea
+                    value={rocRaw}
+                    onChange={e => setRocRaw(e.target.value)}
+                    rows={8}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                  {roc && (
+                    <div className="grid grid-cols-2 gap-2.5 pt-1">
+                      <StatCard label="ROC-AUC (95% CI)" value={`${roc.auc.toFixed(3)} [${roc.ci95Low.toFixed(2)}, ${roc.ci95High.toFixed(2)}]`} accent />
+                      <StatCard label="Hanley-McNeil SE" value={roc.seHanleyMcNeil.toFixed(4)} />
+                      <StatCard label={`Optimal Threshold (J=${roc.optimalYoudenJ.toFixed(2)})`} value={roc.optimalThreshold.toFixed(3)} />
+                      <StatCard label="Sens / Spec" value={`${(roc.optimalSensitivity * 100).toFixed(0)}% / ${(roc.optimalSpecificity * 100).toFixed(0)}%`} />
+                    </div>
+                  )}
+                </div>
+
+                {roc && (
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <h3 className="text-[13px] font-semibold text-[var(--ink)]">Receiver Operating Characteristic</h3>
+                      <span className="font-mono text-[11px] text-[var(--muted)]">n+={roc.nPos} · n−={roc.nNeg}</span>
+                    </div>
+                    <svg viewBox="0 0 340 310" className="w-full max-w-[360px]" role="img" aria-label="ROC curve">
+                      {(() => {
+                        const l = 42, t = 16, s = 248;
+                        const px = (fpr: number) => l + fpr * s;
+                        const py = (tpr: number) => t + (1 - tpr) * s;
+                        const pts = roc.curve.map(pt => `${px(pt.fpr).toFixed(1)},${py(pt.tpr).toFixed(1)}`).join(" ");
+                        const area = `${l},${t + s} ${pts} ${l + s},${t + s}`;
+                        const optX = px(1 - roc.optimalSpecificity);
+                        const optY = py(roc.optimalSensitivity);
+                        return (
+                          <>
+                            <rect x={l} y={t} width={s} height={s} fill="var(--bg)" stroke="var(--border)" />
+                            <line x1={l} y1={t + s} x2={l + s} y2={t} stroke="var(--muted)" strokeOpacity="0.45" strokeDasharray="4 3" />
+                            <polygon points={area} fill="var(--accent)" fillOpacity="0.12" />
+                            <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="2.2" />
+                            <circle cx={optX} cy={optY} r="4.5" fill="var(--ok)" stroke="white" strokeWidth="1.5" />
+                            <text x={l + s / 2} y={t + s + 30} textAnchor="middle" fontSize="11" fill="var(--muted)">False Positive Rate (1 − Specificity)</text>
+                            <text x={14} y={t + s / 2} textAnchor="middle" fontSize="11" fill="var(--muted)" transform={`rotate(-90 14 ${t + s / 2})`}>True Positive Rate (Sensitivity)</text>
+                            {[0, 0.5, 1].map(v => (
+                              <g key={v}>
+                                <text x={px(v)} y={t + s + 14} textAnchor="middle" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">{v.toFixed(1)}</text>
+                                <text x={l - 6} y={py(v) + 3} textAnchor="end" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">{v.toFixed(1)}</text>
+                              </g>
+                            ))}
+                          </>
+                        );
+                      })()}
+                    </svg>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === "km" && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <label className="text-xs font-semibold text-[var(--ink)]">Control / Arm A (time, event 1|0 per line)</label>
+                  <textarea
+                    value={kmArmA}
+                    onChange={e => setKmArmA(e.target.value)}
+                    rows={5}
+                    className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <label className="text-xs font-semibold text-[var(--ink)]">Treatment / Arm B (optional — time, event 1|0)</label>
+                  <textarea
+                    value={kmArmB}
+                    onChange={e => setKmArmB(e.target.value)}
+                    rows={5}
+                    className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+              {km && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <StatCard label={`Arm A Median (n=${km.groupA.n})`} value={km.groupA.medianSurvival !== null ? km.groupA.medianSurvival.toFixed(1) : "NR"} />
+                    <StatCard label={`Arm B Median (n=${km.groupB?.n ?? 0})`} value={km.groupB?.medianSurvival !== null && km.groupB?.medianSurvival !== undefined ? km.groupB.medianSurvival.toFixed(1) : "NR"} />
+                    <StatCard
+                      label={`Log-Rank χ² = ${km.logRankChi2 !== null ? km.logRankChi2.toFixed(2) : "—"}`}
+                      value={km.logRankP !== null ? (km.logRankP < 0.0001 ? "p < 0.0001" : `p = ${km.logRankP.toFixed(4)}`) : "1-arm"}
+                      accent
+                    />
+                    <StatCard label="Approx HR (B / A)" value={km.hazardRatioApprox !== null ? km.hazardRatioApprox.toFixed(3) : "—"} />
+                  </div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <h3 className="text-[13px] font-semibold text-[var(--ink)]">Kaplan–Meier Survival Curve</h3>
+                      <div className="flex items-center gap-3 font-mono text-[10.5px]">
+                        <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-xs bg-[#2563eb]" />Arm A</span>
+                        {km.groupB && <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-xs bg-[#16a34a]" />Arm B</span>}
+                      </div>
+                    </div>
+                    <svg viewBox="0 0 640 270" className="w-full" role="img" aria-label="Kaplan-Meier survival plot">
+                      {(() => {
+                        const l = 48, t = 16, w = 560, h = 210;
+                        const allT = [...km.groupA.points, ...(km.groupB?.points ?? [])].map(p => p.time);
+                        const maxT = Math.max(1, ...allT);
+                        const sx = (v: number) => l + (v / maxT) * w;
+                        const sy = (s: number) => t + (1 - s) * h;
+                        const stepPath = (pts: typeof km.groupA.points) => {
+                          if (pts.length === 0) return "";
+                          let d = `M ${sx(pts[0]!.time).toFixed(1)} ${sy(pts[0]!.survival).toFixed(1)}`;
+                          for (let i = 1; i < pts.length; i++) {
+                            const prev = pts[i - 1]!;
+                            const cur = pts[i]!;
+                            d += ` L ${sx(cur.time).toFixed(1)} ${sy(prev.survival).toFixed(1)} L ${sx(cur.time).toFixed(1)} ${sy(cur.survival).toFixed(1)}`;
+                          }
+                          return d;
+                        };
+                        return (
+                          <>
+                            <rect x={l} y={t} width={w} height={h} fill="var(--bg)" stroke="var(--border)" />
+                            <line x1={l} y1={sy(0.5)} x2={l + w} y2={sy(0.5)} stroke="var(--muted)" strokeOpacity="0.35" strokeDasharray="4 3" />
+                            <path d={stepPath(km.groupA.points)} fill="none" stroke="#2563eb" strokeWidth="2.2" />
+                            {km.groupA.points.filter(p => p.censored > 0).map((p, idx) => (
+                              <line key={`ca-${idx}`} x1={sx(p.time)} y1={sy(p.survival) - 4} x2={sx(p.time)} y2={sy(p.survival) + 4} stroke="#2563eb" strokeWidth="1.6" />
+                            ))}
+                            {km.groupB && (
+                              <>
+                                <path d={stepPath(km.groupB.points)} fill="none" stroke="#16a34a" strokeWidth="2.2" />
+                                {km.groupB.points.filter(p => p.censored > 0).map((p, idx) => (
+                                  <line key={`cb-${idx}`} x1={sx(p.time)} y1={sy(p.survival) - 4} x2={sx(p.time)} y2={sy(p.survival) + 4} stroke="#16a34a" strokeWidth="1.6" />
+                                ))}
+                              </>
+                            )}
+                            {[0, 0.25, 0.5, 0.75, 1].map(v => (
+                              <text key={v} x={l - 7} y={sy(v) + 3} textAnchor="end" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">
+                                {(v * 100).toFixed(0)}%
+                              </text>
+                            ))}
+                            {[0, 0.25, 0.5, 0.75, 1].map(f => (
+                              <text key={f} x={sx(f * maxT)} y={t + h + 15} textAnchor="middle" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fill="var(--muted)">
+                                {(f * maxT).toFixed(1)}
+                              </text>
+                            ))}
+                            <text x={l + w / 2} y={t + h + 32} textAnchor="middle" fontSize="11" fill="var(--muted)">Time (vertical ticks = censored)</text>
+                          </>
+                        );
+                      })()}
+                    </svg>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {tab === "power" && (
             <div className="max-w-xl space-y-4">
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
@@ -1043,16 +1259,42 @@ export function RebuttalStudio({
             <span>New Revision</span>
           </button>
           {selected && (
-            <button
-              onClick={() => {
-                navigator.clipboard?.writeText(exportRebuttalLaTeX(selected)).catch(() => {});
-                onToast("Copied LaTeX rebuttal to clipboard.");
-              }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              <span>Copy LaTeX Rebuttal</span>
-            </button>
+            <>
+              <button
+                onClick={async () => {
+                  try {
+                    const bytes = await renderRebuttalPdf(selected);
+                    const copy = new Uint8Array(bytes.byteLength);
+                    copy.set(bytes);
+                    const url = URL.createObjectURL(new Blob([copy.buffer], { type: "application/pdf" }));
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `rebuttal-${selected.roundLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    onToast("Exported camera-ready Rebuttal PDF.");
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : "Rebuttal PDF export failed.");
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span>Export PDF</span>
+              </button>
+              <button
+                onClick={() => {
+                  navigator.clipboard?.writeText(exportRebuttalLaTeX(selected)).catch(() => {});
+                  onToast("Copied LaTeX rebuttal to clipboard.");
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>Copy LaTeX Rebuttal</span>
+              </button>
+            </>
           )}
         </div>
       </div>

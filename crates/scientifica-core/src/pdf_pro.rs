@@ -4144,6 +4144,408 @@ pub fn preflight_pdf(bytes: &[u8], profile: &str) -> Result<PdfPreflightReport, 
 }
 
 // ---------------------------------------------------------------------------
+// 8. PDF Ligature & De-Hyphenation Normalizer, Auto-Detect Section Headings
+//    (/Outlines TOC Builder) & Camera-Ready Multi-Page Scientific Report PDF
+// ---------------------------------------------------------------------------
+
+/// Normalizes extracted PDF text by expanding Unicode ligatures (ﬁ, ﬂ, ﬀ, ﬃ, ﬄ),
+/// stripping soft hyphens, and rejoining line-break hyphenated words (`algo-\nrithm` -> `algorithm`).
+pub fn normalize_pdf_text(raw: &str) -> String {
+    let mut s = raw
+        .replace('\u{FB00}', "ff")
+        .replace('\u{FB01}', "fi")
+        .replace('\u{FB02}', "fl")
+        .replace('\u{FB03}', "ffi")
+        .replace('\u{FB04}', "ffl")
+        .replace('\u{FB05}', "ft")
+        .replace('\u{FB06}', "st")
+        .replace('\u{00AD}', "")
+        .replace('\u{00A0}', " ")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+
+    // Rejoin hyphenated word breaks across newlines (`word-\nnext` -> `wordnext`)
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '-'
+            && i >= 2
+            && chars[i - 1].is_ascii_alphabetic()
+            && chars[i - 2].is_ascii_alphabetic()
+            && i + 1 < chars.len()
+            && chars[i + 1] == '\n'
+        {
+            let mut j = i + 2;
+            while j < chars.len() && (chars[j] == ' ' || chars[j] == '\t') {
+                j += 1;
+            }
+            if j + 1 < chars.len()
+                && chars[j].is_ascii_lowercase()
+                && chars[j + 1].is_ascii_lowercase()
+            {
+                i = j;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    let _ = bytes;
+    s = out;
+    s
+}
+
+const CANONICAL_SECTION_HEADINGS: &[&str] = &[
+    "abstract",
+    "introduction",
+    "background",
+    "related work",
+    "literature review",
+    "methods",
+    "methodology",
+    "materials and methods",
+    "experimental setup",
+    "experiments",
+    "results",
+    "results and discussion",
+    "discussion",
+    "limitations",
+    "conclusion",
+    "conclusions",
+    "ethics statement",
+    "broader impact",
+    "acknowledgments",
+    "acknowledgements",
+    "funding",
+    "data availability",
+    "code availability",
+    "references",
+    "bibliography",
+    "appendix",
+    "supplementary material",
+];
+
+fn is_probable_numbered_heading(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.len() < 5 || trimmed.len() > 78 {
+        return false;
+    }
+    if trimmed.ends_with('.') || trimmed.ends_with(',') || trimmed.ends_with(';') {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("fig.")
+        || lower.starts_with("figure ")
+        || lower.starts_with("table ")
+        || lower.starts_with("tbl.")
+        || lower.starts_with("eq.")
+        || lower.starts_with("equation ")
+    {
+        return false;
+    }
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let prefix = parts.next().unwrap_or("");
+    let rest = parts.next().unwrap_or("").trim();
+    if rest.len() < 3 || rest.len() > 70 {
+        return false;
+    }
+    let first_rest = rest.chars().next().unwrap_or('a');
+    if !first_rest.is_ascii_uppercase() {
+        return false;
+    }
+    let word_count = rest.split_whitespace().count();
+    if word_count > 10 {
+        return false;
+    }
+    let p_clean = prefix.trim_end_matches('.');
+    if p_clean.is_empty() || p_clean.len() > 8 {
+        return false;
+    }
+    // Accept `1`, `1.2`, `2.1.3`, `I`, `II`, `III`, `IV`, `A`, `A.1`
+    let numeric_section = p_clean
+        .split('.')
+        .all(|seg| !seg.is_empty() && seg.len() <= 2 && seg.chars().all(|c| c.is_ascii_digit()));
+    let roman_section = matches!(
+        p_clean,
+        "I" | "II" | "III" | "IV" | "V" | "VI" | "VII" | "VIII" | "IX" | "X"
+    );
+    let appendix_section = p_clean.len() == 3
+        && p_clean.as_bytes()[0].is_ascii_uppercase()
+        && p_clean.as_bytes()[1] == b'.'
+        && p_clean.as_bytes()[2].is_ascii_digit();
+
+    numeric_section || roman_section || appendix_section
+}
+
+/// Automatically detects canonical & numbered scholarly headings across extracted PDF pages
+/// (`(1-indexed page, text)`) to generate clickable PDF `/Outlines` entries.
+pub fn auto_detect_pdf_headings(pages: &[(usize, String)]) -> Vec<PdfOutlineEntry> {
+    let mut entries: Vec<PdfOutlineEntry> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+
+    for (page_num, raw_text) in pages {
+        let norm = normalize_pdf_text(raw_text);
+        for raw_line in norm.lines() {
+            let line = raw_line.trim();
+            if line.len() < 4 || line.len() > 78 {
+                continue;
+            }
+            let lower = line.to_ascii_lowercase();
+            let stripped = lower.trim_end_matches(':').trim();
+            let matched = CANONICAL_SECTION_HEADINGS.contains(&stripped)
+                || is_probable_numbered_heading(line);
+            if matched {
+                let key = stripped.to_string();
+                if seen.insert(key) {
+                    entries.push(PdfOutlineEntry {
+                        title: line.trim_end_matches(':').to_string(),
+                        page: *page_num,
+                    });
+                    if entries.len() >= 48 {
+                        return entries;
+                    }
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// Extracts text, auto-detects scholarly section headings, and embeds them into PDF `/Outlines`.
+pub fn auto_toc_pdf(bytes: &[u8]) -> Result<(Vec<u8>, Vec<PdfOutlineEntry>), String> {
+    let pages = extract_pdf_pages_text(bytes)?;
+    let headings = auto_detect_pdf_headings(&pages);
+    if headings.is_empty() {
+        return Err("No scholarly section headings detected in PDF text.".into());
+    }
+    let out = embed_pdf_outlines(bytes, &headings)?;
+    Ok((out, headings))
+}
+
+fn sanitize_report_ascii(s: &str) -> String {
+    normalize_pdf_text(s)
+        .replace(['\u{201C}', '\u{201D}'], "\"")
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{2014}', '\u{2013}'], "-")
+        .replace('\u{2026}', "...")
+        .replace('\u{00B1}', "+/-")
+        .replace('\u{2264}', "<=")
+        .replace('\u{2265}', ">=")
+        .replace('\u{00D7}', "x")
+        .replace('\u{03BC}', "u")
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\t' || (c as u32 >= 0x20 && c as u32 <= 0x7E) {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+fn wrap_report_lines(text: &str, max_chars: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for para in sanitize_report_ascii(text).lines() {
+        let p = para.trim();
+        if p.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut cur = String::new();
+        for word in p.split_whitespace() {
+            if cur.is_empty() {
+                cur.push_str(word);
+            } else if cur.len() + 1 + word.len() <= max_chars {
+                cur.push(' ');
+                cur.push_str(word);
+            } else {
+                out.push(cur);
+                cur = word.to_string();
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+    }
+    out
+}
+
+/// Renders a clean, multi-page, publication-grade standalone `%PDF-1.4` report (US Letter 612x792)
+/// for SHA-256 Witnessed ELN entries, Point-by-Point Referee Rebuttal Letters, or Audit Reports.
+pub fn render_formatted_report_pdf(
+    title: &str,
+    subtitle: &str,
+    footer: &str,
+    sections: &[(String, String)],
+) -> Vec<u8> {
+    // Line representation: (is_heading, is_title, text)
+    enum LineKind {
+        Title,
+        Subtitle,
+        Rule,
+        Heading,
+        Body,
+        Spacer,
+    }
+    let mut flow: Vec<(LineKind, String)> = Vec::new();
+    for l in wrap_report_lines(title, 54) {
+        if !l.is_empty() {
+            flow.push((LineKind::Title, l));
+        }
+    }
+    if !subtitle.trim().is_empty() {
+        for l in wrap_report_lines(subtitle, 78) {
+            if !l.is_empty() {
+                flow.push((LineKind::Subtitle, l));
+            }
+        }
+    }
+    flow.push((LineKind::Rule, String::new()));
+
+    for (heading, body) in sections {
+        if !heading.trim().is_empty() {
+            flow.push((LineKind::Spacer, String::new()));
+            for hl in wrap_report_lines(heading, 68) {
+                if !hl.is_empty() {
+                    flow.push((LineKind::Heading, hl));
+                }
+            }
+        }
+        for bl in wrap_report_lines(body, 84) {
+            if bl.is_empty() {
+                flow.push((LineKind::Spacer, String::new()));
+            } else {
+                flow.push((LineKind::Body, bl));
+            }
+        }
+    }
+
+    // Paginate cleanly across US Letter pages (top=736, bottom=68)
+    let mut pages_ops: Vec<String> = Vec::new();
+    let mut cur_ops = String::new();
+    let mut y = 736.0f64;
+
+    for (kind, text) in &flow {
+        let needed = match kind {
+            LineKind::Title => 22.0,
+            LineKind::Subtitle => 14.0,
+            LineKind::Rule => 14.0,
+            LineKind::Heading => 18.0,
+            LineKind::Body => 13.5,
+            LineKind::Spacer => 8.0,
+        };
+        if y - needed < 68.0 {
+            pages_ops.push(cur_ops);
+            cur_ops = String::new();
+            y = 736.0;
+        }
+        match kind {
+            LineKind::Title => {
+                cur_ops.push_str(&format!(
+                    "BT /F2 16 Tf 0.08 0.09 0.11 rg 54 {:.1} Td ({}) Tj ET\n",
+                    y,
+                    pdf_escape_literal(text)
+                ));
+            }
+            LineKind::Subtitle => {
+                cur_ops.push_str(&format!(
+                    "BT /F1 9.5 Tf 0.38 0.40 0.44 rg 54 {:.1} Td ({}) Tj ET\n",
+                    y,
+                    pdf_escape_literal(text)
+                ));
+            }
+            LineKind::Rule => {
+                cur_ops.push_str(&format!(
+                    "q 0.78 0.80 0.84 RG 0.8 w 54 {:.1} m 558 {:.1} l S Q\n",
+                    y + 4.0,
+                    y + 4.0
+                ));
+            }
+            LineKind::Heading => {
+                cur_ops.push_str(&format!(
+                    "BT /F2 11.5 Tf 0.07 0.16 0.32 rg 54 {:.1} Td ({}) Tj ET\n",
+                    y,
+                    pdf_escape_literal(text)
+                ));
+            }
+            LineKind::Body => {
+                cur_ops.push_str(&format!(
+                    "BT /F1 10 Tf 0.12 0.13 0.15 rg 54 {:.1} Td ({}) Tj ET\n",
+                    y,
+                    pdf_escape_literal(text)
+                ));
+            }
+            LineKind::Spacer => {}
+        }
+        y -= needed;
+    }
+    if !cur_ops.is_empty() || pages_ops.is_empty() {
+        pages_ops.push(cur_ops);
+    }
+
+    let total_pages = pages_ops.len();
+    let clean_footer = sanitize_report_ascii(footer);
+    let mut objs: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    // 1: Catalog, 2: Pages, 3: Helvetica, 4: Helvetica-Bold, 5: Info
+    objs.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objs.insert(3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    objs.insert(4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec());
+    objs.insert(
+        5,
+        format!(
+            "<< /Title ({}) /Producer (Scientifica Report Engine) >>",
+            pdf_escape_literal(&sanitize_report_ascii(title))
+        )
+        .into_bytes(),
+    );
+
+    let mut page_ids = Vec::new();
+    let mut next_id = 6usize;
+    for (idx, mut body_ops) in pages_ops.into_iter().enumerate() {
+        body_ops.push_str("q 0.82 0.84 0.87 RG 0.5 w 54 46 m 558 46 l S Q\n");
+        let left_foot = if clean_footer.is_empty() {
+            "Generated locally by Scientifica".to_string()
+        } else {
+            clean_footer.chars().take(78).collect()
+        };
+        body_ops.push_str(&format!(
+            "BT /F1 8 Tf 0.42 0.44 0.48 rg 54 32 Td ({}) Tj ET\n",
+            pdf_escape_literal(&left_foot)
+        ));
+        body_ops.push_str(&format!(
+            "BT /F1 8 Tf 0.42 0.44 0.48 rg 496 32 Td (Page {} of {}) Tj ET\n",
+            idx + 1,
+            total_pages
+        ));
+
+        let pid = next_id;
+        let sid = next_id + 1;
+        next_id += 2;
+        page_ids.push(pid);
+        objs.insert(
+            pid,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {sid} 0 R >>"
+            )
+            .into_bytes(),
+        );
+        objs.insert(
+            sid,
+            format!("<< /Length {} >>\nstream\n{}\nendstream", body_ops.len(), body_ops).into_bytes(),
+        );
+    }
+    let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
+    objs.insert(
+        2,
+        format!("<< /Type /Pages /Kids [ {} ] /Count {} >>", kids.join(" "), page_ids.len()).into_bytes(),
+    );
+    serialize_pdf_objects(&objs, 1, Some(5))
+}
+
+// ---------------------------------------------------------------------------
 // Unit Tests
 // ---------------------------------------------------------------------------
 
@@ -4482,5 +4884,31 @@ mod tests {
         assert!(!pre_fail.passed);
         let pre_pass = preflight_pdf(&opt_bytes, "ieee").unwrap();
         assert!(pre_pass.passed);
+    }
+
+    #[test]
+    fn normalizes_ligatures_auto_detects_headings_and_renders_camera_ready_report_pdf() {
+        let dirty = "The ef\u{FB01}cient algo-\nrithm improves \u{FB02}ow.";
+        assert_eq!(normalize_pdf_text(dirty), "The efficient algorithm improves flow.");
+
+        let report_pdf = render_formatted_report_pdf(
+            "EXP-042: Catalytic Assay",
+            "Witnessed Electronic Lab Notebook",
+            "SHA-256 Witness: 9f86d081884c7d659a2feaa0c55ad015",
+            &[
+                ("Abstract".into(), "We evaluate a clean-room catalytic protocol across 24 replicates.".into()),
+                ("1. Introduction".into(), "Background context and primary hypothesis statement.".into()),
+                ("2. Methods".into(), "Buffers prepared at pH 7.4 and measured at 37 C.".into()),
+                ("References".into(), "[1] Doe et al., 2026.".into()),
+            ],
+        );
+        assert!(report_pdf.starts_with(b"%PDF-1.4"));
+        let (outlined, headings) = auto_toc_pdf(&report_pdf).unwrap();
+        assert!(headings.iter().any(|h| h.title == "Abstract"));
+        assert!(headings.iter().any(|h| h.title == "1. Introduction"));
+        assert!(headings.iter().any(|h| h.title == "2. Methods"));
+        assert!(headings.iter().any(|h| h.title == "References"));
+        let read_back = read_pdf_outlines(&outlined).unwrap();
+        assert_eq!(read_back.len(), headings.len());
     }
 }

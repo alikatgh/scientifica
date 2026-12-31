@@ -26,4 +26,7 @@ namespace scientifica_core {
   string scientifica_pdf_optimize_file_json(string in_path_utf8, string out_path_utf8, boolean strip_metadata);
   string scientifica_pdf_forms_and_outlines_json(string path_utf8);
   string scientifica_pdf_embed_outlines_file(string in_path_utf8, string out_path_utf8, string outlines_json);
+  string scientifica_pdf_auto_toc_file(string in_path_utf8, string out_path_utf8);
+  string scientifica_biostats_roc_json(string pairs_json);
+  string scientifica_biostats_km_json(string obs_json);
 };

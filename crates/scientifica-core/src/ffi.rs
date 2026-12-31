@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 // Stable C-ABI JSON FFI Bridge for Swift (macOS/iOS XCFramework) & Kotlin (Android JNI).
 
-use crate::biostats::{benjamini_hochberg_fdr, dersimonian_laird, welch_t_test, MetaStudy};
+use crate::biostats::{
+    benjamini_hochberg_fdr, compute_roc_auc, dersimonian_laird, kaplan_meier_log_rank,
+    welch_t_test, MetaStudy, SurvivalObs,
+};
 use crate::chemistry::formula_molar_mass;
 use crate::citations::audit_bibtex;
 use crate::genomics::dna_summary;
@@ -9,10 +12,11 @@ use crate::integrity::grim_test;
 use crate::manuscript::{audit_double_blind, grimmer_test, statcheck_text};
 use crate::omni::evaluate_omni_query;
 use crate::pdf_pro::{
-    audit_pdf_bytes, diff_page_text, diff_pdf_files, embed_pdf_outlines, export_annotations_xfdf,
-    extract_pdf_pages_text, extract_table_from_text_boxes, import_annotations_xfdf,
-    inspect_acroform_fields, optimize_pdf, preflight_pdf, read_pdf_outlines,
-    strip_pdf_metadata_double_blind, NormRect, PdfOutlineEntry, PdfProAnnotation, RawTextGlyphBox,
+    audit_pdf_bytes, auto_toc_pdf, diff_page_text, diff_pdf_files, embed_pdf_outlines,
+    export_annotations_xfdf, extract_pdf_pages_text, extract_table_from_text_boxes,
+    import_annotations_xfdf, inspect_acroform_fields, optimize_pdf, preflight_pdf,
+    read_pdf_outlines, strip_pdf_metadata_double_blind, NormRect, PdfOutlineEntry,
+    PdfProAnnotation, RawTextGlyphBox,
 };
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -547,6 +551,76 @@ pub unsafe extern "C" fn scientifica_pdf_embed_outlines_file(
         }
     })
     .unwrap_or_else(|_| r#"{"ok":false,"error":"panic"}"#.into());
+    to_c_string(json)
+}
+
+/// Auto-detect scholarly section headings and embed clickable `/Outlines` into a PDF file.
+///
+/// # Safety
+/// Both paths must be valid NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_pdf_auto_toc_file(
+    in_path_utf8: *const c_char,
+    out_path_utf8: *const c_char,
+) -> *mut c_char {
+    if in_path_utf8.is_null() || out_path_utf8.is_null() {
+        return to_c_string(r#"{"ok":false,"error":"null argument"}"#.into());
+    }
+    let in_p = CStr::from_ptr(in_path_utf8).to_string_lossy().into_owned();
+    let out_p = CStr::from_ptr(out_path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match std::fs::read(&in_p) {
+        Ok(bytes) => match auto_toc_pdf(&bytes) {
+            Ok((out, headings)) => match std::fs::write(&out_p, &out) {
+                Ok(()) => serde_json::json!({ "ok": true, "headings": headings, "bytes": out.len() }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+            },
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        },
+        Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+    })
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"panic"}"#.into());
+    to_c_string(json)
+}
+
+/// Compute ROC-AUC + Hanley-McNeil 95% CI + optimal Youden's J threshold from JSON `[[score, true], ...]`.
+///
+/// # Safety
+/// `pairs_json` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_biostats_roc_json(pairs_json: *const c_char) -> *mut c_char {
+    if pairs_json.is_null() {
+        return to_c_string("null".into());
+    }
+    let raw = CStr::from_ptr(pairs_json).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let pairs: Vec<(f64, bool)> = serde_json::from_str(&raw).unwrap_or_default();
+        match compute_roc_auc(&pairs) {
+            Some(r) => serde_json::to_string(&r).unwrap_or_else(|_| "null".into()),
+            None => "null".into(),
+        }
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Compute Kaplan-Meier survival curves + Mantel-Cox Log-Rank test from JSON array of `SurvivalObs`.
+///
+/// # Safety
+/// `obs_json` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_biostats_km_json(obs_json: *const c_char) -> *mut c_char {
+    if obs_json.is_null() {
+        return to_c_string("null".into());
+    }
+    let raw = CStr::from_ptr(obs_json).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let obs: Vec<SurvivalObs> = serde_json::from_str(&raw).unwrap_or_default();
+        match kaplan_meier_log_rank(&obs) {
+            Some(r) => serde_json::to_string(&r).unwrap_or_else(|_| "null".into()),
+            None => "null".into(),
+        }
+    })
+    .unwrap_or_else(|_| "null".into());
     to_c_string(json)
 }
 

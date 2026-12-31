@@ -102,6 +102,230 @@ export function twoTailedStudentTPValue(tAbs: number, df: number): number {
   return Math.min(1, Math.max(0, regularizedBeta(x, df / 2, 0.5)));
 }
 
+export function chiSquareUpperTailP(chi2: number, df: number): number {
+  if (!Number.isFinite(chi2) || !Number.isFinite(df) || df <= 0 || chi2 <= 0) return 1;
+  const a = df / 2;
+  const x = chi2 / 2;
+  const gln = lgamma(a);
+  if (x < a + 1) {
+    let ap = a;
+    let sum = 1 / a;
+    let del = sum;
+    for (let i = 0; i < 200; i++) {
+      ap += 1;
+      del *= x / ap;
+      sum += del;
+      if (Math.abs(del) < Math.abs(sum) * 3e-12) break;
+    }
+    return Math.min(1, Math.max(0, 1 - sum * Math.exp(-x + a * Math.log(x) - gln)));
+  }
+  const fpMin = 1e-30;
+  let b = x + 1 - a;
+  let c = 1 / fpMin;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i <= 200; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < fpMin) d = fpMin;
+    c = b + an / c;
+    if (Math.abs(c) < fpMin) c = fpMin;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 3e-12) break;
+  }
+  return Math.min(1, Math.max(0, Math.exp(-x + a * Math.log(x) - gln) * h));
+}
+
+export interface RocPoint {
+  threshold: number;
+  fpr: number;
+  tpr: number;
+}
+
+export interface RocAucResult {
+  auc: number;
+  seHanleyMcNeil: number;
+  ci95Low: number;
+  ci95High: number;
+  optimalThreshold: number;
+  optimalYoudenJ: number;
+  optimalSensitivity: number;
+  optimalSpecificity: number;
+  nPos: number;
+  nNeg: number;
+  curve: RocPoint[];
+}
+
+export function computeROCAUC(
+  rawPairs: Array<{ score: number; positive: boolean }>
+): RocAucResult | null {
+  const pairs = rawPairs.filter(p => Number.isFinite(p.score)).sort((a, b) => b.score - a.score);
+  const nPos = pairs.filter(p => p.positive).length;
+  const nNeg = pairs.length - nPos;
+  if (nPos === 0 || nNeg === 0) return null;
+
+  const curve: RocPoint[] = [{ threshold: Infinity, fpr: 0, tpr: 0 }];
+  let tp = 0;
+  let fp = 0;
+  let i = 0;
+  while (i < pairs.length) {
+    const thr = pairs[i]!.score;
+    while (i < pairs.length && Math.abs(pairs[i]!.score - thr) <= 1e-12) {
+      if (pairs[i]!.positive) tp++;
+      else fp++;
+      i++;
+    }
+    curve.push({ threshold: thr, fpr: fp / nNeg, tpr: tp / nPos });
+  }
+  let auc = 0;
+  for (let k = 1; k < curve.length; k++) {
+    auc += (curve[k]!.fpr - curve[k - 1]!.fpr) * 0.5 * (curve[k - 1]!.tpr + curve[k]!.tpr);
+  }
+  auc = Math.min(1, Math.max(0, auc));
+  const q1 = auc / (2 - auc);
+  const q2 = (2 * auc * auc) / (1 + auc);
+  const se = Math.sqrt(
+    Math.max(
+      0,
+      (auc * (1 - auc) + (nPos - 1) * (q1 - auc * auc) + (nNeg - 1) * (q2 - auc * auc)) /
+        (nPos * nNeg)
+    )
+  );
+  let bestJ = -2;
+  let best = curve[1]!;
+  for (let k = 1; k < curve.length; k++) {
+    const pt = curve[k]!;
+    const j = pt.tpr - pt.fpr;
+    if (j > bestJ) {
+      bestJ = j;
+      best = pt;
+    }
+  }
+  return {
+    auc,
+    seHanleyMcNeil: se,
+    ci95Low: Math.max(0, auc - 1.959964 * se),
+    ci95High: Math.min(1, auc + 1.959964 * se),
+    optimalThreshold: best.threshold,
+    optimalYoudenJ: bestJ,
+    optimalSensitivity: best.tpr,
+    optimalSpecificity: 1 - best.fpr,
+    nPos,
+    nNeg,
+    curve,
+  };
+}
+
+export interface SurvivalObs {
+  time: number;
+  event: boolean;
+  group: 0 | 1;
+}
+
+export interface KmPoint {
+  time: number;
+  survival: number;
+  seGreenwood: number;
+  atRisk: number;
+  events: number;
+  censored: number;
+}
+
+export interface KmGroupSummary {
+  group: 0 | 1;
+  n: number;
+  events: number;
+  medianSurvival: number | null;
+  points: KmPoint[];
+}
+
+export interface KaplanMeierResult {
+  groupA: KmGroupSummary;
+  groupB: KmGroupSummary | null;
+  logRankChi2: number | null;
+  logRankP: number | null;
+  hazardRatioApprox: number | null;
+}
+
+function computeSingleKM(group: 0 | 1, obs: Array<{ time: number; event: boolean }>): KmGroupSummary {
+  const sorted = obs.filter(o => Number.isFinite(o.time) && o.time >= 0).sort((a, b) => a.time - b.time);
+  const nTotal = sorted.length;
+  const totalEvents = sorted.filter(o => o.event).length;
+  const points: KmPoint[] = [{ time: 0, survival: 1, seGreenwood: 0, atRisk: nTotal, events: 0, censored: 0 }];
+  let atRisk = nTotal;
+  let surv = 1;
+  let gw = 0;
+  let medianSurvival: number | null = null;
+  let i = 0;
+  while (i < sorted.length) {
+    const t = sorted[i]!.time;
+    let d = 0;
+    let c = 0;
+    while (i < sorted.length && Math.abs(sorted[i]!.time - t) <= 1e-12) {
+      if (sorted[i]!.event) d++;
+      else c++;
+      i++;
+    }
+    if (d > 0 && atRisk > 0) {
+      surv *= 1 - d / atRisk;
+      if (atRisk > d) gw += d / (atRisk * (atRisk - d));
+      if (medianSurvival === null && surv <= 0.5 + 1e-12) medianSurvival = t;
+    }
+    points.push({
+      time: t,
+      survival: Math.min(1, Math.max(0, surv)),
+      seGreenwood: Math.min(1, Math.max(0, surv * Math.sqrt(gw))),
+      atRisk,
+      events: d,
+      censored: c,
+    });
+    atRisk = Math.max(0, atRisk - d - c);
+  }
+  return { group, n: nTotal, events: totalEvents, medianSurvival, points };
+}
+
+export function kaplanMeierLogRank(observations: SurvivalObs[]): KaplanMeierResult | null {
+  const aObs = observations.filter(o => o.group === 0 && Number.isFinite(o.time) && o.time >= 0);
+  const bObs = observations.filter(o => o.group === 1 && Number.isFinite(o.time) && o.time >= 0);
+  if (aObs.length === 0) return null;
+  const groupA = computeSingleKM(0, aObs);
+  if (bObs.length === 0) {
+    return { groupA, groupB: null, logRankChi2: null, logRankP: null, hazardRatioApprox: null };
+  }
+  const groupB = computeSingleKM(1, bObs);
+  const rawTimes = [...aObs, ...bObs]
+    .filter(o => o.event)
+    .map(o => o.time)
+    .sort((x, y) => x - y);
+  const uniqueTimes: number[] = [];
+  for (const t of rawTimes) {
+    if (uniqueTimes.length > 0 && Math.abs(uniqueTimes[uniqueTimes.length - 1]! - t) <= 1e-12) continue;
+    uniqueTimes.push(t);
+  }
+  let o1 = 0, e1 = 0, o2 = 0, e2 = 0, vSum = 0;
+  for (const t of uniqueTimes) {
+    const n1 = aObs.filter(o => o.time >= t - 1e-12).length;
+    const n2 = bObs.filter(o => o.time >= t - 1e-12).length;
+    const n = n1 + n2;
+    if (n <= 1) continue;
+    const d1 = aObs.filter(o => o.event && Math.abs(o.time - t) <= 1e-12).length;
+    const d2 = bObs.filter(o => o.event && Math.abs(o.time - t) <= 1e-12).length;
+    const d = d1 + d2;
+    o1 += d1;
+    e1 += n1 * (d / n);
+    o2 += d2;
+    e2 += n2 * (d / n);
+    vSum += (n1 * n2 * d * (n - d)) / (n * n * (n - 1));
+  }
+  const logRankChi2 = vSum > 1e-12 ? (o1 - e1) ** 2 / vSum : 0;
+  const logRankP = vSum > 1e-12 ? chiSquareUpperTailP(logRankChi2, 1) : 1;
+  const hazardRatioApprox = o1 > 0 && e1 > 0 && e2 > 0 ? (o2 / e2) / (o1 / e1) : null;
+  return { groupA, groupB, logRankChi2, logRankP, hazardRatioApprox };
+}
+
 export function parseNumbers(raw: string): number[] {
   return raw
     .split(/[,;\s]+/)

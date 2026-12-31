@@ -357,4 +357,197 @@ public enum AdvancedBiostatisticsEngine {
             ? bt * cf(x: x, a: a, b: b) / a
             : 1.0 - bt * cf(x: 1.0 - x, a: b, b: a) / b
     }
+
+    // MARK: - ROC-AUC (Hanley-McNeil SE) & Kaplan-Meier Survival + Mantel-Cox Log-Rank (v4.1)
+
+    public struct RocPoint: Sendable, Equatable {
+        public let threshold: Double
+        public let fpr: Double
+        public let tpr: Double
+    }
+
+    public struct RocAucResult: Sendable, Equatable {
+        public let auc: Double
+        public let seHanleyMcNeil: Double
+        public let ci95Low: Double
+        public let ci95High: Double
+        public let optimalThreshold: Double
+        public let optimalYoudenJ: Double
+        public let optimalSensitivity: Double
+        public let optimalSpecificity: Double
+        public let nPos: Int
+        public let nNeg: Int
+        public let curve: [RocPoint]
+    }
+
+    public static func computeROCAUC(scoresAndLabels: [(score: Double, isPositive: Bool)]) -> RocAucResult? {
+        let pairs = scoresAndLabels.filter { $0.score.isFinite }.sorted { $0.score > $1.score }
+        let nPos = pairs.filter(\.isPositive).count
+        let nNeg = pairs.count - nPos
+        guard nPos > 0, nNeg > 0 else { return nil }
+
+        var curve: [RocPoint] = [RocPoint(threshold: .infinity, fpr: 0, tpr: 0)]
+        var tp = 0, fp = 0, i = 0
+        while i < pairs.count {
+            let thr = pairs[i].score
+            while i < pairs.count && abs(pairs[i].score - thr) <= 1e-12 {
+                if pairs[i].isPositive { tp += 1 } else { fp += 1 }
+                i += 1
+            }
+            curve.append(RocPoint(threshold: thr, fpr: Double(fp) / Double(nNeg), tpr: Double(tp) / Double(nPos)))
+        }
+        var auc = 0.0
+        for k in 1..<curve.count {
+            auc += (curve[k].fpr - curve[k - 1].fpr) * 0.5 * (curve[k - 1].tpr + curve[k].tpr)
+        }
+        auc = min(1.0, max(0.0, auc))
+        let q1 = auc / (2.0 - auc)
+        let q2 = (2.0 * auc * auc) / (1.0 + auc)
+        let n1 = Double(nPos), n0 = Double(nNeg)
+        let variance = (auc * (1.0 - auc) + (n1 - 1.0) * (q1 - auc * auc) + (n0 - 1.0) * (q2 - auc * auc)) / (n1 * n0)
+        let se = sqrt(max(0.0, variance))
+
+        var bestJ = -2.0
+        var best = curve[1]
+        for pt in curve.dropFirst() {
+            let j = pt.tpr - pt.fpr
+            if j > bestJ { bestJ = j; best = pt }
+        }
+        return RocAucResult(
+            auc: auc,
+            seHanleyMcNeil: se,
+            ci95Low: max(0.0, auc - 1.959964 * se),
+            ci95High: min(1.0, auc + 1.959964 * se),
+            optimalThreshold: best.threshold,
+            optimalYoudenJ: bestJ,
+            optimalSensitivity: best.tpr,
+            optimalSpecificity: 1.0 - best.fpr,
+            nPos: nPos,
+            nNeg: nNeg,
+            curve: curve
+        )
+    }
+
+    public struct SurvivalObs: Sendable, Equatable {
+        public let time: Double
+        public let event: Bool
+        public let group: Int
+        public init(time: Double, event: Bool, group: Int = 0) {
+            self.time = time
+            self.event = event
+            self.group = group
+        }
+    }
+
+    public struct KmPoint: Sendable, Equatable {
+        public let time: Double
+        public let survival: Double
+        public let seGreenwood: Double
+        public let atRisk: Int
+        public let events: Int
+        public let censored: Int
+    }
+
+    public struct KmGroupSummary: Sendable, Equatable {
+        public let group: Int
+        public let n: Int
+        public let events: Int
+        public let medianSurvival: Double?
+        public let points: [KmPoint]
+    }
+
+    public struct KaplanMeierResult: Sendable, Equatable {
+        public let groupA: KmGroupSummary
+        public let groupB: KmGroupSummary?
+        public let logRankChi2: Double?
+        public let logRankP: Double?
+        public let hazardRatioApprox: Double?
+    }
+
+    private static func chiSquareUpperTailP(_ chi2: Double, df: Double) -> Double {
+        guard chi2.isFinite, df.isFinite, df > 0, chi2 > 0 else { return 1.0 }
+        let a = df / 2.0, x = chi2 / 2.0
+        let gln: Double = lgamma(a)
+        if x < a + 1.0 {
+            var ap = a, sum = 1.0 / a, del = sum
+            for _ in 0..<200 {
+                ap += 1.0; del *= x / ap; sum += del
+                if abs(del) < abs(sum) * 3e-12 { break }
+            }
+            return min(1.0, max(0.0, 1.0 - sum * exp(-x + a * log(x) - gln)))
+        }
+        let fpMin = 1e-30
+        var b = x + 1.0 - a, c = 1.0 / fpMin, d = 1.0 / b, h = d
+        for i in 1...200 {
+            let fi = Double(i), an = -fi * (fi - a)
+            b += 2.0
+            d = an * d + b; if abs(d) < fpMin { d = fpMin }
+            c = b + an / c; if abs(c) < fpMin { c = fpMin }
+            d = 1.0 / d
+            let del = d * c
+            h *= del
+            if abs(del - 1.0) < 3e-12 { break }
+        }
+        return min(1.0, max(0.0, exp(-x + a * log(x) - gln) * h))
+    }
+
+    private static func computeSingleKM(group: Int, obs: [(Double, Bool)]) -> KmGroupSummary {
+        let sorted = obs.filter { $0.0.isFinite && $0.0 >= 0 }.sorted { $0.0 < $1.0 }
+        let nTotal = sorted.count
+        let totalEvents = sorted.filter(\.1).count
+        var pts = [KmPoint(time: 0, survival: 1, seGreenwood: 0, atRisk: nTotal, events: 0, censored: 0)]
+        var atRisk = nTotal, surv = 1.0, gw = 0.0
+        var median: Double?
+        var i = 0
+        while i < sorted.count {
+            let t = sorted[i].0
+            var d = 0, c = 0
+            while i < sorted.count && abs(sorted[i].0 - t) <= 1e-12 {
+                if sorted[i].1 { d += 1 } else { c += 1 }
+                i += 1
+            }
+            if d > 0 && atRisk > 0 {
+                surv *= 1.0 - Double(d) / Double(atRisk)
+                if atRisk > d { gw += Double(d) / Double(atRisk * (atRisk - d)) }
+                if median == nil && surv <= 0.5 + 1e-12 { median = t }
+            }
+            pts.append(KmPoint(time: t, survival: min(1, max(0, surv)), seGreenwood: min(1, max(0, surv * sqrt(gw))), atRisk: atRisk, events: d, censored: c))
+            atRisk = max(0, atRisk - d - c)
+        }
+        return KmGroupSummary(group: group, n: nTotal, events: totalEvents, medianSurvival: median, points: pts)
+    }
+
+    public static func kaplanMeierLogRank(_ observations: [SurvivalObs]) -> KaplanMeierResult? {
+        let aObs = observations.filter { $0.group == 0 && $0.time.isFinite && $0.time >= 0 }.map { ($0.time, $0.event) }
+        let bObs = observations.filter { $0.group == 1 && $0.time.isFinite && $0.time >= 0 }.map { ($0.time, $0.event) }
+        guard !aObs.isEmpty else { return nil }
+        let groupA = computeSingleKM(group: 0, obs: aObs)
+        guard !bObs.isEmpty else {
+            return KaplanMeierResult(groupA: groupA, groupB: nil, logRankChi2: nil, logRankP: nil, hazardRatioApprox: nil)
+        }
+        let groupB = computeSingleKM(group: 1, obs: bObs)
+        let rawTimes = (aObs + bObs).filter(\.1).map(\.0).sorted()
+        var uniqueTimes: [Double] = []
+        for t in rawTimes {
+            if let last = uniqueTimes.last, abs(last - t) <= 1e-12 { continue }
+            uniqueTimes.append(t)
+        }
+        var o1 = 0.0, e1 = 0.0, o2 = 0.0, e2 = 0.0, vSum = 0.0
+        for t in uniqueTimes {
+            let n1 = Double(aObs.filter { $0.0 >= t - 1e-12 }.count)
+            let n2 = Double(bObs.filter { $0.0 >= t - 1e-12 }.count)
+            let n = n1 + n2
+            guard n > 1 else { continue }
+            let d1 = Double(aObs.filter { $0.1 && abs($0.0 - t) <= 1e-12 }.count)
+            let d2 = Double(bObs.filter { $0.1 && abs($0.0 - t) <= 1e-12 }.count)
+            let d = d1 + d2
+            o1 += d1; e1 += n1 * (d / n)
+            o2 += d2; e2 += n2 * (d / n)
+            vSum += (n1 * n2 * d * (n - d)) / (n * n * (n - 1.0))
+        }
+        let chi2 = vSum > 1e-12 ? pow(o1 - e1, 2) / vSum : 0.0
+        let pVal = vSum > 1e-12 ? chiSquareUpperTailP(chi2, df: 1.0) : 1.0
+        let hr: Double? = (o1 > 0 && e1 > 0 && e2 > 0) ? (o2 / e2) / (o1 / e1) : nil
+        return KaplanMeierResult(groupA: groupA, groupB: groupB, logRankChi2: chi2, logRankP: pVal, hazardRatioApprox: hr)
+    }
 }

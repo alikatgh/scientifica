@@ -22,11 +22,12 @@ use scientifica_core::integrity::{LabEntry, PrismaDecision, RebuttalItem, Screen
 use scientifica_core::manuscript::{audit_double_blind, statcheck_text, StatCheckStatus};
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_pro::{
-    apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, crop_pdf_margins,
-    diff_pdf_files, embed_pdf_outlines, export_annotations_xfdf, export_diff_summary_markdown,
-    export_referee_summary_markdown, merge_pdfs, optimize_pdf, organize_pdf_pages, preflight_pdf,
-    rotate_pdf_pages, split_pdf_pages, strip_pdf_metadata_double_blind, AnnotationKind,
-    MarkupColor, PageRemapOp, PdfOutlineEntry, PdfProAnnotation,
+    apply_bates_and_footer_pdf, apply_watermark_pdf, audit_pdf_bytes, auto_toc_pdf,
+    crop_pdf_margins, diff_pdf_files, embed_pdf_outlines, export_annotations_xfdf,
+    export_diff_summary_markdown, export_referee_summary_markdown, merge_pdfs, optimize_pdf,
+    organize_pdf_pages, preflight_pdf, rotate_pdf_pages, split_pdf_pages,
+    strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp, PdfOutlineEntry,
+    PdfProAnnotation,
 };
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
@@ -574,6 +575,30 @@ impl ScientificaWorkbench {
                 }
             }
             Err(e) => self.toast = Some(format!("Outline embed error: {}", e)),
+        }
+        cx.notify();
+    }
+
+    fn run_auto_toc_pdf(&mut self, cx: &mut Context<Self>) {
+        let Some(pdf_path_str) = self.selected_pub().and_then(|p| p.pdf_path.clone()) else {
+            self.toast = Some("Attach a local PDF first.".into());
+            cx.notify();
+            return;
+        };
+        let src = PathBuf::from(&pdf_path_str);
+        match std::fs::read(&src).map_err(|e| e.to_string()).and_then(|b| auto_toc_pdf(&b)) {
+            Ok((out, headings)) => {
+                let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("paper");
+                let dest = src.with_file_name(format!("{stem}-auto-toc.pdf"));
+                if std::fs::write(&dest, &out).is_ok() {
+                    self.toast = Some(format!(
+                        "Auto-detected & embedded {} heading(s) into {} (/Outlines).",
+                        headings.len(),
+                        dest.file_name().and_then(|s| s.to_str()).unwrap_or("auto-toc.pdf")
+                    ));
+                }
+            }
+            Err(e) => self.toast = Some(format!("Auto-TOC: {}", e)),
         }
         cx.notify();
     }
@@ -1510,6 +1535,7 @@ impl ScientificaWorkbench {
                             .child(tool_btn("pro-pre", "Preflight", theme, cx.listener(|this, _, _, cx| this.run_preflight_pdf(cx))))
                             .child(tool_btn("pro-audit", "Audit PDF", theme, cx.listener(|this, _, _, cx| this.run_live_pdf_audit(cx))))
                             .child(tool_btn("pro-toc", "Save TOC", theme, cx.listener(|this, _, _, cx| this.run_save_bookmarks_outlines(cx))))
+                            .child(tool_btn("pro-autotoc", "Auto-TOC", theme, cx.listener(|this, _, _, cx| this.run_auto_toc_pdf(cx))))
                             .child(tool_btn("pro-bm", if self.bookmarked_pages.contains(&self.pdf_page_index) { "★ Bookmarked" } else { "☆ Bookmark" }, theme, cx.listener(|this, _, _, cx| {
                                 let p = this.pdf_page_index;
                                 if let Some(pos) = this.bookmarked_pages.iter().position(|&x| x == p) {

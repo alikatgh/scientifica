@@ -878,5 +878,42 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertFalse(preBlindFail.passed) // has Dr. Jane Doe author metadata
         let preBlindPass = PDFProEngine.preflightPDF(data: sanitized, profile: "blind")
         XCTAssertTrue(preBlindPass.passed)
+
+        // Verify v4.1 ligature/de-hyphenation normalizer, camera-ready report PDF & Auto-TOC
+        XCTAssertEqual(PDFProEngine.normalizePDFText("ef\u{FB01}cient algo-\nrithm \u{FB02}ow"), "efficient algorithm flow")
+        let reportPDF = try PDFProEngine.renderFormattedReportPDF(
+            title: "EXP-042: Catalytic Assay",
+            subtitle: "Witnessed Electronic Lab Notebook",
+            footer: "SHA-256 Witness: 9f86d081884c7d65",
+            sections: [
+                ("Abstract", "We evaluate a clean-room catalytic protocol."),
+                ("1. Introduction", "Background context and hypothesis."),
+                ("2. Methods", "Buffers at pH 7.4 and 37 C."),
+                ("References", "[1] Doe et al., 2026.")
+            ]
+        )
+        let (autoTocPDF, detected) = try PDFProEngine.autoBuildOutlines(data: reportPDF)
+        XCTAssertTrue(detected.contains(where: { $0.title == "Abstract" }))
+        XCTAssertTrue(detected.contains(where: { $0.title == "1. Introduction" }))
+        XCTAssertEqual(PDFProEngine.readOutlines(data: autoTocPDF).count, detected.count)
+
+        // Verify v4.1 ROC-AUC & Kaplan-Meier Survival + Log-Rank
+        let roc = try XCTUnwrap(AdvancedBiostatisticsEngine.computeROCAUC(scoresAndLabels: [
+            (0.95, true), (0.88, true), (0.72, true), (0.61, false),
+            (0.55, true), (0.42, false), (0.30, false), (0.12, false)
+        ]))
+        XCTAssertEqual(roc.auc, 0.9375, accuracy: 1e-6)
+        XCTAssertGreaterThanOrEqual(roc.optimalYoudenJ, 0.74)
+
+        let km = try XCTUnwrap(AdvancedBiostatisticsEngine.kaplanMeierLogRank([
+            .init(time: 2, event: true, group: 0), .init(time: 3, event: true, group: 0),
+            .init(time: 5, event: true, group: 0), .init(time: 6, event: false, group: 0),
+            .init(time: 7, event: true, group: 0),
+            .init(time: 12, event: true, group: 1), .init(time: 15, event: false, group: 1),
+            .init(time: 18, event: true, group: 1), .init(time: 22, event: false, group: 1),
+            .init(time: 25, event: true, group: 1)
+        ]))
+        XCTAssertEqual(km.groupA.medianSurvival, 5.0)
+        XCTAssertLessThan(try XCTUnwrap(km.logRankP), 0.025)
     }
 }

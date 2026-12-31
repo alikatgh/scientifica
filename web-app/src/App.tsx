@@ -500,7 +500,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
-            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.0.0</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v4.1.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a

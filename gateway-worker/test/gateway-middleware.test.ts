@@ -101,7 +101,7 @@ describe("GatewayMiddleware RPC contract", () => {
       messages: [
         {
           role: "user",
-          content: "Compare cohort MRN: HOSP99123 with SSN 123-45-6789 and key sk-proj-abcdefghijklmnopqrstuvwxyz1234",
+          content: "Compare cohort MRN: HOSP99123 with SSN 123-45-6789, key sk-proj-abcdefghijklmnopqrstuvwxyz1234, hf_abcdefghijklmnopqrstuv1234, and token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
         },
       ],
     };
@@ -127,6 +127,9 @@ describe("GatewayMiddleware RPC contract", () => {
     expect(forwarded.messages[0]?.content).toContain("[REDACTED:MRN]");
     expect(forwarded.messages[0]?.content).toContain("[REDACTED:SSN]");
     expect(forwarded.messages[0]?.content).toContain("[REDACTED:API_KEY]");
+    expect(forwarded.messages[0]?.content).toContain("[REDACTED:JWT]");
+    expect(capturedBody).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(capturedBody).not.toContain("hf_abcdefghijklmnopqrstuv1234");
     expect(capturedBody).not.toContain("123-45-6789");
     expect(capturedBody).not.toContain("PT-998877");
     await Promise.all(waitUntilPromises);

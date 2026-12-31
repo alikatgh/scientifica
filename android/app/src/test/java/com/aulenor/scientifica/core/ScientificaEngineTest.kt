@@ -62,4 +62,29 @@ class ScientificaEngineTest {
         assertTrue(leaks.size >= 5)
         assertTrue(ScientificaEngine.auditDoubleBlind("Anonymous: https://anonymous.4open.science/r/123.", listOf("MIT")).isEmpty())
     }
+
+    @Test
+    fun rocAucAndKaplanMeierSurvivalVerify() {
+        val roc = ScientificaEngine.computeRocAuc(listOf(
+            0.95 to true, 0.88 to true, 0.72 to true, 0.61 to false,
+            0.55 to true, 0.42 to false, 0.30 to false, 0.12 to false
+        ))!!
+        assertEquals(0.9375, roc.auc, 1e-6)
+        assertTrue(roc.optimalYoudenJ >= 0.74)
+
+        val km = ScientificaEngine.kaplanMeierLogRank(listOf(
+            ScientificaEngine.SurvivalObs(2.0, true, 0),
+            ScientificaEngine.SurvivalObs(3.0, true, 0),
+            ScientificaEngine.SurvivalObs(5.0, true, 0),
+            ScientificaEngine.SurvivalObs(6.0, false, 0),
+            ScientificaEngine.SurvivalObs(7.0, true, 0),
+            ScientificaEngine.SurvivalObs(12.0, true, 1),
+            ScientificaEngine.SurvivalObs(15.0, false, 1),
+            ScientificaEngine.SurvivalObs(18.0, true, 1),
+            ScientificaEngine.SurvivalObs(22.0, false, 1),
+            ScientificaEngine.SurvivalObs(25.0, true, 1)
+        ))!!
+        assertEquals(5.0, km.groupA.medianSurvival!!, 1e-6)
+        assertTrue(km.logRankP!! < 0.025)
+    }
 }

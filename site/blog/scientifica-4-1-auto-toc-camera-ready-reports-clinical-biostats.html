@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 4.1: Auto-Detect PDF /Outlines TOC, Camera-Ready Witnessed Reports, Reading Packets &amp; Clinical Survival/ROC</title>
+  <meta name="description" content="Technical release notes for Scientifica 4.1: ligature/de-hyphenation normalizer, 1-click Auto-Detect Headings into ISO 32000 PDF /Outlines across all 6 runtimes, camera-ready Witnessed ELN and Referee Rebuttal PDF generators, multi-paper bookmarked Reading Packets, exact ROC-AUC and Kaplan-Meier Log-Rank SVG plots, hardened Edge DLP, and full Headless Chrome E2E verification.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.1.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 4.1: Auto-Detect PDF TOC, Camera-Ready Reports, Reading Packets &amp; Clinical Survival/ROC</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v4.1.0</strong>
+        <span>Technical Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 4.1 eliminates four everyday friction points in reading, publishing, and analyzing scientific manuscripts across all six runtimes—100% locally with zero cloud uploads: automatic ligature/de-hyphenation cleanup and <strong>1-click Auto-Detect Headings &rarr; PDF <code>/Outlines</code> TOC</strong>, <strong>Camera-Ready Witnessed ELN &amp; Point-by-Point Referee Rebuttal PDFs</strong>, <strong>Bookmarked Multi-Paper Reading Packets</strong>, and exact clinical &amp; ML biostatistics (<strong>ROC-AUC</strong> + <strong>Kaplan&ndash;Meier Survival &amp; Mantel&ndash;Cox Log-Rank</strong>) with publication-grade SVG plots.
+      </p>
+
+      <h2>What Shipped in v4.1.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>De-Hyphenation Normalizer &amp; Auto-Detect PDF <code>/Outlines</code> (All 6 Runtimes)</dt>
+          <dd>Most conference preprints ship without an embedded PDF Table of Contents, and copying text from two-column LaTeX layouts leaves broken line-end hyphens (<code>algo-\nrithm</code>) and Unicode ligature glyphs (<code>ﬁ</code>, <code>ﬂ</code>, <code>ﬀ</code>, <code>ﬃ</code>, <code>ﬄ</code>). Scientifica 4.1 ships a deterministic normalizer and scholarly section detector (<code>Abstract</code>, <code>1. Introduction</code>, <code>2.1 Methods</code>, <code>References</code>, Roman/Appendix sections) that injects clickable ISO 32000 <code>/Outlines</code> directly into the PDF on Rust CLI (<code>scientifica pdf auto-toc</code>), C-ABI (<code>scientifica_pdf_auto_toc_file</code>), GPUI Desktop, Apple macOS &amp; iOS/iPadOS, Android Kotlin/Compose, and Browser PWA (alongside automatic de-hyphenation on citation Copy).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Camera-Ready Witnessed ELN &amp; Referee Rebuttal PDFs</dt>
+          <dd>Clean-room multi-page US Letter PDF report generators now ship across Rust (<code>render_formatted_report_pdf</code> + CLI <code>scientifica pdf report-pdf</code>), Swift, Kotlin, and Browser PWA. Export a SHA-256 Witnessed Electronic Lab Notebook protocol—including its canonical cryptographic seal in the page footer—or a structured Point-by-Point Referee Rebuttal Letter ready for journal portal upload in one click.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Bookmarked Reading Packets, Duplicate Filter &amp; Live Margin Preview</dt>
+          <dd>In the Browser PWA Library List view, select multiple papers to merge their local PDFs into a single <strong>Reading Packet PDF</strong> with clickable <code>/Outlines</code> bookmarks pointing to every paper's start page, batch-export selected BibTeX, or filter detected duplicate records in one click. Document Tools now also displays a real-time <strong>Live Header/Footer/Bates Page Margin Preview</strong> before stamping.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Exact ROC-AUC &amp; Kaplan&ndash;Meier Survival + Mantel&ndash;Cox Log-Rank</dt>
+          <dd>Implemented identically across Rust (<code>biostats.rs</code>, C-ABI, CLI <code>scientifica stats roc|survival</code>), Swift (<code>AdvancedBiostatisticsEngine</code>), Kotlin (<code>ScientificaEngine</code>), and Browser PWA (<code>scientificMath.ts</code> + interactive SVG ROC Curve and Kaplan&ndash;Meier Step Plot with censor tick marks in <code>BiostatisticsStudio</code>): tie-aware trapezoidal AUC with Hanley&ndash;McNeil SE, 95% CI, and optimal Youden's <em>J</em> threshold; Greenwood SE survival curves, median survival, exact Mantel&ndash;Cox Log-Rank &chi;&sup2; and <em>p</em>-value, and approximate Hazard Ratio.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Hardened Edge DLP, Zero-Warning Build &amp; Real-Chromium E2E QA</dt>
+          <dd>Expanded <code>gateway-worker</code> DLP to redact compact JWTs, HuggingFace tokens, and Slack tokens; expanded <code>collab-worker</code>'s legal OA relay allowlist (Royal Society &amp; IOPscience); eliminated the Vite mixed dynamic/static chunk warning on <code>manuscriptEngine.ts</code>; and verified <strong>142 / 142 automated tests</strong> across all 6 runtimes plus 3-engine binary PDF interop (<code>pdf-lib</code>, <code>PDF.js</code>, Apple <code>PDFKit</code>) and an automated Headless Chrome E2E pass across desktop (<code>1440&times;900</code>) and mobile (<code>390&times;844</code>) viewports with zero console, page, network, or horizontal overflow errors.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v4.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

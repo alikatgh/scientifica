@@ -842,6 +842,13 @@ fun NativePdfReaderScreen(
                         }.ifEmpty { listOf(PdfBinaryProEngine.PdfOutlineEntry("Page ${state.currentPageIndex + 1}", state.currentPageIndex + 1)) }
                         "${stem}-outlined.pdf" to PdfBinaryProEngine.embedOutlines(srcBytes, entries)
                     }
+                    "autoToc" -> {
+                        val (outBytes, headings) = PdfBinaryProEngine.autoTocPdf(srcBytes)
+                        withContext(Dispatchers.Main) {
+                            proBanner = "Auto-detected & embedded ${headings.size} heading(s) into PDF /Outlines TOC."
+                        }
+                        "${stem}-auto-toc.pdf" to outBytes
+                    }
                     "burnExport" -> "${stem}-annotated-redacted.pdf" to state.exportBurnedAndRedactedPdf(pageMarkups.toList(), pageSignatures.mapValues { it.value.toList() })
                     else -> error("Unknown action")
                 }
@@ -1223,6 +1230,7 @@ fun NativePdfReaderScreen(
                 listOf(
                     "burnExport" to "Burn ${pageMarkups.size} Marks & Forensic Redactions (PdfDocument)",
                     "optimize" to "Optimize & Compress PDF (Flate + Purge Orphans)",
+                    "autoToc" to "Auto-Detect Headings → Embed PDF /Outlines TOC",
                     "embedOutlines" to "Save Notes/Pages as PDF /Outlines TOC",
                     "rotate" to "Rotate Page ${state.currentPageIndex + 1} (90° CW)",
                     "blankCover" to "Insert Blank Cover Page",

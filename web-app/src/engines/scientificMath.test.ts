@@ -9,10 +9,12 @@ import {
   analyzeProtein,
   canonicalLabEntryHash,
   cohensKappa,
+  computeROCAUC,
   derSimonianLaird,
   estimateTransformerVRAM,
   evaluateInlineConversion,
   grimTest,
+  kaplanMeierLogRank,
   needlemanWunsch,
   oneWayANOVA,
   parseNumbers,
@@ -120,5 +122,38 @@ describe("Scientifica Web 510+ Scientific Engines", () => {
     const big2x2 = analyze2x2(250000, 10000, 15000, 225000);
     expect(big2x2).not.toBeNull();
     expect(big2x2!.fisherP).toBeLessThan(0.001);
+  });
+
+  it("computes exact tie-aware ROC-AUC (Hanley-McNeil SE) and Kaplan-Meier Log-Rank survival", () => {
+    const roc = computeROCAUC([
+      { score: 0.95, positive: true },
+      { score: 0.88, positive: true },
+      { score: 0.72, positive: true },
+      { score: 0.61, positive: false },
+      { score: 0.55, positive: true },
+      { score: 0.42, positive: false },
+      { score: 0.30, positive: false },
+      { score: 0.12, positive: false },
+    ])!;
+    expect(roc.auc).toBeCloseTo(0.9375, 5);
+    expect(roc.seHanleyMcNeil).toBeGreaterThan(0);
+    expect(roc.optimalYoudenJ).toBeGreaterThanOrEqual(0.74);
+
+    const km = kaplanMeierLogRank([
+      { time: 2, event: true, group: 0 },
+      { time: 3, event: true, group: 0 },
+      { time: 5, event: true, group: 0 },
+      { time: 6, event: false, group: 0 },
+      { time: 7, event: true, group: 0 },
+      { time: 12, event: true, group: 1 },
+      { time: 15, event: false, group: 1 },
+      { time: 18, event: true, group: 1 },
+      { time: 22, event: false, group: 1 },
+      { time: 25, event: true, group: 1 },
+    ])!;
+    expect(km.groupA.medianSurvival).toBe(5);
+    expect(km.logRankChi2).toBeGreaterThan(5);
+    expect(km.logRankP).toBeLessThan(0.025);
+    expect(km.hazardRatioApprox).toBeLessThan(0.4);
   });
 });

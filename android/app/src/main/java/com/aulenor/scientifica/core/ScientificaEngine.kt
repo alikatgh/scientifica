@@ -536,4 +536,132 @@ object ScientificaEngine {
         }
         return leaks
     }
+
+    // MARK: - ROC-AUC (Hanley-McNeil SE) & Kaplan-Meier Survival + Mantel-Cox Log-Rank (v4.1)
+
+    data class RocPoint(val threshold: Double, val fpr: Double, val tpr: Double)
+    data class RocAucResult(
+        val auc: Double,
+        val seHanleyMcNeil: Double,
+        val ci95Low: Double,
+        val ci95High: Double,
+        val optimalThreshold: Double,
+        val optimalYoudenJ: Double,
+        val optimalSensitivity: Double,
+        val optimalSpecificity: Double,
+        val nPos: Int,
+        val nNeg: Int,
+        val curve: List<RocPoint>
+    )
+
+    fun computeRocAuc(scoresAndLabels: List<Pair<Double, Boolean>>): RocAucResult? {
+        val pairs = scoresAndLabels.filter { it.first.isFinite() }.sortedByDescending { it.first }
+        val nPos = pairs.count { it.second }
+        val nNeg = pairs.size - nPos
+        if (nPos == 0 || nNeg == 0) return null
+        val curve = mutableListOf(RocPoint(Double.POSITIVE_INFINITY, 0.0, 0.0))
+        var tp = 0; var fp = 0; var i = 0
+        while (i < pairs.size) {
+            val thr = pairs[i].first
+            while (i < pairs.size && abs(pairs[i].first - thr) <= 1e-12) {
+                if (pairs[i].second) tp++ else fp++
+                i++
+            }
+            curve.add(RocPoint(thr, fp.toDouble() / nNeg, tp.toDouble() / nPos))
+        }
+        var auc = 0.0
+        for (k in 1 until curve.size) {
+            auc += (curve[k].fpr - curve[k - 1].fpr) * 0.5 * (curve[k - 1].tpr + curve[k].tpr)
+        }
+        auc = auc.coerceIn(0.0, 1.0)
+        val q1 = auc / (2.0 - auc)
+        val q2 = (2.0 * auc * auc) / (1.0 + auc)
+        val n1 = nPos.toDouble(); val n0 = nNeg.toDouble()
+        val se = sqrt(((auc * (1.0 - auc) + (n1 - 1.0) * (q1 - auc * auc) + (n0 - 1.0) * (q2 - auc * auc)) / (n1 * n0)).coerceAtLeast(0.0))
+        var bestJ = -2.0; var best = curve[1]
+        for (pt in curve.drop(1)) {
+            val j = pt.tpr - pt.fpr
+            if (j > bestJ) { bestJ = j; best = pt }
+        }
+        return RocAucResult(
+            auc = auc,
+            seHanleyMcNeil = se,
+            ci95Low = (auc - 1.959964 * se).coerceIn(0.0, 1.0),
+            ci95High = (auc + 1.959964 * se).coerceIn(0.0, 1.0),
+            optimalThreshold = best.threshold,
+            optimalYoudenJ = bestJ,
+            optimalSensitivity = best.tpr,
+            optimalSpecificity = 1.0 - best.fpr,
+            nPos = nPos,
+            nNeg = nNeg,
+            curve = curve
+        )
+    }
+
+    data class SurvivalObs(val time: Double, val event: Boolean, val group: Int = 0)
+    data class KmPoint(val time: Double, val survival: Double, val seGreenwood: Double, val atRisk: Int, val events: Int, val censored: Int)
+    data class KmGroupSummary(val group: Int, val n: Int, val events: Int, val medianSurvival: Double?, val points: List<KmPoint>)
+    data class KaplanMeierResult(
+        val groupA: KmGroupSummary,
+        val groupB: KmGroupSummary?,
+        val logRankChi2: Double?,
+        val logRankP: Double?,
+        val hazardRatioApprox: Double?
+    )
+
+    private fun computeSingleKm(group: Int, obs: List<Pair<Double, Boolean>>): KmGroupSummary {
+        val sorted = obs.filter { it.first.isFinite() && it.first >= 0.0 }.sortedBy { it.first }
+        val nTotal = sorted.size
+        val totalEvents = sorted.count { it.second }
+        val pts = mutableListOf(KmPoint(0.0, 1.0, 0.0, nTotal, 0, 0))
+        var atRisk = nTotal; var surv = 1.0; var gw = 0.0; var median: Double? = null
+        var i = 0
+        while (i < sorted.size) {
+            val t = sorted[i].first
+            var d = 0; var c = 0
+            while (i < sorted.size && abs(sorted[i].first - t) <= 1e-12) {
+                if (sorted[i].second) d++ else c++
+                i++
+            }
+            if (d > 0 && atRisk > 0) {
+                surv *= 1.0 - d.toDouble() / atRisk.toDouble()
+                if (atRisk > d) gw += d.toDouble() / (atRisk.toDouble() * (atRisk - d).toDouble())
+                if (median == null && surv <= 0.5 + 1e-12) median = t
+            }
+            pts.add(KmPoint(t, surv.coerceIn(0.0, 1.0), (surv * sqrt(gw)).coerceIn(0.0, 1.0), atRisk, d, c))
+            atRisk = (atRisk - d - c).coerceAtLeast(0)
+        }
+        return KmGroupSummary(group, nTotal, totalEvents, median, pts)
+    }
+
+    fun kaplanMeierLogRank(observations: List<SurvivalObs>): KaplanMeierResult? {
+        val aObs = observations.filter { it.group == 0 && it.time.isFinite() && it.time >= 0.0 }.map { it.time to it.event }
+        val bObs = observations.filter { it.group == 1 && it.time.isFinite() && it.time >= 0.0 }.map { it.time to it.event }
+        if (aObs.isEmpty()) return null
+        val groupA = computeSingleKm(0, aObs)
+        if (bObs.isEmpty()) return KaplanMeierResult(groupA, null, null, null, null)
+        val groupB = computeSingleKm(1, bObs)
+        val uniqueTimes = mutableListOf<Double>()
+        for (t in (aObs + bObs).filter { it.second }.map { it.first }.sorted()) {
+            if (uniqueTimes.lastOrNull()?.let { abs(it - t) <= 1e-12 } == true) continue
+            uniqueTimes.add(t)
+        }
+        var o1 = 0.0; var e1 = 0.0; var o2 = 0.0; var e2 = 0.0; var vSum = 0.0
+        for (t in uniqueTimes) {
+            val n1 = aObs.count { it.first >= t - 1e-12 }.toDouble()
+            val n2 = bObs.count { it.first >= t - 1e-12 }.toDouble()
+            val n = n1 + n2
+            if (n <= 1.0) continue
+            val d1 = aObs.count { it.second && abs(it.first - t) <= 1e-12 }.toDouble()
+            val d2 = bObs.count { it.second && abs(it.first - t) <= 1e-12 }.toDouble()
+            val d = d1 + d2
+            o1 += d1; e1 += n1 * (d / n)
+            o2 += d2; e2 += n2 * (d / n)
+            vSum += (n1 * n2 * d * (n - d)) / (n * n * (n - 1.0))
+        }
+        val chi2 = if (vSum > 1e-12) (o1 - e1).pow(2) / vSum else 0.0
+        val pVal = if (vSum > 1e-12) chiSquareUpperTailP(chi2, 1.0) else 1.0
+        val hr = if (o1 > 0.0 && e1 > 0.0 && e2 > 0.0) (o2 / e2) / (o1 / e1) else null
+        return KaplanMeierResult(groupA, groupB, chi2, pVal, hr)
+    }
 }

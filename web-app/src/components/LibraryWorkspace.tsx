@@ -22,6 +22,7 @@ import type { CitationStyle, PDFHighlight, Publication, UserCollection } from ".
 import { exportBibTeX } from "../engines/scientificMath";
 import {
   CITATION_STYLES,
+  detectDuplicateGroups,
   exportEvidenceCSV,
   exportEvidenceLaTeX,
   exportEvidenceMarkdown,
@@ -30,6 +31,7 @@ import {
   formatCitation,
   formatCitationHTML,
 } from "../engines/parityEngines";
+import { mergeReadingPacketPdf } from "./pdf/pdfExporter";
 import { downloadTextFile, loadPDFBlob, savePDFBlob } from "../services/storage";
 import { PDFStudioReader } from "./PDFStudioReader";
 import { BYOKScientificAIPanel, CitationLineagePanel } from "./ScholarlyParityPanels";
@@ -85,16 +87,23 @@ export function LibraryWorkspace({
   const [citeStyle, setCiteStyle] = useState<CitationStyle>("APA 7th");
   const [showBibTeX, setShowBibTeX] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [checkedIDs, setCheckedIDs] = useState<string[]>([]);
+  const [buildingPacket, setBuildingPacket] = useState(false);
+  const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
   const justAttachedRef = useRef<{ id: string; blob: Blob } | null>(null);
 
   const activeCollection = filter.startsWith("col:")
     ? collections.find(c => c.id === filter.slice(4)) ?? null
     : null;
 
+  const duplicateGroups = detectDuplicateGroups(publications);
+  const duplicatePubIdSet = new Set(duplicateGroups.flatMap(g => g.publications.map(p => p.id)));
+
   const filtered = publications.filter(p => {
     if (filter === "favorites" && !p.isFavorite) return false;
     if (filter === "queue" && !p.inReadingQueue) return false;
     if (activeCollection && !activeCollection.publicationIDs.includes(p.id)) return false;
+    if (showDuplicatesOnly && !duplicatePubIdSet.has(p.id)) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -563,6 +572,20 @@ export function LibraryWorkspace({
           </div>
 
           <div className="flex items-center gap-2">
+            {duplicateGroups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowDuplicatesOnly(v => !v)}
+                className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium transition-colors ${
+                  showDuplicatesOnly
+                    ? "border-[var(--warn)] bg-[var(--warn-subtle)] text-[var(--warn)]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--warn)] hover:bg-[var(--surface-alt)]"
+                }`}
+              >
+                <AlertTriangle className="h-3 w-3" />
+                <span>{duplicateGroups.length} dup{duplicateGroups.length === 1 ? "" : "s"}</span>
+              </button>
+            )}
             <span className="hidden font-mono text-[11px] tabular-nums text-[var(--muted)] sm:inline">
               {filtered.length} {filtered.length === 1 ? "paper" : "papers"}
             </span>
@@ -589,6 +612,79 @@ export function LibraryWorkspace({
         </div>
         )}
 
+        {/* Batch Action Bar when >= 1 paper is checked in List mode */}
+        {mode === "list" && checkedIDs.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--accent-subtle)] px-4 py-1.5 text-xs">
+            <span className="font-mono text-[11px] font-semibold text-[var(--accent)]">
+              {checkedIDs.length} selected
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={buildingPacket}
+                onClick={async () => {
+                  const chosen = publications.filter(p => checkedIDs.includes(p.id) && p.hasLocalPDF);
+                  if (chosen.length === 0) {
+                    onToast("Attach local PDFs to the selected papers before merging a Reading Packet.");
+                    return;
+                  }
+                  setBuildingPacket(true);
+                  try {
+                    const items: Array<{ title: string; bytes: Uint8Array }> = [];
+                    for (const pub of chosen) {
+                      const blob = await loadPDFBlob(pub.id);
+                      if (blob) {
+                        items.push({
+                          title: `${pub.citekey || "paper"} — ${pub.title}`,
+                          bytes: new Uint8Array(await blob.arrayBuffer()),
+                        });
+                      }
+                    }
+                    const packet = await mergeReadingPacketPdf(items);
+                    const copy = new Uint8Array(packet.byteLength);
+                    copy.set(packet);
+                    const url = URL.createObjectURL(new Blob([copy.buffer], { type: "application/pdf" }));
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `scientifica-reading-packet-${items.length}papers.pdf`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1200);
+                    onToast(`Merged ${items.length} PDF(s) into bookmarked Reading Packet (/Outlines TOC).`);
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : "Failed to build Reading Packet.");
+                  } finally {
+                    setBuildingPacket(false);
+                  }
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 font-mono text-[10.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                <Download className="h-3 w-3" />
+                <span>{buildingPacket ? "Merging…" : "Merge Reading Packet PDF"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen = publications.filter(p => checkedIDs.includes(p.id));
+                  downloadTextFile("selected-references.bib", exportBibTeX(chosen));
+                  onToast(`Exported ${chosen.length} selected BibTeX entries.`);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <span>Export .bib</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCheckedIDs([])}
+                className="inline-flex h-7 items-center rounded px-2 font-mono text-[10.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Workspace Content */}
         <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg)]">
           {mode === "list" &&
@@ -612,7 +708,17 @@ export function LibraryWorkspace({
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="sticky top-0 z-10 bg-[var(--surface)] text-[11px] text-[var(--muted)] shadow-[inset_0_-1px_0_var(--border)]">
                   <tr>
-                    <th className="px-4 py-2.5 font-semibold">Title</th>
+                    <th className="w-8 px-3 py-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible papers"
+                        checked={filtered.length > 0 && filtered.every(p => checkedIDs.includes(p.id))}
+                        onChange={e =>
+                          setCheckedIDs(e.target.checked ? filtered.map(p => p.id) : [])
+                        }
+                      />
+                    </th>
+                    <th className="px-3 py-2.5 font-semibold">Title</th>
                     <th className="hidden px-3 py-2.5 font-semibold sm:table-cell">Authors</th>
                     <th className="w-16 px-3 py-2.5 font-semibold">Year</th>
                     <th className="hidden w-36 px-3 py-2.5 font-semibold md:table-cell">Venue</th>
@@ -622,6 +728,7 @@ export function LibraryWorkspace({
                 <tbody className="divide-y divide-[var(--border)]/70 bg-[var(--surface)]">
                   {filtered.map(p => {
                     const active = selected?.id === p.id;
+                    const checked = checkedIDs.includes(p.id);
                     return (
                       <tr
                         key={p.id}
@@ -636,7 +743,19 @@ export function LibraryWorkspace({
                             : "hover:bg-[var(--surface-alt)]/65"
                         }`}
                       >
-                        <td className="px-4 py-2.5 font-medium text-[var(--ink)]">
+                        <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${p.title}`}
+                            checked={checked}
+                            onChange={e =>
+                              setCheckedIDs(prev =>
+                                e.target.checked ? [...prev, p.id] : prev.filter(id => id !== p.id)
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 font-medium text-[var(--ink)]">
                           <button
                             type="button"
                             onClick={e => {

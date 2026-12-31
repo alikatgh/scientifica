@@ -233,4 +233,24 @@ class PdfProEngineTest {
         assertTrue(!PdfBinaryProEngine.preflightPdf(rawPdf, "nih").passed)
         assertTrue(PdfBinaryProEngine.preflightPdf(optBytes, "ieee").passed)
     }
+
+    @Test
+    fun normalizesLigaturesAutoDetectsHeadingsAndRendersReportPdf() {
+        assertEquals("efficient algorithm flow", PdfBinaryProEngine.normalizePdfText("ef\uFB01cient algo-\nrithm \uFB02ow"))
+        val report = PdfBinaryProEngine.renderFormattedReportPdf(
+            title = "EXP-042: Catalytic Assay",
+            subtitle = "Witnessed Electronic Lab Notebook",
+            footer = "SHA-256 Witness: 9f86d081884c7d65",
+            sections = listOf(
+                "Abstract" to "We evaluate a clean-room catalytic protocol.",
+                "1. Introduction" to "Background context and hypothesis.",
+                "2. Methods" to "Buffers prepared at pH 7.4 and 37 C.",
+                "References" to "[1] Doe et al., 2026."
+            )
+        )
+        val (autoPdf, headings) = PdfBinaryProEngine.autoTocPdf(report)
+        assertTrue(headings.any { it.title == "Abstract" })
+        assertTrue(headings.any { it.title == "1. Introduction" })
+        assertEquals(headings.size, PdfBinaryProEngine.readOutlines(autoPdf).size)
+    }
 }

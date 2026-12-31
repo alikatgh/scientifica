@@ -37,6 +37,9 @@ char *scientifica_pdf_preflight_file_json(const char *path_utf8, const char *pro
 char *scientifica_pdf_optimize_file_json(const char *in_path_utf8, const char *out_path_utf8, bool strip_metadata);
 char *scientifica_pdf_forms_and_outlines_json(const char *path_utf8);
 char *scientifica_pdf_embed_outlines_file(const char *in_path_utf8, const char *out_path_utf8, const char *outlines_json);
+char *scientifica_pdf_auto_toc_file(const char *in_path_utf8, const char *out_path_utf8);
+char *scientifica_biostats_roc_json(const char *pairs_json);
+char *scientifica_biostats_km_json(const char *obs_json);
 
 #ifdef __cplusplus
 }

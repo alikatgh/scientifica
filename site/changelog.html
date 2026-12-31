@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.0.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.1.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v4-1-0">v4.1.0</a> &middot;
         <a href="#v4-0-0">v4.0.0</a> &middot;
         <a href="#v3-4-0">v3.4.0</a> &middot;
         <a href="#v3-3-0">v3.3.0</a> &middot;
@@ -65,6 +66,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v4-1-0">
+          <div class="entry-meta">
+            <strong>v4.1.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Auto-Detect PDF /Outlines TOC, Camera-Ready Witnessed &amp; Rebuttal PDFs, Bookmarked Reading Packets, ROC-AUC &amp; Kaplan&ndash;Meier Survival</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>De-Hyphenation &amp; Auto-TOC (All 6 Runtimes)</dt>
+              <dd>Shipped clean-room ligature/de-hyphenation normalization (<code>ﬁ/ﬂ/ﬀ/ﬃ/ﬄ</code> + <code>algo-\nrithm</code> repair) and automatic scholarly heading detection &rarr; 1-click native ISO 32000 <code>/Outlines</code> TOC embedding across Rust (<code>scientifica pdf auto-toc</code>, C-ABI, GPUI Desktop), Apple (macOS &amp; iOS/iPadOS), Android Kotlin/Compose, and Browser PWA (clean selection Copy + <code>Auto-Detect TOC &rarr; PDF</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Camera-Ready PDF Reports &amp; Reading Packets</dt>
+              <dd>Added clean-room multi-page US Letter PDF generators for <strong>SHA-256 Witnessed ELN Protocols</strong>, <strong>Point-by-Point Referee Rebuttal Letters</strong>, and CLI <code>scientifica pdf report-pdf</code>, plus <strong>Multi-Select Library Reading Packets</strong> (combining selected PDFs with clickable <code>/Outlines</code> per paper), a 1-click Duplicates filter, and a <strong>Live Header/Footer/Bates Margin Preview</strong>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Clinical Biostatistics &amp; Full E2E QA</dt>
+              <dd>Added exact tie-aware <strong>ROC-AUC</strong> (Hanley&ndash;McNeil SE, 95% CI, Youden's <em>J</em>) and <strong>Kaplan&ndash;Meier Survival + Mantel&ndash;Cox Log-Rank</strong> (Greenwood SE, median survival, &chi;&sup2;, <em>p</em>-value, HR) across Rust, Swift, Kotlin, and Browser PWA with publication-grade SVG plots, hardened JWT/HF/Slack Edge DLP, and verified <strong>142 / 142 automated tests</strong> + 3-engine PDF interop + real Headless Chrome E2E QA (desktop &amp; mobile, 0 errors). See <a href="/blog/scientifica-4-1-auto-toc-camera-ready-reports-clinical-biostats.html">v4.1 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-0-0">
           <div class="entry-meta">
             <strong>v4.0.0</strong>
@@ -381,7 +404,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v4.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

@@ -54,6 +54,8 @@ export const ALLOWED_OA_PDF_HOSTS: readonly string[] = [
   "psyarxiv.com",
   "socarxiv.org",
   "core.ac.uk",
+  "royalsocietypublishing.org",
+  "iopscience.iop.org",
 ];
 
 function isIpLiteral(hostname: string): boolean {
@@ -185,7 +187,7 @@ export async function handleOAPdfProxy(
       method: "GET",
       redirect: "manual",
       headers: {
-        "User-Agent": "Scientifica/2.8 (https://scientifica.aulenor.com; Open-Access PDF reader)",
+        "User-Agent": "Scientifica/4.1 (https://scientifica.aulenor.com; Open-Access PDF reader)",
         Accept: "application/pdf,*/*;q=0.8",
       },
     });

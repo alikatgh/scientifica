@@ -1906,4 +1906,149 @@ object PdfBinaryProEngine {
         val warns = checks.count { it.severity == "warn" }
         return PdfPreflightReport(prof, fails == 0, fails, warns, pageIds.size, bytes.size, checks)
     }
+
+    // -----------------------------------------------------------------------
+    // Ligature/De-Hyphenation Normalizer, Auto-TOC & Camera-Ready Report PDF
+    // -----------------------------------------------------------------------
+
+    private val canonicalHeadings = setOf(
+        "abstract", "introduction", "background", "related work", "literature review",
+        "methods", "methodology", "materials and methods", "experimental setup", "experiments",
+        "results", "results and discussion", "discussion", "limitations",
+        "conclusion", "conclusions", "ethics statement", "broader impact",
+        "acknowledgments", "acknowledgements", "funding", "data availability",
+        "code availability", "references", "bibliography", "appendix", "supplementary material"
+    )
+
+    private val numberedHeadingRe = Regex("""^(?:\d{1,2}(?:\.\d{1,2}){0,2}|[IVX]{1,4}|[A-Z]\.\d)\.?\s+[A-Z][A-Za-z0-9 ,:&/\-()]{2,70}$""")
+
+    fun normalizePdfText(raw: String): String {
+        val cleaned = raw
+            .replace("\uFB00", "ff")
+            .replace("\uFB01", "fi")
+            .replace("\uFB02", "fl")
+            .replace("\uFB03", "ffi")
+            .replace("\uFB04", "ffl")
+            .replace("\uFB05", "ft")
+            .replace("\uFB06", "st")
+            .replace("\u00AD", "")
+            .replace("\u00A0", " ")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+        return cleaned.replace(Regex("""([A-Za-z]{2,})-\n[ \t]*([a-z]{2,})"""), "$1$2")
+    }
+
+    fun autoDetectHeadings(pages: List<Pair<Int, String>>): List<PdfOutlineEntry> {
+        val out = mutableListOf<PdfOutlineEntry>()
+        val seen = mutableSetOf<String>()
+        for ((pageNum, rawText) in pages) {
+            for (rawLine in normalizePdfText(rawText).lines()) {
+                val line = rawLine.trim()
+                if (line.length < 4 || line.length > 78) continue
+                if (line.endsWith('.') || line.endsWith(',') || line.endsWith(';')) continue
+                val lower = line.lowercase(Locale.US)
+                if (lower.startsWith("fig.") || lower.startsWith("figure ") || lower.startsWith("table ") || lower.startsWith("tbl.") || lower.startsWith("eq.")) continue
+                val stripped = lower.removeSuffix(":").trim()
+                val matched = stripped in canonicalHeadings || (numberedHeadingRe.matches(line) && line.split(Regex("\\s+")).size <= 11)
+                if (matched && seen.add(stripped)) {
+                    out.add(PdfOutlineEntry(line.removeSuffix(":"), pageNum))
+                    if (out.size >= 48) return out
+                }
+            }
+        }
+        return out
+    }
+
+    fun autoTocPdf(bytes: ByteArray): Pair<ByteArray, List<PdfOutlineEntry>> {
+        val pages = extractPagesText(bytes)
+        val headings = autoDetectHeadings(pages)
+        require(headings.isNotEmpty()) { "No scholarly section headings detected in PDF text." }
+        return embedOutlines(bytes, headings) to headings
+    }
+
+    fun renderFormattedReportPdf(
+        title: String,
+        subtitle: String,
+        footer: String,
+        sections: List<Pair<String, String>>
+    ): ByteArray {
+        fun asciiSafe(s: String): String = normalizePdfText(s)
+            .replace('\u201C', '"').replace('\u201D', '"')
+            .replace('\u2018', '\'').replace('\u2019', '\'')
+            .replace('\u2014', '-').replace('\u2013', '-')
+            .replace("\u2026", "...")
+            .map { if (it == '\n' || it.code in 32..126) it else '?' }
+            .joinToString("")
+
+        fun wrap(s: String, maxChars: Int): List<String> {
+            val out = mutableListOf<String>()
+            for (para in asciiSafe(s).lines()) {
+                val p = para.trim()
+                if (p.isEmpty()) { out.add(""); continue }
+                var cur = ""
+                for (w in p.split(Regex("\\s+"))) {
+                    cur = when {
+                        cur.isEmpty() -> w
+                        cur.length + 1 + w.length <= maxChars -> "$cur $w"
+                        else -> { out.add(cur); w }
+                    }
+                }
+                if (cur.isNotEmpty()) out.add(cur)
+            }
+            return out
+        }
+
+        val flow = mutableListOf<Pair<String, String>>()
+        wrap(title, 54).filter { it.isNotEmpty() }.forEach { flow.add("T" to it) }
+        if (subtitle.isNotBlank()) wrap(subtitle, 78).filter { it.isNotEmpty() }.forEach { flow.add("S" to it) }
+        flow.add("R" to "")
+        for ((h, b) in sections) {
+            if (h.isNotBlank()) {
+                flow.add("P" to "")
+                wrap(h, 68).filter { it.isNotEmpty() }.forEach { flow.add("H" to it) }
+            }
+            wrap(b, 84).forEach { flow.add((if (it.isEmpty()) "P" else "B") to it) }
+        }
+
+        val pagesOps = mutableListOf<String>()
+        val cur = StringBuilder()
+        var y = 736.0
+        for ((k, txt) in flow) {
+            val need = when (k) { "T" -> 22.0; "S", "R" -> 14.0; "H" -> 18.0; "B" -> 13.5; else -> 8.0 }
+            if (y - need < 68.0) {
+                pagesOps.add(cur.toString()); cur.clear(); y = 736.0
+            }
+            when (k) {
+                "T" -> cur.append("BT /F2 16 Tf 0.08 0.09 0.11 rg 54 ${String.format(Locale.US, "%.1f", y)} Td (${escPdf(txt)}) Tj ET\n")
+                "S" -> cur.append("BT /F1 9.5 Tf 0.38 0.40 0.44 rg 54 ${String.format(Locale.US, "%.1f", y)} Td (${escPdf(txt)}) Tj ET\n")
+                "R" -> cur.append("q 0.78 0.80 0.84 RG 0.8 w 54 ${String.format(Locale.US, "%.1f", y + 4)} m 558 ${String.format(Locale.US, "%.1f", y + 4)} l S Q\n")
+                "H" -> cur.append("BT /F2 11.5 Tf 0.07 0.16 0.32 rg 54 ${String.format(Locale.US, "%.1f", y)} Td (${escPdf(txt)}) Tj ET\n")
+                "B" -> cur.append("BT /F1 10 Tf 0.12 0.13 0.15 rg 54 ${String.format(Locale.US, "%.1f", y)} Td (${escPdf(txt)}) Tj ET\n")
+            }
+            y -= need
+        }
+        if (cur.isNotEmpty() || pagesOps.isEmpty()) pagesOps.add(cur.toString())
+
+        val total = pagesOps.size
+        val foot = asciiSafe(footer).take(78).ifBlank { "Generated locally by Scientifica" }
+        val objs = sortedMapOf<Int, ByteArray>()
+        objs[1] = "<< /Type /Catalog /Pages 2 0 R >>".toByteArray(latin1)
+        objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".toByteArray(latin1)
+        objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".toByteArray(latin1)
+        objs[5] = "<< /Title (${escPdf(asciiSafe(title))}) /Producer (Scientifica Report Engine) >>".toByteArray(latin1)
+        val pageIds = mutableListOf<Int>()
+        var nextId = 6
+        pagesOps.forEachIndexed { idx, body ->
+            val ops = body +
+                "q 0.82 0.84 0.87 RG 0.5 w 54 46 m 558 46 l S Q\n" +
+                "BT /F1 8 Tf 0.42 0.44 0.48 rg 54 32 Td (${escPdf(foot)}) Tj ET\n" +
+                "BT /F1 8 Tf 0.42 0.44 0.48 rg 496 32 Td (Page ${idx + 1} of $total) Tj ET\n"
+            val pid = nextId++; val sid = nextId++
+            pageIds.add(pid)
+            objs[pid] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents $sid 0 R >>".toByteArray(latin1)
+            objs[sid] = "<< /Length ${ops.length} >>\nstream\n$ops\nendstream".toByteArray(latin1)
+        }
+        objs[2] = "<< /Type /Pages /Kids [ ${pageIds.joinToString(" ") { "$it 0 R" }} ] /Count ${pageIds.size} >>".toByteArray(latin1)
+        return serializeObjects(objs, 1, 5)
+    }
 }

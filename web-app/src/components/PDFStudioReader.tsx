@@ -112,6 +112,8 @@ import {
   type PageOperation,
 } from "./pdf/pdfExporter";
 import {
+  autoDetectPdfHeadings,
+  normalizePdfText,
   parseBibliographyFromPages,
   resolveFigureOrTableMention,
   resolveInlineCitations,
@@ -2924,6 +2926,32 @@ export function PDFStudioReader({
                 onToast(err instanceof Error ? err.message : "Failed to embed PDF /Outlines.");
               }
             }}
+            onAutoDetectAndEmbedOutlines={async () => {
+              if (!pdfBlob) return;
+              const headings = autoDetectPdfHeadings(extractedPages);
+              if (headings.length === 0) {
+                onToast("No canonical or numbered scholarly headings detected yet (wait for page indexing or bookmark manually).");
+                return;
+              }
+              try {
+                const src = new Uint8Array(await pdfBlob.arrayBuffer());
+                const out = await embedOutlinesIntoPdf(src, headings);
+                const copy = new Uint8Array(out.byteLength);
+                copy.set(out);
+                const cleanStem = (publication.localPDFName || `${publication.citekey || "paper"}.pdf`).replace(/\.pdf$/i, "");
+                const url = URL.createObjectURL(new Blob([copy.buffer], { type: "application/pdf" }));
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${cleanStem}-auto-toc.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                onToast(`Auto-detected & embedded ${headings.length} heading(s) into PDF /Outlines TOC.`);
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : "Failed to embed auto-detected TOC.");
+              }
+            }}
             onClose={() => setLeftRailOpen(false)}
           />
         )}
@@ -4036,11 +4064,12 @@ export function PDFStudioReader({
           <button
             type="button"
             onClick={() => {
-              const cite = `"${selectionPopover.text}" (${publication.citekey}, p. ${selectionPopover.page})`;
+              const cleaned = normalizePdfText(selectionPopover.text);
+              const cite = `"${cleaned}" (${publication.citekey}, p. ${selectionPopover.page})`;
               navigator.clipboard?.writeText(cite).catch(() => {});
               setSelectionPopover(null);
               window.getSelection()?.removeAllRanges();
-              onToast(`Copied quote with p. ${selectionPopover.page} citation.`);
+              onToast(`Copied de-hyphenated quote with p. ${selectionPopover.page} citation.`);
             }}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ink)] hover:bg-[var(--surface-alt)]"
           >

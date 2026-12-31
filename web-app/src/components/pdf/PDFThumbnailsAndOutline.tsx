@@ -20,6 +20,7 @@ interface PDFThumbnailsAndOutlineProps {
   onAddBookmark: (page: number, label: string) => void;
   onDeleteBookmark: (id: string) => void;
   onSaveBookmarksToPdfOutlines?: () => void;
+  onAutoDetectAndEmbedOutlines?: () => void;
   onClose: () => void;
 }
 
@@ -214,6 +215,7 @@ export function PDFThumbnailsAndOutline({
   onAddBookmark,
   onDeleteBookmark,
   onSaveBookmarksToPdfOutlines,
+  onAutoDetectAndEmbedOutlines,
   onClose,
 }: PDFThumbnailsAndOutlineProps) {
   const [tab, setTab] = useState<"thumbs" | "outline" | "bookmarks">(
@@ -303,10 +305,21 @@ export function PDFThumbnailsAndOutline({
       ) : tab === "outline" ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {outline.length === 0 ? (
-            <div className="rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
-              <BookOpen className="mx-auto mb-1.5 h-4 w-4 text-[var(--muted)]" />
-              No embedded outline in this PDF. Use <strong>Pages</strong>, <strong>Bookmarks</strong>, or{" "}
-              <strong>Panel &rarr; Audit</strong>.
+            <div className="space-y-2.5 rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
+              <BookOpen className="mx-auto h-4 w-4 text-[var(--muted)]" />
+              <p>
+                No embedded outline in this PDF. Use <strong>Pages</strong>, <strong>Bookmarks</strong>, or auto-detect headings below.
+              </p>
+              {onAutoDetectAndEmbedOutlines && (
+                <button
+                  type="button"
+                  onClick={onAutoDetectAndEmbedOutlines}
+                  className="inline-flex h-7 w-full items-center justify-center gap-1 rounded bg-[var(--accent)] px-2 font-mono text-[10px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  <ListTree className="h-3 w-3" />
+                  <span>Auto-Detect TOC → PDF</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-0.5">
@@ -353,6 +366,16 @@ export function PDFThumbnailsAndOutline({
               >
                 <ListTree className="h-3 w-3" />
                 <span>Embed TOC into PDF (/Outlines)</span>
+              </button>
+            )}
+            {onAutoDetectAndEmbedOutlines && (
+              <button
+                type="button"
+                onClick={onAutoDetectAndEmbedOutlines}
+                className="inline-flex h-7 w-full items-center justify-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[10px] font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                <ListTree className="h-3 w-3" />
+                <span>Auto-Detect Headings → TOC</span>
               </button>
             )}
           </form>

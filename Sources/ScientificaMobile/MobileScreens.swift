@@ -330,6 +330,7 @@ struct MobilePDFStudioView: View {
                             showToolsSheet = false
                         }
                         Button("Optimize & Compact PDF") { applyTool("optimize") }
+                        Button("Auto-Detect Headings → PDF /Outlines TOC") { applyTool("autoToc") }
                         Button("Rotate Current Page 90° CW") { applyTool("rotate") }
                         Button("Insert Blank Cover Page") { applyTool("blankCover") }
                         Button("Apply Watermark (“\(customWatermark)”)") { applyTool("watermark") }
@@ -403,6 +404,11 @@ struct MobilePDFStudioView: View {
                 out = res.data
                 documentData = out
                 filename = "\(citekey)-optimized.pdf"
+            case "autoToc":
+                let res = try PDFProEngine.autoBuildOutlines(data: src)
+                out = res.data
+                documentData = out
+                filename = "\(citekey)-auto-toc.pdf"
             case "bulkRedact":
                 let terms = redactSearchTerms.split(separator: ",").map { String($0) }
                 let rects = PDFProEngine.findMatchRedactionRects(data: src, terms: terms)

@@ -14,10 +14,15 @@ const DEFAULT_SENSITIVE_PATTERNS: readonly { readonly label: string; readonly re
   { label: "ssn", regex: /\b\d{3}-\d{2}-\d{4}\b/g },
   // Medical Record Numbers (explicit MRN labels)
   { label: "mrn", regex: /\b(?:MRN|Medical\s+Record(?:\s+Number)?)\s*[:#-]?\s*[A-Z0-9-]{5,16}\b/gi },
-  // Raw cloud / LLM / VCS API keys accidentally pasted into prompts
+  // Raw cloud / LLM / VCS / Bearer / JWT credentials accidentally pasted into prompts
   {
     label: "api_key",
-    regex: /\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})\b/g,
+    regex: /\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{16,}|hf_[A-Za-z0-9]{20,})\b/g,
+  },
+  // Compact JWS/JWT tokens (`eyJ... . eyJ... . sig`)
+  {
+    label: "jwt",
+    regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
   },
   // PEM Private Key headers
   { label: "private_key", regex: /-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----/g },

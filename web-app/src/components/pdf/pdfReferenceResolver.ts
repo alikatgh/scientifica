@@ -210,3 +210,84 @@ export function resolveFigureOrTableMention(
   }
   return null;
 }
+
+/**
+ * Normalizes copied/extracted PDF text by expanding Unicode ligatures (ﬁ, ﬂ, ﬀ, ﬃ, ﬄ),
+ * removing soft hyphens, and rejoining line-break hyphenated words (`algo-\nrithm` -> `algorithm`).
+ */
+export function normalizePdfText(raw: string): string {
+  return raw
+    .replace(/\uFB00/g, "ff")
+    .replace(/\uFB01/g, "fi")
+    .replace(/\uFB02/g, "fl")
+    .replace(/\uFB03/g, "ffi")
+    .replace(/\uFB04/g, "ffl")
+    .replace(/\uFB05/g, "ft")
+    .replace(/\uFB06/g, "st")
+    .replace(/\u00AD/g, "")
+    .replace(/\u00A0/g, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/([A-Za-z]{2,})-\n[ \t]*([a-z]{2,})/g, "$1$2");
+}
+
+const CANONICAL_SECTION_HEADINGS = new Set([
+  "abstract",
+  "introduction",
+  "background",
+  "related work",
+  "literature review",
+  "methods",
+  "methodology",
+  "materials and methods",
+  "experimental setup",
+  "experiments",
+  "results",
+  "results and discussion",
+  "discussion",
+  "limitations",
+  "conclusion",
+  "conclusions",
+  "ethics statement",
+  "broader impact",
+  "acknowledgments",
+  "acknowledgements",
+  "funding",
+  "data availability",
+  "code availability",
+  "references",
+  "bibliography",
+  "appendix",
+  "supplementary material",
+]);
+
+const NUMBERED_HEADING_RE = /^(?:\d{1,2}(?:\.\d{1,2}){0,2}|[IVX]{1,4}|[A-Z]\.\d)\.?\s+[A-Z][A-Za-z0-9 ,:&/\-()]{2,70}$/;
+
+/**
+ * Automatically detects scholarly section headings across extracted PDF pages so
+ * papers without an embedded TOC can generate clickable PDF `/Outlines` in one click.
+ */
+export function autoDetectPdfHeadings(
+  pages: Array<{ page: number; text: string }>
+): Array<{ title: string; page: number }> {
+  const out: Array<{ title: string; page: number }> = [];
+  const seen = new Set<string>();
+  for (const pg of pages) {
+    const norm = normalizePdfText(pg.text);
+    for (const rawLine of norm.split("\n")) {
+      const line = rawLine.trim();
+      if (line.length < 4 || line.length > 78) continue;
+      if (/[.,;]$/.test(line)) continue;
+      const lower = line.toLowerCase();
+      if (/^(?:fig\.|figure |table |tbl\.|eq\.|equation )/.test(lower)) continue;
+      const stripped = lower.replace(/:$/, "").trim();
+      const isCanonical = CANONICAL_SECTION_HEADINGS.has(stripped);
+      const isNumbered = !isCanonical && NUMBERED_HEADING_RE.test(line) && line.split(/\s+/).length <= 11;
+      if ((isCanonical || isNumbered) && !seen.has(stripped)) {
+        seen.add(stripped);
+        out.push({ title: line.replace(/:$/, ""), page: pg.page });
+        if (out.length >= 48) return out;
+      }
+    }
+  }
+  return out;
+}

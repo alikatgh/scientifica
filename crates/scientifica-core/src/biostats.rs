@@ -514,6 +514,296 @@ pub fn clinical_2x2(tp: f64, fp: f64, fn_: f64, tn: f64) -> Option<Clinical2x2Re
     })
 }
 
+// ---------------------------------------------------------------------------
+// ROC-AUC (Exact Tie-Aware Trapezoidal + Hanley-McNeil SE + Optimal Youden J)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RocPoint {
+    pub threshold: f64,
+    pub fpr: f64,
+    pub tpr: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RocAucResult {
+    pub auc: f64,
+    pub se_hanley_mcneil: f64,
+    pub ci95_low: f64,
+    pub ci95_high: f64,
+    pub optimal_threshold: f64,
+    pub optimal_youden_j: f64,
+    pub optimal_sensitivity: f64,
+    pub optimal_specificity: f64,
+    pub n_pos: usize,
+    pub n_neg: usize,
+    pub curve: Vec<RocPoint>,
+}
+
+/// Computes exact tie-aware ROC curve, trapezoidal AUC, Hanley-McNeil SE/95% CI,
+/// and optimal Youden's J classification threshold.
+pub fn compute_roc_auc(scores_and_labels: &[(f64, bool)]) -> Option<RocAucResult> {
+    let mut pairs: Vec<(f64, bool)> = scores_and_labels
+        .iter()
+        .copied()
+        .filter(|(s, _)| s.is_finite())
+        .collect();
+    let n_pos = pairs.iter().filter(|(_, y)| *y).count();
+    let n_neg = pairs.len().saturating_sub(n_pos);
+    if n_pos == 0 || n_neg == 0 {
+        return None;
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut curve = Vec::with_capacity(pairs.len() + 2);
+    curve.push(RocPoint { threshold: f64::INFINITY, fpr: 0.0, tpr: 0.0 });
+
+    let mut tp = 0usize;
+    let mut fp = 0usize;
+    let mut i = 0usize;
+    while i < pairs.len() {
+        let thresh = pairs[i].0;
+        while i < pairs.len() && (pairs[i].0 - thresh).abs() <= 1e-12 {
+            if pairs[i].1 {
+                tp += 1;
+            } else {
+                fp += 1;
+            }
+            i += 1;
+        }
+        curve.push(RocPoint {
+            threshold: thresh,
+            fpr: fp as f64 / n_neg as f64,
+            tpr: tp as f64 / n_pos as f64,
+        });
+    }
+
+    let mut auc = 0.0f64;
+    for w in curve.windows(2) {
+        let dx = w[1].fpr - w[0].fpr;
+        auc += dx * 0.5 * (w[0].tpr + w[1].tpr);
+    }
+    let auc = auc.clamp(0.0, 1.0);
+    let q1 = auc / (2.0 - auc);
+    let q2 = (2.0 * auc * auc) / (1.0 + auc);
+    let n1 = n_pos as f64;
+    let n0 = n_neg as f64;
+    let var = (auc * (1.0 - auc) + (n1 - 1.0) * (q1 - auc * auc) + (n0 - 1.0) * (q2 - auc * auc))
+        / (n1 * n0);
+    let se = var.max(0.0).sqrt();
+
+    let mut best_j = -2.0f64;
+    let mut best_pt = curve[1].clone();
+    for pt in curve.iter().skip(1) {
+        let j = pt.tpr - pt.fpr;
+        if j > best_j {
+            best_j = j;
+            best_pt = pt.clone();
+        }
+    }
+
+    Some(RocAucResult {
+        auc,
+        se_hanley_mcneil: se,
+        ci95_low: (auc - 1.959_964 * se).clamp(0.0, 1.0),
+        ci95_high: (auc + 1.959_964 * se).clamp(0.0, 1.0),
+        optimal_threshold: best_pt.threshold,
+        optimal_youden_j: best_j,
+        optimal_sensitivity: best_pt.tpr,
+        optimal_specificity: 1.0 - best_pt.fpr,
+        n_pos,
+        n_neg,
+        curve,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Kaplan-Meier Survival Estimator (Greenwood SE) & Mantel-Cox Log-Rank Test
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SurvivalObs {
+    pub time: f64,
+    pub event: bool,
+    pub group: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KmPoint {
+    pub time: f64,
+    pub survival: f64,
+    pub se_greenwood: f64,
+    pub at_risk: usize,
+    pub events: usize,
+    pub censored: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KmGroupSummary {
+    pub group: usize,
+    pub n: usize,
+    pub events: usize,
+    pub median_survival: Option<f64>,
+    pub points: Vec<KmPoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KaplanMeierResult {
+    pub group_a: KmGroupSummary,
+    pub group_b: Option<KmGroupSummary>,
+    pub log_rank_chi2: Option<f64>,
+    pub log_rank_p: Option<f64>,
+    pub hazard_ratio_approx: Option<f64>,
+}
+
+fn compute_single_km(group: usize, obs: &[(f64, bool)]) -> KmGroupSummary {
+    let mut sorted: Vec<(f64, bool)> = obs.iter().copied().filter(|(t, _)| t.is_finite() && *t >= 0.0).collect();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let n_total = sorted.len();
+    let total_events = sorted.iter().filter(|(_, e)| *e).count();
+
+    let mut points = vec![KmPoint {
+        time: 0.0,
+        survival: 1.0,
+        se_greenwood: 0.0,
+        at_risk: n_total,
+        events: 0,
+        censored: 0,
+    }];
+
+    let mut at_risk = n_total;
+    let mut surv = 1.0f64;
+    let mut greenwood_sum = 0.0f64;
+    let mut median: Option<f64> = None;
+
+    let mut i = 0usize;
+    while i < sorted.len() {
+        let t = sorted[i].0;
+        let mut d = 0usize;
+        let mut c = 0usize;
+        while i < sorted.len() && (sorted[i].0 - t).abs() <= 1e-12 {
+            if sorted[i].1 {
+                d += 1;
+            } else {
+                c += 1;
+            }
+            i += 1;
+        }
+        if d > 0 && at_risk > 0 {
+            surv *= 1.0 - (d as f64 / at_risk as f64);
+            if at_risk > d {
+                greenwood_sum += d as f64 / ((at_risk as f64) * ((at_risk - d) as f64));
+            }
+            if median.is_none() && surv <= 0.5 + 1e-12 {
+                median = Some(t);
+            }
+        }
+        points.push(KmPoint {
+            time: t,
+            survival: surv.clamp(0.0, 1.0),
+            se_greenwood: (surv * greenwood_sum.sqrt()).clamp(0.0, 1.0),
+            at_risk,
+            events: d,
+            censored: c,
+        });
+        at_risk = at_risk.saturating_sub(d + c);
+    }
+
+    KmGroupSummary {
+        group,
+        n: n_total,
+        events: total_events,
+        median_survival: median,
+        points,
+    }
+}
+
+/// Computes Kaplan-Meier survival curves with Greenwood SE and exact two-group Mantel-Cox
+/// Log-Rank chi-square test when observations span groups 0 and 1.
+pub fn kaplan_meier_log_rank(observations: &[SurvivalObs]) -> Option<KaplanMeierResult> {
+    let a_obs: Vec<(f64, bool)> = observations
+        .iter()
+        .filter(|o| o.group == 0 && o.time.is_finite() && o.time >= 0.0)
+        .map(|o| (o.time, o.event))
+        .collect();
+    let b_obs: Vec<(f64, bool)> = observations
+        .iter()
+        .filter(|o| o.group == 1 && o.time.is_finite() && o.time >= 0.0)
+        .map(|o| (o.time, o.event))
+        .collect();
+
+    if a_obs.is_empty() {
+        return None;
+    }
+
+    let group_a = compute_single_km(0, &a_obs);
+    if b_obs.is_empty() {
+        return Some(KaplanMeierResult {
+            group_a,
+            group_b: None,
+            log_rank_chi2: None,
+            log_rank_p: None,
+            hazard_ratio_approx: None,
+        });
+    }
+    let group_b = compute_single_km(1, &b_obs);
+
+    let mut event_times: Vec<f64> = a_obs
+        .iter()
+        .chain(b_obs.iter())
+        .filter(|(_, e)| *e)
+        .map(|(t, _)| *t)
+        .collect();
+    event_times.sort_by(|x, y| x.total_cmp(y));
+    event_times.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+
+    let mut o1 = 0.0f64;
+    let mut e1 = 0.0f64;
+    let mut o2 = 0.0f64;
+    let mut e2 = 0.0f64;
+    let mut var_sum = 0.0f64;
+
+    for t in event_times {
+        let n1 = a_obs.iter().filter(|(ti, _)| *ti >= t - 1e-12).count() as f64;
+        let n2 = b_obs.iter().filter(|(ti, _)| *ti >= t - 1e-12).count() as f64;
+        let n = n1 + n2;
+        if n <= 1.0 {
+            continue;
+        }
+        let d1 = a_obs.iter().filter(|(ti, ev)| *ev && (*ti - t).abs() <= 1e-12).count() as f64;
+        let d2 = b_obs.iter().filter(|(ti, ev)| *ev && (*ti - t).abs() <= 1e-12).count() as f64;
+        let d = d1 + d2;
+        let exp1 = n1 * (d / n);
+        let exp2 = n2 * (d / n);
+        o1 += d1;
+        e1 += exp1;
+        o2 += d2;
+        e2 += exp2;
+        var_sum += (n1 * n2 * d * (n - d)) / (n * n * (n - 1.0));
+    }
+
+    let (chi2, p_val) = if var_sum > 1e-12 {
+        let c2 = (o1 - e1).powi(2) / var_sum;
+        (Some(c2), Some(chi_square_upper_tail_p(c2, 1.0)))
+    } else {
+        (Some(0.0), Some(1.0))
+    };
+
+    let hr = if o1 > 0.0 && e1 > 0.0 && e2 > 0.0 {
+        Some((o2 / e2) / (o1 / e1))
+    } else {
+        None
+    };
+
+    Some(KaplanMeierResult {
+        group_a,
+        group_b: Some(group_b),
+        log_rank_chi2: chi2,
+        log_rank_p: p_val,
+        hazard_ratio_approx: hr,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,5 +831,33 @@ mod tests {
         assert!(meta.random_effect > 0.35 && meta.random_effect < 0.55);
         assert!(meta.p_two_tailed < 0.001);
         assert!(render_ascii_forest_plot(&studies, &meta).contains("Pooled (DL-RE)"));
+    }
+
+    #[test]
+    fn roc_auc_and_kaplan_meier_log_rank_verify() {
+        let roc = compute_roc_auc(&[
+            (0.95, true), (0.88, true), (0.72, true), (0.61, false),
+            (0.55, true), (0.42, false), (0.30, false), (0.12, false),
+        ]).unwrap();
+        assert!((roc.auc - 0.9375).abs() < 1e-6);
+        assert!(roc.se_hanley_mcneil > 0.0 && roc.se_hanley_mcneil < 0.25);
+        assert!(roc.optimal_youden_j >= 0.74);
+
+        let km = kaplan_meier_log_rank(&[
+            SurvivalObs { time: 2.0, event: true, group: 0 },
+            SurvivalObs { time: 3.0, event: true, group: 0 },
+            SurvivalObs { time: 5.0, event: true, group: 0 },
+            SurvivalObs { time: 6.0, event: false, group: 0 },
+            SurvivalObs { time: 7.0, event: true, group: 0 },
+            SurvivalObs { time: 12.0, event: true, group: 1 },
+            SurvivalObs { time: 15.0, event: false, group: 1 },
+            SurvivalObs { time: 18.0, event: true, group: 1 },
+            SurvivalObs { time: 22.0, event: false, group: 1 },
+            SurvivalObs { time: 25.0, event: true, group: 1 },
+        ]).unwrap();
+        assert_eq!(km.group_a.median_survival, Some(5.0));
+        assert!(km.log_rank_chi2.unwrap() > 5.0);
+        assert!(km.log_rank_p.unwrap() < 0.025);
+        assert!(km.hazard_ratio_approx.unwrap() < 0.4);
     }
 }

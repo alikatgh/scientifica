@@ -17,13 +17,18 @@ import {
   fillAcroFormPdf,
   inspectAcroFormFields,
   mergePdfDocuments,
+  mergeReadingPacketPdf,
   optimizePdfDocument,
   organizePdfPages,
   preflightPdfDocument,
   readPdfMetadata,
+  renderLabEntryPdf,
+  renderRebuttalPdf,
   updatePdfMetadata,
 } from "../components/pdf/pdfExporter";
 import {
+  autoDetectPdfHeadings,
+  normalizePdfText,
   parseBibliographyFromPages,
   resolveFigureOrTableMention,
   resolveInlineCitations,
@@ -461,5 +466,64 @@ describe("Acrobat Pro binary PDF exporter, forms, redaction, Bates & sanitizer",
     const tbl = resolveFigureOrTableMention("summarized in Table 1", pages);
     expect(tbl?.page).toBe(2);
     expect(tbl?.label).toBe("Table 1");
+  });
+
+  it("normalizes ligatures/hyphens, auto-detects headings, renders ELN/Rebuttal PDFs & merges bookmarked Reading Packets", async () => {
+    expect(normalizePdfText("ef\uFB01cient algo-\nrithm \uFB02ow")).toBe("efficient algorithm flow");
+    const headings = autoDetectPdfHeadings([
+      { page: 1, text: "Abstract\nWe evaluate methods.\n1. Introduction\nBackground text." },
+      { page: 2, text: "2.1 Methods\nFigure 1: Pipeline\nReferences\n[1] Smith 2026." },
+    ]);
+    expect(headings.map(h => h.title)).toEqual(["Abstract", "1. Introduction", "2.1 Methods", "References"]);
+
+    const elnPdf = await renderLabEntryPdf({
+      id: "e1",
+      projectCode: "EXP-042",
+      title: "Catalytic Kinetics Assay",
+      authorName: "Dr. Researcher",
+      hypothesis: "Lowering pH accelerates turnover by 2x.",
+      hypothesisStatus: "Supported",
+      protocolSteps: "Prepare 10 mM buffer at 37 C.",
+      observations: "Observed 2.1x velocity increase across 12 replicates.",
+      parameters: [{ id: "p1", key: "Temp", value: "37", unit: "C" }],
+      supportingPubIDs: [],
+      contradictingPubIDs: [],
+      witnessSHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      witnessedAt: "2026-12-31T00:00:00Z",
+      updatedAt: "2026-12-31T00:00:00Z",
+    });
+    expect((await PDFDocument.load(elnPdf)).getPageCount()).toBeGreaterThanOrEqual(1);
+
+    const rebPdf = await renderRebuttalPdf({
+      id: "r1",
+      manuscriptTitle: "Clean-Room Scientific Computing",
+      targetJournal: "Nature Methods",
+      roundLabel: "Revision 1",
+      coverLetterOpening: "We thank the reviewers for constructive comments.",
+      comments: [
+        {
+          id: "c1",
+          reviewerLabel: "Reviewer 1",
+          commentCode: "R1.1",
+          severity: "Major",
+          status: "Resolved",
+          assignee: "Lead",
+          reviewerComment: "Please provide survival curves.",
+          authorResponse: "Added Kaplan-Meier and Log-Rank analysis in Fig. 4.",
+          manuscriptChange: "Section 3.2 updated.",
+          evidenceCitekeys: ["kaplan1958"],
+        },
+      ],
+      updatedAt: "2026-12-31T00:00:00Z",
+    });
+    expect((await PDFDocument.load(rebPdf)).getPageCount()).toBeGreaterThanOrEqual(1);
+
+    const packet = await mergeReadingPacketPdf([
+      { title: "EXP-042 Witnessed Lab Record", bytes: elnPdf },
+      { title: "Revision 1 Rebuttal Letter", bytes: rebPdf },
+    ]);
+    const packetDoc = await PDFDocument.load(packet);
+    expect(packetDoc.getPageCount()).toBeGreaterThanOrEqual(2);
+    expect(packetDoc.catalog.get(PDFName.of("Outlines"))).toBeDefined();
   });
 });

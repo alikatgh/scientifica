@@ -1565,4 +1565,211 @@ public enum PDFProEngine {
             checks: checks
         )
     }
+
+    // MARK: - Ligature/De-Hyphenation Normalizer, Auto-TOC & Camera-Ready Report PDF (v4.1)
+
+    /// Expands PDF Unicode ligatures (ﬁ, ﬂ, ﬀ, ﬃ, ﬄ), strips soft hyphens, and rejoins
+    /// line-break hyphenated words (`algo-\nrithm` -> `algorithm`).
+    public static func normalizePDFText(_ raw: String) -> String {
+        var s = raw
+            .replacingOccurrences(of: "\u{FB00}", with: "ff")
+            .replacingOccurrences(of: "\u{FB01}", with: "fi")
+            .replacingOccurrences(of: "\u{FB02}", with: "fl")
+            .replacingOccurrences(of: "\u{FB03}", with: "ffi")
+            .replacingOccurrences(of: "\u{FB04}", with: "ffl")
+            .replacingOccurrences(of: "\u{FB05}", with: "ft")
+            .replacingOccurrences(of: "\u{FB06}", with: "st")
+            .replacingOccurrences(of: "\u{00AD}", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        if let re = try? NSRegularExpression(pattern: "([A-Za-z]{2,})-\\n[ \\t]*([a-z]{2,})") {
+            let range = NSRange(s.startIndex..<s.endIndex, in: s)
+            s = re.stringByReplacingMatches(in: s, range: range, withTemplate: "$1$2")
+        }
+        return s
+    }
+
+    private static let canonicalHeadings: Set<String> = [
+        "abstract", "introduction", "background", "related work", "literature review",
+        "methods", "methodology", "materials and methods", "experimental setup", "experiments",
+        "results", "results and discussion", "discussion", "limitations",
+        "conclusion", "conclusions", "ethics statement", "broader impact",
+        "acknowledgments", "acknowledgements", "funding", "data availability",
+        "code availability", "references", "bibliography", "appendix", "supplementary material"
+    ]
+
+    /// Auto-detects canonical and numbered scholarly headings across extracted PDF pages.
+    public static func autoDetectHeadings(pages: [(page: Int, text: String)]) -> [PDFOutlineEntry] {
+        var out: [PDFOutlineEntry] = []
+        var seen = Set<String>()
+        let numberedRe = try? NSRegularExpression(
+            pattern: "^(?:\\d{1,2}(?:\\.\\d{1,2}){0,2}|[IVX]{1,4}|[A-Z]\\.\\d)\\.?\\s+[A-Z][A-Za-z0-9 ,:&/\\-()]{2,70}$"
+        )
+        for p in pages {
+            let norm = normalizePDFText(p.text)
+            for rawLine in norm.split(separator: "\n", omittingEmptySubsequences: true) {
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                guard line.count >= 4, line.count <= 78 else { continue }
+                if line.hasSuffix(".") || line.hasSuffix(",") || line.hasSuffix(";") { continue }
+                let lower = line.lowercased()
+                if lower.hasPrefix("fig.") || lower.hasPrefix("figure ") || lower.hasPrefix("table ") || lower.hasPrefix("tbl.") || lower.hasPrefix("eq.") {
+                    continue
+                }
+                let stripped = lower.hasSuffix(":") ? String(lower.dropLast()).trimmingCharacters(in: .whitespaces) : lower
+                let isCanonical = canonicalHeadings.contains(stripped)
+                var isNumbered = false
+                if !isCanonical, let re = numberedRe {
+                    let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
+                    if re.firstMatch(in: line, range: nsRange) != nil && line.split(separator: " ").count <= 11 {
+                        isNumbered = true
+                    }
+                }
+                if (isCanonical || isNumbered) && seen.insert(stripped).inserted {
+                    let cleanTitle = line.hasSuffix(":") ? String(line.dropLast()) : line
+                    out.append(PDFOutlineEntry(title: cleanTitle, page: p.page))
+                    if out.count >= 48 { return out }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Extracts text, auto-detects scholarly headings, and embeds clickable `/Outlines` TOC into the PDF.
+    public static func autoBuildOutlines(data: Data) throws -> (data: Data, headings: [PDFOutlineEntry]) {
+        let pages = extractAllPagesText(data: data)
+        let headings = autoDetectHeadings(pages: pages)
+        guard !headings.isEmpty else { throw PDFProError.emptyOutput }
+        let out = try embedOutlines(data: data, entries: headings)
+        return (out, headings)
+    }
+
+    /// Renders a clean multi-page standalone `%PDF-1.4` report (US Letter) for Witnessed ELN or Rebuttal exports.
+    public static func renderFormattedReportPDF(
+        title: String,
+        subtitle: String,
+        footer: String,
+        sections: [(heading: String, body: String)]
+    ) throws -> Data {
+        func asciiSafe(_ s: String) -> String {
+            let norm = normalizePDFText(s)
+                .replacingOccurrences(of: "\u{201C}", with: "\"")
+                .replacingOccurrences(of: "\u{201D}", with: "\"")
+                .replacingOccurrences(of: "\u{2018}", with: "'")
+                .replacingOccurrences(of: "\u{2019}", with: "'")
+                .replacingOccurrences(of: "\u{2014}", with: "-")
+                .replacingOccurrences(of: "\u{2013}", with: "-")
+                .replacingOccurrences(of: "\u{2026}", with: "...")
+            return String(norm.unicodeScalars.map { ($0.value >= 32 && $0.value <= 126) || $0 == "\n" ? Character($0) : "?" })
+        }
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "(", with: "\\(")
+                .replacingOccurrences(of: ")", with: "\\)")
+        }
+        func wrap(_ s: String, maxChars: Int) -> [String] {
+            var lines: [String] = []
+            for para in asciiSafe(s).components(separatedBy: "\n") {
+                let p = para.trimmingCharacters(in: .whitespaces)
+                if p.isEmpty { lines.append(""); continue }
+                var cur = ""
+                for w in p.split(whereSeparator: { $0.isWhitespace }) {
+                    let word = String(w)
+                    if cur.isEmpty { cur = word }
+                    else if cur.count + 1 + word.count <= maxChars { cur += " " + word }
+                    else { lines.append(cur); cur = word }
+                }
+                if !cur.isEmpty { lines.append(cur) }
+            }
+            return lines
+        }
+
+        enum Kind { case title, subtitle, rule, heading, body, spacer }
+        var flow: [(Kind, String)] = []
+        for l in wrap(title, maxChars: 54) where !l.isEmpty { flow.append((.title, l)) }
+        if !subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            for l in wrap(subtitle, maxChars: 78) where !l.isEmpty { flow.append((.subtitle, l)) }
+        }
+        flow.append((.rule, ""))
+        for sec in sections {
+            if !sec.heading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                flow.append((.spacer, ""))
+                for hl in wrap(sec.heading, maxChars: 68) where !hl.isEmpty { flow.append((.heading, hl)) }
+            }
+            for bl in wrap(sec.body, maxChars: 84) {
+                flow.append((bl.isEmpty ? .spacer : .body, bl))
+            }
+        }
+
+        var pagesOps: [String] = []
+        var cur = ""
+        var y = 736.0
+        for (k, txt) in flow {
+            let need: Double = switch k {
+            case .title: 22
+            case .subtitle: 14
+            case .rule: 14
+            case .heading: 18
+            case .body: 13.5
+            case .spacer: 8
+            }
+            if y - need < 68 {
+                pagesOps.append(cur); cur = ""; y = 736.0
+            }
+            switch k {
+            case .title: cur += "BT /F2 16 Tf 0.08 0.09 0.11 rg 54 \(String(format: "%.1f", y)) Td (\(esc(txt))) Tj ET\n"
+            case .subtitle: cur += "BT /F1 9.5 Tf 0.38 0.40 0.44 rg 54 \(String(format: "%.1f", y)) Td (\(esc(txt))) Tj ET\n"
+            case .rule: cur += "q 0.78 0.80 0.84 RG 0.8 w 54 \(String(format: "%.1f", y + 4)) m 558 \(String(format: "%.1f", y + 4)) l S Q\n"
+            case .heading: cur += "BT /F2 11.5 Tf 0.07 0.16 0.32 rg 54 \(String(format: "%.1f", y)) Td (\(esc(txt))) Tj ET\n"
+            case .body: cur += "BT /F1 10 Tf 0.12 0.13 0.15 rg 54 \(String(format: "%.1f", y)) Td (\(esc(txt))) Tj ET\n"
+            case .spacer: break
+            }
+            y -= need
+        }
+        if !cur.isEmpty || pagesOps.isEmpty { pagesOps.append(cur) }
+
+        let total = pagesOps.count
+        let safeFoot = String(asciiSafe(footer).prefix(78))
+        var objs: [(Int, String)] = [
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            (4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"),
+            (5, "<< /Title (\(esc(asciiSafe(title)))) /Producer (Scientifica Report Engine) >>")
+        ]
+        var pageIds: [Int] = []
+        var nextId = 6
+        for (idx, body) in pagesOps.enumerated() {
+            var ops = body
+            ops += "q 0.82 0.84 0.87 RG 0.5 w 54 46 m 558 46 l S Q\n"
+            ops += "BT /F1 8 Tf 0.42 0.44 0.48 rg 54 32 Td (\(esc(safeFoot.isEmpty ? "Generated locally by Scientifica" : safeFoot))) Tj ET\n"
+            ops += "BT /F1 8 Tf 0.42 0.44 0.48 rg 496 32 Td (Page \(idx + 1) of \(total)) Tj ET\n"
+            let pid = nextId; let sid = nextId + 1; nextId += 2
+            pageIds.append(pid)
+            objs.append((pid, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents \(sid) 0 R >>"))
+            objs.append((sid, "<< /Length \(ops.utf8.count) >>\nstream\n\(ops)\nendstream"))
+        }
+        let kids = pageIds.map { "\($0) 0 R" }.joined(separator: " ")
+        objs.insert((2, "<< /Type /Pages /Kids [ \(kids) ] /Count \(pageIds.count) >>"), at: 1)
+        objs.sort { $0.0 < $1.0 }
+
+        var pdf = "%PDF-1.4\n"
+        var offsets: [Int: Int] = [:]
+        for (oid, body) in objs {
+            offsets[oid] = pdf.utf8.count
+            pdf += "\(oid) 0 obj\n\(body)\nendobj\n"
+        }
+        let maxId = objs.map(\.0).max() ?? 1
+        let xrefPos = pdf.utf8.count
+        pdf += "xref\n0 \(maxId + 1)\n0000000000 65535 f \n"
+        for i in 1...maxId {
+            if let off = offsets[i] {
+                pdf += String(format: "%010d 00000 n \n", off)
+            } else {
+                pdf += "0000000000 65535 f \n"
+            }
+        }
+        pdf += "trailer\n<< /Size \(maxId + 1) /Root 1 0 R /Info 5 0 R >>\nstartxref\n\(xrefPos)\n%%EOF\n"
+        guard let data = pdf.data(using: .isoLatin1) else { throw PDFProError.renderFailed }
+        return data
+    }
 }

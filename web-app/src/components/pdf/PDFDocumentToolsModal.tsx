@@ -509,6 +509,47 @@ export function PDFDocumentToolsModal({
                 </div>
               </div>
 
+              {/* Live Visual Miniature Page Preview */}
+              {(() => {
+                const today = new Date().toISOString().slice(0, 10);
+                const docTitle = meta.title || cleanStem;
+                const previewPage = skipFirst && doc.numPages > 1 ? 2 : 1;
+                const expand = (s: string) =>
+                  s
+                    .replace(/\{page\}/g, String(previewPage))
+                    .replace(/\{total\}/g, String(doc.numPages))
+                    .replace(/\{date\}/g, today)
+                    .replace(/\{title\}/g, docTitle);
+                const batesSample = enableBates
+                  ? `${batesPrefix}${String(batesStart).padStart(batesDigits, "0")}`
+                  : "";
+                const resolvedFooterRight = [expand(footerRight), batesSample].filter(Boolean).join("  ");
+                return (
+                  <div className="rounded border border-[var(--border)] bg-[var(--surface-alt)] p-3">
+                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                      Live Page {previewPage} Margin Preview
+                    </div>
+                    <div className="mx-auto flex h-32 max-w-md flex-col justify-between rounded border border-[var(--border-strong)] bg-white p-2.5 font-mono text-[9.5px] text-neutral-700 shadow-xs">
+                      <div className="grid grid-cols-3 gap-1 border-b border-dashed border-neutral-200 pb-1">
+                        <span className="truncate text-left">{expand(headerLeft)}</span>
+                        <span className="truncate text-center">{expand(headerCenter)}</span>
+                        <span className="truncate text-right">{expand(headerRight)}</span>
+                      </div>
+                      <div className="flex flex-col items-center justify-center gap-1 opacity-30">
+                        <div className="h-1.5 w-3/4 rounded bg-neutral-400" />
+                        <div className="h-1.5 w-2/3 rounded bg-neutral-300" />
+                        <div className="h-1.5 w-1/2 rounded bg-neutral-300" />
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 border-t border-dashed border-neutral-200 pt-1">
+                        <span className="truncate text-left">{expand(footerLeft)}</span>
+                        <span className="truncate text-center">{expand(footerCenter)}</span>
+                        <span className="truncate text-right font-semibold text-blue-700">{resolvedFooterRight}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border)] pt-3">
                 {(["download", "replace"] as const).map(mode => (
                   <button

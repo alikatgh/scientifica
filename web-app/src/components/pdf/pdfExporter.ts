@@ -6,6 +6,8 @@
 // - CropBox Margin Trimming, Interactive AcroForm Inspection/Filling/Flattening
 // - Organize Pages (reorder, rotate, delete, duplicate, insert blank, split, merge, images-to-PDF)
 
+import { auditDoubleBlind, auditPdfPages } from "../../engines/manuscriptEngine";
+import type { LabEntry, RebuttalProject } from "../../engines/types";
 import { MARKUP_COLORS, type PageAnnotation } from "./pdfAnnotations";
 import {
   canonicalToPdfUserPoint,
@@ -1003,7 +1005,6 @@ export async function preflightPdfDocument(
   profile: PreflightProfile = "ieee"
 ): Promise<PdfPreflightReport> {
   const { PDFDocument } = await import("pdf-lib");
-  const { auditDoubleBlind, auditPdfPages } = await import("../../engines/manuscriptEngine");
 
   const checks: PdfPreflightCheck[] = [];
   const rawSlice = new TextDecoder("latin1").decode(sourceBytes.subarray(0, Math.min(sourceBytes.byteLength, 512_000)));
@@ -1105,4 +1106,193 @@ export async function preflightPdfDocument(
     fileBytes: sourceBytes.byteLength,
     checks,
   };
+}
+
+/**
+ * Renders a publication-grade multi-page US Letter PDF report (lazy-loaded pdf-lib)
+ * for SHA-256 Witnessed ELN protocols and Point-by-Point Referee Rebuttal Letters.
+ */
+export async function renderFormattedReportPdf(opts: {
+  title: string;
+  subtitle: string;
+  footer: string;
+  sections: Array<{ heading: string; body: string }>;
+}): Promise<Uint8Array> {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const regular = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  doc.setTitle(sanitizeWinAnsi(opts.title));
+  doc.setProducer("Scientifica Camera-Ready Report Engine");
+
+  const wrapParagraphs = (text: string, maxChars: number): string[] => {
+    const out: string[] = [];
+    for (const para of sanitizeWinAnsi(text).split(/\r?\n/)) {
+      const p = para.trim();
+      if (!p) {
+        out.push("");
+        continue;
+      }
+      let cur = "";
+      for (const word of p.split(/\s+/)) {
+        if (!cur) cur = word;
+        else if (cur.length + 1 + word.length <= maxChars) cur += " " + word;
+        else {
+          out.push(cur);
+          cur = word;
+        }
+      }
+      if (cur) out.push(cur);
+    }
+    return out;
+  };
+
+  type FlowItem = { kind: "title" | "subtitle" | "rule" | "heading" | "body" | "spacer"; text: string };
+  const flow: FlowItem[] = [];
+  for (const l of wrapParagraphs(opts.title, 54)) if (l) flow.push({ kind: "title", text: l });
+  if (opts.subtitle.trim()) {
+    for (const l of wrapParagraphs(opts.subtitle, 78)) if (l) flow.push({ kind: "subtitle", text: l });
+  }
+  flow.push({ kind: "rule", text: "" });
+  for (const sec of opts.sections) {
+    if (sec.heading.trim()) {
+      flow.push({ kind: "spacer", text: "" });
+      for (const hl of wrapParagraphs(sec.heading, 68)) if (hl) flow.push({ kind: "heading", text: hl });
+    }
+    for (const bl of wrapParagraphs(sec.body, 86)) {
+      flow.push({ kind: bl ? "body" : "spacer", text: bl });
+    }
+  }
+
+  let page = doc.addPage([612, 792]);
+  let y = 736;
+  for (const item of flow) {
+    const need =
+      item.kind === "title"
+        ? 22
+        : item.kind === "subtitle" || item.kind === "rule"
+          ? 14
+          : item.kind === "heading"
+            ? 18
+            : item.kind === "body"
+              ? 13.5
+              : 8;
+    if (y - need < 68) {
+      page = doc.addPage([612, 792]);
+      y = 736;
+    }
+    if (item.kind === "title") {
+      page.drawText(item.text, { x: 54, y, size: 16, font: bold, color: rgb(0.08, 0.09, 0.11) });
+    } else if (item.kind === "subtitle") {
+      page.drawText(item.text, { x: 54, y, size: 9.5, font: regular, color: rgb(0.38, 0.4, 0.44) });
+    } else if (item.kind === "rule") {
+      page.drawLine({ start: { x: 54, y: y + 4 }, end: { x: 558, y: y + 4 }, thickness: 0.8, color: rgb(0.78, 0.8, 0.84) });
+    } else if (item.kind === "heading") {
+      page.drawText(item.text, { x: 54, y, size: 11.5, font: bold, color: rgb(0.07, 0.16, 0.32) });
+    } else if (item.kind === "body") {
+      page.drawText(item.text, { x: 54, y, size: 10, font: regular, color: rgb(0.12, 0.13, 0.15) });
+    }
+    y -= need;
+  }
+
+  const allPages = doc.getPages();
+  const safeFooter = sanitizeWinAnsi(opts.footer || "Generated locally by Scientifica").slice(0, 78);
+  allPages.forEach((p, idx) => {
+    p.drawLine({ start: { x: 54, y: 46 }, end: { x: 558, y: 46 }, thickness: 0.5, color: rgb(0.82, 0.84, 0.87) });
+    p.drawText(safeFooter, { x: 54, y: 32, size: 8, font: regular, color: rgb(0.42, 0.44, 0.48) });
+    p.drawText(`Page ${idx + 1} of ${allPages.length}`, { x: 496, y: 32, size: 8, font: regular, color: rgb(0.42, 0.44, 0.48) });
+  });
+
+  return await doc.save();
+}
+
+/**
+ * Generates a camera-ready SHA-256 Witnessed Electronic Lab Notebook PDF locally.
+ */
+export async function renderLabEntryPdf(entry: LabEntry): Promise<Uint8Array> {
+  const witnessLine = entry.witnessSHA256
+    ? `SHA-256 Witness: ${entry.witnessSHA256.slice(0, 40)}...`
+    : "UNSEALED DRAFT — Seal in Scientifica ELN before archival";
+  const sections: Array<{ heading: string; body: string }> = [
+    {
+      heading: "1. Metadata & Cryptographic Provenance",
+      body: [
+        `Experiment Code: ${entry.projectCode}`,
+        `Researcher: ${entry.authorName || "Unspecified"}`,
+        `Hypothesis Status: ${entry.hypothesisStatus}`,
+        `Updated: ${entry.updatedAt}`,
+        entry.witnessedAt ? `Witnessed At: ${entry.witnessedAt}` : "Witnessed At: Not yet sealed",
+        entry.witnessSHA256 ? `Canonical SHA-256 Digest: ${entry.witnessSHA256}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    },
+    { heading: "2. Falsifiable Hypothesis", body: entry.hypothesis || "Not recorded." },
+    { heading: "3. Protocol & Methods", body: entry.protocolSteps || "Not recorded." },
+    { heading: "4. Observations & Quantitative Results", body: entry.observations || "Not recorded." },
+  ];
+  if (entry.parameters.length > 0) {
+    sections.push({
+      heading: "5. Recorded Experimental Parameters",
+      body: entry.parameters.map(p => `- ${p.key}: ${p.value} ${p.unit ?? ""}`.trim()).join("\n"),
+    });
+  }
+  return renderFormattedReportPdf({
+    title: `${entry.projectCode}: ${entry.title}`,
+    subtitle: `Electronic Lab Notebook Record · ${entry.authorName || "Researcher"} · ${entry.hypothesisStatus}`,
+    footer: witnessLine,
+    sections,
+  });
+}
+
+/**
+ * Generates a camera-ready Point-by-Point Referee Rebuttal Letter PDF locally.
+ */
+export async function renderRebuttalPdf(project: RebuttalProject): Promise<Uint8Array> {
+  const sections: Array<{ heading: string; body: string }> = [
+    { heading: "Cover Letter", body: project.coverLetterOpening || "We thank the Editor and Reviewers for their thoughtful feedback." },
+  ];
+  for (const c of project.comments) {
+    const cites = c.evidenceCitekeys.length > 0 ? `\n\nSupporting References: ${c.evidenceCitekeys.map(k => `[${k}]`).join(", ")}` : "";
+    const change = c.manuscriptChange.trim() ? `\n\nManuscript Revision:\n${c.manuscriptChange}` : "";
+    sections.push({
+      heading: `${c.commentCode} (${c.reviewerLabel} · ${c.severity} · ${c.status})`,
+      body: `Reviewer Comment:\n${c.reviewerComment || "(No verbatim comment entered)"}\n\nAuthor Response:\n${c.authorResponse || "(Response pending)"}${change}${cites}`,
+    });
+  }
+  return renderFormattedReportPdf({
+    title: `Response to Reviewers — ${project.manuscriptTitle}`,
+    subtitle: `${project.targetJournal} · ${project.roundLabel} · ${project.comments.length} Referee Comment(s)`,
+    footer: `Scientifica Peer-Review Rebuttal · ${project.targetJournal}`,
+    sections,
+  });
+}
+
+/**
+ * Merges multiple library PDFs into a single combined Reading Packet PDF AND injects
+ * clickable ISO 32000 `/Outlines` TOC bookmarks pointing to the exact start page of each paper.
+ */
+export async function mergeReadingPacketPdf(
+  items: Array<{ title: string; bytes: Uint8Array }>
+): Promise<Uint8Array> {
+  if (items.length === 0) throw new Error("Select at least one paper with a local PDF.");
+  const { PDFDocument } = await import("pdf-lib");
+  const out = await PDFDocument.create();
+  out.setTitle("Scientifica Reading Packet");
+  out.setProducer("Scientifica PDF Studio");
+  const outlines: PdfOutlineItemSpec[] = [];
+  let nextStartPage = 1;
+
+  for (const item of items) {
+    const src = await PDFDocument.load(item.bytes, { ignoreEncryption: true });
+    const indices = src.getPageIndices();
+    if (indices.length === 0) continue;
+    outlines.push({ title: item.title.slice(0, 88), page: nextStartPage });
+    const copied = await out.copyPages(src, indices);
+    for (const p of copied) out.addPage(p);
+    nextStartPage += copied.length;
+  }
+  if (out.getPageCount() === 0) throw new Error("None of the selected PDFs contained readable pages.");
+  const rawMerged = await out.save();
+  return embedOutlinesIntoPdf(rawMerged, outlines);
 }
