@@ -124,18 +124,33 @@ export interface StatCheckFinding {
   status: StatCheckStatus;
 }
 
-function classifyStatP(computedP: number, comp: string, reportedP: number, decimals: number): StatCheckStatus {
+function classifyStatP(computedP: number, comp: string, reportedP: number, pRaw: string): StatCheckStatus {
   const alpha = 0.05;
-  const dec = Math.min(6, Math.max(1, decimals));
-  const tol = 0.5 * 10 ** -dec + 1e-6;
+  // Compute rounding tolerance honoring scientific notation (e.g. 2.5e-4 -> mantissa decimals + exponent)
+  let tol: number;
+  const sciMatch = /^([0-9]+)(?:\.([0-9]+))?[eE]([+-]?[0-9]+)$/.exec(pRaw.trim());
+  if (sciMatch) {
+    const mantDec = sciMatch[2] ? sciMatch[2].length : 0;
+    const exp = Number(sciMatch[3]);
+    tol = 0.5 * 10 ** (exp - mantDec) + 1e-12;
+  } else {
+    const dec = pRaw.includes(".") ? Math.min(6, Math.max(1, pRaw.split(".")[1]!.length)) : 2;
+    tol = 0.5 * 10 ** -dec + 1e-6;
+  }
+  // Do NOT allow rounding slack to wave through violated inequalities (e.g. p = 0.054 reported as p < .05!)
+  const ineqEps = 1e-6;
   const consistent =
     comp === "="
       ? Math.abs(computedP - reportedP) <= tol
-      : comp === "<" || comp === "<="
-        ? computedP <= reportedP + tol
-        : comp === ">" || comp === ">="
-          ? computedP >= reportedP - tol
-          : false;
+      : comp === "<"
+        ? computedP < reportedP + ineqEps
+        : comp === "<="
+          ? computedP <= reportedP + ineqEps
+          : comp === ">"
+            ? computedP > reportedP - ineqEps
+            : comp === ">="
+              ? computedP >= reportedP - ineqEps
+              : false;
   if (consistent) return "consistent";
   const repSig = comp === "=" ? reportedP < alpha : comp === "<" || comp === "<=" ? reportedP <= alpha : false;
   const compSig = computedP < alpha;
@@ -145,9 +160,9 @@ function classifyStatP(computedP: number, comp: string, reportedP: number, decim
 export function runStatCheck(text: string): StatCheckFinding[] {
   const findings: StatCheckFinding[] = [];
   const lines = text.split(/\r?\n/);
-  // Bounded, linear regex per test line (zero nested quantifiers, ReDoS-safe)
+  // Bounded, linear regex per test line: supports APA leading-dot stats (r(48) = .65) & general scientific notation (2.5e-4)
   const statRegex =
-    /(?<![A-Za-z0-9])(chi2|Chi2|X2|[tTF]|[r]|[zZ])\s*(?:\(\s*([0-9]+(?:\.[0-9]+)?)(?:\s*,\s*(?:[Nn]\s*=\s*[0-9]+|([0-9]+(?:\.[0-9]+)?)))?\s*\))?\s*=\s*([+-]?[0-9]+(?:\.[0-9]+)?)\s*[,;]\s*[pP]\s*(<=|>=|=|<|>)\s*(0?\.[0-9]+|[01](?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/g;
+    /(?<![A-Za-z0-9])(chi2|Chi2|X2|[tTF]|[r]|[zZ])\s*(?:\(\s*([0-9]+(?:\.[0-9]+)?)(?:\s*,\s*(?:[Nn]\s*=\s*[0-9]+|([0-9]+(?:\.[0-9]+)?)))?\s*\))?\s*=\s*([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*[,;]\s*[pP]\s*(<=|>=|=|<|>)\s*(0?\.[0-9]+|[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+|[01](?:\.[0-9]+)?)/g;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const norm = lines[idx]!
@@ -177,8 +192,10 @@ export function runStatCheck(text: string): StatCheckFinding[] {
       if (!Number.isFinite(statVal) || !Number.isFinite(repP) || repP < 0 || repP > 1) continue;
       if (kind !== "z" && (df1 === undefined || !Number.isFinite(df1) || df1 <= 0)) continue;
       if (kind === "F" && (df2 === undefined || !Number.isFinite(df2) || df2 <= 0)) continue;
+      // Domain guards: Pearson |r| <= 1, F >= 0, chi2 >= 0
+      if (kind === "r" && Math.abs(statVal) > 1) continue;
+      if ((kind === "F" || kind === "chi2") && statVal < 0) continue;
 
-      const dec = pRaw.includes(".") ? pRaw.split(".")[1]!.replace(/[eE].*$/, "").length : 2;
       const computedP =
         kind === "t"
           ? twoTailedStudentTPValue(Math.abs(statVal), df1!)
@@ -200,7 +217,7 @@ export function runStatCheck(text: string): StatCheckFinding[] {
         comparator: comp,
         reportedP: repP,
         computedP,
-        status: classifyStatP(computedP, comp, repP, dec),
+        status: classifyStatP(computedP, comp, repP, pRaw),
       });
     }
   }
@@ -560,6 +577,29 @@ export function grimmerTest(
   let bestNearest: number | null = null;
   let bestDist = Infinity;
 
+  const isIntegerRealizable = (nVal: number, sumVal: number, sumSqVal: number): boolean => {
+    if (nVal === 2) {
+      const disc = 2 * sumSqVal - sumVal * sumVal;
+      if (disc < 0) return false;
+      const r = Math.round(Math.sqrt(disc));
+      return r * r === disc && ((sumVal + r) % 2 === 0);
+    }
+    if (nVal === 3) {
+      const meanInt = Math.round(sumVal / 3);
+      const radius = Math.min(5000, Math.ceil(Math.sqrt(Math.max(0, sumSqVal - (sumVal * sumVal) / 3))) + 1);
+      for (let x1 = meanInt - radius; x1 <= meanInt + radius; x1++) {
+        const sRem = sumVal - x1;
+        const qRem = sumSqVal - x1 * x1;
+        const disc = 2 * qRem - sRem * sRem;
+        if (disc < 0) continue;
+        const r = Math.round(Math.sqrt(disc));
+        if (r * r === disc && ((sRem + r) % 2 === 0)) return true;
+      }
+      return false;
+    }
+    return true;
+  };
+
   for (let s = sMin; s <= sMax; s++) {
     const q = Math.floor(s / n);
     const r = s - n * q;
@@ -572,21 +612,23 @@ export function grimmerTest(
     const start = Math.max(qLo, qMin);
     if (start <= qHi) {
       const firstValid = (((start % 2) + 2) % 2) === parity ? start : start + 1;
-      if (firstValid <= qHi) {
-        const exactSd = Math.sqrt(Math.max(0, firstValid - base) / denom);
+      for (let candQ = firstValid; candQ <= qHi; candQ += 2) {
+        if (!isIntegerRealizable(n, s, candQ)) continue;
+        const exactSd = Math.sqrt(Math.max(0, candQ - base) / denom);
         return {
           passed: true,
           grimPassed: true,
-          reason: `Consistent (S = ${s}, Q = ${firstValid}, exact SD = ${exactSd.toFixed(4)})`,
+          reason: `Consistent (S = ${s}, Q = ${candQ}, exact SD = ${exactSd.toFixed(4)})`,
           nearestValidSd: exactSd,
         };
       }
     }
 
     const targetQ = Math.round(denom * sd * sd + base);
-    for (let offset = -3; offset <= 3; offset++) {
+    for (let offset = -6; offset <= 6; offset++) {
       const candQ = Math.max(qMin, targetQ + offset);
       if ((((candQ % 2) + 2) % 2) !== parity) continue;
+      if (!isIntegerRealizable(n, s, candQ)) continue;
       const candSd = Math.sqrt(Math.max(0, candQ - base) / denom);
       const dist = Math.abs(candSd - sd);
       if (dist < bestDist) {

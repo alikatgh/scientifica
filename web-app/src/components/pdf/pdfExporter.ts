@@ -143,6 +143,63 @@ function dataUrlToBytes(dataUrl: string): Uint8Array | null {
   return Uint8Array.from(Buffer.from(b64, "base64"));
 }
 
+async function loadMutablePdf(sourceBytes: Uint8Array) {
+  const pdfLib = await import("pdf-lib");
+  const pdfDoc = await pdfLib.PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  if (pdfDoc.isEncrypted) {
+    throw new Error(
+      "This PDF is encrypted/password-protected. Decrypt it (e.g. via Print → Save as PDF) before modifying, annotating, or sanitizing."
+    );
+  }
+  return { pdfLib, pdfDoc };
+}
+
+function stripAllMetadataDeep(
+  pdfDoc: Awaited<ReturnType<typeof import("pdf-lib")["PDFDocument"]["load"]>>,
+  pdfLib: typeof import("pdf-lib")
+): void {
+  const { PDFName, PDFRef } = pdfLib;
+  pdfDoc.setTitle("");
+  pdfDoc.setAuthor("");
+  pdfDoc.setSubject("");
+  pdfDoc.setKeywords([]);
+  pdfDoc.setCreator("");
+  pdfDoc.setProducer("");
+
+  try {
+    const metaVal = pdfDoc.catalog.get(PDFName.of("Metadata"));
+    pdfDoc.catalog.delete(PDFName.of("Metadata"));
+    if (metaVal instanceof PDFRef) pdfDoc.context.delete(metaVal);
+  } catch {
+    // ignore
+  }
+  try {
+    pdfDoc.catalog.delete(PDFName.of("OpenAction"));
+    pdfDoc.catalog.delete(PDFName.of("AA"));
+  } catch {
+    // ignore
+  }
+  try {
+    const infoRef = pdfDoc.context.trailerInfo.Info;
+    if (infoRef instanceof PDFRef) {
+      pdfDoc.context.delete(infoRef);
+    }
+    delete pdfDoc.context.trailerInfo.Info;
+  } catch {
+    // ignore
+  }
+  for (const page of pdfDoc.getPages()) {
+    try {
+      const pMeta = page.node.get(PDFName.of("Metadata"));
+      page.node.delete(PDFName.of("Metadata"));
+      if (pMeta instanceof PDFRef) pdfDoc.context.delete(pMeta);
+      page.node.delete(PDFName.of("AA"));
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
  * Permanently burns all 13 Acrobat/Scientific annotation kinds into a standalone PDF binary,
  * accurately respecting every page's CropBox origin and intrinsic /Rotate angle, AND attaches
@@ -152,8 +209,8 @@ export async function exportAnnotatedPdf(
   sourceBytes: Uint8Array,
   annotations: PageAnnotation[]
 ): Promise<Uint8Array> {
-  const { PDFDocument, PDFName, PDFString, StandardFonts, degrees, rgb } = await import("pdf-lib");
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc } = await loadMutablePdf(sourceBytes);
+  const { PDFName, PDFString, StandardFonts, degrees, rgb } = pdfLib;
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const pages = pdfDoc.getPages();
@@ -314,14 +371,22 @@ export async function exportAnnotatedPdf(
           const isPng = imgBytes[0] === 0x89 && imgBytes[1] === 0x50;
           const img = isPng ? await pdfDoc.embedPng(imgBytes) : await pdfDoc.embedJpg(imgBytes);
           const rot = normalizeAngle(intrinsicRotate);
+          // Preserve image aspect ratio (object-contain) inside the target box
+          const boxW = rot === 90 || rot === 270 ? u.height : u.width;
+          const boxH = rot === 90 || rot === 270 ? u.width : u.height;
+          const imgScale = Math.min(boxW / Math.max(1, img.width), boxH / Math.max(1, img.height));
+          const drawW = img.width * imgScale;
+          const drawH = img.height * imgScale;
+          const offX = (boxW - drawW) / 2;
+          const offY = (boxH - drawH) / 2;
           const imgOpts =
             rot === 90
-              ? { x: u.x + u.width, y: u.y, width: u.height, height: u.width, rotate: degrees(90) }
+              ? { x: u.x + u.width - offY, y: u.y + offX, width: drawW, height: drawH, rotate: degrees(90) }
               : rot === 180
-                ? { x: u.x + u.width, y: u.y + u.height, width: u.width, height: u.height, rotate: degrees(180) }
+                ? { x: u.x + u.width - offX, y: u.y + u.height - offY, width: drawW, height: drawH, rotate: degrees(180) }
                 : rot === 270
-                  ? { x: u.x, y: u.y + u.height, width: u.height, height: u.width, rotate: degrees(270) }
-                  : { x: u.x, y: u.y, width: u.width, height: u.height };
+                  ? { x: u.x + offY, y: u.y + u.height - offX, width: drawW, height: drawH, rotate: degrees(270) }
+                  : { x: u.x + offX, y: u.y + offY, width: drawW, height: drawH };
           page.drawImage(img, imgOpts);
         } catch {
           // fallback text signature if malformed image
@@ -453,8 +518,8 @@ export async function applyForensicRedactionsToPdf(
   rasterizedPages: Map<number, Uint8Array>,
   stripMetadata = true
 ): Promise<Uint8Array> {
-  const { PDFDocument, PDFName } = await import("pdf-lib");
-  const srcDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc: srcDoc } = await loadMutablePdf(sourceBytes);
+  const { PDFDocument } = pdfLib;
   const outDoc = await PDFDocument.create();
   const total = srcDoc.getPageCount();
 
@@ -477,17 +542,7 @@ export async function applyForensicRedactionsToPdf(
   }
 
   if (stripMetadata) {
-    outDoc.setTitle("");
-    outDoc.setAuthor("");
-    outDoc.setSubject("");
-    outDoc.setKeywords([]);
-    outDoc.setCreator("");
-    outDoc.setProducer("");
-    try {
-      outDoc.catalog.delete(PDFName.of("Metadata"));
-    } catch {
-      // ignore
-    }
+    stripAllMetadataDeep(outDoc, pdfLib);
   }
   return await outDoc.save();
 }
@@ -499,10 +554,10 @@ export async function applyWatermarkToPdf(
   sourceBytes: Uint8Array,
   opts: WatermarkOptions
 ): Promise<Uint8Array> {
-  const text = sanitizeWinAnsi(opts.text).trim();
+  const text = sanitizeWinAnsi(opts.text).replace(/[\r\n]+/g, " ").trim();
   if (!text) throw new Error("Watermark text cannot be empty.");
-  const { PDFDocument, StandardFonts, degrees, rgb } = await import("pdf-lib");
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc } = await loadMutablePdf(sourceBytes);
+  const { StandardFonts, degrees, rgb } = pdfLib;
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const pages = pdfDoc.getPages();
   const targetPages = new Set(parsePageRange(opts.pageRange || "all", pages.length));
@@ -550,8 +605,8 @@ export async function applyHeaderFooterAndBates(
   sourceBytes: Uint8Array,
   opts: HeaderFooterBatesOptions
 ): Promise<Uint8Array> {
-  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc } = await loadMutablePdf(sourceBytes);
+  const { StandardFonts, rgb } = pdfLib;
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const pages = pdfDoc.getPages();
   const total = pages.length;
@@ -572,7 +627,9 @@ export async function applyHeaderFooterAndBates(
         .replace(/\{total\}/gi, String(total))
         .replace(/\{date\}/gi, today)
         .replace(/\{title\}/gi, opts.documentTitle || "")
-    ).trim();
+    )
+      .replace(/[\r\n]+/g, " ")
+      .trim();
   };
 
   pages.forEach((page, idx) => {
@@ -589,6 +646,8 @@ export async function applyHeaderFooterAndBates(
       ? sanitizeWinAnsi(
           `${opts.batesPrefix ?? ""}${String(batesCounter++).padStart(batesDigits, "0")}${opts.batesSuffix ?? ""}`
         )
+          .replace(/[\r\n]+/g, " ")
+          .trim()
       : "";
 
     let hL = expand(opts.headerLeft, pageNum);
@@ -636,8 +695,7 @@ export async function cropPdfPages(
   sourceBytes: Uint8Array,
   margins: CropMarginsPct
 ): Promise<Uint8Array> {
-  const { PDFDocument } = await import("pdf-lib");
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfDoc } = await loadMutablePdf(sourceBytes);
   const pages = pdfDoc.getPages();
   const targetPages = new Set(parsePageRange(margins.pageRange || "all", pages.length));
 
@@ -650,10 +708,12 @@ export async function cropPdfPages(
   pages.forEach((page, idx) => {
     if (!targetPages.has(idx + 1)) return;
     const cb = getEffectiveCropBox(page);
-    const newX = cb.x + cb.width * leftF;
-    const newY = cb.y + cb.height * bottomF;
-    const newW = Math.max(72, cb.width * (1 - leftF - rightF));
-    const newH = Math.max(72, cb.height * (1 - topF - bottomF));
+    const minW = Math.min(72, cb.width);
+    const minH = Math.min(72, cb.height);
+    const newW = Math.max(minW, cb.width * (1 - leftF - rightF));
+    const newH = Math.max(minH, cb.height * (1 - topF - bottomF));
+    const newX = Math.min(cb.x + cb.width - newW, cb.x + cb.width * leftF);
+    const newY = Math.min(cb.y + cb.height - newH, cb.y + cb.height * bottomF);
     page.setCropBox(newX, newY, newW, newH);
   });
 
@@ -678,29 +738,17 @@ export async function readPdfMetadata(sourceBytes: Uint8Array): Promise<PdfMetad
 
 /**
  * Updates PDF Info metadata or performs 1-click Double-Blind Metadata Sanitization
- * (strips Info dictionary + XMP XML stream + JavaScript catalog actions).
+ * (strips Info dictionary + indirect XMP XML stream + JavaScript/AA catalog actions).
  */
 export async function updatePdfMetadata(
   sourceBytes: Uint8Array,
   fields: PdfMetadataFields,
   sanitizeForDoubleBlind = false
 ): Promise<Uint8Array> {
-  const { PDFDocument, PDFName } = await import("pdf-lib");
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc } = await loadMutablePdf(sourceBytes);
 
   if (sanitizeForDoubleBlind) {
-    pdfDoc.setTitle("");
-    pdfDoc.setAuthor("");
-    pdfDoc.setSubject("");
-    pdfDoc.setKeywords([]);
-    pdfDoc.setCreator("");
-    pdfDoc.setProducer("");
-    try {
-      pdfDoc.catalog.delete(PDFName.of("Metadata"));
-      pdfDoc.catalog.delete(PDFName.of("OpenAction"));
-    } catch {
-      // ignore
-    }
+    stripAllMetadataDeep(pdfDoc, pdfLib);
   } else {
     pdfDoc.setTitle(fields.title);
     pdfDoc.setAuthor(fields.author);
@@ -759,8 +807,8 @@ export async function fillAcroFormPdf(
   values: Record<string, string | boolean>,
   flatten = false
 ): Promise<Uint8Array> {
-  const { PDFCheckBox, PDFDocument, PDFDropdown, PDFRadioGroup, PDFTextField } = await import("pdf-lib");
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc } = await loadMutablePdf(sourceBytes);
+  const { PDFCheckBox, PDFDropdown, PDFRadioGroup, PDFTextField } = pdfLib;
   const form = pdfDoc.getForm();
 
   for (const field of form.getFields()) {
@@ -769,14 +817,16 @@ export async function fillAcroFormPdf(
     const val = values[name];
     try {
       if (field instanceof PDFTextField && typeof val === "string") {
-        field.setText(val);
+        field.setText(sanitizeWinAnsi(val));
       } else if (field instanceof PDFCheckBox && typeof val === "boolean") {
         if (val) field.check();
         else field.uncheck();
       } else if (field instanceof PDFDropdown && typeof val === "string") {
         if (val) field.select(val);
+        else field.clear();
       } else if (field instanceof PDFRadioGroup && typeof val === "string") {
         if (val) field.select(val);
+        else field.clear();
       }
     } catch {
       // ignore invalid option assignment cleanly
@@ -800,8 +850,8 @@ export async function organizePdfPages(
   if (operations.length === 0) {
     throw new Error("Cannot create an empty PDF. Keep at least one page.");
   }
-  const { PDFDocument, degrees } = await import("pdf-lib");
-  const srcDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc: srcDoc } = await loadMutablePdf(sourceBytes);
+  const { PDFDocument, degrees } = pdfLib;
   const total = srcDoc.getPageCount();
   const outDoc = await PDFDocument.create();
 
@@ -841,7 +891,7 @@ export async function mergePdfDocuments(pdfBuffers: Uint8Array[]): Promise<Uint8
   const { PDFDocument } = await import("pdf-lib");
   const outDoc = await PDFDocument.create();
   for (const buf of pdfBuffers) {
-    const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+    const { pdfDoc: doc } = await loadMutablePdf(buf);
     const indices = doc.getPageIndices();
     const copied = await outDoc.copyPages(doc, indices);
     for (const p of copied) outDoc.addPage(p);
@@ -924,8 +974,8 @@ export async function embedOutlinesIntoPdf(
   if (entries.length === 0) {
     throw new Error("Add at least one bookmark before saving PDF /Outlines.");
   }
-  const { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber } = await import("pdf-lib");
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc } = await loadMutablePdf(sourceBytes);
+  const { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber } = pdfLib;
   const pages = pdfDoc.getPages();
   if (pages.length === 0) throw new Error("PDF has zero pages.");
 
@@ -969,8 +1019,8 @@ export async function optimizePdfDocument(
   sourceBytes: Uint8Array,
   stripMetadata = false
 ): Promise<PdfOptimizeResult> {
-  const { PDFDocument } = await import("pdf-lib");
-  const src = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc: src } = await loadMutablePdf(sourceBytes);
+  const { PDFDocument } = pdfLib;
   const out = await PDFDocument.create();
   const copied = await out.copyPages(src, src.getPageIndices());
   for (const p of copied) out.addPage(p);
@@ -980,12 +1030,7 @@ export async function optimizePdfDocument(
     if (src.getAuthor()) out.setAuthor(src.getAuthor()!);
     if (src.getSubject()) out.setSubject(src.getSubject()!);
   } else {
-    out.setTitle("");
-    out.setAuthor("");
-    out.setSubject("");
-    out.setKeywords([]);
-    out.setCreator("");
-    out.setProducer("");
+    stripAllMetadataDeep(out, pdfLib);
   }
 
   const bytes = await out.save({ useObjectStreams: true, addDefaultPage: false });
@@ -1004,17 +1049,11 @@ export async function preflightPdfDocument(
   extractedPages: Array<{ page: number; text: string }>,
   profile: PreflightProfile = "ieee"
 ): Promise<PdfPreflightReport> {
-  const { PDFDocument } = await import("pdf-lib");
+  const { PDFDict, PDFDocument, PDFName } = await import("pdf-lib");
 
   const checks: PdfPreflightCheck[] = [];
-  const rawSlice = new TextDecoder("latin1").decode(sourceBytes.subarray(0, Math.min(sourceBytes.byteLength, 512_000)));
-  const tailSlice =
-    sourceBytes.byteLength > 65_536
-      ? new TextDecoder("latin1").decode(sourceBytes.subarray(sourceBytes.byteLength - 65_536))
-      : rawSlice;
-  const combinedRaw = rawSlice + "\n" + tailSlice;
-
-  const encrypted = /\/Encrypt\b/.test(combinedRaw);
+  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const encrypted = pdfDoc.isEncrypted;
   checks.push({
     code: "ENCRYPT",
     title: "No PDF Encryption / Password Lock",
@@ -1024,7 +1063,25 @@ export async function preflightPdfDocument(
       : "Unencrypted PDF (portal-compatible).",
   });
 
-  const activeHits = ["/JavaScript", "/JS ", "/Launch", "/OpenAction", "/AA "].filter(k => combinedRaw.includes(k));
+  // Walk parsed indirect PDF objects (handles PDF 1.5 compressed object streams & avoids body-gap misses!)
+  const activeHitSet = new Set<string>();
+  const suspiciousNames = ["JavaScript", "JS", "Launch", "OpenAction", "AA"];
+  for (const [, obj] of pdfDoc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFDict)) continue;
+    for (const key of suspiciousNames) {
+      if (obj.has(PDFName.of(key))) {
+        activeHitSet.add(`/${key}`);
+      }
+    }
+    const sVal = obj.get(PDFName.of("S"));
+    if (sVal instanceof PDFName) {
+      const decoded = sVal.decodeText();
+      if (decoded === "JavaScript" || decoded === "Launch") {
+        activeHitSet.add(`/${decoded}`);
+      }
+    }
+  }
+  const activeHits = Array.from(activeHitSet);
   checks.push({
     code: "ACTIVE_CONTENT",
     title: "No Embedded JavaScript / Launch / OpenAction",
@@ -1035,12 +1092,18 @@ export async function preflightPdfDocument(
         : `Found disallowed active triggers: ${activeHits.join(", ")}`,
   });
 
-  const pdfDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
   const pages = pdfDoc.getPages();
   const pageCount = pages.length;
 
-  const forms = await inspectAcroFormFields(sourceBytes);
-  const editableForms = forms.filter(f => !f.readOnly).length;
+  let editableForms = 0;
+  try {
+    editableForms = pdfDoc
+      .getForm()
+      .getFields()
+      .filter(f => !f.isReadOnly()).length;
+  } catch {
+    editableForms = 0;
+  }
   checks.push({
     code: "ACROFORM_FLATTENED",
     title: "Interactive Forms Flattened",
@@ -1071,10 +1134,10 @@ export async function preflightPdfDocument(
     detail: `${(sourceBytes.byteLength / (1024 * 1024)).toFixed(2)} MB (${sourceBytes.byteLength.toLocaleString()} bytes).`,
   });
 
-  const meta = await readPdfMetadata(sourceBytes);
+  const authorMeta = (pdfDoc.getAuthor() ?? "").trim();
   const fullText = extractedPages.map(p => p.text).join("\n\n");
   const textLeaks = auditDoubleBlind(fullText);
-  const hasAuthorMeta = Boolean(meta.author.trim());
+  const hasAuthorMeta = Boolean(authorMeta);
   const blindIssues = textLeaks.length + (hasAuthorMeta ? 1 : 0);
   checks.push({
     code: "DOUBLE_BLIND",
@@ -1083,7 +1146,7 @@ export async function preflightPdfDocument(
     detail:
       blindIssues === 0
         ? "0 author metadata or text identity leaks detected."
-        : `${textLeaks.length} text leak(s) · Binary /Author: ${meta.author || "empty"}`,
+        : `${textLeaks.length} text leak(s) · Binary /Author: ${authorMeta || "empty"}`,
   });
 
   const pdfAudit = auditPdfPages(extractedPages);
@@ -1284,7 +1347,7 @@ export async function mergeReadingPacketPdf(
   let nextStartPage = 1;
 
   for (const item of items) {
-    const src = await PDFDocument.load(item.bytes, { ignoreEncryption: true });
+    const { pdfDoc: src } = await loadMutablePdf(item.bytes);
     const indices = src.getPageIndices();
     if (indices.length === 0) continue;
     outlines.push({ title: item.title.slice(0, 88), page: nextStartPage });
@@ -1305,8 +1368,8 @@ export async function splitPdfByRanges(
   sourceBytes: Uint8Array,
   ranges: Array<{ label: string; pages: number[] }>
 ): Promise<Array<{ label: string; pageCount: number; bytes: Uint8Array }>> {
-  const { PDFDocument } = await import("pdf-lib");
-  const src = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+  const { pdfLib, pdfDoc: src } = await loadMutablePdf(sourceBytes);
+  const { PDFDocument } = pdfLib;
   const total = src.getPageCount();
   const outputs: Array<{ label: string; pageCount: number; bytes: Uint8Array }> = [];
 

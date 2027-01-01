@@ -79,10 +79,14 @@ pub unsafe extern "C" fn scientifica_welch_json(payload_utf8: *const c_char) -> 
         a: Vec<f64>,
         b: Vec<f64>,
     }
-    let raw = CStr::from_ptr(payload_utf8).to_string_lossy();
-    let parsed: Option<Req> = serde_json::from_str(&raw).ok();
-    let res = parsed.and_then(|r| welch_t_test(&r.a, &r.b));
-    to_c_string(serde_json::to_string(&res).unwrap_or_else(|_| "null".into()))
+    let raw = CStr::from_ptr(payload_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let parsed: Option<Req> = serde_json::from_str(&raw).ok();
+        let res = parsed.and_then(|r| welch_t_test(&r.a, &r.b));
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
 }
 
 /// Compute DerSimonian-Laird random-effects meta-analysis from JSON array of `MetaStudy`.
@@ -94,12 +98,16 @@ pub unsafe extern "C" fn scientifica_meta_json(studies_json: *const c_char) -> *
     if studies_json.is_null() {
         return to_c_string("null".into());
     }
-    let raw = CStr::from_ptr(studies_json).to_string_lossy();
-    let Ok(studies) = serde_json::from_str::<Vec<MetaStudy>>(&raw) else {
-        return to_c_string(r#"{"error":"invalid JSON array of MetaStudy"}"#.into());
-    };
-    let res = dersimonian_laird(&studies);
-    to_c_string(serde_json::to_string(&res).unwrap_or_else(|_| "null".into()))
+    let raw = CStr::from_ptr(studies_json).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let Ok(studies) = serde_json::from_str::<Vec<MetaStudy>>(&raw) else {
+            return r#"{"error":"invalid JSON array of MetaStudy"}"#.into();
+        };
+        let res = dersimonian_laird(&studies);
+        serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
+    })
+    .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
 }
 
 /// Compute molar mass & elemental composition JSON for a chemical formula.
@@ -141,8 +149,12 @@ pub unsafe extern "C" fn scientifica_dna_json(seq_utf8: *const c_char) -> *mut c
 /// Run GRIM mean granularity test and return JSON `{"pass":bool,"nearest":f64}`.
 #[no_mangle]
 pub extern "C" fn scientifica_grim_json(mean: f64, n: usize, decimals: u32) -> *mut c_char {
-    let (pass, nearest) = grim_test(mean, n, decimals);
-    to_c_string(serde_json::json!({ "pass": pass, "nearest": nearest }).to_string())
+    let json = std::panic::catch_unwind(|| {
+        let (pass, nearest) = grim_test(mean, n, decimals);
+        serde_json::json!({ "pass": pass, "nearest": nearest }).to_string()
+    })
+    .unwrap_or_else(|_| r#"{"pass":false,"nearest":0.0}"#.into());
+    to_c_string(json)
 }
 
 /// Compute Benjamini-Hochberg FDR adjusted q-values from a JSON array of p-values.
@@ -154,11 +166,15 @@ pub unsafe extern "C" fn scientifica_fdr_json(pvals_json: *const c_char) -> *mut
     if pvals_json.is_null() {
         return to_c_string("[]".into());
     }
-    let raw = CStr::from_ptr(pvals_json).to_string_lossy();
-    let Ok(ps) = serde_json::from_str::<Vec<f64>>(&raw) else {
-        return to_c_string(r#"{"error":"invalid JSON array of p-values"}"#.into());
-    };
-    to_c_string(serde_json::to_string(&benjamini_hochberg_fdr(&ps)).unwrap_or_else(|_| "[]".into()))
+    let raw = CStr::from_ptr(pvals_json).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        let Ok(ps) = serde_json::from_str::<Vec<f64>>(&raw) else {
+            return r#"{"error":"invalid JSON array of p-values"}"#.into();
+        };
+        serde_json::to_string(&benjamini_hochberg_fdr(&ps)).unwrap_or_else(|_| "[]".into())
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
 }
 
 /// Audit BibTeX content and return JSON array of issue strings.
@@ -170,8 +186,12 @@ pub unsafe extern "C" fn scientifica_audit_bibtex_json(bibtex_utf8: *const c_cha
     if bibtex_utf8.is_null() {
         return to_c_string("[]".into());
     }
-    let raw = CStr::from_ptr(bibtex_utf8).to_string_lossy();
-    to_c_string(serde_json::to_string(&audit_bibtex(&raw)).unwrap_or_else(|_| "[]".into()))
+    let raw = CStr::from_ptr(bibtex_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| {
+        serde_json::to_string(&audit_bibtex(&raw)).unwrap_or_else(|_| "[]".into())
+    })
+    .unwrap_or_else(|_| "[]".into());
+    to_c_string(json)
 }
 
 /// Run Nuijten-style statcheck statistical reporting consistency audit on manuscript text.

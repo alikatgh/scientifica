@@ -483,7 +483,20 @@ struct MobilePDFStudioView: View {
 
     private func embedMobileSignature() {
         guard let src = documentData ?? (try? Data(contentsOf: url)), !signStrokes.isEmpty else { return }
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 180))
+        let allPts = signStrokes.flatMap { $0 }
+        let minX = allPts.map(\.x).min() ?? 0
+        let maxX = allPts.map(\.x).max() ?? 480
+        let minY = allPts.map(\.y).min() ?? 0
+        let maxY = allPts.map(\.y).max() ?? 180
+        let spanX = max(1, maxX - minX)
+        let spanY = max(1, maxY - minY)
+        let pad: CGFloat = 14
+        let outW: CGFloat = 480, outH: CGFloat = 180
+        let scale = min((outW - pad * 2) / spanX, (outH - pad * 2) / spanY)
+        let offsetX = (outW - spanX * scale) * 0.5 - minX * scale
+        let offsetY = (outH - spanY * scale) * 0.5 - minY * scale
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: outW, height: outH))
         let img = renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setStrokeColor(UIColor.black.cgColor)
@@ -491,8 +504,9 @@ struct MobilePDFStudioView: View {
             cg.setLineCap(.round)
             cg.setLineJoin(.round)
             for s in signStrokes where s.count > 1 {
-                cg.move(to: s[0])
-                for pt in s.dropFirst() { cg.addLine(to: pt) }
+                let mapPt: (CGPoint) -> CGPoint = { CGPoint(x: $0.x * scale + offsetX, y: $0.y * scale + offsetY) }
+                cg.move(to: mapPt(s[0]))
+                for pt in s.dropFirst() { cg.addLine(to: mapPt(pt)) }
                 cg.strokePath()
             }
         }
@@ -535,16 +549,26 @@ struct MobilePDFKitView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PDFView, context: Context) {
-        if let data, context.coordinator.lastByteCount != data.count {
-            context.coordinator.lastByteCount = data.count
-            uiView.document = PDFDocument(data: data)
+        if let data {
+            let h = data.hashValue
+            if context.coordinator.lastDataHash != h || context.coordinator.lastByteCount != data.count {
+                context.coordinator.lastDataHash = h
+                context.coordinator.lastByteCount = data.count
+                uiView.document = PDFDocument(data: data)
+            }
         }
+    }
+
+    static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator, name: .PDFViewPageChanged, object: uiView)
     }
 
     final class Coordinator: NSObject {
         @Binding var currentPageIndex: Int
         var lastByteCount: Int = 0
+        var lastDataHash: Int = 0
         init(currentPageIndex: Binding<Int>) { _currentPageIndex = currentPageIndex }
+        deinit { NotificationCenter.default.removeObserver(self) }
         @objc func pageChanged(_ note: Notification) {
             guard let v = note.object as? PDFView, let page = v.currentPage, let doc = v.document else { return }
             currentPageIndex = doc.index(for: page)

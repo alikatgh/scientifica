@@ -253,8 +253,17 @@ function formatAuthorsHarvard(raw: string): string {
   return `${formatted.slice(0, -1).join(", ")} and ${formatted[formatted.length - 1]}`;
 }
 
+function escapeBibTeXField(value: string): string {
+  return value
+    .replace(/\r?\n/g, " ")
+    .replace(/\{/g, "\\{")
+    .replace(/\}/g, "\\}")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function formatBibTeXSingle(pub: Publication): string {
-  const key = pub.citekey.trim() || generateCitekey(pub.authors, pub.year, pub.title);
+  const key = (pub.citekey.trim() || generateCitekey(pub.authors, pub.year, pub.title)).replace(/[^A-Za-z0-9_.:-]/g, "");
   const { authors } = parseAuthors(pub.authors);
   const authorField =
     authors.length > 0
@@ -263,20 +272,20 @@ function formatBibTeXSingle(pub: Publication): string {
   const isPreprint = !pub.venue.trim() && Boolean(pub.arxivID);
   const entryType = isPreprint ? "misc" : "article";
   const lines: string[] = [`@${entryType}{${key},`];
-  lines.push(`  title = {${pub.title.replace(/\n/g, " ")}},`);
-  if (authorField.trim()) lines.push(`  author = {${authorField.replace(/\n/g, " ")}},`);
+  lines.push(`  title = {${escapeBibTeXField(pub.title)}},`);
+  if (authorField.trim()) lines.push(`  author = {${escapeBibTeXField(authorField)}},`);
   if (pub.year !== null) lines.push(`  year = {${pub.year}},`);
-  if (pub.venue.trim()) lines.push(`  journal = {${pub.venue.trim()}},`);
-  if (pub.doi?.trim()) lines.push(`  doi = {${normalizeDOI(pub.doi)}},`);
+  if (pub.venue.trim()) lines.push(`  journal = {${escapeBibTeXField(pub.venue)}},`);
+  if (pub.doi?.trim()) lines.push(`  doi = {${escapeBibTeXField(normalizeDOI(pub.doi) ?? "")}},`);
   if (pub.arxivID?.trim()) {
-    lines.push(`  eprint = {${normalizeArxivID(pub.arxivID)}},`);
+    lines.push(`  eprint = {${escapeBibTeXField(normalizeArxivID(pub.arxivID) ?? "")}},`);
     lines.push(`  archivePrefix = {arXiv},`);
   }
   if (pub.abstractText.trim()) {
-    lines.push(`  abstract = {${pub.abstractText.replace(/\n/g, " ")}},`);
+    lines.push(`  abstract = {${escapeBibTeXField(pub.abstractText)}},`);
   }
   if (pub.tags.length > 0) {
-    lines.push(`  keywords = {${pub.tags.join(", ")}},`);
+    lines.push(`  keywords = {${escapeBibTeXField(pub.tags.join(", "))}},`);
   }
   lines.push("}");
   return lines.join("\n");
@@ -435,13 +444,21 @@ export function formatCitationHTML(pub: Publication, style: CitationStyle): stri
 
 // MARK: - 2. BibTeX Parser
 
-function unescapeBibTeX(value: string): string {
-  return value
+function unescapeBibTeX(value: string, fieldName = ""): string {
+  const preserveHyphens = fieldName === "doi" || fieldName === "url" || fieldName === "eprint" || fieldName === "isbn";
+  let out = value
     .replace(/\\&/g, "&")
     .replace(/\\%/g, "%")
     .replace(/\\_/g, "_")
-    .replace(/--/g, "–")
+    .replace(/\\\{/g, "\uE000")
+    .replace(/\\\}/g, "\uE001");
+  if (!preserveHyphens) {
+    out = out.replace(/--/g, "–");
+  }
+  return out
     .replace(/[{}]/g, "")
+    .replace(/\uE000/g, "{")
+    .replace(/\uE001/g, "}")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -452,7 +469,15 @@ export function parseBibTeX(raw: string): Publication[] {
   let i = 0;
 
   const skipWS = () => {
-    while (i < n && /\s/.test(raw[i]!)) i++;
+    while (i < n) {
+      if (/\s/.test(raw[i]!)) {
+        i++;
+      } else if (raw[i] === "%") {
+        while (i < n && raw[i] !== "\n") i++;
+      } else {
+        break;
+      }
+    }
   };
 
   const skipBalanced = (open: string, close: string) => {
@@ -507,6 +532,10 @@ export function parseBibTeX(raw: string): Publication[] {
   };
 
   while (i < n) {
+    if (raw[i] === "%") {
+      while (i < n && raw[i] !== "\n") i++;
+      continue;
+    }
     if (raw[i] !== "@") {
       i++;
       continue;
@@ -564,7 +593,7 @@ export function parseBibTeX(raw: string): Publication[] {
         skipWS();
       }
       if (fieldName) {
-        fields[fieldName] = unescapeBibTeX(val);
+        fields[fieldName] = unescapeBibTeX(val, fieldName);
       }
       if (i < n && raw[i] === ",") i++;
     }

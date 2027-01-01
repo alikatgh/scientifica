@@ -194,4 +194,58 @@ describe("GatewayMiddleware EXTREME DLP & security stress tests", () => {
     expect(putKey).not.toContain("..");
     expect(putKey).not.toContain("\n");
   });
+
+  it("redacts full PEM private key bodies, trailing-hyphen AIza keys, object keys, query-string keys, and resists 50k-space ReDoS in <50ms", async () => {
+    const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEASECRETBODY123456\n-----END RSA PRIVATE KEY-----";
+    const aizaHyphen = "AIza" + "A".repeat(34) + "-";
+    const payload = JSON.stringify({
+      prompt: `${pem} and ${aizaHyphen}`,
+      "123-45-6789": "ok",
+    });
+    const out = redactJsonPayload(payload, new Set(["patient_id"]));
+    expect(out).not.toBeNull();
+    expect(out!.redactedBody).not.toContain("SECRETBODY123456");
+    expect(out!.redactedBody).not.toContain("AIza");
+    expect(out!.redactedBody).not.toContain("123-45-6789");
+
+    // 50,000 spaces ReDoS torture test on mrn & private_key
+    const t0 = performance.now();
+    redactJsonPayload(JSON.stringify({ a: "MRN" + " ".repeat(50_000) + "!", b: "-----BEGIN" + " ".repeat(50_000) + "!" }), new Set());
+    expect(performance.now() - t0).toBeLessThan(100);
+
+    // Block API keys leaked in URL query strings
+    const { ctx, waitUntilPromises } = makeCtx();
+    const middleware = new GatewayMiddleware(ctx, makeEnv());
+    const next = vi.fn();
+    const qRes = await middleware.handle(
+      new Request(`https://generativelanguage.googleapis.com/v1beta/models/x:generateContent?key=${aizaHyphen}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      makeGatewayContext(),
+      next,
+    );
+    expect(qRes.status).toBe(400);
+    expect(next).not.toHaveBeenCalled();
+
+    // Redact non-JSON text/plain mutating requests
+    let textForwarded = "";
+    const textRes = await middleware.handle(
+      new Request("https://api.openai.com/v1/upload", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: `Secret key ${aizaHyphen} and SSN 123-45-6789`,
+      }),
+      makeGatewayContext(),
+      async (r: Request) => {
+        textForwarded = await r.text();
+        return new Response("ok", { status: 200 });
+      },
+    );
+    expect(textRes.status).toBe(200);
+    expect(textForwarded).not.toContain("AIza");
+    expect(textForwarded).not.toContain("123-45-6789");
+    await Promise.all(waitUntilPromises);
+  });
 });

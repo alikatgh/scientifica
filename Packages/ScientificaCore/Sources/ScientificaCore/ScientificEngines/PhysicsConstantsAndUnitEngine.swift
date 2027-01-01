@@ -223,22 +223,26 @@ public enum PhysicsAndUnitsEngine {
         ScientificUnit(symbol: "rem", aliases: [], name: "Rem", dimension: .radiation, toBaseFactor: 0.01),
 
         // Angle (base: rad)
-        ScientificUnit(symbol: "rad_ang", aliases: ["radian"], name: "Radian", dimension: .angle, toBaseFactor: 1.0),
+        ScientificUnit(symbol: "rad_ang", aliases: ["rad", "radian", "radians"], name: "Radian", dimension: .angle, toBaseFactor: 1.0),
         ScientificUnit(symbol: "deg", aliases: ["°"], name: "Degree", dimension: .angle, toBaseFactor: .pi / 180.0),
         ScientificUnit(symbol: "arcmin", aliases: ["'"], name: "Arcminute", dimension: .angle, toBaseFactor: .pi / 10_800.0),
         ScientificUnit(symbol: "arcsec", aliases: ["\""], name: "Arcsecond", dimension: .angle, toBaseFactor: .pi / 648_000.0)
     ]
 
-    public static func findUnit(_ token: String) -> ScientificUnit? {
+    public static func findUnits(_ token: String) -> [ScientificUnit] {
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let exact = allUnits.first(where: { $0.symbol == t || $0.aliases.contains(t) }) {
-            return exact
+        guard !t.isEmpty else { return [] }
+        let exact = allUnits.filter { $0.symbol == t || $0.aliases.contains(t) }
+        if !exact.isEmpty { return exact }
+        return allUnits.filter {
+            $0.name.caseInsensitiveCompare(t) == .orderedSame
+                || ($0.symbol.count > 2 && $0.symbol.caseInsensitiveCompare(t) == .orderedSame)
+                || $0.aliases.contains(where: { $0.count > 2 && $0.caseInsensitiveCompare(t) == .orderedSame })
         }
-        return allUnits.first(where: {
-            $0.symbol.caseInsensitiveCompare(t) == .orderedSame
-                || $0.aliases.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame })
-                || $0.name.caseInsensitiveCompare(t) == .orderedSame
-        })
+    }
+
+    public static func findUnit(_ token: String) -> ScientificUnit? {
+        findUnits(token).first
     }
 
     public static func convert(value: Double, from fromUnit: ScientificUnit, to toUnit: ScientificUnit) -> Double? {
@@ -251,6 +255,7 @@ public enum PhysicsAndUnitsEngine {
             case "°F": kelvin = (value - 32.0) * 5.0 / 9.0 + 273.15
             default: return nil
             }
+            guard kelvin >= 0 else { return nil }
             switch toUnit.symbol {
             case "K": return kelvin
             case "°C": return kelvin - 273.15
@@ -261,31 +266,44 @@ public enum PhysicsAndUnitsEngine {
         return value * (fromUnit.toBaseFactor / toUnit.toBaseFactor)
     }
 
-    /// Evaluates natural inline conversion queries like `100 eV to kJ/mol`, `37 C to K`, or `532 nm to eV` (photon dispersion!).
+    /// Evaluates natural inline conversion queries like `100 eV to kJ/mol`, `37 C to K`, `1 in to cm`, or `532nm to eV`.
     public static func evaluateInlineConversion(_ query: String) -> (result: Double, formatted: String)? {
-        let normalized = query.replacingOccurrences(of: " in ", with: " to ", options: .caseInsensitive)
-        let parts = normalized.components(separatedBy: " to ")
-        guard parts.count == 2 else { return nil }
-        let lhsTokens = parts[0].trimmingCharacters(in: .whitespaces).split(separator: " ")
-        guard lhsTokens.count >= 2, let val = Double(lhsTokens[0]) else { return nil }
-        let fromTok = lhsTokens.dropFirst().joined(separator: " ")
-        let toTok = parts[1].trimmingCharacters(in: .whitespaces)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let splitRange = trimmed.range(of: " to ", options: .caseInsensitive)
+            ?? trimmed.range(of: " in ", options: [.caseInsensitive, .backwards])
+        guard let range = splitRange else { return nil }
+        let lhs = String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let toTok = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+        guard !lhs.isEmpty, !toTok.isEmpty else { return nil }
 
-        // Special photon dispersion bridge: nm <-> eV
-        if (fromTok.lowercased() == "nm" && toTok.lowercased() == "ev") {
+        guard let numMatch = lhs.range(of: #"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"#, options: .regularExpression),
+              let val = Double(lhs[numMatch]) else { return nil }
+        let fromTok = String(lhs[numMatch.upperBound...]).trimmingCharacters(in: .whitespaces)
+        guard !fromTok.isEmpty else { return nil }
+
+        // Special photon dispersion bridge: nm <-> eV (strictly case-sensitive on nm so nM concentration is not misconverted)
+        if fromTok == "nm" && (toTok == "eV" || toTok.lowercased() == "ev") {
             guard val > 0 else { return nil }
             let ev = photonEnergyEV(wavelengthNm: val)
             return (ev, "\(val) nm photon = \(String(format: "%.6g", ev)) eV")
         }
-        if (fromTok.lowercased() == "ev" && toTok.lowercased() == "nm") {
+        if (fromTok == "eV" || fromTok.lowercased() == "ev") && toTok == "nm" {
             guard val > 0 else { return nil }
             let nm = photonWavelengthNm(energyEV: val)
             return (nm, "\(val) eV photon = \(String(format: "%.6g", nm)) nm")
         }
 
-        guard let uFrom = findUnit(fromTok), let uTo = findUnit(toTok),
-              let converted = convert(value: val, from: uFrom, to: uTo) else { return nil }
-        return (converted, "\(val) \(uFrom.symbol) = \(String(format: "%.8g", converted)) \(uTo.symbol)")
+        let fromCandidates = findUnits(fromTok)
+        let toCandidates = findUnits(toTok)
+        for uFrom in fromCandidates {
+            if let uTo = toCandidates.first(where: { $0.dimension == uFrom.dimension }),
+               let converted = convert(value: val, from: uFrom, to: uTo) {
+                let fromSym = uFrom.symbol == "rad_ang" ? "rad" : uFrom.symbol
+                let toSym = uTo.symbol == "rad_ang" ? "rad" : uTo.symbol
+                return (converted, "\(val) \(fromSym) = \(String(format: "%.8g", converted)) \(toSym)")
+            }
+        }
+        return nil
     }
 
     // MARK: - Physics & Signal Calculators

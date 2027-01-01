@@ -148,7 +148,7 @@ export function parseArxivAtomXml(xml: string): ArxivEntryDTO[] {
       year,
       published,
       abstractText: summary,
-      pdfUrl: `https://arxiv.org/pdf/${encodeURIComponent(arxivID)}.pdf`,
+      pdfUrl: `https://arxiv.org/pdf/${arxivID.split("/").map(encodeURIComponent).join("/")}.pdf`,
       doi: doiRaw ? decodeXmlEntities(doiRaw) : undefined,
       venue: journalRef ? decodeXmlEntities(journalRef) : primaryCat ? `arXiv (${primaryCat})` : "arXiv",
     });
@@ -183,17 +183,27 @@ export async function handleOAPdfProxy(
 
   let upstream: Response | null = null;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-    const res = await fetcher(current.toString(), {
-      method: "GET",
-      redirect: "manual",
-      headers: {
-        "User-Agent": "Scientifica/4.1 (https://scientifica.aulenor.com; Open-Access PDF reader)",
-        Accept: "application/pdf,*/*;q=0.8",
-      },
-    });
+    let res: Response;
+    try {
+      res = await fetcher(current.toString(), {
+        method: "GET",
+        redirect: "manual",
+        signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(20_000) : undefined,
+        headers: {
+          "User-Agent": "Scientifica/6.4 (https://scientifica.aulenor.com; Open-Access PDF reader)",
+          Accept: "application/pdf,*/*;q=0.8",
+        },
+      });
+    } catch {
+      return new Response(JSON.stringify({ error: "Upstream OA repository timed out or failed." }), {
+        status: 504,
+        headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
+      });
+    }
 
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
+      void res.body?.cancel();
       if (!loc) {
         return new Response(JSON.stringify({ error: "Upstream redirect missing Location header." }), {
           status: 502,
@@ -235,6 +245,7 @@ export async function handleOAPdfProxy(
   }
 
   if (!upstream.ok) {
+    void upstream.body?.cancel();
     return new Response(
       JSON.stringify({ error: `Upstream OA repository returned HTTP ${upstream.status}.` }),
       {
@@ -246,6 +257,7 @@ export async function handleOAPdfProxy(
 
   const contentLength = Number(upstream.headers.get("content-length") ?? "0");
   if (contentLength > MAX_OA_PDF_BYTES) {
+    void upstream.body?.cancel();
     return new Response(JSON.stringify({ error: "PDF exceeds 25 MiB browser download cap." }), {
       status: 413,
       headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
@@ -260,38 +272,52 @@ export async function handleOAPdfProxy(
     });
   }
 
-  const chunks: Uint8Array[] = [];
-  let total = 0;
+  // O(1) RAM: inspect ONLY the first <=1024 bytes for %PDF- magic bytes before streaming!
+  const headChunks: Uint8Array[] = [];
+  let headBytes = 0;
+  let streamEnded = false;
   try {
-    while (true) {
+    while (headBytes < 1024) {
       const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > MAX_OA_PDF_BYTES) {
+      if (done) {
+        streamEnded = true;
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        headBytes += value.byteLength;
+        if (headBytes > MAX_OA_PDF_BYTES) {
           await reader.cancel();
+          reader.releaseLock();
           return new Response(JSON.stringify({ error: "PDF exceeds 25 MiB browser download cap." }), {
             status: 413,
             headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
           });
         }
-        chunks.push(value);
+        headChunks.push(value);
       }
     }
-  } finally {
+  } catch {
     reader.releaseLock();
+    return new Response(JSON.stringify({ error: "Upstream read interrupted." }), {
+      status: 502,
+      headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
+    });
   }
 
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.byteLength;
+  const probeLen = Math.min(1024, headBytes);
+  const probe = new Uint8Array(probeLen);
+  let probeOff = 0;
+  for (const c of headChunks) {
+    const take = Math.min(c.byteLength, probeLen - probeOff);
+    if (take > 0) {
+      probe.set(c.subarray(0, take), probeOff);
+      probeOff += take;
+    }
   }
-
-  // Verify %PDF- magic bytes within first 1024 bytes (rejects HTML paywalls / CAPTCHA gates / login pages)
-  const head = new TextDecoder("latin1").decode(merged.subarray(0, Math.min(1024, merged.byteLength)));
-  if (!head.includes("%PDF-")) {
+  const headText = new TextDecoder("latin1").decode(probe);
+  if (!headText.includes("%PDF-")) {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
     return new Response(
       JSON.stringify({
         error: "Target URL did not return a direct PDF (likely gated or publisher landing page).",
@@ -303,16 +329,70 @@ export async function handleOAPdfProxy(
     );
   }
 
-  return new Response(merged, {
-    status: 200,
-    headers: {
-      "Content-Type": "application/pdf",
-      "Content-Length": String(merged.byteLength),
-      "Cache-Control": "public, max-age=3600",
-      "X-Content-Type-Options": "nosniff",
-      "X-Scientifica-OA-Host": current.hostname,
-      ...extraHeaders,
+  // If the entire PDF fit in the initial chunks, return directly; otherwise stream with O(1) RAM cap!
+  let streamedBytes = headBytes;
+  const bodyStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const c of headChunks) controller.enqueue(c);
+      if (streamEnded) {
+        reader.releaseLock();
+        controller.close();
+      }
     },
+    async pull(controller) {
+      if (streamEnded) return;
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          streamEnded = true;
+          reader.releaseLock();
+          controller.close();
+          return;
+        }
+        if (value && value.byteLength > 0) {
+          streamedBytes += value.byteLength;
+          if (streamedBytes > MAX_OA_PDF_BYTES) {
+            streamEnded = true;
+            await reader.cancel().catch(() => {});
+            reader.releaseLock();
+            controller.error(new Error("PDF exceeds 25 MiB browser download cap."));
+            return;
+          }
+          controller.enqueue(value);
+        }
+      } catch (err) {
+        streamEnded = true;
+        reader.releaseLock();
+        controller.error(err);
+      }
+    },
+    async cancel() {
+      streamEnded = true;
+      await reader.cancel().catch(() => {});
+      try {
+        reader.releaseLock();
+      } catch {
+        // already released
+      }
+    },
+  });
+
+  const outHeaders: Record<string, string> = {
+    "Content-Type": "application/pdf",
+    "Cache-Control": "public, max-age=3600",
+    "X-Content-Type-Options": "nosniff",
+    "X-Scientifica-OA-Host": current.hostname,
+    ...extraHeaders,
+  };
+  if (contentLength > 0) {
+    outHeaders["Content-Length"] = String(contentLength);
+  } else if (streamEnded) {
+    outHeaders["Content-Length"] = String(headBytes);
+  }
+
+  return new Response(bodyStream, {
+    status: 200,
+    headers: outHeaders,
   });
 }
 
@@ -334,14 +414,15 @@ export async function handleArxivSearchProxy(
   const maxResults = Math.max(1, Math.min(25, Number.parseInt(maxParam ?? "12", 10) || 12));
   const sortBy = sortParam === "newest" ? "submittedDate" : "relevance";
   const cleanId = q.replace(/^arXiv:\s*/i, "").trim();
-  const isDirectId = /^\d{4}\.\d{4,5}(v\d+)?$/.test(cleanId);
+  const isDirectId = /^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(v\d+)?$/.test(cleanId);
   const apiUrl = isDirectId
     ? `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(cleanId)}`
     : `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q)}&start=0&max_results=${maxResults}&sortBy=${sortBy}&sortOrder=descending`;
 
   const res = await fetcher(apiUrl, {
+    signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(15_000) : undefined,
     headers: {
-      "User-Agent": "Scientifica/2.8 (https://scientifica.aulenor.com; Open-Access literature search)",
+      "User-Agent": "Scientifica/6.4 (https://scientifica.aulenor.com; Open-Access literature search)",
     },
   });
   if (!res.ok) {

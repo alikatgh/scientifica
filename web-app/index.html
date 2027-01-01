@@ -28,6 +28,7 @@
               (target.tagName === "SCRIPT" || target.tagName === "LINK") &&
               /\/assets\//.test(target.src || target.href || "")
             ) {
+              if (typeof navigator !== "undefined" && navigator.onLine === false) return;
               try {
                 if (sessionStorage.getItem(key)) return;
                 sessionStorage.setItem(key, "1");

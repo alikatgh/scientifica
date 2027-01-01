@@ -210,23 +210,60 @@ export class GatewayMiddleware extends WorkerEntrypoint<GatewayWorkerEnv> {
       }
     }
 
-    // 3. Optional pre-upstream JSON DLP redaction on mutating JSON requests (e.g., AI API prompts).
-    //    Non-JSON requests stream directly through `next(request)` without buffering.
+    // 2.5. Inspect URL query strings for leaked credentials/PHI (e.g. ?key=AIza... or SSN/MRN).
+    const parsedReqUrl = (() => {
+      try {
+        return new URL(request.url);
+      } catch {
+        return null;
+      }
+    })();
+    if (parsedReqUrl && parsedReqUrl.search.length > 1) {
+      let decodedSearch = parsedReqUrl.search;
+      try {
+        decodedSearch = decodeURIComponent(parsedReqUrl.search);
+      } catch {
+        // Keep raw query string if malformed percent-encoding
+      }
+      const queryScan = redactRawPatterns(decodedSearch);
+      if (queryScan.redactionCount > 0) {
+        const resp = buildCoachingResponse({
+          method: request.method,
+          status: 400,
+          orgName: config.orgName,
+          title: "Sensitive Credential or PHI Detected in URL Query String",
+          reason:
+            "API keys, tokens, or protected health identifiers must not be transmitted in URL query parameters. Pass credentials via request headers instead.",
+          destinationHost: context.host,
+          policyId: context.policyId,
+          policyUrl: config.coachingPolicyUrl,
+          userEmail: identity?.email,
+        });
+        emitAudit("blocked_body_limit", resp.status, queryScan.redactionCount, queryScan.redactedKeys);
+        return resp;
+      }
+    }
+
+    // 3. Pre-upstream DLP inspection on mutating requests (JSON, text, form, multipart, compressed).
+    //    Explicit binary uploads (PDF/image/audio/video) stream through unless marked JSON/text.
     const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
     const isJsonContentType =
       contentType.includes("application/json") ||
       contentType.includes("+json") ||
       contentType.includes("text/json");
-    const shouldInspectJson =
-      (request.method === "POST" || request.method === "PUT" || request.method === "PATCH") &&
-      isJsonContentType &&
-      request.body !== null;
+    const isBinaryMedia =
+      contentType.startsWith("image/") ||
+      contentType.startsWith("audio/") ||
+      contentType.startsWith("video/") ||
+      contentType.includes("application/pdf");
+    const isMutating = request.method === "POST" || request.method === "PUT" || request.method === "PATCH";
+    const shouldInspectBody = isMutating && request.body !== null && (isJsonContentType || !isBinaryMedia);
 
     let forwardRequest = request;
     let redactionCount = 0;
     let redactedFields: readonly string[] = [];
 
-    if (shouldInspectJson) {
+    if (shouldInspectBody) {
       const contentLengthHeader = request.headers.get("content-length");
       const declaredLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : NaN;
       if (Number.isFinite(declaredLength) && declaredLength > config.maxInspectBodyBytes) {
@@ -235,7 +272,7 @@ export class GatewayMiddleware extends WorkerEntrypoint<GatewayWorkerEnv> {
           status: 413,
           orgName: config.orgName,
           title: "Payload Exceeds Institutional DLP Inspection Limit",
-          reason: `JSON requests larger than ${Math.round(config.maxInspectBodyBytes / 1024)} KiB cannot be inspected by this Gateway DLP policy.`,
+          reason: `Requests larger than ${Math.round(config.maxInspectBodyBytes / 1024)} KiB cannot be inspected by this Gateway DLP policy.`,
           destinationHost: context.host,
           policyId: context.policyId,
           policyUrl: config.coachingPolicyUrl,
@@ -245,32 +282,56 @@ export class GatewayMiddleware extends WorkerEntrypoint<GatewayWorkerEnv> {
         return resp;
       }
 
-      const rawBody = await readBoundedText(request.body, config.maxInspectBodyBytes);
+      const contentEncoding = (request.headers.get("content-encoding") ?? "").trim().toLowerCase();
+      let inspectStream: ReadableStream<Uint8Array> | null = request.body;
+      let wasDecompressed = false;
+      if (contentEncoding && contentEncoding !== "identity") {
+        if (contentEncoding === "gzip" || contentEncoding === "deflate") {
+          inspectStream = request.body!.pipeThrough(new DecompressionStream(contentEncoding));
+          wasDecompressed = true;
+        } else {
+          const resp = buildCoachingResponse({
+            method: request.method,
+            status: 415,
+            orgName: config.orgName,
+            title: "Unsupported Request Compression Under DLP Policy",
+            reason: `Content-Encoding '${contentEncoding}' cannot be safely inspected by this Gateway DLP policy.`,
+            destinationHost: context.host,
+            policyId: context.policyId,
+            policyUrl: config.coachingPolicyUrl,
+            userEmail: identity?.email,
+          });
+          emitAudit("blocked_body_limit", resp.status);
+          return resp;
+        }
+      }
+
+      let rawBody: string | null;
+      try {
+        rawBody = await readBoundedText(inspectStream, config.maxInspectBodyBytes);
+      } catch {
+        const resp = buildCoachingResponse({
+          method: request.method,
+          status: 400,
+          orgName: config.orgName,
+          title: "Corrupted Compressed Payload Blocked by DLP Policy",
+          reason: "Compressed request body failed decompression and could not be inspected.",
+          destinationHost: context.host,
+          policyId: context.policyId,
+          policyUrl: config.coachingPolicyUrl,
+          userEmail: identity?.email,
+        });
+        emitAudit("blocked_body_limit", resp.status);
+        return resp;
+      }
+
       if (rawBody === null) {
         const resp = buildCoachingResponse({
           method: request.method,
           status: 413,
           orgName: config.orgName,
           title: "Payload Exceeds Institutional DLP Inspection Limit",
-          reason: `JSON requests larger than ${Math.round(config.maxInspectBodyBytes / 1024)} KiB cannot be inspected by this Gateway DLP policy.`,
-          destinationHost: context.host,
-          policyId: context.policyId,
-          policyUrl: config.coachingPolicyUrl,
-          userEmail: identity?.email,
-        });
-        emitAudit("blocked_body_limit", resp.status);
-        return resp;
-      }
-
-      const redacted = redactJsonPayload(rawBody, config.sensitiveJsonFields);
-      if (redacted?.depthExceeded) {
-        const resp = buildCoachingResponse({
-          method: request.method,
-          status: 400,
-          orgName: config.orgName,
-          title: "JSON Payload Exceeds Institutional DLP Nesting Depth",
-          reason:
-            "Deeply nested JSON payloads (>32 levels) cannot be safely inspected by this Gateway DLP policy and were blocked to prevent data exfiltration.",
+          reason: `Requests larger than ${Math.round(config.maxInspectBodyBytes / 1024)} KiB cannot be inspected by this Gateway DLP policy.`,
           destinationHost: context.host,
           policyId: context.policyId,
           policyUrl: config.coachingPolicyUrl,
@@ -282,30 +343,63 @@ export class GatewayMiddleware extends WorkerEntrypoint<GatewayWorkerEnv> {
 
       const outboundHeaders = new Headers(request.headers);
       outboundHeaders.delete("content-length");
+      if (wasDecompressed) {
+        outboundHeaders.delete("content-encoding");
+      }
 
-      if (redacted && redacted.redactionCount > 0) {
-        redactionCount = redacted.redactionCount;
-        redactedFields = redacted.redactedKeys;
-        forwardRequest = new Request(request.url, {
-          method: request.method,
-          headers: outboundHeaders,
-          body: redacted.redactedBody,
-        });
-      } else if (redacted === null) {
-        // Malformed JSON: still apply raw regex PHI/secret redaction so broken JSON never leaks secrets
-        const rawRedacted = redactRawPatterns(rawBody);
+      if (isJsonContentType) {
+        const redacted = redactJsonPayload(rawBody, config.sensitiveJsonFields);
+        if (redacted?.depthExceeded) {
+          const resp = buildCoachingResponse({
+            method: request.method,
+            status: 400,
+            orgName: config.orgName,
+            title: "JSON Payload Exceeds Institutional DLP Nesting Depth",
+            reason:
+              "Deeply nested JSON payloads (>32 levels) cannot be safely inspected by this Gateway DLP policy and were blocked to prevent data exfiltration.",
+            destinationHost: context.host,
+            policyId: context.policyId,
+            policyUrl: config.coachingPolicyUrl,
+            userEmail: identity?.email,
+          });
+          emitAudit("blocked_body_limit", resp.status);
+          return resp;
+        }
+
+        if (redacted && redacted.redactionCount > 0) {
+          redactionCount = redacted.redactionCount;
+          redactedFields = redacted.redactedKeys;
+          forwardRequest = new Request(request.url, {
+            method: request.method,
+            headers: outboundHeaders,
+            body: redacted.redactedBody,
+          });
+        } else if (redacted === null) {
+          // Malformed JSON: apply raw PHI/secret AND sensitiveJsonFields redaction
+          const rawRedacted = redactRawPatterns(rawBody, config.sensitiveJsonFields);
+          redactionCount = rawRedacted.redactionCount;
+          redactedFields = rawRedacted.redactedKeys;
+          forwardRequest = new Request(request.url, {
+            method: request.method,
+            headers: outboundHeaders,
+            body: rawRedacted.redactedBody,
+          });
+        } else {
+          forwardRequest = new Request(request.url, {
+            method: request.method,
+            headers: outboundHeaders,
+            body: rawBody,
+          });
+        }
+      } else {
+        // Non-JSON text/form/multipart mutating payload: run bounded raw DLP
+        const rawRedacted = redactRawPatterns(rawBody, config.sensitiveJsonFields);
         redactionCount = rawRedacted.redactionCount;
         redactedFields = rawRedacted.redactedKeys;
         forwardRequest = new Request(request.url, {
           method: request.method,
           headers: outboundHeaders,
           body: rawRedacted.redactedBody,
-        });
-      } else {
-        forwardRequest = new Request(request.url, {
-          method: request.method,
-          headers: outboundHeaders,
-          body: rawBody,
         });
       }
     }

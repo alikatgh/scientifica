@@ -192,6 +192,7 @@ export function PDFPageTile({
 
   const stepTransformPlaced = (e: React.PointerEvent<HTMLElement>) => {
     if (!transformAnn) return;
+    e.stopPropagation();
     const box = pageBoxRef.current?.getBoundingClientRect();
     if (!box || box.width <= 0 || box.height <= 0) return;
     const dx = (e.clientX - transformAnn.startClientX) / box.width;
@@ -220,8 +221,9 @@ export function PDFPageTile({
     };
   };
 
-  const commitTransformPlaced = () => {
+  const commitTransformPlaced = (e?: React.PointerEvent<HTMLElement>) => {
     if (!transformAnn) return;
+    e?.stopPropagation();
     const { ann, mode, dx, dy, moved } = transformAnn;
     lastDragMovedRef.current = moved;
     setTransformAnn(null);
@@ -277,6 +279,14 @@ export function PDFPageTile({
     registerPageElement?.(pageNumber, wrapperRef.current);
     return () => registerPageElement?.(pageNumber, null);
   }, [pageNumber, registerPageElement]);
+
+  // Clear text-selection drag state even if mouseup occurs outside this page tile
+  useEffect(() => {
+    if (!selecting) return;
+    const onWinUp = () => setSelecting(false);
+    window.addEventListener("mouseup", onWinUp, { once: true });
+    return () => window.removeEventListener("mouseup", onWinUp);
+  }, [selecting]);
 
   // Reset cached dimensions/links when PDF document instance changes (e.g. Organize/Crop/Watermark replace)
   useEffect(() => {
@@ -891,16 +901,18 @@ export function PDFPageTile({
                     <g key={ann.id} className={eraserClass} onClick={() => tool === "eraser" && onDeleteAnnotation?.(ann.id)}>
                       {ann.rects.map((cr, i) => {
                         const r = canonicalToScreenRect(cr, rotation);
+                        const p1 = canonicalToScreenPoint({ x: cr.x, y: cr.y + cr.h }, rotation);
+                        const p2 = canonicalToScreenPoint({ x: cr.x + cr.w, y: cr.y + cr.h }, rotation);
                         return (
                           <g key={i}>
                             {tool === "eraser" && (
                               <rect x={r.x * 1000} y={r.y * 1000} width={r.w * 1000} height={r.h * 1000} fill="transparent" />
                             )}
                             <line
-                              x1={r.x * 1000}
-                              y1={(r.y + r.h) * 1000}
-                              x2={(r.x + r.w) * 1000}
-                              y2={(r.y + r.h) * 1000}
+                              x1={p1.x * 1000}
+                              y1={p1.y * 1000}
+                              x2={p2.x * 1000}
+                              y2={p2.y * 1000}
                               stroke={col.hex}
                               strokeWidth={2.4}
                               strokeDasharray={ann.kind === "squiggly" ? "3 2" : undefined}
@@ -917,16 +929,18 @@ export function PDFPageTile({
                     <g key={ann.id} className={eraserClass} onClick={() => tool === "eraser" && onDeleteAnnotation?.(ann.id)}>
                       {ann.rects.map((cr, i) => {
                         const r = canonicalToScreenRect(cr, rotation);
+                        const p1 = canonicalToScreenPoint({ x: cr.x, y: cr.y + cr.h * 0.52 }, rotation);
+                        const p2 = canonicalToScreenPoint({ x: cr.x + cr.w, y: cr.y + cr.h * 0.52 }, rotation);
                         return (
                           <g key={i}>
                             {tool === "eraser" && (
                               <rect x={r.x * 1000} y={r.y * 1000} width={r.w * 1000} height={r.h * 1000} fill="transparent" />
                             )}
                             <line
-                              x1={r.x * 1000}
-                              y1={(r.y + r.h * 0.52) * 1000}
-                              x2={(r.x + r.w) * 1000}
-                              y2={(r.y + r.h * 0.52) * 1000}
+                              x1={p1.x * 1000}
+                              y1={p1.y * 1000}
+                              x2={p2.x * 1000}
+                              y2={p2.y * 1000}
                               stroke={col.hex}
                               strokeWidth={2.2}
                               vectorEffect="non-scaling-stroke"
@@ -1140,11 +1154,10 @@ export function PDFPageTile({
           {/* 3. Real Selectable PDF.js TextLayer (with .endOfContent anti-column-jump guard + clickable bibliography rows) */}
           <div
             ref={textLayerRef}
-            data-pdf-page={pageNumber}
             onMouseDown={() => tool === "select" && setSelecting(true)}
             onMouseUp={() => setSelecting(false)}
             onMouseMove={e => {
-              if (tool !== "select" || selecting || !onBibliographyRowClick) return;
+              if (!isReferencesPage || tool !== "select" || selecting || !onBibliographyRowClick) return;
               const tl = textLayerRef.current;
               if (!tl) return;
               const target = e.target instanceof HTMLSpanElement ? e.target : null;

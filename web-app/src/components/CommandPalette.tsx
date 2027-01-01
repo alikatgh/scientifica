@@ -58,9 +58,24 @@ export function CommandPalette({
         jumpPage: h.page,
       });
     }
-    return [...ftResults, ...base].slice(0, 24);
+    // Keep instant calculation / catalog answers before PDF full-text snippets so live calculators stay pinned
+    const instantAnswers = base.filter(r => !r.action);
+    const restBase = base.filter(r => Boolean(r.action));
+    return [...instantAnswers, ...ftResults, ...restBase].slice(0, 24);
   }, [query, publications, fulltextIndex]);
   const liveAnswer = query.trim().length > 0 && results[0] && !results[0].action ? results[0] : null;
+
+  useEffect(() => {
+    if (!open) return;
+    const onWinKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onWinKey);
+    return () => window.removeEventListener("keydown", onWinKey);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (open) {

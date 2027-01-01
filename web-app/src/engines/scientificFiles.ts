@@ -259,7 +259,17 @@ export function parseTabularText(text: string, ext: string): TabularData {
     const cols = parseDelimitedLine(lines[i], delim);
     if (rows.length < 500) rows.push(cols);
     for (let c = 0; c < headers.length; c++) {
-      const raw = (cols[c] ?? "").replace(/,/g, "");
+      let raw = (cols[c] ?? "").trim();
+      if (delim === ";") {
+        // European semicolon CSV: "1.234,56" or "3,14" -> decimal dot
+        if (/^-?\d{1,3}(\.\d{3})+,\d+$/.test(raw)) {
+          raw = raw.replace(/\./g, "").replace(",", ".");
+        } else if (/^-?\d+,\d+([eE][+-]?\d+)?$/.test(raw)) {
+          raw = raw.replace(",", ".");
+        }
+      } else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(raw)) {
+        raw = raw.replace(/,/g, "");
+      }
       if (raw !== "" && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(raw)) {
         const v = Number(raw);
         if (Number.isFinite(v)) numericCols[c].push(v);
@@ -555,9 +565,25 @@ export function parsePdbOrCifText(text: string, isCif: boolean): StructureData {
   };
 }
 
+const STANDARD_VALENCE: Record<string, number> = {
+  B: 3,
+  C: 4,
+  N: 3,
+  O: 2,
+  F: 1,
+  Si: 4,
+  P: 3,
+  S: 2,
+  Cl: 1,
+  Br: 1,
+  I: 1,
+};
+
 export function parseMolOrSdfText(text: string): ChemistryMolecule[] {
   const molecules: ChemistryMolecule[] = [];
-  for (const block of text.split("$$$$")) {
+  for (const rawBlock of text.split("$$$$")) {
+    // Strip leading newline left right after a preceding `$$$$` record separator
+    const block = rawBlock.replace(/^(?:\r?\n)+/, "");
     const lines = block.split(/\r?\n/);
     if (!lines.some(l => l.trim().length > 0) || lines.length < 4) continue;
     const name = lines[0].trim() || `Molecule ${molecules.length + 1}`;
@@ -577,6 +603,7 @@ export function parseMolOrSdfText(text: string): ChemistryMolecule[] {
       }
     }
     const bonds: ChemistryMolecule["bonds"] = [];
+    const bondOrderSum = new Array<number>(atoms.length).fill(0);
     for (let i = 0; i < bondCount && 4 + atomCount + i < lines.length; i++) {
       const l = lines[4 + atomCount + i];
       const a1 = Number.parseInt(l.slice(0, 3).trim(), 10) - 1;
@@ -584,14 +611,32 @@ export function parseMolOrSdfText(text: string): ChemistryMolecule[] {
       const order = Number.parseInt(l.slice(6, 9).trim(), 10) || 1;
       if (a1 >= 0 && a2 >= 0 && a1 < atoms.length && a2 < atoms.length) {
         bonds.push({ from: a1, to: a2, order });
+        const contrib = order === 4 ? 1.5 : Math.min(3, Math.max(1, order));
+        bondOrderSum[a1] += contrib;
+        bondOrderSum[a2] += contrib;
       }
     }
-    // Hill formula order
+    // Add implicit hydrogens from standard neutral valences for hydrogen-suppressed V2000 graphs
+    let implicitH = 0;
+    for (let i = 0; i < atoms.length; i++) {
+      const v = STANDARD_VALENCE[atoms[i]!.element];
+      if (v !== undefined) {
+        const deficit = Math.floor(v - bondOrderSum[i]! + 1e-6);
+        if (deficit > 0) implicitH += deficit;
+      }
+    }
+    if (implicitH > 0) {
+      counts.H = (counts.H ?? 0) + implicitH;
+    }
+    // True IUPAC Hill formula order: C then H first ONLY for carbon-containing compounds; strict alphabetical otherwise
+    const hasCarbon = "C" in counts;
     const els = Object.keys(counts).sort((a, b) => {
-      if (a === "C") return -1;
-      if (b === "C") return 1;
-      if (a === "H") return -1;
-      if (b === "H") return 1;
+      if (hasCarbon) {
+        if (a === "C") return -1;
+        if (b === "C") return 1;
+        if (a === "H") return -1;
+        if (b === "H") return 1;
+      }
       return a.localeCompare(b);
     });
     const formula = els.map(e => (counts[e] > 1 ? `${e}${counts[e]}` : e)).join("");

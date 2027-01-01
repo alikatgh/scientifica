@@ -163,10 +163,6 @@ impl ScientificaWorkbench {
     }
 
     pub fn open_external_file(&mut self, path: &Path, window: Option<&mut Window>) {
-        let Ok(bytes) = std::fs::read(path) else {
-            self.toast = Some(format!("Could not read {}", path.display()));
-            return;
-        };
         let fname = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -188,6 +184,10 @@ impl ScientificaWorkbench {
             }
             return;
         }
+        let Ok(bytes) = std::fs::read(path) else {
+            self.toast = Some(format!("Could not read {}", path.display()));
+            return;
+        };
         let report = inspect_scientific_bytes(fname, &bytes);
         match report.kind {
             ScientificFileKind::Pdf => {
@@ -296,6 +296,7 @@ impl ScientificaWorkbench {
         self.pdf_page_index = 0;
         self.pinned_page_index = None;
         self.pinned_pdf_tile = None;
+        self.bookmarked_pages.clear();
         self.toast = None;
         self.refresh_pdf_tile(window);
         cx.notify();
@@ -1018,7 +1019,15 @@ impl ScientificaWorkbench {
         );
         let dir = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(".")).join(".scientifica");
         let _ = std::fs::create_dir_all(&dir);
-        let dest = dir.join(format!("{}-witnessed.pdf", entry.id));
+        let safe_id: String = entry
+            .id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .take(64)
+            .collect();
+        let safe_stem = safe_id.trim_matches('_');
+        let stem = if safe_stem.is_empty() { "eln" } else { safe_stem };
+        let dest = dir.join(format!("{}-witnessed.pdf", stem));
         if std::fs::write(&dest, &pdf).is_ok() {
             self.toast = Some(format!("Exported Witnessed ELN PDF -> {}", dest.display()));
         }

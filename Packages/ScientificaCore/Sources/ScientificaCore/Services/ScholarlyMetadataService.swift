@@ -108,8 +108,12 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
     // MARK: - Crossref + OpenAlex + Unpaywall DOI Lookup
 
     public func lookupDOI(_ doi: String) async throws -> DiscoveryHit {
-        let encoded = doi.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? doi
-        let crossrefURL = URL(string: "https://api.crossref.org/works/\(encoded)?mailto=\(politeMailto)")!
+        let trimmed = doi.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let crossrefURL = URL(string: "https://api.crossref.org/works/\(encoded)?mailto=\(politeMailto)") else {
+            throw MetadataError.notFound(doi)
+        }
         let (data, response) = try await session.data(from: crossrefURL)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             // Fallback to OpenAlex
@@ -232,8 +236,12 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
     // MARK: - OpenAlex
 
     private func lookupOpenAlexByDOI(_ doi: String) async throws -> DiscoveryHit {
-        let encoded = doi.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? doi
-        let url = URL(string: "https://api.openalex.org/works/https://doi.org/\(encoded)?mailto=\(politeMailto)")!
+        let trimmed = doi.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://api.openalex.org/works/https://doi.org/\(encoded)?mailto=\(politeMailto)") else {
+            throw MetadataError.notFound(doi)
+        }
         let (data, response) = try await session.data(from: url)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let work = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -311,7 +319,12 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
     // MARK: - arXiv API (Atom XML)
 
     public func lookupArxiv(_ arxivID: String) async throws -> DiscoveryHit {
-        let url = URL(string: "https://export.arxiv.org/api/query?id_list=\(arxivID)")!
+        let clean = IdentifierNormalizer.normalizeArxivID(arxivID) ?? arxivID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var comps = URLComponents(string: "https://export.arxiv.org/api/query")
+        comps?.queryItems = [URLQueryItem(name: "id_list", value: clean)]
+        guard !clean.isEmpty, let url = comps?.url else {
+            throw MetadataError.notFound(arxivID)
+        }
         let (data, _) = try await session.data(from: url)
         let hits = parseArxivAtom(data: data)
         guard let first = hits.first else { throw MetadataError.notFound(arxivID) }
@@ -418,7 +431,16 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
     // MARK: - ISBN via Open Library
 
     private func lookupISBN(_ isbn: String) async throws -> DiscoveryHit {
-        let url = URL(string: "https://openlibrary.org/api/books?bibkeys=ISBN:\(isbn)&format=json&jscmd=data")!
+        let clean = isbn.trimmingCharacters(in: .whitespacesAndNewlines)
+        var comps = URLComponents(string: "https://openlibrary.org/api/books")
+        comps?.queryItems = [
+            URLQueryItem(name: "bibkeys", value: "ISBN:\(clean)"),
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "jscmd", value: "data")
+        ]
+        guard !clean.isEmpty, let url = comps?.url else {
+            throw MetadataError.notFound("ISBN \(isbn)")
+        }
         let (data, _) = try await session.data(from: url)
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let book = root["ISBN:\(isbn)"] as? [String: Any],
@@ -536,9 +558,9 @@ public final class ScholarlyMetadataService: @unchecked Sendable {
     /// Fetches highest-impact forward citations ("Who cited this paper?") via OpenAlex.
     public func fetchCitedBy(for publication: Publication, limit: Int = 15) async throws -> [DiscoveryHit] {
         var openAlexID: String?
-        if let doi = publication.doi, !doi.isEmpty {
-            let encoded = doi.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? doi
-            let url = URL(string: "https://api.openalex.org/works/https://doi.org/\(encoded)?select=id&mailto=\(politeMailto)")!
+        if let doi = publication.doi?.trimmingCharacters(in: .whitespacesAndNewlines), !doi.isEmpty,
+           let encoded = doi.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+           let url = URL(string: "https://api.openalex.org/works/https://doi.org/\(encoded)?select=id&mailto=\(politeMailto)") {
             if let (data, resp) = try? await session.data(from: url),
                let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

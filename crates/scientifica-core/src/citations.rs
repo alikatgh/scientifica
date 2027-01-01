@@ -342,8 +342,8 @@ pub fn parse_bibtex(input: &str) -> Vec<Publication> {
         if matches!(entry_type.as_str(), "comment" | "preamble" | "string") {
             continue;
         }
-        let body_end = i.saturating_sub(1);
-        if body_end <= body_start {
+        let body_end = if depth == 0 { i.saturating_sub(1) } else { i };
+        if body_end <= body_start || !input.is_char_boundary(body_start) || !input.is_char_boundary(body_end) {
             continue;
         }
         let body = &input[body_start..body_end];
@@ -527,13 +527,23 @@ pub fn parse_ris(input: &str) -> Vec<Publication> {
     let mut ep = String::new();
     let mut seq = 0usize;
 
-    for raw_line in input.lines() {
-        let line = raw_line.trim_end();
-        if line.len() < 5 || (!line.starts_with("ER  -") && (line.len() < 6 || &line[2..6] != "  - ")) {
+    for (line_idx, raw_line) in input.lines().enumerate() {
+        let stripped = if line_idx == 0 {
+            raw_line.strip_prefix('\u{feff}').unwrap_or(raw_line)
+        } else {
+            raw_line
+        };
+        let line = stripped.trim_end();
+        let lb = line.as_bytes();
+        if lb.len() < 5 || (!lb.starts_with(b"ER  -") && (lb.len() < 6 || &lb[2..6] != b"  - ")) {
             continue;
         }
-        let tag = &line[0..2];
-        let val = if line.len() > 6 { line[6..].trim() } else { "" };
+        let Ok(tag) = std::str::from_utf8(&lb[0..2]) else { continue };
+        let val = if lb.len() > 6 {
+            std::str::from_utf8(&lb[6..]).unwrap_or("").trim()
+        } else {
+            ""
+        };
         match tag {
             "TY" => {
                 seq += 1;

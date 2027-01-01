@@ -120,7 +120,15 @@ function openDB(): Promise<IDBDatabase> {
     req.onsuccess = () => {
       const db = req.result;
       db.onclose = () => { cachedDBPromise = null; };
+      db.onversionchange = () => {
+        db.close();
+        cachedDBPromise = null;
+      };
       resolve(db);
+    };
+    req.onblocked = () => {
+      cachedDBPromise = null;
+      reject(new Error("IndexedDB upgrade blocked by another open tab."));
     };
     req.onerror = () => {
       cachedDBPromise = null;
@@ -130,7 +138,26 @@ function openDB(): Promise<IDBDatabase> {
   return cachedDBPromise;
 }
 
-export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
+export interface WorkspaceLoadResult {
+  snapshot: WorkspaceSnapshot;
+  loadFailed: boolean;
+  error?: string;
+}
+
+const DEFAULT_SNAPSHOT: WorkspaceSnapshot = {
+  publications: STARTER_PUBLICATIONS,
+  screeningRecords: [],
+  labEntries: [],
+  rebuttalProjects: [],
+  labRooms: [],
+  researcherName: "Researcher",
+  researcherORCID: "",
+  collections: [],
+  highlights: [],
+  savedSearches: [],
+};
+
+export async function loadWorkspaceStrict(): Promise<WorkspaceLoadResult> {
   try {
     const db = await openDB();
     const saved = await new Promise<WorkspaceSnapshot | undefined>((resolve, reject) => {
@@ -138,29 +165,32 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
       const req = tx.objectStore(STORE_KV).get("main_workspace");
       req.onsuccess = () => resolve(req.result as WorkspaceSnapshot | undefined);
       req.onerror = () => reject(req.error);
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB read aborted"));
     });
     if (saved && Array.isArray(saved.publications)) {
       return {
-        ...saved,
-        collections: Array.isArray(saved.collections) ? saved.collections : [],
-        highlights: Array.isArray(saved.highlights) ? saved.highlights : [],
-        savedSearches: Array.isArray(saved.savedSearches) ? saved.savedSearches : [],
+        snapshot: {
+          ...saved,
+          collections: Array.isArray(saved.collections) ? saved.collections : [],
+          highlights: Array.isArray(saved.highlights) ? saved.highlights : [],
+          savedSearches: Array.isArray(saved.savedSearches) ? saved.savedSearches : [],
+        },
+        loadFailed: false,
       };
     }
-  } catch {
-    // Fallback cleanly if IndexedDB unavailable
+    return { snapshot: DEFAULT_SNAPSHOT, loadFailed: false };
+  } catch (err) {
+    return {
+      snapshot: DEFAULT_SNAPSHOT,
+      loadFailed: true,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
-  return {
-    publications: STARTER_PUBLICATIONS,
-    screeningRecords: [],
-    labEntries: [],
-    rebuttalProjects: [],
-    labRooms: [],
-    researcherName: "Researcher",
-    researcherORCID: "",
-    collections: [],
-    highlights: [],
-  };
+}
+
+export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
+  const res = await loadWorkspaceStrict();
+  return res.snapshot;
 }
 
 export async function saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }> {
@@ -171,6 +201,7 @@ export async function saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: 
       tx.objectStore(STORE_KV).put(snapshot, "main_workspace");
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
     });
     return { ok: true };
   } catch (e) {

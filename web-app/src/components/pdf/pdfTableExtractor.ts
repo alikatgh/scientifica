@@ -26,11 +26,22 @@ function escapeCsvCell(cell: string): string {
 }
 
 function escapeLatexCell(cell: string): string {
+  const map: Record<string, string> = {
+    "\\": "\\textbackslash{}",
+    "&": "\\&",
+    "%": "\\%",
+    "$": "\\$",
+    "#": "\\#",
+    "_": "\\_",
+    "{": "\\{",
+    "}": "\\}",
+    "~": "\\textasciitilde{}",
+    "^": "\\textasciicircum{}",
+  };
   return cell
-    .replace(/\\/g, "\\textbackslash{}")
-    .replace(/([&%$#_{}])/g, "\\$1")
-    .replace(/~/g, "\\textasciitilde{}")
-    .replace(/\^/g, "\\textasciicircum{}");
+    .replace(/\uFB01/g, "fi")
+    .replace(/\uFB02/g, "fl")
+    .replace(/[\\&%$#_{}~^]/g, ch => map[ch] ?? ch);
 }
 
 /**
@@ -56,9 +67,10 @@ export function extractTableFromTextBoxes(
     return { rows: [], csv: "", markdown: "", latex: "" };
   }
 
-  // 1. Group into rows by vertical midpoint tolerance
+  // 1. Group into rows by vertical midpoint tolerance (compute true median of heights)
   const sortedY = [...inside].sort((a, b) => a.y - b.y || a.x - b.x);
-  const medianH = sortedY[Math.floor(sortedY.length / 2)]?.h || 0.014;
+  const sortedHeights = inside.map(b => b.h).filter(h => h > 0).sort((a, b) => a - b);
+  const medianH = sortedHeights[Math.floor(sortedHeights.length / 2)] || 0.014;
   const rowTol = Math.max(0.006, medianH * 0.65);
 
   const rowGroups: RawTextGlyphBox[][] = [];

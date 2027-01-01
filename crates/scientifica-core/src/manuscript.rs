@@ -175,15 +175,25 @@ fn classify_p_consistency(
     computed_p: f64,
     comparator: &str,
     reported_p: f64,
+    p_raw: &str,
     decimals: usize,
 ) -> StatCheckStatus {
     let alpha = 0.05;
-    let dec = decimals.clamp(1, 6) as i32;
-    let tol = 0.5 * 10f64.powi(-dec) + 1e-6;
+    let tol = if let Some((mant, exp_s)) = p_raw.split_once(['e', 'E']) {
+        let mant_dec = mant.split_once('.').map(|(_, f)| f.len() as i32).unwrap_or(0);
+        let exp = exp_s.parse::<i32>().unwrap_or(0);
+        0.5 * 10f64.powi(exp - mant_dec) + 1e-12
+    } else {
+        let dec = decimals.clamp(1, 6) as i32;
+        0.5 * 10f64.powi(-dec) + 1e-6
+    };
+    let ineq_eps = 1e-6;
     let is_consistent = match comparator {
         "=" => (computed_p - reported_p).abs() <= tol,
-        "<" | "<=" => computed_p <= reported_p + tol,
-        ">" | ">=" => computed_p >= reported_p - tol,
+        "<" => computed_p < reported_p + ineq_eps,
+        "<=" => computed_p <= reported_p + ineq_eps,
+        ">" => computed_p > reported_p - ineq_eps,
+        ">=" => computed_p >= reported_p - ineq_eps,
         _ => false,
     };
     if is_consistent {
@@ -228,8 +238,11 @@ pub fn statcheck_text(text: &str) -> Vec<StatCheckFinding> {
                 i += 1;
                 continue;
             }
-            let (kind, after_sym) = if norm[i..].starts_with("chi2") || norm[i..].starts_with("Chi2") || norm[i..].starts_with("X2") {
-                let len = if norm[i..].starts_with("X2") { 2 } else { 4 };
+            let (kind, after_sym) = if bytes[i..].starts_with(b"chi2")
+                || bytes[i..].starts_with(b"Chi2")
+                || bytes[i..].starts_with(b"X2")
+            {
+                let len = if bytes[i..].starts_with(b"X2") { 2 } else { 4 };
                 (StatTestKind::Chi2, i + len)
             } else if bytes[i] == b't' || bytes[i] == b'T' {
                 (StatTestKind::T, i + 1)
@@ -324,7 +337,8 @@ pub fn statcheck_text(text: &str) -> Vec<StatCheckFinding> {
                 i = after_stat;
                 continue;
             };
-            let Some((rep_p, after_p, rep_dec)) = parse_number_at(bytes, cur) else {
+            let p_start = skip_ws(bytes, cur);
+            let Some((rep_p, after_p, rep_dec)) = parse_number_at(bytes, p_start) else {
                 i = after_stat;
                 continue;
             };
@@ -332,7 +346,24 @@ pub fn statcheck_text(text: &str) -> Vec<StatCheckFinding> {
                 i = after_p;
                 continue;
             }
+            if kind != StatTestKind::Z && df1.map(|d| d <= 0.0).unwrap_or(true) {
+                i = after_p;
+                continue;
+            }
+            if kind == StatTestKind::F && (df2.map(|d| d <= 0.0).unwrap_or(true) || stat_val < 0.0) {
+                i = after_p;
+                continue;
+            }
+            if kind == StatTestKind::Chi2 && stat_val < 0.0 {
+                i = after_p;
+                continue;
+            }
+            if kind == StatTestKind::R && stat_val.abs() > 1.0 {
+                i = after_p;
+                continue;
+            }
 
+            let p_raw = std::str::from_utf8(&bytes[p_start..after_p]).unwrap_or("");
             let computed_p = match kind {
                 StatTestKind::T => student_t_two_tailed_p(stat_val, df1.unwrap_or(0.0)),
                 StatTestKind::F => f_upper_tail_p(stat_val, df1.unwrap_or(0.0), df2.unwrap_or(0.0)),
@@ -340,10 +371,11 @@ pub fn statcheck_text(text: &str) -> Vec<StatCheckFinding> {
                 StatTestKind::Chi2 => chi_square_upper_tail_p(stat_val, df1.unwrap_or(0.0)),
                 StatTestKind::Z => normal_two_tailed_p(stat_val),
             };
-            let status = classify_p_consistency(computed_p, comp, rep_p, rep_dec);
+            let status = classify_p_consistency(computed_p, comp, rep_p, p_raw, rep_dec);
+            let excerpt = norm.get(i..after_p).unwrap_or("").trim().to_string();
             findings.push(StatCheckFinding {
                 line: line_idx + 1,
-                raw_excerpt: norm[i..after_p].trim().to_string(),
+                raw_excerpt: excerpt,
                 test_kind: kind,
                 df1,
                 df2,
@@ -402,12 +434,24 @@ fn extract_abstract_words(text: &str) -> usize {
                 .count();
         }
     }
-    // Markdown `## Abstract` ... next heading
-    let lower = text.to_lowercase();
-    if let Some(pos) = lower.find("## abstract") {
-        let rest = &text[pos + 11..];
-        let end = rest.find("\n#").unwrap_or(rest.len());
-        return strip_latex_for_word_count(&rest[..end])
+    // Markdown `## Abstract` ... next heading (UTF-8 safe without cross-string byte offset indexing)
+    let mut in_abstract = false;
+    let mut abs_buf = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !in_abstract {
+            if trimmed.eq_ignore_ascii_case("## abstract") || trimmed.eq_ignore_ascii_case("# abstract") {
+                in_abstract = true;
+            }
+        } else if trimmed.starts_with('#') {
+            break;
+        } else {
+            abs_buf.push_str(line);
+            abs_buf.push('\n');
+        }
+    }
+    if in_abstract {
+        return strip_latex_for_word_count(&abs_buf)
             .split_whitespace()
             .count();
     }
@@ -466,12 +510,13 @@ fn find_sequence_gaps(text: &str, prefixes: &[&str], label: &str) -> Vec<String>
     let mut i = 0;
     while i < n {
         for &pref in prefixes {
-            if i + pref.len() < n && text[i..].starts_with(pref) {
+            let pb = pref.as_bytes();
+            if i + pb.len() < n && bytes[i..].starts_with(pb) {
                 let prev_alnum = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
                 if prev_alnum {
                     continue;
                 }
-                let mut j = i + pref.len();
+                let mut j = i + pb.len();
                 while j < n && (bytes[j] == b' ' || bytes[j] == b'.' || bytes[j] == b'~') {
                     j += 1;
                 }
@@ -480,7 +525,7 @@ fn find_sequence_gaps(text: &str, prefixes: &[&str], label: &str) -> Vec<String>
                     j += 1;
                 }
                 if j > start {
-                    if let Ok(num) = text[start..j].parse::<usize>() {
+                    if let Ok(num) = std::str::from_utf8(&bytes[start..j]).unwrap_or("").parse::<usize>() {
                         if (1..=200).contains(&num) {
                             nums.insert(num);
                         }
@@ -1137,5 +1182,24 @@ mod tests {
             Code is archived anonymously at https://anonymous.4open.science/r/study-1234.\n";
         let clean_leaks = audit_double_blind(clean, &["Stanford".into()]);
         assert!(clean_leaks.is_empty());
+    }
+
+    #[test]
+    fn forensic_utf8_and_statcheck_inequality_regressions() {
+        // RST-01 / RST-06 / RST-21: Multi-byte UTF-8 near statcheck, figures, and abstract boundaries must never panic
+        let utf8_prose = "München α-helix — μ = 4.2, β = 0.8; Figure 1 and Figure 3 show effect: t(28) = 2.45, p = 0.021. χ²(1) = 0.10, p < 0.05. z = 0.10, p = 1.2e-4.";
+        let findings = statcheck_text(utf8_prose);
+        assert!(findings.len() >= 2);
+        // RST-12: t(28)=2.45 has p≈0.0208 (Consistent), while χ²(1)=0.10 has p≈0.75 vs p < 0.05 (DecisionError)
+        assert_eq!(findings[0].status, StatCheckStatus::Consistent);
+        assert!(findings.iter().any(|f| f.status == StatCheckStatus::DecisionError));
+
+        let gaps = find_sequence_gaps("Übersicht: Figure 1 und Figure 3 (μm).", &["Figure"], "Figure");
+        assert_eq!(gaps.len(), 1);
+
+        let ris = "\u{FEFF}TY  - JOUR\r\nTI  - Über Café\r\nAU  - Müller, Hans\r\nPY  - 2026\r\nER  - \r\n";
+        let pubs = crate::citations::parse_ris(ris);
+        assert_eq!(pubs.len(), 1);
+        assert_eq!(pubs[0].title, "Über Café");
     }
 }

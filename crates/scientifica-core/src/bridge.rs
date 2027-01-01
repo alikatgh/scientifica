@@ -67,9 +67,7 @@ impl BridgeResponse {
             "HTTP/1.1 {} {}\r\n\
              Content-Type: {}\r\n\
              Content-Length: {}\r\n\
-             Access-Control-Allow-Origin: *\r\n\
-             Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
-             Access-Control-Allow-Headers: Content-Type\r\n\
+             X-Content-Type-Options: nosniff\r\n\
              Cache-Control: no-store\r\n\
              Connection: close\r\n\r\n",
             self.status,
@@ -398,7 +396,7 @@ fn read_http_stream(stream: &mut TcpStream) -> Option<Vec<u8>> {
                     }
                 }
                 if let Some(hend) = header_end {
-                    let expected = hend + content_length.unwrap_or(0);
+                    let expected = hend.saturating_add(content_length.unwrap_or(0));
                     if buf.len() >= expected {
                         break;
                     }
@@ -444,19 +442,21 @@ pub fn run_localhost_bridge(
 
     for incoming in listener.incoming() {
         let Ok(mut stream) = incoming else { continue };
-        let Some(raw) = read_http_stream(&mut stream) else { continue };
-        let resp = match parse_http_request(&raw) {
-            Some(req) => match ScientificaStore::open_file(db_path) {
-                Ok(store) => {
-                    let _ = store.seed_if_empty();
-                    handle_bridge_request(&store, &req, watch_bib.as_ref())
-                }
-                Err(e) => BridgeResponse::err_json(500, "Internal Server Error", &e.to_string()),
-            },
-            None => BridgeResponse::err_json(400, "Bad Request", "Malformed HTTP/1.1 request."),
-        };
-        let _ = stream.write_all(&resp.to_http_bytes());
-        let _ = stream.flush();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let Some(raw) = read_http_stream(&mut stream) else { return };
+            let resp = match parse_http_request(&raw) {
+                Some(req) => match ScientificaStore::open_file(db_path) {
+                    Ok(store) => {
+                        let _ = store.seed_if_empty();
+                        handle_bridge_request(&store, &req, watch_bib.as_ref())
+                    }
+                    Err(e) => BridgeResponse::err_json(500, "Internal Server Error", &e.to_string()),
+                },
+                None => BridgeResponse::err_json(400, "Bad Request", "Malformed HTTP/1.1 request."),
+            };
+            let _ = stream.write_all(&resp.to_http_bytes());
+            let _ = stream.flush();
+        }));
     }
     Ok(())
 }

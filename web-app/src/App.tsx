@@ -84,11 +84,12 @@ import {
   deletePDFBlob,
   deletePdfFulltext,
   loadAllPdfFulltext,
-  loadWorkspace,
+  loadWorkspaceStrict,
   savePDFBlob,
   saveWorkspace,
   STARTER_PUBLICATIONS,
 } from "./services/storage";
+import { loadPersistedAIThreads, savePersistedAIThreads } from "./engines/legacyParity";
 import { mergePublicationReaderStorage, purgePublicationReaderStorage } from "./components/pdf/pdfAnnotations";
 
 type NavDest =
@@ -107,6 +108,8 @@ type NavDest =
 
 export default function App() {
   const [loaded, setLoaded] = useState(false);
+  const [storageReadFailed, setStorageReadFailed] = useState(false);
+  const [readerStorageNonce, setReaderStorageNonce] = useState(0);
   const [publications, setPublications] = useState<Publication[]>(STARTER_PUBLICATIONS);
   const [collections, setCollections] = useState<UserCollection[]>([]);
   const [highlights, setHighlights] = useState<PDFHighlight[]>([]);
@@ -163,11 +166,23 @@ export default function App() {
     }, 4000);
   };
 
+  // Hydrate local workspace immediately (decoupled from network SSO!) and preserve any pre-hydration OS file opens
   useEffect(() => {
     let cancelled = false;
-    Promise.all([loadWorkspace(), fetchAulenorSession()]).then(([snap, sess]) => {
+    loadWorkspaceStrict().then(({ snapshot: snap, loadFailed, error }) => {
       if (cancelled) return;
-      setPublications(snap.publications);
+      if (loadFailed) {
+        setStorageReadFailed(true);
+        notify(`IndexedDB read unavailable (${error ?? "transient error"}). Auto-save paused to protect existing data.`);
+        return;
+      }
+      const starterIds = new Set(STARTER_PUBLICATIONS.map(p => p.id));
+      setPublications(prev => {
+        const preHydrationAdded = prev.filter(p => !starterIds.has(p.id));
+        const byId = new Map(snap.publications.map(p => [p.id, p]));
+        for (const added of preHydrationAdded) byId.set(added.id, added);
+        return [...preHydrationAdded, ...snap.publications.filter(p => !preHydrationAdded.some(a => a.id === p.id))];
+      });
       setCollections(snap.collections ?? []);
       setHighlights(snap.highlights ?? []);
       setSavedSearches(snap.savedSearches ?? []);
@@ -178,15 +193,17 @@ export default function App() {
       setLabEntries(snap.labEntries);
       setRebuttalProjects(snap.rebuttalProjects);
       setLabRooms(snap.labRooms);
-      const resolvedName =
-        snap.researcherName === "Researcher" && sess.authenticated && sess.user?.name
-          ? sess.user.name
-          : snap.researcherName;
-      setResearcherName(resolvedName);
+      setResearcherName(snap.researcherName);
       setResearcherORCID(snap.researcherORCID);
-      setSelectedPubID(snap.publications[0]?.id ?? null);
-      setAuth(sess);
+      setSelectedPubID(prev => (prev && !starterIds.has(prev) ? prev : snap.publications[0]?.id ?? null));
       setLoaded(true);
+    });
+    fetchAulenorSession().then(sess => {
+      if (cancelled) return;
+      setAuth(sess);
+      if (sess.authenticated && sess.user?.name) {
+        setResearcherName(prev => (prev === "Researcher" ? sess.user!.name : prev));
+      }
     });
     return () => {
       cancelled = true;
@@ -194,7 +211,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || storageReadFailed) return;
     const persistNow = () =>
       saveWorkspace({
         publications,
@@ -318,7 +335,12 @@ export default function App() {
             notes: "",
             createdAt: new Date().toISOString(),
           };
-          await savePDFBlob(newId, file);
+          try {
+            await savePDFBlob(newId, file);
+          } catch (err) {
+            notify(`Could not save PDF '${file.name}' locally: ${err instanceof Error ? err.message : String(err)}`);
+            continue;
+          }
           setPublications(prev => [newPub, ...prev]);
           setSelectedPubID(newId);
           setOpenPdfTabIDs(prev => (prev.includes(newId) ? prev : [...prev, newId]));
@@ -444,12 +466,13 @@ export default function App() {
   }, []);
 
   const handleResolveDOI = async () => {
-    if (!doiInput.trim()) return;
+    if (resolvingDOI || !doiInput.trim()) return;
     setResolvingDOI(true);
     try {
       const pub = await resolveDOIorArxiv(doiInput);
       setPublications(prev => [pub, ...prev]);
       setSelectedPubID(pub.id);
+      setActiveSciFileID(null);
       setDest("all");
       setDoiInput("");
       setShowAddDOI(false);
@@ -461,45 +484,101 @@ export default function App() {
     }
   };
 
-  const handleMergeDuplicates = (merged: Publication, removedIDs: string[]) => {
+  const handleMergeDuplicates = async (merged: Publication, removedIDs: string[]) => {
     const removedSet = new Set(removedIDs);
     const existingPrimary = publications.find(p => p.id === merged.id);
+    let finalMerged = merged;
     if (!existingPrimary?.hasLocalPDF) {
       const donorID = removedIDs.find(rid => publications.find(p => p.id === rid)?.hasLocalPDF);
       if (donorID) {
-        copyPDFBlob(donorID, merged.id)
-          .then(() => Promise.all(removedIDs.map(rid => deletePDFBlob(rid))))
-          .catch(() => {});
+        const copied = await copyPDFBlob(donorID, merged.id);
+        if (!copied) {
+          finalMerged = { ...merged, hasLocalPDF: false, localPDFName: undefined };
+        }
       }
-    } else {
-      Promise.all(removedIDs.map(rid => deletePDFBlob(rid))).catch(() => {});
     }
+    await Promise.all(removedIDs.map(rid => deletePDFBlob(rid)));
+
+    // Merge & deduplicate reciprocal relatedIDs across removed publications
+    const donorRelated = publications
+      .filter(p => removedSet.has(p.id))
+      .flatMap(p => p.relatedIDs ?? []);
+    const mergedRelated = Array.from(
+      new Set([...(finalMerged.relatedIDs ?? []), ...donorRelated].filter(id => id !== finalMerged.id && !removedSet.has(id)))
+    );
+    finalMerged = { ...finalMerged, relatedIDs: mergedRelated.length > 0 ? mergedRelated : undefined };
+
     setPublications(prev =>
-      prev.filter(p => !removedSet.has(p.id)).map(p => (p.id === merged.id ? merged : p))
+      prev
+        .filter(p => !removedSet.has(p.id))
+        .map(p => {
+          if (p.id === finalMerged.id) return finalMerged;
+          if (p.relatedIDs?.some(rid => removedSet.has(rid))) {
+            const nextRel = Array.from(
+              new Set(p.relatedIDs.map(rid => (removedSet.has(rid) ? finalMerged.id : rid)).filter(rid => rid !== p.id))
+            );
+            return { ...p, relatedIDs: nextRel };
+          }
+          return p;
+        })
     );
     for (const rid of removedIDs) {
-      mergePublicationReaderStorage(merged.id, rid);
+      mergePublicationReaderStorage(finalMerged.id, rid);
+      deletePdfFulltext(rid).catch(() => {});
     }
+    setReaderStorageNonce(n => n + 1);
+    setFulltextIndex(prev => {
+      const hasPrimary = prev.some(f => f.pubID === finalMerged.id);
+      if (hasPrimary) return prev.filter(f => !removedSet.has(f.pubID));
+      let promoted = false;
+      return prev
+        .map(f => {
+          if (!promoted && removedSet.has(f.pubID)) {
+            promoted = true;
+            return { ...f, pubID: finalMerged.id };
+          }
+          return f;
+        })
+        .filter(f => !removedSet.has(f.pubID));
+    });
+    setOpenPdfTabIDs(prev => {
+      const mapped = prev.map(id => (removedSet.has(id) ? finalMerged.id : id));
+      return Array.from(new Set(mapped));
+    });
+    setSelectedPubID(prev => (prev && removedSet.has(prev) ? finalMerged.id : prev));
     setHighlights(prev =>
-      prev.map(h => (removedSet.has(h.publicationID) ? { ...h, publicationID: merged.id } : h))
+      prev.map(h => (removedSet.has(h.publicationID) ? { ...h, publicationID: finalMerged.id } : h))
     );
     setCollections(prev =>
       prev.map(c => {
         const hadRemoved = c.publicationIDs.some(pid => removedSet.has(pid));
         const filtered = c.publicationIDs.filter(pid => !removedSet.has(pid));
-        if (hadRemoved && !filtered.includes(merged.id)) filtered.push(merged.id);
+        if (hadRemoved && !filtered.includes(finalMerged.id)) filtered.push(finalMerged.id);
         return { ...c, publicationIDs: filtered };
       })
     );
+    // Preserve & union all reviewer votes when collapsing PRISMA screening records
     setScreeningRecords(prev => {
-      const seen = new Set<string>();
-      return prev
-        .map(r => (removedSet.has(r.publicationID) ? { ...r, publicationID: merged.id } : r))
-        .filter(r => {
-          if (seen.has(r.publicationID)) return false;
-          seen.add(r.publicationID);
-          return true;
-        });
+      const mergedRecs: ScreeningRecord[] = [];
+      let combined: ScreeningRecord | null = null;
+      for (const r of prev) {
+        if (r.publicationID === finalMerged.id || removedSet.has(r.publicationID)) {
+          if (!combined) {
+            combined = { ...r, publicationID: finalMerged.id, votes: [...r.votes] };
+          } else {
+            const seenVotes = new Set(combined.votes.map(v => `${v.reviewerName}::${v.id}`));
+            for (const v of r.votes) {
+              if (!seenVotes.has(`${v.reviewerName}::${v.id}`)) {
+                combined.votes.push(v);
+              }
+            }
+          }
+        } else {
+          mergedRecs.push(r);
+        }
+      }
+      if (combined) mergedRecs.push(combined);
+      return mergedRecs;
     });
   };
 
@@ -515,6 +594,7 @@ export default function App() {
     setCollections(prev => [...prev, col]);
     setNewCollectionName("");
     setAddingCollection(false);
+    setActiveSciFileID(null);
     setDest(`col:${col.id}`);
     notify(`Created collection '${name}'.`);
   };
@@ -769,10 +849,16 @@ export default function App() {
 
       {globalFileDrag && (
         <div
-          onDragOver={e => e.preventDefault()}
-          onDragLeave={() => setGlobalFileDrag(false)}
+          onDragOver={e => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDragLeave={e => {
+            if (e.currentTarget === e.target) setGlobalFileDrag(false);
+          }}
           onDrop={e => {
             e.preventDefault();
+            e.stopPropagation();
             setGlobalFileDrag(false);
             if (e.dataTransfer?.files?.length) void openFilesFromOS(Array.from(e.dataTransfer.files));
           }}
@@ -807,7 +893,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.3.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.4.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -1016,7 +1102,15 @@ export default function App() {
                 <button
                   type="button"
                   aria-label={`Close ${pub.title}`}
-                  onClick={() => setOpenPdfTabIDs(prev => prev.filter(id => id !== pid))}
+                  onClick={() => {
+                    setOpenPdfTabIDs(prev => {
+                      const next = prev.filter(id => id !== pid);
+                      if (selectedPubID === pid) {
+                        setSelectedPubID(next[next.length - 1] ?? null);
+                      }
+                      return next;
+                    });
+                  }}
                   className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--surface-alt)] hover:opacity-100"
                 >
                   <X className="h-2.5 w-2.5" />
@@ -1126,7 +1220,7 @@ export default function App() {
               highlights={highlights}
               filter={isLibraryView ? dest : "all"}
               selectedID={selectedPubID}
-              isActive={isLibraryView}
+              isActive={isLibraryView && !activeSciFileID && !paletteOpen && !showAddDOI && !authMenuOpen}
               researcherName={researcherName}
               onSelect={setSelectedPubID}
               onAddPub={(pub, select = true) => {
@@ -1135,7 +1229,20 @@ export default function App() {
               }}
               onUpdatePub={pub => setPublications(prev => prev.map(p => (p.id === pub.id ? pub : p)))}
               onDeletePub={id => {
-                setPublications(prev => prev.filter(p => p.id !== id));
+                setPublications(prev => {
+                  const remaining = prev
+                    .filter(p => p.id !== id)
+                    .map(p =>
+                      p.relatedIDs?.includes(id)
+                        ? { ...p, relatedIDs: p.relatedIDs.filter(rid => rid !== id) }
+                        : p
+                    );
+                  if (selectedPubID === id) {
+                    setSelectedPubID(remaining[0]?.id ?? null);
+                  }
+                  return remaining;
+                });
+                setOpenPdfTabIDs(prev => prev.filter(tid => tid !== id));
                 setHighlights(prev => prev.filter(h => h.publicationID !== id));
                 setCollections(prev =>
                   prev.map(c => ({ ...c, publicationIDs: c.publicationIDs.filter(pid => pid !== id) }))
@@ -1145,7 +1252,8 @@ export default function App() {
                 deletePdfFulltext(id).catch(() => {});
                 setFulltextIndex(prev => prev.filter(f => f.pubID !== id));
                 purgePublicationReaderStorage(id);
-                notify("Removed publication, PDF blob, annotations, and linked records.");
+                savePersistedAIThreads(loadPersistedAIThreads().filter(t => t.publicationID !== id));
+                notify("Removed publication, PDF blob, annotations, AI threads, and linked records.");
               }}
               onMergeDuplicates={handleMergeDuplicates}
               onToggleCollectionMember={(colID, pubID) => {
@@ -1167,7 +1275,9 @@ export default function App() {
               }}
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               openPdfNonce={openPdfNonce}
+              readerStorageNonce={readerStorageNonce}
               jumpToPageRequest={jumpToPageRequest}
+              onJumpToPageConsumed={() => setJumpToPageRequest(null)}
               fulltextIndex={fulltextIndex}
               onFulltextIndexed={entry =>
                 setFulltextIndex(prev => [entry, ...prev.filter(x => x.pubID !== entry.pubID)])
@@ -1201,8 +1311,13 @@ export default function App() {
               onAddAndAttachPDF={async (pub, pdfFile, openInReader) => {
                 let targetPub = pub;
                 if (pdfFile) {
-                  await savePDFBlob(pub.id, pdfFile);
-                  targetPub = { ...pub, hasLocalPDF: true, localPDFName: pdfFile.name };
+                  try {
+                    await savePDFBlob(pub.id, pdfFile);
+                    targetPub = { ...pub, hasLocalPDF: true, localPDFName: pdfFile.name };
+                  } catch (err) {
+                    notify(`Could not store PDF locally: ${err instanceof Error ? err.message : String(err)}`);
+                    return;
+                  }
                 }
                 setPublications(prev => {
                   const idx = prev.findIndex(p => p.id === targetPub.id);
@@ -1211,6 +1326,7 @@ export default function App() {
                 });
                 if (openInReader) {
                   setSelectedPubID(targetPub.id);
+                  setActiveSciFileID(null);
                   setDest("all");
                   if (pdfFile) setOpenPdfNonce(n => n + 1);
                 }
@@ -1339,8 +1455,14 @@ export default function App() {
                         keyResult: typeof ev?.keyResult === "string" ? ev.keyResult : "",
                         limitations: typeof ev?.limitations === "string" ? ev.limitations : "",
                       },
-                      hasLocalPDF: Boolean(r.hasLocalPDF),
-                      localPDFName: typeof r.localPDFName === "string" ? r.localPDFName : undefined,
+                      // Never claim a local PDF exists unless already locally attached in this browser
+                      hasLocalPDF: Boolean(publications.find(ep => ep.id === r.id)?.hasLocalPDF),
+                      localPDFName:
+                        publications.find(ep => ep.id === r.id)?.localPDFName ??
+                        (typeof r.localPDFName === "string" ? r.localPDFName : undefined),
+                      relatedIDs: Array.isArray(r.relatedIDs)
+                        ? r.relatedIDs.filter((id): id is string => typeof id === "string")
+                        : undefined,
                       notes: typeof r.notes === "string" ? r.notes : "",
                       createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date().toISOString(),
                     });
@@ -1558,10 +1680,12 @@ export default function App() {
         publications={publications}
         fulltextIndex={fulltextIndex}
         onNavigate={(d, sub) => {
+          setActiveSciFileID(null);
           setDest(d === "library" ? "all" : (d as NavDest));
           if (sub) setToolkitTab(sub);
         }}
         onOpenPaper={(id, page) => {
+          setActiveSciFileID(null);
           setSelectedPubID(id);
           setDest("all");
           if (page) {

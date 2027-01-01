@@ -137,31 +137,49 @@ export function mergeSelectionRects(rects: NormRect[]): NormRect[] {
   const valid = rects.filter(r => r.w > 0.002 && r.h > 0.003);
   if (valid.length <= 1) return valid;
 
-  const sorted = [...valid].sort((a, b) => (Math.abs(a.y - b.y) > 0.008 ? a.y - b.y : a.x - b.x));
-  const merged: NormRect[] = [];
-
+  // Transitive sort strictly by y then x so row merging never violates strict weak ordering
+  const sorted = [...valid].sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows: NormRect[][] = [];
   for (const r of sorted) {
-    const prev = merged[merged.length - 1];
-    if (!prev) {
-      merged.push({ ...r });
-      continue;
-    }
-    const prevMidY = prev.y + prev.h * 0.5;
     const rMidY = r.y + r.h * 0.5;
-    const sameLine = Math.abs(prevMidY - rMidY) <= Math.max(prev.h, r.h) * 0.55;
-    const horizontalClose = r.x <= prev.x + prev.w + 0.012 && r.x + r.w >= prev.x - 0.006;
+    let placed = false;
+    for (const row of rows) {
+      const ref = row[0]!;
+      const refMidY = ref.y + ref.h * 0.5;
+      if (Math.abs(rMidY - refMidY) <= Math.max(ref.h, r.h) * 0.55) {
+        row.push(r);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) rows.push([r]);
+  }
+  const merged: NormRect[] = [];
+  for (const row of rows) {
+    row.sort((a, b) => a.x - b.x);
+    for (const r of row) {
+      const prev = merged[merged.length - 1];
+      if (!prev) {
+        merged.push({ ...r });
+        continue;
+      }
+      const prevMidY = prev.y + prev.h * 0.5;
+      const rMidY = r.y + r.h * 0.5;
+      const sameLine = Math.abs(prevMidY - rMidY) <= Math.max(prev.h, r.h) * 0.55;
+      const horizontalClose = r.x <= prev.x + prev.w + 0.012 && r.x + r.w >= prev.x - 0.006;
 
-    if (sameLine && horizontalClose) {
-      const x1 = Math.min(prev.x, r.x);
-      const y1 = Math.min(prev.y, r.y);
-      const x2 = Math.max(prev.x + prev.w, r.x + r.w);
-      const y2 = Math.max(prev.y + prev.h, r.y + r.h);
-      prev.x = x1;
-      prev.y = y1;
-      prev.w = x2 - x1;
-      prev.h = y2 - y1;
-    } else {
-      merged.push({ ...r });
+      if (sameLine && horizontalClose) {
+        const x1 = Math.min(prev.x, r.x);
+        const y1 = Math.min(prev.y, r.y);
+        const x2 = Math.max(prev.x + prev.w, r.x + r.w);
+        const y2 = Math.max(prev.y + prev.h, r.y + r.h);
+        prev.x = x1;
+        prev.y = y1;
+        prev.w = x2 - x1;
+        prev.h = y2 - y1;
+      } else {
+        merged.push({ ...r });
+      }
     }
   }
   return merged;
@@ -232,6 +250,7 @@ export function remapAnnotationsAfterOrganize(
   }
 
   const seenCount = new Map<number, number>();
+  const usedIds = new Set<string>();
   for (let i = 0; i < operations.length; i++) {
     const op = operations[i]!;
     if (op.sourcePage <= 0) continue; // newly inserted blank page
@@ -243,9 +262,15 @@ export function remapAnnotationsAfterOrganize(
 
     for (const ann of origList) {
       const rotated = rotateAnnotationCanonical(ann, op.rotateDelta);
+      let nextId = dupIndex === 0 ? rotated.id : `${rotated.id}-dup${dupIndex}`;
+      let bump = dupIndex + 1;
+      while (usedIds.has(nextId)) {
+        nextId = `${rotated.id}-dup${bump++}`;
+      }
+      usedIds.add(nextId);
       out.push({
         ...rotated,
-        id: dupIndex === 0 ? rotated.id : `${rotated.id}-dup${dupIndex}`,
+        id: nextId,
         page: newPage,
       });
     }
@@ -273,19 +298,24 @@ export function remapBookmarksAfterOrganize(
  * Parses a human page range string such as `"1-3, 5, 8-10"` into sorted 1-based page indices.
  */
 export function parsePageRange(input: string, maxPages: number): number[] {
+  if (maxPages <= 0) return [];
   const trimmed = input.trim().toLowerCase();
   if (!trimmed || trimmed === "all") {
     return Array.from({ length: maxPages }, (_, i) => i + 1);
   }
+  const normalized = trimmed.replace(/\s*[-–—]\s*/g, "-");
   const set = new Set<number>();
-  for (const part of trimmed.split(/[,\s;]+/)) {
+  for (const part of normalized.split(/[,\s;]+/)) {
     if (!part) continue;
-    const rangeMatch = /^(\d+)\s*-\s*(\d+)$/.exec(part);
+    const rangeMatch = /^(\d+)-(\d+)$/.exec(part);
     if (rangeMatch) {
-      const a = Math.max(1, Math.min(maxPages, Number(rangeMatch[1])));
-      const b = Math.max(1, Math.min(maxPages, Number(rangeMatch[2])));
-      const lo = Math.min(a, b);
-      const hi = Math.max(a, b);
+      const rawA = Number(rangeMatch[1]);
+      const rawB = Number(rangeMatch[2]);
+      const rawLo = Math.min(rawA, rawB);
+      const rawHi = Math.max(rawA, rawB);
+      if (rawHi < 1 || rawLo > maxPages) continue;
+      const lo = Math.max(1, rawLo);
+      const hi = Math.min(maxPages, rawHi);
       for (let p = lo; p <= hi; p++) set.add(p);
     } else if (/^\d+$/.test(part)) {
       const p = Number(part);

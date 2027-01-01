@@ -688,7 +688,8 @@ public enum PDFProEngine {
         stripMetadata: Bool = true
     ) throws -> Data {
         guard let provider = CGDataProvider(data: data as CFData),
-              let cgDoc = CGPDFDocument(provider) else { throw PDFProError.invalidPDF }
+              let cgDoc = CGPDFDocument(provider),
+              cgDoc.numberOfPages > 0 else { throw PDFProError.invalidPDF }
         let outData = NSMutableData()
         guard let consumer = CGDataConsumer(data: outData as CFMutableData) else { throw PDFProError.renderFailed }
 
@@ -700,22 +701,21 @@ public enum PDFProEngine {
         let scale = dpi / 72.0
         for p in 1...cgDoc.numberOfPages {
             guard let page = cgDoc.page(at: p) else { continue }
-            var box = page.getBoxRect(.cropBox)
-            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            let box = effectiveVisualBox(for: page)
             let boxes = redactionsByPage[p] ?? []
             var pageBox = CGRect(origin: .zero, size: box.size)
             let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
             outCtx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
 
             if boxes.isEmpty {
-                outCtx.saveGState()
-                outCtx.translateBy(x: -box.origin.x, y: -box.origin.y)
-                outCtx.drawPDFPage(page)
-                outCtx.restoreGState()
+                drawUprightPDFPage(page, into: outCtx, targetRect: pageBox)
             } else {
                 // Rasterize to flat RGB bitmap so ZERO text operators survive on redacted pages!
-                let pxW = max(1, Int(box.width * scale))
-                let pxH = max(1, Int(box.height * scale))
+                let maxPixels: CGFloat = 16_000_000
+                let rawPixels = (box.width * scale) * (box.height * scale)
+                let effScale = rawPixels > maxPixels ? scale * sqrt(maxPixels / rawPixels) : scale
+                let pxW = max(1, Int(box.width * effScale))
+                let pxH = max(1, Int(box.height * effScale))
                 guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
                       let bmp = CGContext(
                         data: nil,
@@ -727,15 +727,12 @@ public enum PDFProEngine {
                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                       ) else {
                     outCtx.endPDFPage()
-                    continue
+                    outCtx.closePDF()
+                    throw PDFProError.renderFailed
                 }
                 bmp.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
                 bmp.fill(CGRect(x: 0, y: 0, width: pxW, height: pxH))
-                bmp.saveGState()
-                bmp.scaleBy(x: scale, y: scale)
-                bmp.translateBy(x: -box.origin.x, y: -box.origin.y)
-                bmp.drawPDFPage(page)
-                bmp.restoreGState()
+                drawUprightPDFPage(page, into: bmp, targetRect: CGRect(x: 0, y: 0, width: pxW, height: pxH))
 
                 bmp.setFillColor(CGColor(srgbRed: 0.03, green: 0.03, blue: 0.04, alpha: 1))
                 for nr in boxes {
@@ -745,9 +742,12 @@ public enum PDFProEngine {
                     let rh = max(4, CGFloat(nr.height) * CGFloat(pxH))
                     bmp.fill(CGRect(x: rx, y: ry, width: rw, height: rh))
                 }
-                if let img = bmp.makeImage() {
-                    outCtx.draw(img, in: pageBox)
+                guard let img = bmp.makeImage() else {
+                    outCtx.endPDFPage()
+                    outCtx.closePDF()
+                    throw PDFProError.renderFailed
                 }
+                outCtx.draw(img, in: pageBox)
             }
             outCtx.endPDFPage()
         }
@@ -777,18 +777,14 @@ public enum PDFProEngine {
         let tiledFont = CTFontCreateWithName("Helvetica-Bold" as CFString, CGFloat(max(10, min(64, options.fontSize * 0.65))), nil)
         let color = CGColor(srgbRed: 0.45, green: 0.12, blue: 0.12, alpha: CGFloat(max(0.05, min(0.8, options.opacity))))
         let angle = CGFloat(options.angleDegrees)
-
+        guard cgDoc.numberOfPages > 0 else { throw PDFProError.invalidPDF }
         for p in 1...cgDoc.numberOfPages {
             guard let page = cgDoc.page(at: p) else { continue }
-            var box = page.getBoxRect(.cropBox)
-            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            let box = effectiveVisualBox(for: page)
             var pageBox = CGRect(origin: .zero, size: box.size)
             let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
             ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
-            ctx.saveGState()
-            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
-            ctx.drawPDFPage(page)
-            ctx.restoreGState()
+            drawUprightPDFPage(page, into: ctx, targetRect: pageBox)
 
             if targets.contains(p) {
                 if options.tiled {
@@ -844,17 +840,14 @@ public enum PDFProEngine {
                 .trimmingCharacters(in: .whitespaces)
         }
 
+        guard total > 0 else { throw PDFProError.invalidPDF }
         for p in 1...total {
             guard let page = cgDoc.page(at: p) else { continue }
-            var box = page.getBoxRect(.cropBox)
-            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            let box = effectiveVisualBox(for: page)
             var pageBox = CGRect(origin: .zero, size: box.size)
             let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
             ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
-            ctx.saveGState()
-            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
-            ctx.drawPDFPage(page)
-            ctx.restoreGState()
+            drawUprightPDFPage(page, into: ctx, targetRect: pageBox)
 
             if targets.contains(p) && !(options.skipFirstPage && p == 1) {
                 let bates = options.batesPrefix.isEmpty
@@ -1056,8 +1049,7 @@ public enum PDFProEngine {
         guard let provider = CGDataProvider(data: data as CFData),
               let cgDoc = CGPDFDocument(provider),
               let page = cgDoc.page(at: pageIndex + 1) else { throw PDFProError.invalidPDF }
-        var box = page.getBoxRect(.cropBox)
-        if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+        let box = effectiveVisualBox(for: page)
         let scale = dpi / 72.0
         let cropX = CGFloat(normalizedRect.x) * box.width
         let cropY = CGFloat(1.0 - normalizedRect.y - normalizedRect.height) * box.height
@@ -1073,9 +1065,8 @@ public enum PDFProEngine {
               ) else { throw PDFProError.renderFailed }
         ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: pxW, height: pxH))
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.translateBy(x: -(box.origin.x + cropX), y: -(box.origin.y + cropY))
-        ctx.drawPDFPage(page)
+        let fullRect = CGRect(x: -cropX * scale, y: -cropY * scale, width: box.width * scale, height: box.height * scale)
+        drawUprightPDFPage(page, into: ctx, targetRect: fullRect)
 
         guard let img = ctx.makeImage() else { throw PDFProError.renderFailed }
         let out = NSMutableData()
@@ -1105,17 +1096,14 @@ public enum PDFProEngine {
         var defaultBox = CGRect(x: 0, y: 0, width: 612, height: 792)
         guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultBox, nil) else { throw PDFProError.renderFailed }
 
+        guard cgDoc.numberOfPages > 0 else { throw PDFProError.invalidPDF }
         for p in 1...cgDoc.numberOfPages {
             guard let page = cgDoc.page(at: p) else { continue }
-            var box = page.getBoxRect(.cropBox)
-            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            let box = effectiveVisualBox(for: page)
             var pageBox = CGRect(origin: .zero, size: box.size)
             let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
             ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
-            ctx.saveGState()
-            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
-            ctx.drawPDFPage(page)
-            ctx.restoreGState()
+            drawUprightPDFPage(page, into: ctx, targetRect: pageBox)
 
             if p - 1 == pageIndex {
                 let target = CGRect(
@@ -1451,21 +1439,35 @@ public enum PDFProEngine {
         }
         for p in 1...cgDoc.numberOfPages {
             guard let page = cgDoc.page(at: p) else { continue }
-            var box = page.getBoxRect(.cropBox)
-            if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+            let box = effectiveVisualBox(for: page)
             var pageBox = CGRect(origin: .zero, size: box.size)
             let boxData = Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
             ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
-            ctx.saveGState()
-            ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
-            ctx.drawPDFPage(page)
-            ctx.restoreGState()
+            drawUprightPDFPage(page, into: ctx, targetRect: pageBox)
             ctx.endPDFPage()
         }
         ctx.closePDF()
         let finalBytes = outData as Data
         let saved = Double(data.count - finalBytes.count) / Double(max(1, data.count)) * 100.0
         return PDFOptimizeResult(data: finalBytes, originalBytes: data.count, optimizedBytes: finalBytes.count, savedPercent: saved)
+    }
+
+    private static func effectiveVisualBox(for page: CGPDFPage) -> CGRect {
+        var box = page.getBoxRect(.cropBox)
+        if box.isEmpty { box = page.getBoxRect(.mediaBox) }
+        let rot = ((page.rotationAngle % 360) + 360) % 360
+        if rot == 90 || rot == 270 {
+            return CGRect(x: 0, y: 0, width: box.height, height: box.width)
+        }
+        return CGRect(x: 0, y: 0, width: box.width, height: box.height)
+    }
+
+    private static func drawUprightPDFPage(_ page: CGPDFPage, into ctx: CGContext, targetRect: CGRect) {
+        ctx.saveGState()
+        let transform = page.getDrawingTransform(.cropBox, rect: targetRect, rotate: 0, preserveAspectRatio: true)
+        ctx.concatenate(transform)
+        ctx.drawPDFPage(page)
+        ctx.restoreGState()
     }
 
     /// Runs Journal Submission PDF Preflight (`ieee`, `nih`, `nature`, `blind`, `general`) natively via PDFKit + ResearchIntegrityEngine.

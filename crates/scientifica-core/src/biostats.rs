@@ -642,7 +642,9 @@ pub fn compute_roc_auc(scores_and_labels: &[(f64, bool)]) -> Option<RocAucResult
     pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
 
     let mut curve = Vec::with_capacity(pairs.len() + 2);
-    curve.push(RocPoint { threshold: f64::INFINITY, fpr: 0.0, tpr: 0.0 });
+    // Finite origin sentinel strictly above max score so JSON serialization never emits null for f64::INFINITY
+    let origin_threshold = pairs[0].0 + 1.0;
+    curve.push(RocPoint { threshold: origin_threshold, fpr: 0.0, tpr: 0.0 });
 
     let mut tp = 0usize;
     let mut fp = 0usize;

@@ -5,6 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   filterBlindPrismaVotes,
   generateInviteCode,
+  generateMemberToken,
   handleCollabRequest,
   normalizeISO8601,
   timingSafeEqualStrings,
@@ -30,6 +31,7 @@ interface MemberRow {
   member_orcid: string;
   role: string;
   joined_at: string;
+  member_token: string | null;
 }
 
 interface PublicationRow {
@@ -89,7 +91,8 @@ export class LabRoomDO extends DurableObject<Env> {
           member_name TEXT PRIMARY KEY,
           member_orcid TEXT NOT NULL DEFAULT '',
           role TEXT NOT NULL DEFAULT 'Co-Author',
-          joined_at TEXT NOT NULL
+          joined_at TEXT NOT NULL,
+          member_token TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS room_publications (
           publication_id TEXT PRIMARY KEY,
@@ -120,6 +123,11 @@ export class LabRoomDO extends DurableObject<Env> {
           PRIMARY KEY (publication_key, reviewer_name)
         );
       `);
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE room_members ADD COLUMN member_token TEXT NOT NULL DEFAULT ''");
+      } catch {
+        // Column already exists on fresh or migrated DOs
+      }
     });
   }
 
@@ -163,19 +171,43 @@ export class LabRoomDO extends DurableObject<Env> {
       input.blindScreening ? 1 : 0,
       input.now
     );
+    const memberToken = generateMemberToken();
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO room_members (member_name, member_orcid, role, joined_at) VALUES (?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO room_members (member_name, member_orcid, role, joined_at, member_token) VALUES (?, ?, ?, ?, ?)",
       input.memberName,
       input.memberORCID,
       "PI / Admin",
-      input.now
+      input.now,
+      memberToken
     );
     return {
       roomId: input.roomId,
       name: input.name,
       inviteCode: input.inviteCode,
       blindScreening: input.blindScreening,
+      memberToken,
     };
+  }
+
+  private async resolveMember(
+    claimedName: string,
+    memberToken?: string
+  ): Promise<{ memberName: string; role: string } | null> {
+    const rows = this.ctx.storage.sql
+      .exec<MemberRow>("SELECT member_name, member_orcid, role, joined_at, member_token FROM room_members")
+      .toArray();
+    if (memberToken) {
+      for (const r of rows) {
+        if (r.member_token && (await timingSafeEqualStrings(r.member_token, memberToken))) {
+          return { memberName: r.member_name, role: r.role };
+        }
+      }
+      return null;
+    }
+    // Legacy client without token: only allow if claimed member exists AND has no token assigned
+    const match = rows.find((r) => r.member_name.toLowerCase() === claimedName.trim().toLowerCase());
+    if (!match || (match.member_token && match.member_token.length > 0)) return null;
+    return { memberName: match.member_name, role: match.role };
   }
 
   private async verifyInvite(inviteCode: string): Promise<RoomMetaRow | "not_found" | "forbidden"> {
@@ -197,24 +229,29 @@ export class LabRoomDO extends DurableObject<Env> {
   }): Promise<RoomSummary | null> {
     const meta = await this.verifyInvite(input.inviteCode);
     if (meta === "not_found" || meta === "forbidden") return null;
-    // Never allow self-escalation to PI / Admin via join, and match member names case-insensitively
+    // Never allow self-escalation to PI / Admin or hijacking an existing member's identity via join
     const safeRole = input.role === "PI / Admin" ? "Co-Author" : input.role;
+    let issuedToken: string | undefined;
+    let rejectedExisting = false;
     this.ctx.storage.transactionSync(() => {
       const existing = this.ctx.storage.sql
-        .exec<{ member_name: string; role: string }>(
-          "SELECT member_name, role FROM room_members WHERE lower(member_name) = lower(?)",
+        .exec<{ member_name: string; role: string; member_token: string }>(
+          "SELECT member_name, role, member_token FROM room_members WHERE lower(member_name) = lower(?)",
           input.memberName
         )
         .toArray();
       if (existing.length > 0) {
         const row = existing[0]!;
-        if (row.role === "PI / Admin") {
+        if (row.role === "PI / Admin" || (row.member_token && row.member_token.length > 0)) {
+          rejectedExisting = true;
           return;
         }
+        issuedToken = generateMemberToken();
         this.ctx.storage.sql.exec(
-          "UPDATE room_members SET member_orcid = ?, role = ? WHERE member_name = ?",
+          "UPDATE room_members SET member_orcid = ?, role = ?, member_token = ? WHERE member_name = ?",
           input.memberORCID,
           safeRole,
+          issuedToken,
           row.member_name
         );
       } else {
@@ -222,30 +259,46 @@ export class LabRoomDO extends DurableObject<Env> {
           .exec<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM room_members")
           .toArray();
         if ((countRows[0]?.cnt ?? 0) < 200) {
+          issuedToken = generateMemberToken();
           this.ctx.storage.sql.exec(
-            "INSERT INTO room_members (member_name, member_orcid, role, joined_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO room_members (member_name, member_orcid, role, joined_at, member_token) VALUES (?, ?, ?, ?, ?)",
             input.memberName,
             input.memberORCID,
             safeRole,
-            input.now
+            input.now,
+            issuedToken
           );
         }
       }
     });
+    if (rejectedExisting) return null;
     return {
       roomId: meta.id,
       name: meta.name,
       inviteCode: meta.invite_code,
       blindScreening: meta.blind_screening === 1,
+      memberToken: issuedToken,
     };
   }
 
   async fetchSnapshot(input: {
     inviteCode: string;
     reviewer: string;
+    memberToken?: string;
   }): Promise<{ status: "ok"; snapshot: RemoteRoomSnapshotDTO } | { status: "not_found" | "forbidden" }> {
     const meta = await this.verifyInvite(input.inviteCode);
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
+
+    let effectiveReviewer = input.reviewer;
+    if (meta.blind_screening === 1) {
+      const verified = await this.resolveMember(input.reviewer, input.memberToken);
+      if (!verified) {
+        // Unverified caller in blind mode gets no reviewer identity (cannot spoof another reviewer's votes!)
+        effectiveReviewer = "";
+      } else {
+        effectiveReviewer = verified.memberName;
+      }
+    }
 
     const members = this.ctx.storage.sql
       .exec<MemberRow>("SELECT member_name, member_orcid, role, joined_at FROM room_members ORDER BY joined_at ASC")
@@ -302,7 +355,7 @@ export class LabRoomDO extends DurableObject<Env> {
         votedAt: v.voted_at,
       }));
 
-    const prismaVotes = filterBlindPrismaVotes(rawVotes, meta.blind_screening === 1, input.reviewer);
+    const prismaVotes = filterBlindPrismaVotes(rawVotes, meta.blind_screening === 1, effectiveReviewer);
 
     return {
       status: "ok",
@@ -322,11 +375,14 @@ export class LabRoomDO extends DurableObject<Env> {
   async syncPublications(input: {
     inviteCode: string;
     memberName: string;
+    memberToken?: string;
     publications: Array<{ id: string; payload: Record<string, unknown> }>;
     now: string;
   }): Promise<{ status: "ok"; syncedCount: number } | { status: "not_found" | "forbidden" }> {
     const meta = await this.verifyInvite(input.inviteCode);
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
+    const member = await this.resolveMember(input.memberName, input.memberToken);
+    if (!member || member.role === "Observer") return { status: "forbidden" };
 
     this.ctx.storage.transactionSync(() => {
       for (const pub of input.publications) {
@@ -339,7 +395,7 @@ export class LabRoomDO extends DurableObject<Env> {
              updated_at = excluded.updated_at`,
           pub.id,
           JSON.stringify(pub.payload),
-          input.memberName,
+          member.memberName,
           input.now
         );
       }
@@ -355,12 +411,15 @@ export class LabRoomDO extends DurableObject<Env> {
 
   async postComment(input: {
     inviteCode: string;
+    memberToken?: string;
     comment: PaperDiscussionCommentDTO;
   }): Promise<{ status: "ok"; id: string } | { status: "not_found" | "forbidden" }> {
     const meta = await this.verifyInvite(input.inviteCode);
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
+    const member = await this.resolveMember(input.comment.authorName, input.memberToken);
+    if (!member || member.role === "Observer") return { status: "forbidden" };
 
-    const c = input.comment;
+    const c = { ...input.comment, authorName: member.memberName };
     // Prevent overwriting another researcher's comment by reusing an existing comment ID
     const existing = this.ctx.storage.sql
       .exec<{ author_name: string }>("SELECT author_name FROM room_comments WHERE id = ?", c.id)
@@ -398,12 +457,15 @@ export class LabRoomDO extends DurableObject<Env> {
 
   async submitPrismaVote(input: {
     inviteCode: string;
+    memberToken?: string;
     vote: PrismaVoteRecord;
   }): Promise<{ status: "ok"; votedAt: string } | { status: "not_found" | "forbidden" }> {
     const meta = await this.verifyInvite(input.inviteCode);
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
+    const member = await this.resolveMember(input.vote.reviewerName, input.memberToken);
+    if (!member || member.role === "Observer") return { status: "forbidden" };
 
-    const v = input.vote;
+    const v = { ...input.vote, reviewerName: member.memberName };
     // Deduplicate reviewer votes case-insensitively and enforce bounded vote ceiling
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
@@ -460,24 +522,37 @@ function makeDOBackend(env: Env): CollabBackend {
     },
     async getSnapshot(input) {
       const roomStub = env.LAB_ROOMS.getByName(`room:${input.roomId}`);
-      return roomStub.fetchSnapshot({ inviteCode: input.inviteCode, reviewer: input.reviewer });
+      return roomStub.fetchSnapshot({
+        inviteCode: input.inviteCode,
+        reviewer: input.reviewer,
+        memberToken: input.memberToken,
+      });
     },
     async syncPublications(input) {
       const roomStub = env.LAB_ROOMS.getByName(`room:${input.roomId}`);
       return roomStub.syncPublications({
         inviteCode: input.inviteCode,
         memberName: input.memberName,
+        memberToken: input.memberToken,
         publications: input.publications,
         now: input.now,
       });
     },
     async postComment(input) {
       const roomStub = env.LAB_ROOMS.getByName(`room:${input.roomId}`);
-      return roomStub.postComment({ inviteCode: input.inviteCode, comment: input.comment });
+      return roomStub.postComment({
+        inviteCode: input.inviteCode,
+        memberToken: input.memberToken,
+        comment: input.comment,
+      });
     },
     async submitPrismaVote(input) {
       const roomStub = env.LAB_ROOMS.getByName(`room:${input.roomId}`);
-      return roomStub.submitPrismaVote({ inviteCode: input.inviteCode, vote: input.vote });
+      return roomStub.submitPrismaVote({
+        inviteCode: input.inviteCode,
+        memberToken: input.memberToken,
+        vote: input.vote,
+      });
     },
   };
 }

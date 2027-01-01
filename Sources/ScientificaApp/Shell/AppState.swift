@@ -1703,7 +1703,7 @@ public final class AppState {
                 let (att, inspection) = try vault.storePDF(data: data, suggestedFilename: url.lastPathComponent, publicationID: pub.id)
                 try store.saveAttachment(att)
                 try store.indexPDFPages(attachmentID: att.id, publicationID: pub.id, pages: inspection.pages)
-                reload()
+                loadAllData()
                 selectedPublicationIDs = [pub.id]
                 openAttachmentInTab(att)
                 statusBanner = "Opened PDF '\(url.lastPathComponent)' natively in PDF Studio (\(inspection.pageCount) pages)."
@@ -1713,7 +1713,7 @@ public final class AppState {
         case .bibliography:
             do {
                 let text = try String(contentsOf: url, encoding: .utf8)
-                let imported = ext == "ris" ? RISCodec.parse(text) : BibTeXCodec.parse(text)
+                let imported = ext == "ris" ? RISCodec.decode(text) : BibTeXCodec.decode(text)
                 for pub in imported { savePublication(pub) }
                 statusBanner = "Imported \(imported.count) reference(s) from \(url.lastPathComponent)."
             } catch {

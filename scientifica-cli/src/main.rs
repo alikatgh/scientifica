@@ -212,7 +212,7 @@ fn main() {
                 encoded, limit
             );
             let out = process::Command::new("curl")
-                .args(["-fsSL", "--max-time", "20", "-A", "Scientifica-CLI/2.8", &url])
+                .args(["-fsSL", "--proto", "=https", "--max-time", "20", "-A", "Scientifica-CLI/6.4", "--", &url])
                 .output()
                 .unwrap_or_else(|e| {
                     eprintln!("Failed to invoke curl for live literature search: {}", e);
@@ -279,6 +279,10 @@ fn main() {
 
                 if download_first && !downloaded {
                     if let Some(ref u) = pdf_url {
+                        if !u.starts_with("https://") {
+                            eprintln!("Skipping non-HTTPS PDF URL: {}", u);
+                            continue;
+                        }
                         let pdf_dir = default_db_path()
                             .parent()
                             .unwrap_or_else(|| Path::new("."))
@@ -295,7 +299,19 @@ fn main() {
                         let citekey = format!("{}{}", if first_author.is_empty() { "paper" } else { &first_author }, year);
                         let dest_pdf = pdf_dir.join(format!("{}.pdf", citekey));
                         let dl = process::Command::new("curl")
-                            .args(["-fsSL", "--max-time", "45", "-A", "Scientifica-CLI/2.8", "-o", &dest_pdf.to_string_lossy(), u])
+                            .args([
+                                "-fsSL",
+                                "--proto",
+                                "=https",
+                                "--max-time",
+                                "45",
+                                "-A",
+                                "Scientifica-CLI/6.4",
+                                "-o",
+                                &dest_pdf.to_string_lossy(),
+                                "--",
+                                u,
+                            ])
                             .status();
                         if dl.map(|s| s.success()).unwrap_or(false) {
                             let bytes = fs::read(&dest_pdf).unwrap_or_default();

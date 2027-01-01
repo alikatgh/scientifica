@@ -19,6 +19,7 @@ public struct LabRoom: Codable, Identifiable, Hashable, Sendable {
     public var memberORCID: String
     public var role: CollabRole
     public var blindScreeningEnabled: Bool
+    public var memberToken: String?
     public var lastSyncedAt: Date?
 
     public init(
@@ -30,6 +31,7 @@ public struct LabRoom: Codable, Identifiable, Hashable, Sendable {
         memberORCID: String = "",
         role: CollabRole = .coAuthor,
         blindScreeningEnabled: Bool = true,
+        memberToken: String? = nil,
         lastSyncedAt: Date? = nil
     ) {
         self.id = id
@@ -40,6 +42,7 @@ public struct LabRoom: Codable, Identifiable, Hashable, Sendable {
         self.memberORCID = memberORCID
         self.role = role
         self.blindScreeningEnabled = blindScreeningEnabled
+        self.memberToken = memberToken
         self.lastSyncedAt = lastSyncedAt
     }
 }

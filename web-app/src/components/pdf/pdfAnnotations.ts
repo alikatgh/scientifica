@@ -344,10 +344,24 @@ export function exportAnnotationsXfdf(annotations: PageAnnotation[], fileName: s
               ? "squiggly"
               : "strikeout";
       const first = ann.rects[0] ?? { x: 0, y: 0, w: 0.1, h: 0.02 };
-      const rectAttr = `${(first.x * 612).toFixed(1)},${((1 - first.y - first.h) * 792).toFixed(1)},${((first.x + first.w) * 612).toFixed(1)},${((1 - first.y) * 792).toFixed(1)}`;
+      const allRects = ann.rects.length > 0 ? ann.rects : [first];
+      const minX = Math.min(...allRects.map(r => r.x));
+      const minY = Math.min(...allRects.map(r => r.y));
+      const maxX = Math.max(...allRects.map(r => r.x + r.w));
+      const maxY = Math.max(...allRects.map(r => r.y + r.h));
+      const rectAttr = `${(minX * 612).toFixed(1)},${((1 - maxY) * 792).toFixed(1)},${(maxX * 612).toFixed(1)},${((1 - minY) * 792).toFixed(1)}`;
+      const coordsAttr = allRects
+        .map(r => {
+          const x1 = (r.x * 612).toFixed(1);
+          const x2 = ((r.x + r.w) * 612).toFixed(1);
+          const yTop = ((1 - r.y) * 792).toFixed(1);
+          const yBot = ((1 - r.y - r.h) * 792).toFixed(1);
+          return `${x1},${yTop},${x2},${yTop},${x1},${yBot},${x2},${yBot}`;
+        })
+        .join(",");
       const body = [ann.quote, ann.note].filter(Boolean).join(" — ");
       rows.push(
-        `    <${tag} page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}"${authorAttr}${dateAttr}><contents>${esc(body)}</contents></${tag}>`
+        `    <${tag} page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}" coords="${coordsAttr}"${authorAttr}${dateAttr}><contents>${esc(body)}</contents></${tag}>`
       );
     } else if (ann.kind === "note") {
       const rx = (ann.x * 612).toFixed(1);
@@ -373,6 +387,28 @@ export function exportAnnotationsXfdf(annotations: PageAnnotation[], fileName: s
       const rectAttr = `${(r.x * 612).toFixed(1)},${((1 - r.y - r.h) * 792).toFixed(1)},${((r.x + r.w) * 612).toFixed(1)},${((1 - r.y) * 792).toFixed(1)}`;
       rows.push(
         `    <stamp page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}" icon="${esc(ann.label)}"${authorAttr}${dateAttr}><contents>${esc(ann.label + (ann.sublabel ? " · " + ann.sublabel : ""))}</contents></stamp>`
+      );
+    } else if (ann.kind === "ellipse") {
+      const r = ann.rect;
+      const rectAttr = `${(r.x * 612).toFixed(1)},${((1 - r.y - r.h) * 792).toFixed(1)},${((r.x + r.w) * 612).toFixed(1)},${((1 - r.y) * 792).toFixed(1)}`;
+      rows.push(
+        `    <circle page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}"${authorAttr}${dateAttr}></circle>`
+      );
+    } else if (ann.kind === "line" || ann.kind === "arrow") {
+      const rx1 = (ann.start.x * 612).toFixed(1);
+      const ry1 = ((1 - ann.start.y) * 792).toFixed(1);
+      const rx2 = (ann.end.x * 612).toFixed(1);
+      const ry2 = ((1 - ann.end.y) * 792).toFixed(1);
+      rows.push(
+        `    <line page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rx1},${ry1},${rx2},${ry2}" start="${rx1},${ry1}" end="${rx2},${ry2}"${ann.kind === "arrow" ? ' tail="OpenArrow"' : ""}${authorAttr}${dateAttr}></line>`
+      );
+    } else if (ann.kind === "ink" && ann.points.length >= 2) {
+      const xs = ann.points.map(p => p.x * 612);
+      const ys = ann.points.map(p => (1 - p.y) * 792);
+      const rectAttr = `${Math.min(...xs).toFixed(1)},${Math.min(...ys).toFixed(1)},${Math.max(...xs).toFixed(1)},${Math.max(...ys).toFixed(1)}`;
+      const gesture = ann.points.map(p => `${(p.x * 612).toFixed(1)},${((1 - p.y) * 792).toFixed(1)}`).join(";");
+      rows.push(
+        `    <ink page="${page0}" color="${colorHex}" name="${esc(ann.id)}" rect="${rectAttr}"${authorAttr}${dateAttr}><inklist><gesture>${gesture}</gesture></inklist></ink>`
       );
     } else if (ann.kind === "measure") {
       const rx = (ann.start.x * 612).toFixed(1);
@@ -417,8 +453,9 @@ function colorFromHex(hex: string): MarkupColor {
  */
 export function importAnnotationsXfdf(xml: string): PageAnnotation[] {
   const out: PageAnnotation[] = [];
+  // Matches BOTH paired <tag ...>...</tag> AND self-closing <tag ... /> without swallowing intervening annotations
   const tagRe =
-    /<(highlight|underline|squiggly|strikeout|text|freetext|square|circle|stamp|line)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+    /<(highlight|underline|squiggly|strikeout|text|freetext|square|circle|stamp|line|ink)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi;
   const attrVal = (attrs: string, name: string): string | undefined => {
     const m = new RegExp(`\\b${name}="([^"]*)"`, "i").exec(attrs);
     return m ? unescapeXml(m[1]!) : undefined;

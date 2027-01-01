@@ -109,8 +109,13 @@ pub fn evaluate_omni_query(raw: &str) -> Option<OmniAnswer> {
             let inferred_dec = parts[1]
                 .split_once('.')
                 .map(|(_, frac)| frac.len() as u32)
-                .unwrap_or(2);
-            let dec = parts.get(3).and_then(|s| s.parse::<u32>().ok()).unwrap_or(inferred_dec);
+                .unwrap_or(2)
+                .min(6);
+            let dec = parts
+                .get(3)
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(inferred_dec)
+                .min(6);
             let (ok, nearest) = grim_test(m, n, dec);
             let p = dec as usize;
             return Some(OmniAnswer {

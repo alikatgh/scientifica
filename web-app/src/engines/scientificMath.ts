@@ -14,6 +14,7 @@ import {
   UNITS,
 } from "./scientificData";
 import { grimmerTest } from "./manuscriptEngine";
+import { formatCitation } from "./parityEngines";
 import type { LabEntry, Publication, RebuttalProject, ScreeningRecord } from "./types";
 
 // MARK: - Special Math Functions (Lanczos lgamma, erf, Acklam inverse normal, regularized incomplete beta)
@@ -48,6 +49,9 @@ export function standardNormalCDF(x: number): number {
 }
 
 export function inverseStandardNormal(p: number): number {
+  if (!Number.isFinite(p) || p < 0 || p > 1) return Number.NaN;
+  if (p === 0) return -Infinity;
+  if (p === 1) return Infinity;
   const c0 = Math.min(1 - 1e-15, Math.max(1e-15, p));
   const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.3577518672690, -30.66479806614716, 2.506628277459239];
   const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
@@ -549,6 +553,39 @@ export interface MannWhitneyResult {
   tieCorrection: number;
 }
 
+function exactMannWhitneyTwoTailedP(n1: number, n2: number, uMin: number): number {
+  const maxU = n1 * n2;
+  const target = Math.floor(uMin + 1e-9);
+  if (target < 0) return 0;
+  // DP: dp[k][u] = number of subsets of size k from (n1+n2) items achieving U-stat = u
+  let dp: Float64Array[] = Array.from({ length: n1 + 1 }, () => new Float64Array(maxU + 1));
+  dp[0]![0] = 1;
+  for (let i = 0; i < n1 + n2; i++) {
+    const next = Array.from({ length: n1 + 1 }, () => new Float64Array(maxU + 1));
+    for (let k = 0; k <= Math.min(i, n1); k++) {
+      const row = dp[k]!;
+      const chosenInB = i - k;
+      for (let u = 0; u <= maxU; u++) {
+        const cnt = row[u]!;
+        if (cnt === 0) continue;
+        // Put item i in group B
+        if (chosenInB < n2) next[k]![u] += cnt;
+        // Put item i in group A (adds `chosenInB` to U_A)
+        if (k < n1 && u + chosenInB <= maxU) next[k + 1]![u + chosenInB] += cnt;
+      }
+    }
+    dp = next;
+  }
+  let total = 0;
+  let tail = 0;
+  const finalRow = dp[n1]!;
+  for (let u = 0; u <= maxU; u++) {
+    total += finalRow[u]!;
+    if (u <= target) tail += finalRow[u]!;
+  }
+  return total > 0 ? Math.min(1, (2 * tail) / total) : 1;
+}
+
 export function mannWhitneyU(rawA: number[], rawB: number[]): MannWhitneyResult | null {
   const a = rawA.filter(Number.isFinite);
   const b = rawB.filter(Number.isFinite);
@@ -560,14 +597,18 @@ export function mannWhitneyU(rawA: number[], rawB: number[]): MannWhitneyResult 
   for (let i = 0; i < n1; i++) rankSumA += ranks[i]!;
   const u1 = rankSumA - (n1 * (n1 + 1)) / 2;
   const u2 = n1 * n2 - u1;
+  const uMin = Math.min(u1, u2);
   const meanU = (n1 * n2) / 2;
   const tieFactor = Math.max(0, 1 - tieCubicSum / (nTot * (nTot * nTot - 1)));
   const varU = ((n1 * n2 * (nTot + 1)) / 12) * tieFactor;
   if (varU <= 1e-15) return null;
   const zScore = (u1 - meanU) / Math.sqrt(varU);
-  const pTwoTailed = Math.min(1, Math.max(0, 2 * (1 - standardNormalCDF(Math.abs(zScore)))));
+  const pTwoTailed =
+    tieCubicSum === 0 && n1 * n2 <= 400
+      ? exactMannWhitneyTwoTailedP(n1, n2, uMin)
+      : Math.min(1, Math.max(0, 2 * (1 - standardNormalCDF(Math.abs(zScore)))));
   const rankBiserialR = Math.max(-1, Math.min(1, (2 * u1) / (n1 * n2) - 1));
-  return { nA: n1, nB: n2, uStat: Math.min(u1, u2), uA: u1, zScore, pTwoTailed, rankBiserialR, tieCorrection: tieFactor };
+  return { nA: n1, nB: n2, uStat: uMin, uA: u1, zScore, pTwoTailed, rankBiserialR, tieCorrection: tieFactor };
 }
 
 export interface RegressionResult {
@@ -812,11 +853,11 @@ export function contingency2x2Exact(aIn: number, bIn: number, cIn: number, dIn: 
   let fisherExactP = chi2PearsonP;
   if (hi >= lo && hi - lo <= 100_000) {
     const logDen = logChooseInt(totalN, c1);
-    const pObs = Math.exp(logChooseInt(r1, a) + logChooseInt(r2, c1 - a) - logDen);
+    const logPObs = logChooseInt(r1, a) + logChooseInt(r2, c1 - a) - logDen;
     let sum = 0;
     for (let k = lo; k <= hi; k++) {
-      const pk = Math.exp(logChooseInt(r1, k) + logChooseInt(r2, c1 - k) - logDen);
-      if (pk <= pObs * (1 + 1e-12) + 1e-15) sum += pk;
+      const logPk = logChooseInt(r1, k) + logChooseInt(r2, c1 - k) - logDen;
+      if (logPk <= logPObs + 1e-12) sum += Math.exp(logPk);
     }
     fisherExactP = Math.min(1, Math.max(0, sum));
   }
@@ -832,9 +873,15 @@ export function contingency2x2Exact(aIn: number, bIn: number, cIn: number, dIn: 
   const orCI95Low = Math.exp(Math.log(oddsRatio) - z * seLnOR);
   const orCI95High = Math.exp(Math.log(oddsRatio) + z * seLnOR);
 
-  const p1c = aa / (aa + bb), p2c = cc / (cc + dd);
+  // Only apply Haldane +0.5 to Risk Ratio when a == 0 or c == 0 (never bias finite RR when b == 0 or d == 0!)
+  const rrZero = a === 0 || c === 0;
+  const ra = rrZero ? a + 0.5 : a;
+  const rb = rrZero ? b + 0.5 : b;
+  const rc = rrZero ? c + 0.5 : c;
+  const rd = rrZero ? d + 0.5 : d;
+  const p1c = ra / (ra + rb), p2c = rc / (rc + rd);
   const riskRatio = p1c / p2c;
-  const seLnRR = Math.sqrt(Math.max(0, (1 / aa - 1 / (aa + bb)) + (1 / cc - 1 / (cc + dd))));
+  const seLnRR = Math.sqrt(Math.max(0, (1 / ra - 1 / (ra + rb)) + (1 / rc - 1 / (rc + rd))));
   const rrCI95Low = Math.exp(Math.log(riskRatio) - z * seLnRR);
   const rrCI95High = Math.exp(Math.log(riskRatio) + z * seLnRR);
 
@@ -900,10 +947,10 @@ export function pairedTWilcoxonBlandAltman(pre: number[], post: number[]): Paire
   const sdDiff = Math.sqrt(Math.max(0, diffs.reduce((s, v) => s + (v - meanDiff) ** 2, 0) / (n - 1)));
   const semDiff = sdDiff / Math.sqrt(n);
   const df = n - 1;
-  const tStat = semDiff > 1e-15 ? meanDiff / semDiff : 0;
+  const tStat = semDiff > 1e-15 ? meanDiff / semDiff : Math.abs(meanDiff) > 1e-15 ? Math.sign(meanDiff) * Infinity : 0;
   const tPTwoTailed = semDiff > 1e-15 ? twoTailedStudentTPValue(Math.abs(tStat), df) : Math.abs(meanDiff) > 1e-15 ? 0 : 1;
   const tCrit = studentTCrit95(df);
-  const cohensDz = sdDiff > 1e-15 ? meanDiff / sdDiff : 0;
+  const cohensDz = sdDiff > 1e-15 ? meanDiff / sdDiff : Math.abs(meanDiff) > 1e-15 ? Math.sign(meanDiff) * Infinity : 0;
 
   const nz = diffs.filter(d => Math.abs(d) > 1e-12);
   const m = nz.length;
@@ -922,6 +969,21 @@ export function pairedTWilcoxonBlandAltman(pre: number[], post: number[]): Paire
       const mag = Math.max(0, Math.abs(delta) - 0.5) / Math.sqrt(varW);
       wZ = delta >= 0 ? mag : -mag;
       wP = Math.min(1, Math.max(0, 1 - erf(Math.abs(wZ) / Math.SQRT2)));
+    }
+    // Exact two-tailed Wilcoxon signed-rank p-value for untied small samples (m <= 20)
+    if (tieCubicSum === 0 && m <= 20) {
+      const maxS = (m * (m + 1)) / 2;
+      const targetW = Math.floor(wStat + 1e-9);
+      const dp = new Float64Array(maxS + 1);
+      dp[0] = 1;
+      for (let r = 1; r <= m; r++) {
+        for (let s = maxS; s >= r; s--) {
+          dp[s] += dp[s - r]!;
+        }
+      }
+      let tail = 0;
+      for (let s = 0; s <= Math.min(targetW, maxS); s++) tail += dp[s]!;
+      wP = Math.min(1, (2 * tail) / 2 ** m);
     }
     rbc = (wPlus - wMinus) / ((m * (m + 1)) / 2);
   }
@@ -1101,32 +1163,51 @@ function parseSegment(s: string): Record<string, number> | null {
 // MARK: - Units & Physics Conversions
 
 export function evaluateInlineConversion(query: string): { result: number; formatted: string } | null {
-  const hasTo = /\s+(?:to|->)\s+/i.test(query);
-  const norm = hasTo ? query.replace(/\s+->\s+/i, " to ") : query.replace(/\s+in\s+/i, " to ");
-  const parts = norm.split(/\s+to\s+/i);
-  if (parts.length !== 2) return null;
-  const lhsRaw = parts[0]!.trim();
+  const trimmed = query.trim();
+  let lhsRaw: string;
+  let toTok: string;
+  const toMatch = /^(.+?)\s+(?:to|->)\s+(.+)$/i.exec(trimmed);
+  if (toMatch) {
+    lhsRaw = toMatch[1]!.trim();
+    toTok = toMatch[2]!.trim();
+  } else {
+    // Split on the LAST ` in ` so "10 in in cm" parses LHS="10 in", RHS="cm"
+    const inMatch = /^(.+)\s+in\s+(\S+(?:\s+\S+)*)$/i.exec(trimmed);
+    if (!inMatch) return null;
+    lhsRaw = inMatch[1]!.trim();
+    toTok = inMatch[2]!.trim();
+  }
   const attachedMatch = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(.+)$/.exec(lhsRaw);
   if (!attachedMatch) return null;
   const val = Number(attachedMatch[1]);
   if (!Number.isFinite(val)) return null;
   const fromTok = attachedMatch[2]!.trim();
-  const toTok = parts[1]!.trim();
 
-  if (fromTok.toLowerCase() === "nm" && toTok.toLowerCase() === "ev" && val > 0) {
+  // Case-sensitive photon wavelength <-> energy shortcut (never hijack nanomolar "nM"!)
+  const isNanometer = fromTok === "nm" || fromTok.toLowerCase() === "nanometer" || fromTok.toLowerCase() === "nanometers";
+  const isElectronvolt = toTok === "eV" || toTok === "ev" || toTok.toLowerCase() === "electronvolt";
+  if (isNanometer && isElectronvolt && val > 0) {
     const ev = 1239.8419843320026 / val;
     return { result: ev, formatted: `${val} nm photon = ${ev.toPrecision(6)} eV` };
   }
-  if (fromTok.toLowerCase() === "ev" && toTok.toLowerCase() === "nm" && val > 0) {
+  const fromIsEv = fromTok === "eV" || fromTok === "ev" || fromTok.toLowerCase() === "electronvolt";
+  const toIsNm = toTok === "nm" || toTok.toLowerCase() === "nanometer" || toTok.toLowerCase() === "nanometers";
+  if (fromIsEv && toIsNm && val > 0) {
     const nm = 1239.8419843320026 / val;
     return { result: nm, formatted: `${val} eV photon = ${nm.toPrecision(6)} nm` };
   }
+  // Case-sensitive match first (distinguishes mW vs MW, mM vs MM, nm vs nM, etc.)
+  // Case-insensitive fallback ONLY for full unit names (length >= 3) or unambiguous non-SI-prefix tokens
   const allMatches = (tok: string) => {
     const exact = UNITS.filter(u => u.symbol === tok || u.aliases.includes(tok));
     if (exact.length > 0) return exact;
     const tl = tok.toLowerCase();
+    // Never case-fold 1-2 char SI-prefixed symbols like "mW"/"MW" or "nM"/"nm"
+    if (tok.length <= 2) {
+      return UNITS.filter(u => u.dimension === "Temperature" && u.aliases.some(a => a.toLowerCase() === tl));
+    }
     return UNITS.filter(
-      u => u.symbol.toLowerCase() === tl || u.aliases.some(a => a.toLowerCase() === tl) || u.name.toLowerCase() === tl
+      u => u.name.toLowerCase() === tl || u.aliases.some(a => a.length >= 3 && a.toLowerCase() === tl)
     );
   };
   const fromCands = allMatches(fromTok);
@@ -1147,11 +1228,14 @@ export function evaluateInlineConversion(query: string): { result: number; forma
   let res: number;
   if (uFrom.dimension === "Temperature") {
     const k = uFrom.symbol === "K" ? val : uFrom.symbol === "°C" ? val + 273.15 : ((val - 32) * 5) / 9 + 273.15;
+    if (k < -1e-9) return null; // Reject unphysical temperatures below 0 K
     res = uTo.symbol === "K" ? k : uTo.symbol === "°C" ? k - 273.15 : ((k - 273.15) * 9) / 5 + 32;
   } else {
     res = val * (uFrom.toBase / uTo.toBase);
   }
-  return { result: res, formatted: `${val} ${uFrom.symbol} = ${Number(res.toPrecision(8))} ${uTo.symbol}` };
+  const dispFrom = uFrom.symbol === "rad_ang" ? "rad" : uFrom.symbol;
+  const dispTo = uTo.symbol === "rad_ang" ? "rad" : uTo.symbol;
+  return { result: res, formatted: `${val} ${dispFrom} = ${Number(res.toPrecision(8))} ${dispTo}` };
 }
 
 // MARK: - Genomics (DNA, Protein, Needleman-Wunsch, qPCR)
@@ -1382,12 +1466,12 @@ export function analyze2x2(tp: number, fp: number, fn: number, tn: number) {
   const lo = Math.max(0, c1 - r2);
   const hi = Math.min(r1, c1);
   if (Number.isInteger(tp) && Number.isInteger(fp) && Number.isInteger(fn) && Number.isInteger(tn) && hi - lo <= 10_000) {
-    const hg = (k: number) => Math.exp(logChoose(r1, k) + logChoose(r2, c1 - k) - logChoose(n, c1));
-    const pObs = hg(tp);
+    const logDen = logChoose(n, c1);
+    const logPObs = logChoose(r1, tp) + logChoose(r2, c1 - tp) - logDen;
     fisherP = 0;
     for (let k = lo; k <= hi; k++) {
-      const pk = hg(k);
-      if (pk <= pObs + 1e-12) fisherP += pk;
+      const logPk = logChoose(r1, k) + logChoose(r2, c1 - k) - logDen;
+      if (logPk <= logPObs + 1e-12) fisherP += Math.exp(logPk);
     }
   } else if (r1 > 0 && r2 > 0 && c1 > 0 && fp + tn > 0) {
     const chi2 = (n * (tp * tn - fp * fn) ** 2) / (r1 * r2 * c1 * (fp + tn));
@@ -1459,12 +1543,12 @@ export function analyzeInfoTheory(rawP: number[], rawQ: number[]) {
     const pi = p[i]!, qi = q[i]!, mi = 0.5 * (pi + qi);
     if (pi > 0) {
       hP -= pi * Math.log2(pi);
-      kl += pi * Math.log2(pi / Math.max(1e-12, qi));
-      js += 0.5 * pi * Math.log2(pi / Math.max(1e-12, mi));
+      kl = qi === 0 ? Infinity : kl + pi * Math.log2(pi / qi);
+      js += 0.5 * pi * Math.log2(pi / mi);
     }
-    if (qi > 0) js += 0.5 * qi * Math.log2(qi / Math.max(1e-12, mi));
+    if (qi > 0) js += 0.5 * qi * Math.log2(qi / mi);
   }
-  return { hP, kl: Math.max(0, kl), js: Math.max(0, js), ppl: 2 ** hP };
+  return { hP, kl: kl === Infinity ? Infinity : Math.max(0, kl), js: Math.max(0, js), ppl: 2 ** hP };
 }
 
 export function estimateTransformerVRAM(paramsB: number, bytesPerWeight = 2, ctx = 8192) {
@@ -1479,20 +1563,27 @@ export function estimateTransformerVRAM(paramsB: number, bytesPerWeight = 2, ctx
   return { weightsGB, kvGB, infGB, loraGB, fullAdamGB };
 }
 
-// MARK: - Web Crypto SHA-256 ELN Witnessing
+// MARK: - Web Crypto SHA-256 ELN Witnessing (Canonical JSON — immune to delimiter injection & locale drift)
 
 export async function canonicalLabEntryHash(entry: LabEntry): Promise<string> {
-  const paramBlob = [...entry.parameters]
-    .sort((a, b) => a.key.localeCompare(b.key))
-    .map(p => `${p.key}=${p.value}|${p.unit}`)
-    .join(";");
-  const canonical = [
-    entry.id, entry.projectCode, entry.title, entry.authorName,
-    entry.hypothesis, entry.hypothesisStatus, entry.protocolSteps, entry.observations,
-    paramBlob,
-    [...entry.supportingPubIDs].sort().join(","),
-    [...entry.contradictingPubIDs].sort().join(","),
-  ].join("\n---\n");
+  const codePointCmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const sortedParams = [...entry.parameters]
+    .sort((a, b) => codePointCmp(a.key, b.key) || codePointCmp(a.value, b.value) || codePointCmp(a.unit, b.unit))
+    .map(p => ({ key: p.key, value: p.value, unit: p.unit }));
+  const canonical = JSON.stringify({
+    v: 2,
+    id: entry.id,
+    projectCode: entry.projectCode,
+    title: entry.title,
+    authorName: entry.authorName,
+    hypothesis: entry.hypothesis,
+    hypothesisStatus: entry.hypothesisStatus,
+    protocolSteps: entry.protocolSteps,
+    observations: entry.observations,
+    parameters: sortedParams,
+    supportingPubIDs: [...entry.supportingPubIDs].sort(codePointCmp),
+    contradictingPubIDs: [...entry.contradictingPubIDs].sort(codePointCmp),
+  });
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
@@ -1500,9 +1591,7 @@ export async function canonicalLabEntryHash(entry: LabEntry): Promise<string> {
 // MARK: - Exporters (BibTeX, Rebuttal LaTeX/MD, Evidence Matrix, PRISMA SVG, CITATION.cff)
 
 export function exportBibTeX(pubs: Publication[]): string {
-  return pubs
-    .map(p => `@article{${p.citekey || p.id.slice(0, 8)},\n  title = {${p.title}},\n  author = {${p.authors}},\n  journal = {${p.venue}},\n  year = {${p.year ?? ""}}${p.doi ? `,\n  doi = {${p.doi}}` : ""}\n}`)
-    .join("\n\n");
+  return pubs.map(p => formatCitation(p, "BibTeX")).join("\n\n");
 }
 
 export function exportRebuttalLaTeX(project: RebuttalProject): string {

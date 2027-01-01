@@ -209,19 +209,57 @@ struct PDFReaderView: View {
                                                     if activeDrawStroke.count > 1 { drawStrokes.append((page: currentPage, pts: activeDrawStroke)) }
                                                     activeDrawStroke = []
                                                 } else if let s = dragStartPt {
-                                                    let w = max(1, geo.size.width), h = max(1, geo.size.height)
-                                                    let nr = NormalizedRect(
-                                                        x: Double(min(s.x, v.location.x) / w),
-                                                        y: Double(min(s.y, v.location.y) / h),
-                                                        width: Double(abs(v.location.x - s.x) / w),
-                                                        height: Double(abs(v.location.y - s.y) / h)
-                                                    )
-                                                    if nr.width > 0.01 && nr.height > 0.01 {
-                                                        drawBoxes.append((page: currentPage, rect: nr, isRedact: drawTool == "redact"))
+                                                    let nr: NormalizedRect
+                                                    let targetPageIndex: Int
+                                                    if let pv = pdfViewRef.pdfView {
+                                                        let toViewPt: (CGPoint) -> CGPoint = { pt in
+                                                            CGPoint(x: pt.x, y: pv.isFlipped ? pt.y : pv.bounds.height - pt.y)
+                                                        }
+                                                        let v1 = toViewPt(s)
+                                                        let v2 = toViewPt(v.location)
+                                                        if let page = pv.page(for: v1, nearest: true) ?? pv.currentPage {
+                                                            let p1 = pv.convert(v1, to: page)
+                                                            let p2 = pv.convert(v2, to: page)
+                                                            let bounds = page.bounds(for: .cropBox)
+                                                            let bw = max(1, bounds.width), bh = max(1, bounds.height)
+                                                            let minX = max(0, min(1, Double((min(p1.x, p2.x) - bounds.minX) / bw)))
+                                                            let maxX = max(0, min(1, Double((max(p1.x, p2.x) - bounds.minX) / bw)))
+                                                            let minY = max(0, min(1, Double((min(p1.y, p2.y) - bounds.minY) / bh)))
+                                                            let maxY = max(0, min(1, Double((max(p1.y, p2.y) - bounds.minY) / bh)))
+                                                            let rawTopY = 1.0 - maxY
+                                                            let rawRect = NormalizedRect(x: minX, y: rawTopY, width: maxX - minX, height: maxY - minY)
+                                                            let rot = ((page.rotation % 360) + 360) % 360
+                                                            switch rot {
+                                                            case 90:
+                                                                nr = NormalizedRect(x: rawRect.y, y: 1.0 - rawRect.x - rawRect.width, width: rawRect.height, height: rawRect.width)
+                                                            case 180:
+                                                                nr = NormalizedRect(x: 1.0 - rawRect.x - rawRect.width, y: 1.0 - rawRect.y - rawRect.height, width: rawRect.width, height: rawRect.height)
+                                                            case 270:
+                                                                nr = NormalizedRect(x: 1.0 - rawRect.y - rawRect.height, y: rawRect.x, width: rawRect.height, height: rawRect.width)
+                                                            default:
+                                                                nr = rawRect
+                                                            }
+                                                            targetPageIndex = pv.document?.index(for: page) ?? max(0, currentPage - 1)
+                                                        } else {
+                                                            dragStartPt = nil; dragCurrentPt = nil
+                                                            return
+                                                        }
+                                                    } else {
+                                                        let w = max(1, geo.size.width), h = max(1, geo.size.height)
+                                                        nr = NormalizedRect(
+                                                            x: Double(min(s.x, v.location.x) / w),
+                                                            y: Double(min(s.y, v.location.y) / h),
+                                                            width: Double(abs(v.location.x - s.x) / w),
+                                                            height: Double(abs(v.location.y - s.y) / h)
+                                                        )
+                                                        targetPageIndex = max(0, currentPage - 1)
+                                                    }
+                                                    if nr.width > 0.005 && nr.height > 0.005 {
+                                                        drawBoxes.append((page: targetPageIndex + 1, rect: nr, isRedact: drawTool == "redact"))
                                                         let rec = PDFAnnotationRecord(
                                                             attachmentID: attachment.id,
                                                             publicationID: attachment.publicationID,
-                                                            pageIndex: max(0, currentPage - 1),
+                                                            pageIndex: targetPageIndex,
                                                             kind: drawTool == "redact" ? .redaction : .rect,
                                                             color: drawTool == "redact" ? .coral : activeColor,
                                                             rects: [nr],

@@ -59,18 +59,25 @@ export function parseBibliographyFromPages(
   pages: Array<{ page: number; text: string }>
 ): ParsedPdfReference[] {
   if (pages.length === 0) return [];
-  // Find the last occurrence of a References heading (avoids Table of Contents hits on page 1)
+  // Find the first genuine References section heading after front matter / TOC
+  // (avoids breaking on the last page's running "REFERENCES" header which would drop pages 1..N-1).
+  const isRefHeading = (t: string) =>
+    REF_HEADING_RE.test(t) ||
+    /(?:^|\n)\s*(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)(?:\s*(?:\n|$)|\s+\[\d+\])/i.test(t) ||
+    /\bREFERENCES\b/.test(t);
   let refStartIdx = -1;
-  for (let i = pages.length - 1; i >= 0; i--) {
+  const minScan = pages.length > 3 ? 1 : 0;
+  for (let i = minScan; i < pages.length; i++) {
     const t = pages[i]!.text;
-    if (
-      REF_HEADING_RE.test(t) ||
-      /\bREFERENCES\b/.test(t) ||
-      /(?:^|\n)\s*(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\b/i.test(t)
-    ) {
+    // Skip Table of Contents pages (dotted leaders + multiple section numbers)
+    if (/(?:table of contents|contents)\b/i.test(t) && /\.{4,}\s*\d+/.test(t)) continue;
+    if (isRefHeading(t)) {
       refStartIdx = i;
       break;
     }
+  }
+  if (refStartIdx < 0 && pages.length > 0 && isRefHeading(pages[0]!.text)) {
+    refStartIdx = 0;
   }
   if (refStartIdx < 0) return [];
 
@@ -126,7 +133,8 @@ export function parseBibliographyFromPages(
       const raw = buf.join(" ").replace(/\s+/g, " ").trim().slice(0, 420);
       buf = [];
       if (raw.length < 20) return;
-      const yearM = raw.match(/\b(19\d{2}|20\d{2})[a-z]?\b/);
+      const yearM = raw.match(/\b((?:19|20)\d{2}[a-z]?)\b/);
+      const yearPure = yearM?.[1]?.slice(0, 4);
       const surnameM = raw.match(/^([A-Z][A-Za-z'-]{1,24})(?:,|\s)/);
       const key = curNum !== undefined ? `num-${curNum}` : `ay-${surnameM?.[1]?.toLowerCase() ?? "ref"}-${yearM?.[1] ?? refs.length}`;
       if (seen.has(key)) return;
@@ -135,7 +143,7 @@ export function parseBibliographyFromPages(
         id: key,
         index: curNum,
         firstAuthorSurname: surnameM?.[1]?.toLowerCase(),
-        year: yearM?.[1],
+        year: yearPure,
         titleGuess: guessRefTitle(raw),
         rawText: raw,
         doi: raw.match(DOI_RE)?.[1]?.replace(/[.,;)]+$/, ""),
@@ -182,15 +190,15 @@ export function resolveInlineCitations(
     }
   };
 
-  // 1. Numeric bracket citations: [12], [1, 4, 7], [2-4], [2–4]
+  // 1. Numeric bracket citations: [12], [1, 4, 7], [2-4], [2–4], [2−4]
   const byIndex = new Map<number, ParsedPdfReference>();
   for (const r of refs) {
     if (r.index !== undefined) byIndex.set(r.index, r);
   }
-  for (const m of selectionText.matchAll(/\[([\d,\s\-–]+)\]/g)) {
+  for (const m of selectionText.matchAll(/\[([\d,\s\-–−]+)\]/g)) {
     for (const part of m[1]!.split(",")) {
       const trimmed = part.trim();
-      const range = trimmed.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+      const range = trimmed.match(/^(\d+)\s*[-–−]\s*(\d+)$/);
       if (range) {
         const a = Number(range[1]);
         const b = Math.min(a + 8, Number(range[2]));
@@ -201,14 +209,20 @@ export function resolveInlineCitations(
     }
   }
 
-  // 2. Author-Year citations: (Vaswani et al., 2017) or Smith & Doe (2021)
-  for (const m of selectionText.matchAll(/\b([A-Z][A-Za-z'-]{1,24})(?:\s+(?:et\s+al\.?|&|and)\s*[A-Za-z'-]*)?[,\s(]+(19\d{2}|20\d{2})\b/g)) {
+  // 2. Author-Year citations: (Vaswani et al., 2017) or Smith & Doe (2021a)
+  const STOP_WORDS = new Set([
+    "in", "from", "since", "during", "after", "before", "between", "until", "by", "on",
+    "at", "to", "for", "the", "a", "an", "table", "figure", "section", "chapter", "year",
+  ]);
+  for (const m of selectionText.matchAll(/\b([A-Z][A-Za-z'-]{1,24})(?:[ \t]+(?:et[ \t]+al\.?|&|and)(?:[ \t]+[A-Z][A-Za-z'-]{1,24})?)?[,\t (]{1,4}((?:19|20)\d{2})[a-z]?\b/g)) {
     const surname = m[1]!.toLowerCase();
+    if (STOP_WORDS.has(surname)) continue;
     const year = m[2]!;
+    const surnameBoundaryRe = new RegExp(`\\b${surname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
     const match = refs.find(
       r =>
         r.year === year &&
-        (r.firstAuthorSurname === surname || r.rawText.toLowerCase().includes(surname))
+        (r.firstAuthorSurname === surname || surnameBoundaryRe.test(r.rawText))
     );
     addRef(match);
   }
@@ -217,20 +231,21 @@ export function resolveInlineCitations(
 }
 
 /**
- * Resolves a selected figure/table mention (`Figure 2`, `Fig. 2`, `Table 1`) to its caption page.
+ * Resolves a selected figure/table mention (`Figure 2`, `Fig. 1.2`, `Table 1`) to its caption page.
  */
 export function resolveFigureOrTableMention(
   selectionText: string,
   pages: Array<{ page: number; text: string }>
 ): FigureTableMatch | null {
-  const m = selectionText.match(/\b(Fig(?:ure|\.)?|Table|Tbl\.?)\s+([S]?\d+[A-Za-z]?)\b/i);
+  const m = selectionText.match(/\b(Fig(?:ure|\.)?|Table|Tbl\.?)\s+([S]?\d+(?:\.\d+)?)[A-Za-z]?\b/i);
   if (!m) return null;
   const isTable = /^t/i.test(m[1]!);
-  const num = m[2]!.replace(/[A-Za-z]$/, "");
+  const num = m[2]!;
+  const escapedNum = num.replace(/\./g, "\\.");
   const kindWord = isTable ? "Table" : "Figure";
   const captionRe = isTable
-    ? new RegExp(`(?:^|\\n)\\s*(?:Table|Tbl\\.?)\\s+${num}\\s*[:.\\-—]`, "i")
-    : new RegExp(`(?:^|\\n)\\s*(?:Figure|Fig\\.?)\\s+${num}\\s*[:.\\-—]`, "i");
+    ? new RegExp(`(?:^|\\n)\\s*(?:Table|Tbl\\.?)\\s+${escapedNum}(?![\\d.])\\s*[:.\\-—]`, "i")
+    : new RegExp(`(?:^|\\n)\\s*(?:Figure|Fig\\.?)\\s+${escapedNum}(?![\\d.])\\s*[:.\\-—]`, "i");
 
   for (const pg of pages) {
     const hit = pg.text.match(captionRe);

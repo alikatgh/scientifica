@@ -97,7 +97,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        incomingIntentUri.value = extractUriFromIntent(intent)
+        if (savedInstanceState == null) {
+            incomingIntentUri.value = extractUriFromIntent(intent)
+        }
         enableEdgeToEdge()
         setContent {
             val systemDark = isSystemInDarkTheme()
@@ -196,17 +198,45 @@ fun ScientificaAndroidApp(
     var elnExportNotice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    // Restore last opened PDF URI when launching cold without an incoming file intent
+    LaunchedEffect(Unit) {
+        if (incomingUri == null && !pdfReaderState.hasOpenDocument) {
+            initialVault.lastPdfUri?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { Uri.parse(raw) }.getOrNull()?.let { savedUri ->
+                    pdfReaderState.openDocument(context, savedUri, scope)
+                }
+            }
+        }
+    }
+
+    // Persist lastPdfUri whenever activeUri updates
+    LaunchedEffect(pdfReaderState.activeUri) {
+        if (pdfReaderState.activeUri != null) {
+            val snapshot = PersistedAndroidState(
+                labNotes = labNotes.toList(),
+                prismaDecisions = papers.associate { it.key to it.decision },
+                researcherName = memberName,
+                lastPdfUri = pdfReaderState.activeUri?.toString()
+            )
+            withContext(Dispatchers.IO) {
+                ScientificaVault.save(context, snapshot)
+            }
+        }
+    }
+
     // Native Android ACTION_VIEW / ACTION_SEND handler: open PDFs directly in NativePdfReaderScreen
     // and inspect scientific extensions (.ipynb, .csv, .tsv, .fasta, .pdb, .sdf, .tex, .bib, .ris, .xfdf)
     LaunchedEffect(incomingUri) {
         val uri = incomingUri ?: return@LaunchedEffect
         onConsumeIncomingUri()
         val mime = context.contentResolver.getType(uri).orEmpty()
-        val displayName = runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0) else null
-            }
-        }.getOrNull() ?: uri.lastPathSegment ?: "document"
+        val displayName = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: uri.lastPathSegment ?: "document"
+        }
 
         val (_, kind) = ScientificFileInspector.detectKind(displayName)
         if (mime == "application/pdf" || kind == ScientificFileKind.PDF) {
@@ -215,7 +245,19 @@ fun ScientificaAndroidApp(
         } else {
             val report = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                    val maxBytes = 8 * 1024 * 1024
+                    val out = java.io.ByteArrayOutputStream()
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (total < maxBytes) {
+                            val n = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                        }
+                    }
+                    val bytes = out.toByteArray()
                     ScientificFileInspector.inspect(displayName, bytes.toString(Charsets.UTF_8), bytes.size)
                 }.getOrNull()
             }
@@ -413,19 +455,22 @@ fun ScientificaAndroidApp(
                     AndroidTab.PRISMA -> {
                         val incCount = papers.count { it.decision == "Include" }
                         val excCount = papers.count { it.decision == "Exclude" }
-                        val kappa = ScientificaEngine.cohensKappa(incCount, 0, 0, excCount)
+                        val pendCount = papers.count { it.decision != "Include" && it.decision != "Exclude" }
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             item(key = "prisma-summary") {
                                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(14.dp)) {
                                         Text(
-                                            "PRISMA 2020 Queue · Included: $incCount · Excluded: $excCount",
+                                            "PRISMA 2020 Queue · Included: $incCount · Excluded: $excCount · Pending: $pendCount",
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
-                                            kappa?.let { String.format(Locale.US, "Paired Cohen's κ = %.2f (saved locally)", it) }
-                                                ?: "Cast Include/Exclude/Maybe votes to compute agreement.",
+                                            if (activeRoom != null) {
+                                                "Connected to Lab Room '${activeRoom!!.name}' — votes sync for dual-reviewer blind Cohen's κ."
+                                            } else {
+                                                "Single-reviewer local triage (saved offline). Join a Lab Room to compute inter-rater Cohen's κ."
+                                            },
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                     }

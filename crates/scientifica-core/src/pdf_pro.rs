@@ -1826,58 +1826,85 @@ fn attach_overlay_stream_to_page(
     s.into_bytes()
 }
 
-/// 1-click Double-Blind PDF Sanitizer:
-/// - Wipes embedded XMP `<x:xmpmeta...>` packet bytes in-place (preserving original offsets)
-/// - Appends an ISO 32000 incremental update stripping `/Info` fields (`/Author`, `/Title`,
-///   `/Creator`, `/Producer`, `/Subject`, `/Keywords`) and removing `/Metadata` & `/OpenAction`.
+/// 1-click Double-Blind PDF Sanitizer (non-incremental clean rewrite):
+/// - Strips `/Info` objects, `/Type /Metadata` / XMP streams, `/OpenAction`, and `/AA` completely
+///   so ZERO author/title/XMP bytes survive in prior incremental revisions or object streams.
 pub fn strip_pdf_metadata_double_blind(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let objs = parse_indirect_objects(bytes)?;
     let root_id = find_catalog_id(&objs).ok_or("Could not locate PDF /Catalog")?;
-    let max_id = objs.keys().copied().max().unwrap_or(1);
+    let mut dropped_ids: BTreeSet<usize> = BTreeSet::new();
 
-    // Wipe any raw XMP metadata XML packet in place with spaces so byte offsets remain intact
-    let mut cleaned_base = bytes.to_vec();
-    if let Some(xmp_start) = find_subsequence(&cleaned_base, b"<x:xmpmeta") {
-        if let Some(xmp_end_rel) = find_subsequence(&cleaned_base[xmp_start..], b"</x:xmpmeta>") {
-            let xmp_end = xmp_start + xmp_end_rel + b"</x:xmpmeta>".len();
-            for byte in &mut cleaned_base[xmp_start..xmp_end] {
-                *byte = b' ';
-            }
+    // Identify /Metadata and /Info indirect objects to drop completely
+    if let Some(cat_body) = objs.get(&root_id) {
+        let cat_s = String::from_utf8_lossy(cat_body);
+        if let Some(meta_id) = parse_ref_after(&cat_s, "/Metadata") {
+            dropped_ids.insert(meta_id);
         }
     }
+    let tail_str = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(8192)..]);
+    if let Some(info_id) = parse_ref_after(&tail_str, "/Info") {
+        dropped_ids.insert(info_id);
+    }
 
-    let mut updates = BTreeMap::new();
-    let new_info_id = max_id + 1;
-    updates.insert(
-        new_info_id,
-        b"<< /Title () /Author () /Subject () /Keywords () /Creator () /Producer () >>".to_vec(),
-    );
-
-    if let Some(cat_body) = objs.get(&root_id) {
-        let mut cat = String::from_utf8_lossy(cat_body).into_owned();
-        for key in ["/Metadata", "/OpenAction"] {
-            if let Some(pos) = cat.find(key) {
-                let rest = &cat[pos + key.len()..];
+    let strip_dict_keys = |raw: &[u8], keys: &[&str]| -> Vec<u8> {
+        let mut s = String::from_utf8_lossy(raw).into_owned();
+        for key in keys {
+            while let Some(pos) = s.find(key) {
+                let rest = &s[pos + key.len()..];
                 let stop = rest
                     .find('/')
                     .into_iter()
                     .chain(rest.find(">>"))
                     .min()
                     .unwrap_or(rest.len());
-                cat.replace_range(pos..pos + key.len() + stop, " ");
+                s.replace_range(pos..pos + key.len() + stop, " ");
             }
         }
-        updates.insert(root_id, cat.into_bytes());
+        s.into_bytes()
+    };
+
+    let mut clean_objs: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    for (&id, body) in &objs {
+        if dropped_ids.contains(&id) {
+            continue;
+        }
+        let head = String::from_utf8_lossy(&body[..body.len().min(384)]);
+        if head.contains("/ObjStm")
+            || head.contains("/XRef")
+            || head.contains("/Type /Metadata")
+            || head.contains("/Type/Metadata")
+            || head.contains("/Subtype /XML")
+            || head.contains("/Subtype/XML")
+        {
+            continue;
+        }
+        // Skip unreferenced legacy /Info dictionaries that only carry metadata keys
+        if !head.contains("/Type ") && !head.contains("/Type/") && !head.contains("stream")
+            && (head.contains("/Author") || head.contains("/Creator") || head.contains("/Producer"))
+        {
+            continue;
+        }
+        if id == root_id {
+            clean_objs.insert(id, strip_dict_keys(body, &["/Metadata", "/OpenAction", "/AA"]));
+        } else if head.contains("/Metadata") || head.contains("/AA") {
+            // Only strip header dict keys cleanly if not a binary stream
+            if !head.contains("stream") {
+                clean_objs.insert(id, strip_dict_keys(body, &["/Metadata", "/AA"]));
+            } else {
+                clean_objs.insert(id, body.clone());
+            }
+        } else {
+            clean_objs.insert(id, body.clone());
+        }
     }
 
-    Ok(finalize_pdf_updates(
-        &cleaned_base,
-        &objs,
-        &updates,
-        root_id,
-        Some(new_info_id),
-        new_info_id + 1,
-    ))
+    let new_info_id = clean_objs.keys().copied().max().unwrap_or(root_id) + 1;
+    clean_objs.insert(
+        new_info_id,
+        b"<< /Title () /Author () /Subject () /Keywords () /Creator () /Producer () >>".to_vec(),
+    );
+
+    Ok(serialize_pdf_objects(&clean_objs, root_id, Some(new_info_id)))
 }
 
 /// Applies a diagonal text watermark onto selected pages via ISO 32000 PDF content stream overlay.
@@ -2382,9 +2409,12 @@ pub fn merge_pdfs(docs: &[&[u8]]) -> Result<Vec<u8>, String> {
             let mut shifted = shift_indirect_refs(body, next_offset);
             if page_set.contains(&old_id) {
                 shifted = inject_dict_entry(&shifted, "/Parent", "2 0 R");
-                all_page_ids.push(new_id);
             }
             merged.insert(new_id, shifted);
+        }
+        // Preserve authentic `/Kids` page order rather than indirect object ID order
+        for &pid in &page_ids {
+            all_page_ids.push(pid + next_offset);
         }
         next_offset += max_doc_id;
     }
@@ -2993,10 +3023,12 @@ fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>
     }
 
     fn tokenize(bytes: &[u8], cmap: &BTreeMap<u32, String>) -> Vec<Tok> {
+        const MAX_TOKENS: usize = 200_000;
+        const MAX_ARRAY_ITEMS: usize = 50_000;
         let mut toks = Vec::new();
         let mut i = 0usize;
         let n = bytes.len();
-        while i < n {
+        while i < n && toks.len() < MAX_TOKENS {
             let b = bytes[i];
             if b.is_ascii_whitespace() {
                 i += 1;
@@ -3011,7 +3043,7 @@ fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>
             if b == b'(' {
                 let (s, next_i) = decode_pdf_literal_string(bytes, i);
                 toks.push(Tok::Str(decode_literal_with_cmap(&s, cmap)));
-                i = next_i;
+                i = next_i.max(i + 1);
                 continue;
             }
             if b == b'<' {
@@ -3030,6 +3062,9 @@ fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>
                             i += 1;
                         }
                     }
+                    if depth > 0 {
+                        i = n;
+                    }
                     continue;
                 }
                 let start = i + 1;
@@ -3045,13 +3080,13 @@ fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>
             if b == b'[' {
                 i += 1;
                 let mut items = Vec::new();
-                while i < n && bytes[i] != b']' {
+                while i < n && bytes[i] != b']' && items.len() < MAX_ARRAY_ITEMS {
                     if bytes[i].is_ascii_whitespace() {
                         i += 1;
                     } else if bytes[i] == b'(' {
                         let (s, next_i) = decode_pdf_literal_string(bytes, i);
                         items.push(Tok::Str(decode_literal_with_cmap(&s, cmap)));
-                        i = next_i;
+                        i = next_i.max(i + 1);
                     } else if bytes[i] == b'<' {
                         let start = i + 1;
                         let mut end = start;
@@ -3060,6 +3095,9 @@ fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>
                         }
                         items.push(Tok::Str(decode_pdf_hex_with_cmap(&bytes[start..end], cmap)));
                         i = (end + 1).min(n);
+                    } else if bytes[i] == b'[' {
+                        // Skip unexpected nested bracket so loop always makes forward progress
+                        i += 1;
                     } else {
                         let start = i;
                         while i < n
@@ -3067,6 +3105,10 @@ fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>
                             && !matches!(bytes[i], b']' | b'(' | b'<' | b'[')
                         {
                             i += 1;
+                        }
+                        if i == start {
+                            i += 1;
+                            continue;
                         }
                         let s = String::from_utf8_lossy(&bytes[start..i]);
                         if let Ok(v) = s.parse::<f64>() {
@@ -3098,6 +3140,10 @@ fn extract_text_from_content_stream(content: &[u8], cmap: &BTreeMap<u32, String>
                 && !matches!(bytes[i], b'/' | b'[' | b']' | b'<' | b'>' | b'(' | b')' | b'%')
             {
                 i += 1;
+            }
+            if i == start {
+                i += 1;
+                continue;
             }
             let word = String::from_utf8_lossy(&bytes[start..i]).into_owned();
             if let Ok(v) = word.parse::<f64>() {
@@ -3699,7 +3745,7 @@ pub fn read_pdf_outlines(bytes: &[u8]) -> Result<Vec<PdfOutlineEntry>, String> {
         let title = extract_pdf_info_field(ibody, "/Title");
         let mut page_num = 1usize;
         if let Some(dpos) = is.find("/Dest").or_else(|| is.find("/D ")) {
-            let slice = &is[dpos..is.len().min(dpos + 96)];
+            let slice: String = is[dpos..].chars().take(96).collect();
             let toks: Vec<&str> = slice
                 .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '<' | '>'))
                 .filter(|t| !t.is_empty())
@@ -5283,5 +5329,22 @@ mod tests {
         assert!(stats.word_count >= 25);
         assert!(stats.heading_count >= 3);
         assert!(stats.doi_count >= 2);
+    }
+
+    #[test]
+    fn forensic_nested_array_tokenizer_terminates_and_double_blind_leaks_zero_author_bytes() {
+        // RST-02: Nested '[' in PDF content stream must never hang tokenize_content_stream and must recover cleanly
+        let malicious_stream = b"BT [(hello) [nested [deep]] (world)] TJ (recovered_text) Tj ET";
+        let extracted = extract_text_from_content_stream(malicious_stream, &BTreeMap::new());
+        assert!(extracted.contains("recovered_text"));
+
+        // RST-03: Double-blind sanitizer must perform clean non-incremental rewrite leaving zero original author bytes
+        let secret_pdf = create_minimal_pdf("Classified Grant", "Dr. Secret_Author_9941", &["Body text"]);
+        assert!(String::from_utf8_lossy(&secret_pdf).contains("Dr. Secret_Author_9941"));
+        let sanitized = strip_pdf_metadata_double_blind(&secret_pdf).expect("strip_pdf_metadata_double_blind");
+        let sanitized_str = String::from_utf8_lossy(&sanitized);
+        assert!(!sanitized_str.contains("Dr. Secret_Author_9941"));
+        assert!(!sanitized_str.contains("Classified Grant"));
+        assert!(sanitized_str.contains("/Author ()"));
     }
 }

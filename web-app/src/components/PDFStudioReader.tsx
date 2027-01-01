@@ -177,6 +177,8 @@ export interface PDFStudioReaderProps {
   pdfBlob: Blob | null;
   highlights: StudioHighlight[];
   jumpToPage?: number | null;
+  onJumpConsumed?: () => void;
+  readerStorageNonce?: number;
   isActive?: boolean;
   researcherName?: string;
   onAttachPDF: (file: File) => Promise<void>;
@@ -409,6 +411,8 @@ export function PDFStudioReader({
   pdfBlob,
   highlights,
   jumpToPage,
+  onJumpConsumed,
+  readerStorageNonce,
   isActive = true,
   researcherName = "Researcher",
   onAttachPDF,
@@ -593,6 +597,10 @@ export function PDFStudioReader({
   const canvasStageRef = useRef<HTMLDivElement | null>(null);
   const onPagesExtractedRef = useRef(onPagesExtracted);
   onPagesExtractedRef.current = onPagesExtracted;
+  const loadedPubIdRef = useRef<string | null>(null);
+  const pubMetaRef = useRef({ citekey: publication.citekey, localPDFName: publication.localPDFName });
+  pubMetaRef.current = { citekey: publication.citekey, localPDFName: publication.localPDFName };
+  const jumpToSearchHitRef = useRef<(idx: number) => void>(() => {});
 
   const stopSpeech = useCallback(() => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -613,15 +621,27 @@ export function PDFStudioReader({
   // Restore & reset per-publication reader state when switching papers
   useEffect(() => {
     stopSpeech();
+    loadedPubIdRef.current = publication.id;
     const restored = loadReaderViewState(publication.id);
     const startPage = restored?.page ?? 1;
     currentPageRef.current = startPage;
     setCurrentPage(startPage);
     setPageInput(String(startPage));
-    if (restored?.zoom) setZoom(restored.zoom);
-    if (restored?.scrollMode) setScrollMode(restored.scrollMode);
-    if (restored?.spreadMode) setSpreadMode(restored.spreadMode);
-    if (restored?.readingTheme) setReadingTheme(restored.readingTheme);
+    setZoom(restored?.zoom ?? 1.25);
+    setScrollMode(restored?.scrollMode ?? "vertical");
+    setSpreadMode(restored?.spreadMode ?? "none");
+    setReadingTheme(restored?.readingTheme ?? "paper");
+    setRotation(0);
+    setScaleCalibration({
+      unitsPerPt: 25.4 / 72,
+      unit: "mm",
+      referenceLabel: "1:1 physical mm",
+    });
+    setLastMeasureSegment(null);
+    setRefTraceStatus({});
+    setSelectedRefIndex(null);
+    setTracingAllRefs(false);
+    setTraceProgress({ checked: 0, total: 0, ready: 0 });
     setNavBackStack([]);
     setNavForwardStack([]);
     setPinnedPage(null);
@@ -647,9 +667,16 @@ export function PDFStudioReader({
     setDocToolsTab(null);
   }, [publication.id, stopSpeech]);
 
-  // Persist reading position & view preferences per publication
+  // Reload annotations & bookmarks from localStorage after external mutation (e.g. duplicate merge)
   useEffect(() => {
-    if (!pdfDoc || numPages <= 0) return;
+    if (!readerStorageNonce) return;
+    setAnnotations(loadPageAnnotations(publication.id));
+    setBookmarks(loadPdfBookmarks(publication.id));
+  }, [readerStorageNonce, publication.id]);
+
+  // Persist reading position & view preferences per publication (guarded against paper-switch race)
+  useEffect(() => {
+    if (!pdfDoc || numPages <= 0 || loadedPubIdRef.current !== publication.id) return;
     saveReaderViewState(publication.id, {
       page: currentPage,
       zoom,
@@ -739,8 +766,18 @@ export function PDFStudioReader({
         );
         setLoadingDoc(false);
 
+        if (clampedStart > 1) {
+          programmaticScrollUntilRef.current = Date.now() + 750;
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              const targetEl = pageElementsRef.current.get(clampedStart);
+              targetEl?.scrollIntoView({ behavior: "auto", block: "start", inline: "nearest" });
+            });
+          });
+        }
+
         // Background outline, pageLabels & document properties extraction (zero render blocking)
-        const fileName = publication.localPDFName || `${publication.citekey || "document"}.pdf`;
+        const fileName = pubMetaRef.current.localPDFName || `${pubMetaRef.current.citekey || "document"}.pdf`;
         Promise.all([
           extractPdfOutline(doc),
           extractPdfProperties(doc, fileName, pdfBlob.size, w, h),
@@ -767,7 +804,7 @@ export function PDFStudioReader({
         loadingTask.destroy().catch(() => {});
       }
     };
-  }, [pdfBlob, publication.citekey, publication.localPDFName]);
+  }, [pdfBlob]);
 
   // Async full-text extraction per page once pdfDoc loads
   useEffect(() => {
@@ -918,50 +955,68 @@ export function PDFStudioReader({
     };
   }, [compareOpen, comparePubId]);
 
-  // P1 FIX: Virtualized visibility + active page tracking WITHOUT tearing down observers on every scroll!
+  // P0 FIX: Virtualized visibility with guaranteed canvas eviction + persistent ratio tracking for tall/zoomed pages
   useEffect(() => {
     const stage = canvasStageRef.current;
     if (!stage || !pdfDoc || numPages <= 0 || scrollMode === "page") return;
 
+    const intersectingPages = new Set<number>();
     const visObserver = new IntersectionObserver(
       entries => {
+        for (const e of entries) {
+          const p = Number((e.target as HTMLElement).dataset.pdfPage);
+          if (!Number.isInteger(p)) continue;
+          if (e.isIntersecting) intersectingPages.add(p);
+          else intersectingPages.delete(p);
+        }
+        const next = new Set<number>(intersectingPages);
+        const cur = currentPageRef.current;
+        for (let k = Math.max(1, cur - 1); k <= Math.min(numPages, cur + 1); k++) {
+          next.add(k);
+        }
         setVisiblePages(prev => {
-          const next = new Set(prev);
-          let changed = false;
-          for (const e of entries) {
-            const p = Number((e.target as HTMLElement).dataset.pdfPage);
-            if (!Number.isInteger(p)) continue;
-            if (e.isIntersecting) {
-              if (!next.has(p)) {
-                next.add(p);
-                changed = true;
+          if (prev.size === next.size) {
+            let same = true;
+            for (const p of next) {
+              if (!prev.has(p)) {
+                same = false;
+                break;
               }
-            } else if (next.size > 6 && Math.abs(p - currentPageRef.current) > 3) {
-              if (next.delete(p)) changed = true;
             }
+            if (same) return prev;
           }
-          return changed ? next : prev;
+          return next;
         });
       },
       { root: stage, rootMargin: "900px 400px" }
     );
 
+    const visibleRatios = new Map<number, number>();
     const activeObserver = new IntersectionObserver(
       entries => {
+        for (const e of entries) {
+          const p = Number((e.target as HTMLElement).dataset.pdfPage);
+          if (!Number.isInteger(p)) continue;
+          if (e.isIntersecting && e.intersectionRatio > 0) {
+            visibleRatios.set(p, e.intersectionRatio);
+          } else {
+            visibleRatios.delete(p);
+          }
+        }
         if (Date.now() < programmaticScrollUntilRef.current) return;
         let bestPage = -1;
         let bestRatio = 0;
-        for (const e of entries) {
-          if (e.isIntersecting && e.intersectionRatio > bestRatio) {
-            bestRatio = e.intersectionRatio;
-            bestPage = Number((e.target as HTMLElement).dataset.pdfPage);
+        for (const [p, ratio] of visibleRatios.entries()) {
+          if (ratio > bestRatio || (ratio === bestRatio && p < bestPage)) {
+            bestRatio = ratio;
+            bestPage = p;
           }
         }
         if (bestPage >= 1 && bestPage <= numPages) {
           setCurrentPage(bestPage);
         }
       },
-      { root: stage, threshold: [0.25, 0.55, 0.8] }
+      { root: stage, threshold: [0.01, 0.1, 0.25, 0.55, 0.8] }
     );
 
     for (const el of pageElementsRef.current.values()) {
@@ -1066,11 +1121,12 @@ export function PDFStudioReader({
     });
   }, [goToPage]);
 
-  // P1 FIX: Respect jumpToPage prop cleanly in continuous scroll mode via goToPage!
+  // P1 FIX: Respect jumpToPage prop cleanly in continuous scroll mode via goToPage and consume!
   useEffect(() => {
     if (jumpToPage == null || numPages <= 0) return;
     goToPage(jumpToPage, true);
-  }, [jumpToPage, numPages, goToPage]);
+    onJumpConsumed?.();
+  }, [jumpToPage, numPages, goToPage, onJumpConsumed]);
 
   const stepPage = useCallback(
     (delta: number) => {
@@ -1178,6 +1234,12 @@ export function PDFStudioReader({
 
   const handleExportAnnotatedPdf = useCallback(async () => {
     if (!pdfBlob) return;
+    if (annotations.some(a => a.kind === "redaction")) {
+      onToast(
+        "Unapplied redaction box(es) present — use 'Apply Redactions' to permanently erase underlying text instead of visual export."
+      );
+      return;
+    }
     setExportingAnnotated(true);
     try {
       const buf = await pdfBlob.arrayBuffer();
@@ -1224,15 +1286,26 @@ export function PDFStudioReader({
         else byPage.set(r.page, [r]);
       }
 
+      const MAX_REDACT_PIXELS = 16_000_000;
       const rasterized = new Map<number, Uint8Array>();
       for (const [pageNum, boxes] of byPage.entries()) {
         const page = await pdfDoc.getPage(pageNum);
-        const vp = page.getViewport({ scale: 200 / 72, rotation: page.rotate || 0 });
+        const baseVp = page.getViewport({ scale: 1, rotation: page.rotate || 0 });
+        let renderScale = 200 / 72;
+        const estPixels = baseVp.width * renderScale * baseVp.height * renderScale;
+        if (estPixels > MAX_REDACT_PIXELS) {
+          renderScale *= Math.sqrt(MAX_REDACT_PIXELS / estPixels);
+        }
+        const vp = page.getViewport({ scale: renderScale, rotation: page.rotate || 0 });
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
         const ctx = canvas.getContext("2d", { alpha: false });
-        if (!ctx) continue;
+        if (!ctx) {
+          canvas.width = 0;
+          canvas.height = 0;
+          throw new Error(`Canvas 2D context unavailable while redacting page ${pageNum}. Aborted safely.`);
+        }
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
@@ -1256,11 +1329,15 @@ export function PDFStudioReader({
         }
 
         const pngBlob = await new Promise<Blob | null>(res => canvas.toBlob(res, "image/png"));
-        if (pngBlob) {
-          rasterized.set(pageNum, new Uint8Array(await pngBlob.arrayBuffer()));
-        }
         canvas.width = 0;
         canvas.height = 0;
+        if (!pngBlob) {
+          throw new Error(`Failed to encode redacted raster PNG for page ${pageNum}. Aborted safely.`);
+        }
+        rasterized.set(pageNum, new Uint8Array(await pngBlob.arrayBuffer()));
+      }
+      if (rasterized.size !== byPage.size) {
+        throw new Error("Incomplete forensic redaction rasterization. Aborted safely.");
       }
 
       const srcBytes = new Uint8Array(await pdfBlob.arrayBuffer());
@@ -1291,6 +1368,8 @@ export function PDFStudioReader({
 
   const handleOrganizeReplace = useCallback(
     async (file: File, ops?: PageOperation[]) => {
+      // Persist the replaced PDF FIRST; only remap annotations/bookmarks if saving succeeds!
+      await onAttachPDF(file);
       if (ops && ops.length > 0) {
         const remappedAnnots = remapAnnotationsAfterOrganize(annotations, ops);
         setAnnotations(remappedAnnots);
@@ -1301,7 +1380,6 @@ export function PDFStudioReader({
         setUndoStack([]);
         setRedoStack([]);
       }
-      await onAttachPDF(file);
     },
     [annotations, bookmarks, publication.id, onAttachPDF]
   );
@@ -1323,10 +1401,20 @@ export function PDFStudioReader({
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g" && searchOpen) {
         e.preventDefault();
-        jumpToSearchHit(e.shiftKey ? activeHitIdx - 1 : activeHitIdx + 1);
+        jumpToSearchHitRef.current(e.shiftKey ? activeHitIdx - 1 : activeHitIdx + 1);
         return;
       }
       if (isTyping) return;
+      if (organizeOpen || docToolsTab !== null || signatureModalOpen || diffModalOpen || propsModalOpen) {
+        if (e.key === "Escape") {
+          setOrganizeOpen(false);
+          setDocToolsTab(null);
+          setSignatureModalOpen(false);
+          setDiffModalOpen(false);
+          setPropsModalOpen(false);
+        }
+        return;
+      }
 
       // Back / Forward jump history (Alt+ArrowLeft / Alt+ArrowRight or ⌘[ / ⌘])
       if ((e.altKey && e.key === "ArrowLeft") || ((e.metaKey || e.ctrlKey) && e.key === "[")) {
@@ -1364,16 +1452,21 @@ export function PDFStudioReader({
         setShortcutsOpen(false);
         return;
       }
-      if (e.key === " " && scrollMode !== "page" && canvasStageRef.current) {
+      if (
+        e.key === " " &&
+        scrollMode !== "page" &&
+        canvasStageRef.current &&
+        !targetEl?.closest("button, a, [role='button'], [role='menuitem'], [tabindex]")
+      ) {
         e.preventDefault();
         const delta = Math.round(canvasStageRef.current.clientHeight * 0.85);
         canvasStageRef.current.scrollBy({ top: e.shiftKey ? -delta : delta, behavior: "smooth" });
         return;
       }
-      if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      if (!e.shiftKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "PageUp")) {
         e.preventDefault();
         stepPage(-1);
-      } else if (e.key === "ArrowRight" || e.key === "PageDown") {
+      } else if (!e.shiftKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowRight" || e.key === "PageDown")) {
         e.preventDefault();
         stepPage(1);
       } else if (e.key === "Home") {
@@ -1411,10 +1504,27 @@ export function PDFStudioReader({
     };
     window.addEventListener("keydown", onWinKey);
     return () => window.removeEventListener("keydown", onWinKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pdfDoc, isActive, stepPage, goToPage, numPages, handleUndo, handleRedo, navigateBack, navigateForward, scrollMode, searchOpen, activeHitIdx]);
+  }, [
+    pdfDoc,
+    isActive,
+    stepPage,
+    goToPage,
+    numPages,
+    handleUndo,
+    handleRedo,
+    navigateBack,
+    navigateForward,
+    scrollMode,
+    searchOpen,
+    activeHitIdx,
+    organizeOpen,
+    docToolsTab,
+    signatureModalOpen,
+    diffModalOpen,
+    propsModalOpen,
+  ]);
 
-  // Selection Popover handler capturing merged & rotation-canonical Range.getClientRects()
+  // Selection Popover handler capturing rotation-canonical merged Range.getClientRects()
   const handleStageMouseUp = useCallback(() => {
     if (tool !== "select") {
       setSelectionPopover(null);
@@ -1432,43 +1542,43 @@ export function PDFStudioReader({
     }
     const anchorEl =
       sel.anchorNode instanceof HTMLElement ? sel.anchorNode : sel.anchorNode?.parentElement ?? null;
-    const pageHost = anchorEl?.closest<HTMLElement>("[data-pdf-page]");
-    if (!pageHost) {
+    const pageBox =
+      anchorEl?.closest<HTMLElement>("[data-pdf-page-box]") ??
+      anchorEl?.closest<HTMLElement>("[data-pdf-page]")?.querySelector<HTMLElement>("[data-pdf-page-box]") ??
+      null;
+    if (!pageBox) {
       setSelectionPopover(null);
       return;
     }
-    const pageNum = Number(pageHost.dataset.pdfPage) || currentPage;
+    const pageNum =
+      Number(pageBox.dataset.pdfPageBox || pageBox.closest<HTMLElement>("[data-pdf-page]")?.dataset.pdfPage) ||
+      currentPage;
     try {
       const range = sel.getRangeAt(0);
       const rect = range.getBoundingClientRect();
-      const pageBox = pageHost.querySelector<HTMLElement>("[data-pdf-page-box]");
-      const rawScreenRects: NormRect[] = [];
-      if (pageBox) {
-        const pb = pageBox.getBoundingClientRect();
-        if (pb.width > 0 && pb.height > 0) {
-          for (const cr of Array.from(range.getClientRects())) {
-            if (cr.width < 1 || cr.height < 1) continue;
-            const x1 = Math.max(pb.left, cr.left);
-            const y1 = Math.max(pb.top, cr.top);
-            const x2 = Math.min(pb.right, cr.right);
-            const y2 = Math.min(pb.bottom, cr.bottom);
-            if (x2 <= x1 || y2 <= y1) continue;
-            const nr: NormRect = {
-              x: (x1 - pb.left) / pb.width,
-              y: (y1 - pb.top) / pb.height,
-              w: (x2 - x1) / pb.width,
-              h: (y2 - y1) / pb.height,
-            };
-            if (nr.w > 0.002 && nr.h > 0.004) {
-              rawScreenRects.push(nr);
-            }
+      const rawCanonicalRects: NormRect[] = [];
+      const pb = pageBox.getBoundingClientRect();
+      if (pb.width > 0 && pb.height > 0) {
+        for (const cr of Array.from(range.getClientRects())) {
+          if (cr.width < 1 || cr.height < 1) continue;
+          const x1 = Math.max(pb.left, cr.left);
+          const y1 = Math.max(pb.top, cr.top);
+          const x2 = Math.min(pb.right, cr.right);
+          const y2 = Math.min(pb.bottom, cr.bottom);
+          if (x2 <= x1 || y2 <= y1) continue;
+          const nr: NormRect = {
+            x: (x1 - pb.left) / pb.width,
+            y: (y1 - pb.top) / pb.height,
+            w: (x2 - x1) / pb.width,
+            h: (y2 - y1) / pb.height,
+          };
+          if (nr.w > 0.002 && nr.h > 0.004) {
+            rawCanonicalRects.push(screenToCanonicalRect(nr, rotation));
           }
         }
       }
-      // P0/P1 FIX: Merge overlapping same-line rects AND convert to canonical unrotated space!
-      const mergedCanonical = mergeSelectionRects(rawScreenRects).map(r =>
-        screenToCanonicalRect(r, rotation)
-      );
+      // P0/P1 FIX: Un-rotate to canonical space BEFORE merging so 90°/270° rotated lines merge accurately!
+      const mergedCanonical = mergeSelectionRects(rawCanonicalRects);
       setSelectionPopover({
         text: text.slice(0, 500),
         page: pageNum,
@@ -1637,7 +1747,7 @@ export function PDFStudioReader({
 
   useEffect(() => {
     setActiveHitIdx(0);
-  }, [searchQuery]);
+  }, [searchQuery, searchCaseSensitive, searchWholeWord]);
 
   const jumpToSearchHit = (idx: number) => {
     if (searchHits.length === 0) return;
@@ -1645,6 +1755,7 @@ export function PDFStudioReader({
     setActiveHitIdx(wrapped);
     goToPage(searchHits[wrapped].page);
   };
+  jumpToSearchHitRef.current = jumpToSearchHit;
 
   // Current page extracted text & reading time estimate
   const currentPageText = useMemo(

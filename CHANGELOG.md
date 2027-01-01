@@ -1,5 +1,21 @@
 # Changelog
 
+## 6.4.0 — 2027-01-01
+
+Multi-Platform Forensic Security, Correctness & Reliability Hardening — fixing 41 P0 and high-impact P1 defects uncovered in our comprehensive adversarial audit across Browser PWA, PDF Studio, Binary PDF Engines, Scientific Math/Parsers, Rust Core/CLI/Desktop/FFI, Apple macOS/iOS/iPadOS, Android Native, and Cloudflare Workers.
+
+### Highlights
+- **PDF Studio & Binary PDF Hardening (`PDFStudioReader.tsx`, `PDFPageTile.tsx`, `pdfExporter.ts`, `pdfGeometry.ts`, `pdf_pro.rs`, `PDFProEngine.swift`, `PdfProEngine.kt`):**
+  - Fixed web text-selection highlight mapping (removed duplicate `data-pdf-page` attribute on `.textLayer`, un-rotated selections before merging rects, restored rotated underline/strikethrough alignment), guaranteed virtualized canvas eviction & visible-page tracking, paper-switch state resets, and keyboard shortcut guards.
+  - Enforced fail-closed 16 MP rasterization caps for forensic redactions, blocked exporting PDFs containing unapplied redaction boxes, rejected encrypted PDFs cleanly, upgraded Double-Blind metadata sanitizers across Web, Rust, Apple, and Android to full non-incremental rewrites stripping `/Info`, `/Metadata` XMP streams, `/OpenAction`, and `/AA` with zero leaked author bytes, and fixed PDF `/Kids` merge ordering, inherited `/MediaBox`/`/Resources`, AcroForm WinAnsi encoding & field clearing, and nested-array content-stream tokenizer termination.
+- **Cloudflare Workers & Client Security (`gateway-worker`, `collab-worker`, `network.ts`, `CollaborationService.swift`, `CollabClient.kt`):**
+  - **Gateway DLP:** Full multiline PEM private-key redaction, linear non-ReDoS patterns, JSON key + query-string DLP scanning (`HTTP 400`), `gzip`/`deflate` stream decompression (`HTTP 415` on unknown encodings), and bounded non-JSON payload checks.
+  - **Lab Rooms & OA Proxy:** Streaming O(1)-RAM `/api/oa-pdf` proxy, pre-2007 arXiv path encoding, per-member cryptographic `memberToken` (`X-Scientifica-Member-Token`), header-only `X-Scientifica-Invite` (rejecting query-string secrets with `HTTP 400`), role & membership enforcement blocking `Observer` writes and blind-screening PRISMA spoofing, and per-IP sliding-window rate limiting. Moved BYOK Gemini API keys from URL `?key=` to the `x-goog-api-key` header.
+- **Scientific Math, File Parsers & ELN Integrity (`scientificMath.ts`, `scientificFiles.ts`, `manuscriptEngine.ts`, `parityEngines.ts`, `manuscript.rs`, `sci_files.rs`, `biostats.rs`, `BioinformaticsAndGenomicsEngine.swift`, `PhysicsConstantsAndUnitEngine.swift`):**
+  - Switched ELN SHA-256 witnessing to recursive canonical JSON key sorting; moved Fisher's exact test to log-gamma space (eliminating overflow for large cohorts); added exact small-`n` untied Mann–Whitney/Wilcoxon distributions and finite RR/ROC bounds; fixed `statcheck` scientific-notation/inequality/domain checks, GRIMMER `n=2,3` realizability, multi-molecule SDF implicit hydrogens & IUPAC inorganic Hill formulas, European semicolon-CSV decimal commas, case-sensitive SI unit prefixes, BibTeX `%` comments & escaped braces, and short-oligo `saltAdjustedTmC`.
+- **Workspace Persistence, Rust Core & Native Apple/Android Reliability (`App.tsx`, `storage.ts`, `LibraryWorkspace.tsx`, `legacy_parity.rs`, `bridge.rs`, `ffi.rs`, `PDFReaderView.swift`, `MobileScreens.swift`, `NativePdfReaderScreen.kt`, `MainActivity.kt`):**
+  - Prevented silent IndexedDB read failures from overwriting user libraries, awaited PDF deletion/copy and full cascade cleanup (including AI threads) on paper merge/delete, fixed Rust UTF-8 char-boundary slicing across `statcheck`/RIS/BibTeX/outlines, wrapped all C-ABI `extern "C"` entrypoints in `catch_unwind`, removed wildcard CORS on `scientifica serve`, enforced HTTPS-only CLI downloads, fixed macOS/iPad/Android PDF canvas coordinate transforms & bounded URI memory reads, and fixed Android `savedInstanceState` intent & Cohen's κ screening logic.
+
 ## 6.3.0 — 2027-01-01
 
 Cross-Library Full-Text PDF Search, Saved Smart Searches, Reciprocal Related Papers, 1-Click Notes-from-Annotations Compiler & True Zero-Warning Lazy `pdf-lib` Code Splitting — closing the final daily-workflow and bundle-efficiency gaps before v7.0 native store distribution.

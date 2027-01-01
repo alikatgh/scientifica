@@ -57,7 +57,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -93,6 +96,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private const val MAX_ANDROID_PDF_BYTES = 64 * 1024 * 1024
+
+private fun readUriBytesBounded(context: Context, uri: Uri, maxBytes: Int = MAX_ANDROID_PDF_BYTES): ByteArray? {
+    return context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IllegalStateException("File exceeds ${maxBytes / (1024 * 1024)} MB safety limit.")
+            }
+            out.write(buf, 0, n)
+        }
+        out.toByteArray()
+    }
+}
 
 private val ReaderTeal = Color(0xFF0F766E)
 
@@ -141,7 +164,8 @@ class NativePdfSession private constructor(
     private val pfd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
     val documentTitle: String,
-    val pageCount: Int
+    val pageCount: Int,
+    private val tempCacheFile: java.io.File? = null
 ) {
     private val renderLock = Any()
 
@@ -304,6 +328,7 @@ class NativePdfSession private constructor(
             synchronized(renderLock) {
                 runCatching { renderer.close() }
                 runCatching { pfd.close() }
+                runCatching { tempCacheFile?.delete() }
             }
         }
     }
@@ -313,27 +338,68 @@ class NativePdfSession private constructor(
 
         suspend fun open(context: Context, uri: Uri): NativePdfSession = withContext(Dispatchers.IO) {
             val title = resolveDisplayName(context, uri)
-            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
-                ?: throw IllegalStateException("Unable to open PDF file descriptor.")
+            // Try direct seekable PFD first; if non-seekable (e.g. Gmail/Drive/Slack content pipe), copy to cacheDir!
+            val directPfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+            if (directPfd != null) {
+                var renderer: PdfRenderer? = null
+                try {
+                    renderer = PdfRenderer(directPfd)
+                    val count = renderer.pageCount
+                    if (count <= 0) throw IllegalStateException("This PDF contains zero readable pages.")
+                    if (!kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.isActive) {
+                        throw CancellationException("PDF open cancelled")
+                    }
+                    return@withContext NativePdfSession(
+                        pfd = directPfd,
+                        renderer = renderer,
+                        documentTitle = title,
+                        pageCount = count
+                    )
+                } catch (c: CancellationException) {
+                    runCatching { renderer?.close() }
+                    runCatching { directPfd.close() }
+                    throw c
+                } catch (_: Throwable) {
+                    runCatching { renderer?.close() }
+                    runCatching { directPfd.close() }
+                }
+            }
+
+            // Fallback: copy bounded content stream into a seekable cache file
+            val tmpFile = java.io.File.createTempFile("scientifica-pdf-", ".pdf", context.cacheDir)
+            var filePfd: ParcelFileDescriptor? = null
             var renderer: PdfRenderer? = null
             try {
-                renderer = PdfRenderer(pfd)
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    tmpFile.outputStream().use { out ->
+                        val buf = ByteArray(32 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > 128L * 1024L * 1024L) {
+                                throw IllegalStateException("PDF exceeds 128 MB mobile memory safety cap.")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                    }
+                } ?: throw IllegalStateException("Unable to read PDF content stream.")
+                filePfd = ParcelFileDescriptor.open(tmpFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                renderer = PdfRenderer(filePfd)
                 val count = renderer.pageCount
-                if (count <= 0) {
-                    throw IllegalStateException("This PDF contains zero readable pages.")
-                }
-                if (!kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.isActive) {
-                    throw CancellationException("PDF open cancelled")
-                }
+                if (count <= 0) throw IllegalStateException("This PDF contains zero readable pages.")
                 NativePdfSession(
-                    pfd = pfd,
+                    pfd = filePfd,
                     renderer = renderer,
                     documentTitle = title,
-                    pageCount = count
+                    pageCount = count,
+                    tempCacheFile = tmpFile
                 )
             } catch (t: Throwable) {
                 runCatching { renderer?.close() }
-                runCatching { pfd.close() }
+                runCatching { filePfd?.close() }
+                runCatching { tmpFile.delete() }
                 throw t
             }
         }
@@ -673,7 +739,7 @@ fun NativePdfReaderScreen(
         } else {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
+                    val bytes = readUriBytesBounded(context, uri) ?: return@runCatching
                     val pages = PdfBinaryProEngine.extractPagesText(bytes)
                     val audit = PdfBinaryProEngine.auditPdfBytes(bytes)
                     withContext(Dispatchers.Main) {
@@ -690,6 +756,12 @@ fun NativePdfReaderScreen(
     var activeMarkupColor by remember { mutableStateOf(PdfAnnotationColor.RED) }
     val pageMarkups = remember { mutableStateListOf<PdfProMarkup>() }
     val pageSignatures = remember { mutableStateMapOf<Int, MutableList<List<PdfNormPoint>>>() }
+
+    // Clear on-page markups & signatures when switching to a different PDF document
+    LaunchedEffect(state.activeUri) {
+        pageMarkups.clear()
+        pageSignatures.clear()
+    }
     var customWatermarkText by remember { mutableStateOf("CONFIDENTIAL - DRAFT") }
     var customBatesPrefix by remember { mutableStateOf("STUDY-") }
     var customCropPct by remember { mutableFloatStateOf(6f) }
@@ -739,8 +811,8 @@ fun NativePdfReaderScreen(
         if (extraUri != null && srcUri != null) {
             scope.launch(Dispatchers.IO) {
                 runCatching {
-                    val a = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read base PDF failed")
-                    val b = context.contentResolver.openInputStream(extraUri)?.use { it.readBytes() } ?: error("Read second PDF failed")
+                    val a = readUriBytesBounded(context, srcUri) ?: error("Read base PDF failed")
+                    val b = readUriBytesBounded(context, extraUri) ?: error("Read second PDF failed")
                     PdfBinaryProEngine.mergePdfs(listOf(a, b))
                 }.onSuccess { merged ->
                     withContext(Dispatchers.Main) {
@@ -776,8 +848,8 @@ fun NativePdfReaderScreen(
         if (v2Uri != null && v1Uri != null) {
             scope.launch(Dispatchers.IO) {
                 runCatching {
-                    val b1 = context.contentResolver.openInputStream(v1Uri)?.use { it.readBytes() } ?: error("Read v1 failed")
-                    val b2 = context.contentResolver.openInputStream(v2Uri)?.use { it.readBytes() } ?: error("Read v2 failed")
+                    val b1 = readUriBytesBounded(context, v1Uri) ?: error("Read v1 failed")
+                    val b2 = readUriBytesBounded(context, v2Uri) ?: error("Read v2 failed")
                     PdfBinaryProEngine.diffPdfBytes(b1, b2)
                 }.onSuccess { diffs ->
                     withContext(Dispatchers.Main) {
@@ -817,7 +889,7 @@ fun NativePdfReaderScreen(
         val stem = state.documentTitle.removeSuffix(".pdf").ifBlank { "paper" }
         scope.launch(Dispatchers.IO) {
             runCatching {
-                val srcBytes = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() }
+                val srcBytes = readUriBytesBounded(context, srcUri)
                     ?: error("Could not read active PDF bytes.")
                 when (action) {
                     "rotate" -> "${stem}-rotated.pdf" to PdfBinaryProEngine.rotatePages(srcBytes, "${state.currentPageIndex + 1}", 90)
@@ -1202,7 +1274,7 @@ fun NativePdfReaderScreen(
                             val srcUri = state.activeUri ?: return@OutlinedButton
                             scope.launch(Dispatchers.IO) {
                                 runCatching {
-                                    val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                    val b = readUriBytesBounded(context, srcUri) ?: error("Read failed")
                                     PdfBinaryProEngine.preflightPdf(b, preflightProfile)
                                 }.onSuccess { rep ->
                                     withContext(Dispatchers.Main) { preflightReport = rep; showPreflightDialog = true }
@@ -1217,7 +1289,7 @@ fun NativePdfReaderScreen(
                             val srcUri = state.activeUri ?: return@OutlinedButton
                             scope.launch(Dispatchers.IO) {
                                 runCatching {
-                                    val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                    val b = readUriBytesBounded(context, srcUri) ?: error("Read failed")
                                     PdfBinaryProEngine.inspectAcroFormFields(b)
                                 }.onSuccess { f ->
                                     withContext(Dispatchers.Main) { acroFormFields = f; showFormsDialog = true }
@@ -1233,7 +1305,7 @@ fun NativePdfReaderScreen(
                         val srcUri = state.activeUri ?: return@OutlinedButton
                         scope.launch(Dispatchers.IO) {
                             runCatching {
-                                val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                val b = readUriBytesBounded(context, srcUri) ?: error("Read failed")
                                 val refs = PdfBinaryProEngine.extractReferences(b)
                                 val st = PdfBinaryProEngine.computeDocumentStats(b)
                                 Triple(refs, st, PdfBinaryProEngine.exportReferencesBibTeX(refs))
@@ -1425,7 +1497,7 @@ fun NativePdfReaderScreen(
                     showOrganizeDialog = false
                     scope.launch(Dispatchers.IO) {
                         runCatching {
-                            val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                            val b = readUriBytesBounded(context, srcUri) ?: error("Read failed")
                             PdfBinaryProEngine.organizePages(b, snapshot)
                         }.onSuccess { out ->
                             withContext(Dispatchers.Main) {
@@ -1501,7 +1573,7 @@ fun NativePdfReaderScreen(
                                     val srcUri = state.activeUri ?: return@FilterChip
                                     scope.launch(Dispatchers.IO) {
                                         runCatching {
-                                            val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                                            val b = readUriBytesBounded(context, srcUri) ?: error("Read failed")
                                             PdfBinaryProEngine.preflightPdf(b, id)
                                         }.onSuccess { r -> withContext(Dispatchers.Main) { preflightReport = r } }
                                     }
@@ -1576,7 +1648,7 @@ fun NativePdfReaderScreen(
                     showFormsDialog = false
                     scope.launch(Dispatchers.IO) {
                         runCatching {
-                            val b = context.contentResolver.openInputStream(srcUri)?.use { it.readBytes() } ?: error("Read failed")
+                            val b = readUriBytesBounded(context, srcUri) ?: error("Read failed")
                             PdfBinaryProEngine.fillAcroForm(b, vals, flat)
                         }.onSuccess { out ->
                             withContext(Dispatchers.Main) {
@@ -1594,6 +1666,7 @@ fun NativePdfReaderScreen(
     if (showSignDialog && state.hasOpenDocument) {
         val draftStrokes = remember { mutableStateListOf<List<Offset>>() }
         val activePts = remember { mutableStateListOf<Offset>() }
+        var signBoxSize by remember { mutableStateOf(IntSize(600, 320)) }
         AlertDialog(
             onDismissRequest = { showSignDialog = false },
             title = { Text("Fill & Sign · p.${state.currentPageIndex + 1}") },
@@ -1607,6 +1680,7 @@ fun NativePdfReaderScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.White)
                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                            .onSizeChanged { if (it.width > 0 && it.height > 0) signBoxSize = it }
                             .pointerInput(Unit) {
                                 detectDragGestures(
                                     onDragStart = { pos -> activePts.clear(); activePts.add(pos) },
@@ -1634,8 +1708,17 @@ fun NativePdfReaderScreen(
                     onClick = {
                         val pageNum = state.currentPageIndex + 1
                         val list = pageSignatures.getOrPut(pageNum) { mutableListOf() }
+                        val boxW = signBoxSize.width.coerceAtLeast(1).toDouble()
+                        val boxH = signBoxSize.height.coerceAtLeast(1).toDouble()
                         for (st in draftStrokes) {
-                            list.add(st.map { pt -> PdfNormPoint(0.56 + (pt.x / 700.0).coerceIn(0.0, 0.36), 0.78 + (pt.y / 1400.0).coerceIn(0.0, 0.14)) })
+                            list.add(
+                                st.map { pt ->
+                                    PdfNormPoint(
+                                        0.56 + ((pt.x / boxW) * 0.36).coerceIn(0.0, 0.36),
+                                        0.78 + ((pt.y / boxH) * 0.14).coerceIn(0.0, 0.14)
+                                    )
+                                }
+                            )
                         }
                         showSignDialog = false
                         proBanner = "Placed signature on p.$pageNum. Tap 'Burn PDF' to export."
@@ -2093,6 +2176,25 @@ private fun PdfPageViewport(
     ) {
         val viewportWidthPx = constraints.maxWidth
         val viewportHeightPx = constraints.maxHeight
+        val padPx = with(LocalDensity.current) { 6.dp.toPx() }
+
+        // Exact fitted + zoomed + panned page bitmap rect inside viewport (1:1 alignment with PdfDocument burn!)
+        val innerW = (viewportWidthPx - padPx * 2f).coerceAtLeast(1f)
+        val innerH = (viewportHeightPx - padPx * 2f).coerceAtLeast(1f)
+        val bmpW = (bitmap?.width ?: 612).coerceAtLeast(1).toFloat()
+        val bmpH = (bitmap?.height ?: 792).coerceAtLeast(1).toFloat()
+        val fitScale = minOf(innerW / bmpW, innerH / bmpH)
+        val baseW = bmpW * fitScale
+        val baseH = bmpH * fitScale
+        val pageLeft = viewportWidthPx / 2f + panOffset.x - (baseW * zoomScale) / 2f
+        val pageTop = viewportHeightPx / 2f + panOffset.y - (baseH * zoomScale) / 2f
+        val pageW = (baseW * zoomScale).coerceAtLeast(1f)
+        val pageH = (baseH * zoomScale).coerceAtLeast(1f)
+
+        fun viewportToPageNorm(pos: Offset): PdfNormPoint = PdfNormPoint(
+            ((pos.x - pageLeft) / pageW).toDouble().coerceIn(0.0, 1.0),
+            ((pos.y - pageTop) / pageH).toDouble().coerceIn(0.0, 1.0)
+        )
 
         LaunchedEffect(viewportWidthPx) {
             if (viewportWidthPx > 0) {
@@ -2111,12 +2213,11 @@ private fun PdfPageViewport(
                     }
                 }
         } else if (activeTool == "stamp") {
-            Modifier.pointerInput(currentPageOneBased, activeTool, viewportWidthPx, viewportHeightPx) {
+            Modifier.pointerInput(currentPageOneBased, activeTool, pageLeft, pageTop, pageW, pageH) {
                 detectTapGestures { tap ->
-                    val w = viewportWidthPx.coerceAtLeast(1).toDouble()
-                    val h = viewportHeightPx.coerceAtLeast(1).toDouble()
-                    val nx = (tap.x / w - 0.13).coerceIn(0.02, 0.72)
-                    val ny = (tap.y / h - 0.03).coerceIn(0.02, 0.90)
+                    val pt = viewportToPageNorm(tap)
+                    val nx = (pt.x - 0.13).coerceIn(0.02, 0.72)
+                    val ny = (pt.y - 0.03).coerceIn(0.02, 0.90)
                     onAddMarkup(
                         PdfProMarkup(
                             id = UUID.randomUUID().toString(),
@@ -2130,10 +2231,10 @@ private fun PdfPageViewport(
                 }
             }
         } else {
-            Modifier.pointerInput(currentPageOneBased, activeTool, viewportWidthPx, viewportHeightPx) {
+            Modifier.pointerInput(currentPageOneBased, activeTool, pageLeft, pageTop, pageW, pageH) {
                 detectDragGestures(
                     onDragStart = { pos ->
-                        val pt = PdfNormPoint((pos.x / viewportWidthPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0), (pos.y / viewportHeightPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0))
+                        val pt = viewportToPageNorm(pos)
                         if (activeTool == "ink") {
                             liveInk.clear(); liveInk.add(pt)
                         } else {
@@ -2142,7 +2243,7 @@ private fun PdfPageViewport(
                     },
                     onDrag = { change, _ ->
                         change.consume()
-                        val pt = PdfNormPoint((change.position.x / viewportWidthPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0), (change.position.y / viewportHeightPx.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0))
+                        val pt = viewportToPageNorm(change.position)
                         if (activeTool == "ink") liveInk.add(pt) else liveBoxEnd = pt
                     },
                     onDragEnd = {
@@ -2200,34 +2301,34 @@ private fun PdfPageViewport(
                         }
                 )
 
-                // Interactive On-Page Vector Markup & Forensic Redaction Overlay
+                // Interactive On-Page Vector Markup & Forensic Redaction Overlay (mapped into exact fitted+zoomed page rect!)
                 if (pageMarkups.isNotEmpty() || pageSignatures.isNotEmpty() || liveInk.size >= 2 || (liveBoxStart != null && liveBoxEnd != null)) {
                     ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-                        val w = size.width
-                        val h = size.height
+                        fun px(nx: Double): Float = pageLeft + (nx * pageW).toFloat()
+                        fun py(ny: Double): Float = pageTop + (ny * pageH).toFloat()
                         for (m in pageMarkups) {
                             val col = m.color.toComposeColor()
                             when (m.kind) {
                                 PdfMarkupKind.INK -> if (m.points.size >= 2) {
                                     val p = Path().apply {
-                                        moveTo((m.points[0].x * w).toFloat(), (m.points[0].y * h).toFloat())
-                                        m.points.drop(1).forEach { lineTo((it.x * w).toFloat(), (it.y * h).toFloat()) }
+                                        moveTo(px(m.points[0].x), py(m.points[0].y))
+                                        m.points.drop(1).forEach { lineTo(px(it.x), py(it.y)) }
                                     }
-                                    drawPath(p, col, style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                    drawPath(p, col, style = Stroke(width = 6f * zoomScale, cap = StrokeCap.Round, join = StrokeJoin.Round))
                                 }
                                 PdfMarkupKind.RECT, PdfMarkupKind.STAMP -> m.rect?.let { r ->
                                     drawRect(
                                         color = col,
-                                        topLeft = Offset((r.x * w).toFloat(), (r.y * h).toFloat()),
-                                        size = Size((r.w * w).toFloat(), (r.h * h).toFloat()),
-                                        style = Stroke(width = 5f)
+                                        topLeft = Offset(px(r.x), py(r.y)),
+                                        size = Size((r.w * pageW).toFloat(), (r.h * pageH).toFloat()),
+                                        style = Stroke(width = 5f * zoomScale)
                                     )
                                 }
                                 PdfMarkupKind.REDACTION -> m.rect?.let { r ->
                                     drawRect(
                                         color = Color(0xE608090B),
-                                        topLeft = Offset((r.x * w).toFloat(), (r.y * h).toFloat()),
-                                        size = Size((r.w * w).toFloat(), (r.h * h).toFloat())
+                                        topLeft = Offset(px(r.x), py(r.y)),
+                                        size = Size((r.w * pageW).toFloat(), (r.h * pageH).toFloat())
                                     )
                                 }
                                 else -> {}
@@ -2236,25 +2337,25 @@ private fun PdfPageViewport(
                         for (sig in pageSignatures) {
                             if (sig.size < 2) continue
                             val p = Path().apply {
-                                moveTo((sig[0].x * w).toFloat(), (sig[0].y * h).toFloat())
-                                sig.drop(1).forEach { lineTo((it.x * w).toFloat(), (it.y * h).toFloat()) }
+                                moveTo(px(sig[0].x), py(sig[0].y))
+                                sig.drop(1).forEach { lineTo(px(it.x), py(it.y)) }
                             }
-                            drawPath(p, Color(0xFF14171C), style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(p, Color(0xFF14171C), style = Stroke(width = 5f * zoomScale, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
                         if (liveInk.size >= 2) {
                             val p = Path().apply {
-                                moveTo((liveInk[0].x * w).toFloat(), (liveInk[0].y * h).toFloat())
-                                liveInk.drop(1).forEach { lineTo((it.x * w).toFloat(), (it.y * h).toFloat()) }
+                                moveTo(px(liveInk[0].x), py(liveInk[0].y))
+                                liveInk.drop(1).forEach { lineTo(px(it.x), py(it.y)) }
                             }
-                            drawPath(p, activeMarkupColor.toComposeColor(), style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(p, activeMarkupColor.toComposeColor(), style = Stroke(width = 6f * zoomScale, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
                         if (liveBoxStart != null && liveBoxEnd != null) {
                             val s = liveBoxStart!!; val e = liveBoxEnd!!
                             drawRect(
                                 color = if (activeTool == "redact") Color(0x88DC2626) else activeMarkupColor.toComposeColor(),
-                                topLeft = Offset((minOf(s.x, e.x) * w).toFloat(), (minOf(s.y, e.y) * h).toFloat()),
-                                size = Size((kotlin.math.abs(e.x - s.x) * w).toFloat(), (kotlin.math.abs(e.y - s.y) * h).toFloat()),
-                                style = Stroke(width = 4f)
+                                topLeft = Offset(px(minOf(s.x, e.x)), py(minOf(s.y, e.y))),
+                                size = Size((kotlin.math.abs(e.x - s.x) * pageW).toFloat(), (kotlin.math.abs(e.y - s.y) * pageH).toFloat()),
+                                style = Stroke(width = 4f * zoomScale)
                             )
                         }
                     }

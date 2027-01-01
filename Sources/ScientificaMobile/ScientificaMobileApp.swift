@@ -152,7 +152,7 @@ public final class MobileAppState {
                 statusMessage = "Opened PDF '\(url.lastPathComponent)' locally."
             }
         } else if kind == .bibliography, let text = try? String(contentsOf: url, encoding: .utf8) {
-            let pubs = ext == "ris" ? RISCodec.parse(text) : BibTeXCodec.parse(text)
+            let pubs = ext == "ris" ? RISCodec.decode(text) : BibTeXCodec.decode(text)
             for p in pubs { try? store.savePublication(p) }
             reload()
             statusMessage = "Imported \(pubs.count) reference(s) from \(url.lastPathComponent)."

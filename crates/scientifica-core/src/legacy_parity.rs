@@ -34,41 +34,53 @@ pub struct ZoteroImportReport {
     pub warnings: Vec<String>,
 }
 
-/// Safely imports a Zotero `zotero.sqlite` database by copying it to a temporary snapshot
-/// and opening strictly `SQLITE_OPEN_READ_ONLY` so live Zotero sessions are never locked or modified.
+/// Safely imports a Zotero `zotero.sqlite` database by copying it + WAL sidecar to an isolated
+/// temporary snapshot and opening with `PRAGMA query_only = ON` so live Zotero sessions are never locked or modified.
 pub fn import_zotero_sqlite(zotero_db_path: &Path) -> Result<ZoteroImportReport, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SNAP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     if !zotero_db_path.is_file() {
         return Err(format!("Zotero database not found: {}", zotero_db_path.display()));
     }
+    let seq = SNAP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_dir = std::env::temp_dir().join(format!(
-        "scientifica-zotero-snap-{}",
+        "scientifica-zotero-snap-{}-{}-{}",
+        std::process::id(),
+        seq,
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("Snapshot dir error: {}", e))?;
+    let _guard = TempDirGuard(tmp_dir.clone());
     let snap_path = tmp_dir.join("zotero.sqlite");
     std::fs::copy(zotero_db_path, &snap_path).map_err(|e| format!("Snapshot copy error: {}", e))?;
-    // Copy WAL/SHM sidecars if present so uncommitted Zotero writes are visible cleanly
-    for ext in ["-wal", "-shm"] {
-        let sidecar = Path::new(&format!("{}{}", zotero_db_path.display(), ext)).to_path_buf();
-        if sidecar.is_file() {
-            let _ = std::fs::copy(&sidecar, tmp_dir.join(format!("zotero.sqlite{}", ext)));
-        }
+    // Copy ONLY -wal (never -shm) so SQLite cleanly rebuilds shared-memory index on our isolated copy
+    let wal_sidecar = Path::new(&format!("{}-wal", zotero_db_path.display())).to_path_buf();
+    if wal_sidecar.is_file() {
+        let _ = std::fs::copy(&wal_sidecar, tmp_dir.join("zotero.sqlite-wal"));
     }
 
-    let result = read_zotero_snapshot(&snap_path, zotero_db_path);
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-    result
+    read_zotero_snapshot(&snap_path, zotero_db_path)
 }
 
 fn read_zotero_snapshot(snap_path: &Path, original_path: &Path) -> Result<ZoteroImportReport, String> {
+    // Open isolated snapshot copy read-write + query_only=ON so WAL frames recover cleanly without mutating live Zotero DB
     let conn = Connection::open_with_flags(
         snap_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("Could not open Zotero SQLite snapshot: {}", e))?;
+    let _ = conn.execute_batch("PRAGMA query_only = ON;");
 
     let mut warnings: Vec<String> = Vec::new();
     let table_exists = |name: &str| -> bool {
@@ -264,7 +276,19 @@ fn read_zotero_snapshot(snap_path: &Path, original_path: &Path) -> Result<Zotero
                             || raw_path.to_lowercase().ends_with(".pdf");
                         if is_pdf && !parent_pdf_path.contains_key(&pid) {
                             let resolved = if let Some(rel) = raw_path.strip_prefix("storage:") {
-                                zotero_storage_dir.join(&key).join(rel).display().to_string()
+                                // Sanitize storage key & filename against path traversal (`..`, absolute paths)
+                                let safe_key: String = key
+                                    .chars()
+                                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                                    .collect();
+                                let safe_rel = Path::new(rel)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("");
+                                if safe_key.is_empty() || safe_rel.is_empty() {
+                                    continue;
+                                }
+                                zotero_storage_dir.join(safe_key).join(safe_rel).display().to_string()
                             } else if !raw_path.is_empty() {
                                 raw_path
                             } else {
@@ -396,10 +420,10 @@ fn read_zotero_snapshot(snap_path: &Path, original_path: &Path) -> Result<Zotero
     // Import PDF annotations (highlights & sticky notes from Zotero 6/7 `itemAnnotations`)
     let mut highlights: Vec<PdfHighlight> = Vec::new();
     if table_exists("itemAnnotations") {
-        if let Ok(mut ast) = conn.prepare(
-            "SELECT itemID, parentItemID, COALESCE(text, ''), COALESCE(comment, ''), COALESCE(color, '#ffd400'), COALESCE(pageLabel, '1')
-             FROM itemAnnotations",
-        ) {
+        let query_with_pos = "SELECT itemID, parentItemID, COALESCE(text, ''), COALESCE(comment, ''), COALESCE(color, '#ffd400'), COALESCE(pageLabel, '1'), COALESCE(position, '') FROM itemAnnotations";
+        let query_fallback = "SELECT itemID, parentItemID, COALESCE(text, ''), COALESCE(comment, ''), COALESCE(color, '#ffd400'), COALESCE(pageLabel, '1'), '' FROM itemAnnotations";
+        let stmt_res = conn.prepare(query_with_pos).or_else(|_| conn.prepare(query_fallback));
+        if let Ok(mut ast) = stmt_res {
             if let Ok(rows) = ast.query_map([], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -408,9 +432,10 @@ fn read_zotero_snapshot(snap_path: &Path, original_path: &Path) -> Result<Zotero
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
                 ))
             }) {
-                for (ann_id, att_id, quote, note, hex_color, page_label) in rows.flatten() {
+                for (ann_id, att_id, quote, note, hex_color, page_label, pos_json) in rows.flatten() {
                     if deleted_ids.contains(&ann_id) || (quote.trim().is_empty() && note.trim().is_empty()) {
                         continue;
                     }
@@ -420,12 +445,18 @@ fn read_zotero_snapshot(snap_path: &Path, original_path: &Path) -> Result<Zotero
                     let Some(pub_id) = item_to_pub_id.get(&parent_item_id) else {
                         continue;
                     };
-                    let page_index = page_label
-                        .trim()
-                        .parse::<usize>()
+                    let pos_page_idx = serde_json::from_str::<serde_json::Value>(&pos_json)
                         .ok()
-                        .and_then(|p| p.checked_sub(1))
-                        .unwrap_or(0);
+                        .and_then(|v| v.get("pageIndex").and_then(|p| p.as_u64()))
+                        .map(|p| p as usize);
+                    let page_index = pos_page_idx.unwrap_or_else(|| {
+                        page_label
+                            .trim()
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|p| p.checked_sub(1))
+                            .unwrap_or(0)
+                    });
                     let color = map_zotero_hex_to_color(&hex_color);
                     highlights.push(PdfHighlight {
                         id: format!("zot-ann-{}", ann_id),

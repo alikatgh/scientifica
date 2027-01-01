@@ -119,6 +119,7 @@ export interface LabRoom {
   id: string;
   name: string;
   inviteCode: string;
+  memberToken?: string;
   serverBaseURL: string;
   memberName: string;
   memberORCID: string;

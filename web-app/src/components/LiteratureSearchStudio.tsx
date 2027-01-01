@@ -84,12 +84,26 @@ export function LiteratureSearchStudio({
   }, [initialQuery]);
 
   const findExistingMatch = (hit: LiteratureSearchResult): Publication | undefined => {
-    const hitDoi = hit.doi?.toLowerCase();
-    const hitArxiv = hit.arxivID?.toLowerCase();
+    const normDoi = (d?: string) =>
+      d
+        ?.trim()
+        .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+        .replace(/^doi:\s*/i, "")
+        .toLowerCase();
+    const normArxiv = (a?: string) =>
+      a
+        ?.trim()
+        .replace(/^arXiv:\s*/i, "")
+        .replace(/v\d+$/i, "")
+        .toLowerCase();
+    const hitDoi = normDoi(hit.doi);
+    const hitArxiv = normArxiv(hit.arxivID);
     const hitTitle = hit.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     return publications.find(p => {
-      if (hitDoi && p.doi?.toLowerCase() === hitDoi) return true;
-      if (hitArxiv && p.arxivID?.toLowerCase() === hitArxiv) return true;
+      const pDoi = normDoi(p.doi);
+      const pArxiv = normArxiv(p.arxivID);
+      if (hitDoi && pDoi && pDoi === hitDoi) return true;
+      if (hitArxiv && pArxiv && pArxiv === hitArxiv) return true;
       const pTitle = p.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
       return pTitle.length > 12 && pTitle === hitTitle;
     });

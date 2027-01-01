@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 6.4: Multi-Platform Security, PDF Integrity &amp; Scientific Correctness Hardening</title>
+  <meta name="description" content="Scientifica 6.4 remediates 41 critical defects across Browser PWA, PDF Studio, Binary PDF engines, Scientific Math &amp; File Parsers, Rust Core/CLI/Desktop, macOS/iOS, Android, and Cloudflare Workers.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.4.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 6.4: Multi-Platform Security, PDF Integrity &amp; Scientific Correctness Hardening</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-01">January 1, 2027</time>
+        <strong>v6.4.0</strong>
+        <span>Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 6.4 is a dedicated engineering hardening release following a full multi-platform forensic audit of every runtime &mdash; Browser PWA, Rust Core/CLI/Desktop/FFI, macOS/iOS/iPadOS Swift Core, Android Kotlin/Compose, and our Cloudflare Workers. Rather than adding new surfaces, v6.4 eliminates 41 critical defects across PDF markup geometry, forensic redaction and anonymization, edge security, statistical precision, and local workspace persistence.
+      </p>
+
+      <h2>What Ships in Scientifica 6.4</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>PDF Studio Markup Geometry &amp; Binary PDF Guarantees</dt>
+          <dd>Fixed text-selection highlight anchoring in <code>PDFStudioReader</code> (removing duplicate page attributes on the text layer and un-rotating coordinates before merging rects), aligned rotated underlines and strikethroughs, guaranteed virtualized canvas eviction on large PDFs, enforced fail-closed 16 MP rasterization caps during forensic redaction, and blocked exporting PDFs that still contain unapplied redaction boxes. Double-blind metadata sanitizers across Web, Rust, Apple, and Android now perform clean non-incremental rewrites stripping <code>/Info</code>, XMP <code>/Metadata</code> streams, <code>/OpenAction</code>, and <code>/AA</code> so zero residual author bytes survive.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Zero-Trust Gateway DLP &amp; Lab Room Access Control</dt>
+          <dd>Upgraded the institutional DLP Gateway with complete multiline PEM private-key redaction, linear non-ReDoS regex patterns, JSON-key and URL query-string scanning, and <code>gzip</code>/<code>deflate</code> payload decompression. Hardened Lab Rooms with per-member cryptographic <code>X-Scientifica-Member-Token</code> headers, header-only <code>X-Scientifica-Invite</code> (rejecting URL query secrets with <code>HTTP 400</code>), server-side role checks blocking <code>Observer</code> writes and blind PRISMA spoofing, per-IP sliding-window rate limits, and O(1)-RAM Open-Access PDF streaming. BYOK Google Gemini keys now transmit strictly via the <code>x-goog-api-key</code> header.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Statistical Precision, Chemical/Data Parsers &amp; Canonical ELN Witnessing</dt>
+          <dd>Switched Electronic Lab Notebook SHA-256 sealing to recursive canonical sorted JSON, moved Fisher's exact test to log-gamma space to prevent factorial overflow on large cohorts, added exact small-<em>n</em> Mann&ndash;Whitney U and Wilcoxon distributions, fixed <code>statcheck</code> scientific-notation and inequality comparisons, repaired GRIMMER <code>n=2,3</code> integer realizability, added implicit-hydrogen &amp; IUPAC inorganic Hill formulas for multi-molecule SDF files, fixed European semicolon-CSV decimal parsing, enforced case-sensitive SI unit prefixes, and repaired short-oligonucleotide <code>saltAdjustedTmC</code>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Workspace Durability, Rust UTF-8 Safety &amp; Native Touch/Drag Precision</dt>
+          <dd>Protected browser IndexedDB workspaces from being overwritten after transient read errors, fixed full cascade cleanup (including local AI threads) when merging or deleting papers, fixed multi-byte UTF-8 char-boundary handling across Rust <code>statcheck</code>, RIS, BibTeX, and PDF outlines, wrapped every C-ABI <code>extern "C"</code> entrypoint in <code>catch_unwind</code>, removed wildcard CORS on <code>scientifica serve</code>, enforced HTTPS-only CLI downloads, and fixed macOS/iPad/Android PDF annotation coordinate transforms and bounded URI reads.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v6.4.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

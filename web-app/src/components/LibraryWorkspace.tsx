@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   FileText,
   Star,
@@ -51,7 +51,7 @@ import {
   searchPdfFulltextIndex,
 } from "../engines/legacyParity";
 import type { AIStagedContextItem } from "../services/network";
-import { downloadTextFile, loadPDFBlob, savePDFBlob, savePdfFulltext } from "../services/storage";
+import { deletePdfFulltext, downloadTextFile, loadPDFBlob, savePDFBlob, savePdfFulltext } from "../services/storage";
 import { PDFStudioReader } from "./PDFStudioReader";
 
 const BYOKScientificAIPanel = lazy(() =>
@@ -78,7 +78,9 @@ interface Props {
   onAddHighlight: (h: PDFHighlight) => void;
   onDeleteHighlight: (id: string) => void;
   openPdfNonce?: number;
+  readerStorageNonce?: number;
   jumpToPageRequest?: { pubID: string; page: number; nonce: number } | null;
+  onJumpToPageConsumed?: () => void;
   fulltextIndex?: FulltextIndexedPaper[];
   onFulltextIndexed?: (entry: FulltextIndexedPaper) => void;
   savedSearches?: SavedSmartSearch[];
@@ -110,7 +112,9 @@ export function LibraryWorkspace({
   onAddHighlight,
   onDeleteHighlight,
   openPdfNonce,
+  readerStorageNonce,
   jumpToPageRequest,
+  onJumpToPageConsumed,
   fulltextIndex = [],
   onFulltextIndexed,
   savedSearches = [],
@@ -181,7 +185,12 @@ export function LibraryWorkspace({
           localPDFName: file.name,
           createdAt: new Date().toISOString(),
         };
-        await savePDFBlob(newPub.id, file);
+        try {
+          await savePDFBlob(newPub.id, file);
+        } catch (err) {
+          onToast(`Could not save PDF locally: ${err instanceof Error ? err.message : String(err)}`);
+          continue;
+        }
         justAttachedRef.current = { id: newPub.id, blob: file };
         onAddPub(newPub);
         onSelect(newPub.id);
@@ -197,54 +206,73 @@ export function LibraryWorkspace({
     }
   };
 
-  const activeCollection = filter.startsWith("col:")
-    ? collections.find(c => c.id === filter.slice(4)) ?? null
-    : null;
-
-  const duplicateGroups = detectDuplicateGroups(publications);
-  const duplicatePubIdSet = new Set(duplicateGroups.flatMap(g => g.publications.map(p => p.id)));
-  const highlightCounts = new Map<string, number>();
-  for (const h of highlights) {
-    highlightCounts.set(h.publicationID, (highlightCounts.get(h.publicationID) ?? 0) + 1);
-  }
-  const pdfAttachedCount = publications.filter(p => p.hasLocalPDF).length;
-  const annotatedCount = publications.filter(p => (highlightCounts.get(p.id) ?? 0) > 0).length;
-  const flaggedCount = publications.filter(p => p.integrityStatus === "retracted" || p.integrityStatus === "concern").length;
-
-  const fulltextHitByPub = new Map(
-    searchPdfFulltextIndex(fulltextIndex, search, 60).map(h => [h.pubID, h])
+  const activeCollection = useMemo(
+    () => (filter.startsWith("col:") ? collections.find(c => c.id === filter.slice(4)) ?? null : null),
+    [filter, collections]
   );
 
-  const filtered = publications
-    .filter(p => {
-      if (filter === "favorites" && !p.isFavorite) return false;
-      if (filter === "queue" && !p.inReadingQueue) return false;
-      if (activeCollection && !activeCollection.publicationIDs.includes(p.id)) return false;
-      if (showDuplicatesOnly && !duplicatePubIdSet.has(p.id)) return false;
-      if (facet === "has-pdf" && !p.hasLocalPDF) return false;
-      if (facet === "no-pdf" && p.hasLocalPDF) return false;
-      if (facet === "annotated" && (highlightCounts.get(p.id) ?? 0) === 0) return false;
-      if (facet === "flagged" && p.integrityStatus !== "retracted" && p.integrityStatus !== "concern") return false;
-      const q = search.trim().toLowerCase();
-      if (!q) return true;
-      return (
-        p.title.toLowerCase().includes(q) ||
-        p.authors.toLowerCase().includes(q) ||
-        p.venue.toLowerCase().includes(q) ||
-        p.citekey.toLowerCase().includes(q) ||
-        p.tags.some(t => t.toLowerCase().includes(q)) ||
-        fulltextHitByPub.has(p.id)
-      );
-    })
-    .sort((a, b) => {
-      if (sortBy === "year-desc") return (b.year ?? -9999) - (a.year ?? -9999);
-      if (sortBy === "year-asc") return (a.year ?? 9999) - (b.year ?? 9999);
-      if (sortBy === "title") return a.title.localeCompare(b.title);
-      if (sortBy === "highlights") return (highlightCounts.get(b.id) ?? 0) - (highlightCounts.get(a.id) ?? 0);
-      return 0;
-    });
+  const duplicateGroups = useMemo(() => detectDuplicateGroups(publications), [publications]);
+  const duplicatePubIdSet = useMemo(
+    () => new Set(duplicateGroups.flatMap(g => g.publications.map(p => p.id))),
+    [duplicateGroups]
+  );
+  const highlightCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const h of highlights) {
+      map.set(h.publicationID, (map.get(h.publicationID) ?? 0) + 1);
+    }
+    return map;
+  }, [highlights]);
+  const pdfAttachedCount = useMemo(() => publications.filter(p => p.hasLocalPDF).length, [publications]);
+  const annotatedCount = useMemo(
+    () => publications.filter(p => (highlightCounts.get(p.id) ?? 0) > 0).length,
+    [publications, highlightCounts]
+  );
+  const flaggedCount = useMemo(
+    () => publications.filter(p => p.integrityStatus === "retracted" || p.integrityStatus === "concern").length,
+    [publications]
+  );
 
-  const selected = publications.find(p => p.id === selectedID) ?? filtered[0] ?? null;
+  const fulltextHitByPub = useMemo(
+    () => new Map(searchPdfFulltextIndex(fulltextIndex, search, 60).map(h => [h.pubID, h])),
+    [fulltextIndex, search]
+  );
+
+  const filtered = useMemo(
+    () =>
+      publications
+        .filter(p => {
+          if (filter === "favorites" && !p.isFavorite) return false;
+          if (filter === "queue" && !p.inReadingQueue) return false;
+          if (activeCollection && !activeCollection.publicationIDs.includes(p.id)) return false;
+          if (showDuplicatesOnly && !duplicatePubIdSet.has(p.id)) return false;
+          if (facet === "has-pdf" && !p.hasLocalPDF) return false;
+          if (facet === "no-pdf" && p.hasLocalPDF) return false;
+          if (facet === "annotated" && (highlightCounts.get(p.id) ?? 0) === 0) return false;
+          if (facet === "flagged" && p.integrityStatus !== "retracted" && p.integrityStatus !== "concern") return false;
+          const q = search.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            p.title.toLowerCase().includes(q) ||
+            p.authors.toLowerCase().includes(q) ||
+            p.venue.toLowerCase().includes(q) ||
+            p.citekey.toLowerCase().includes(q) ||
+            p.tags.some(t => t.toLowerCase().includes(q)) ||
+            fulltextHitByPub.has(p.id)
+          );
+        })
+        .sort((a, b) => {
+          if (sortBy === "year-desc") return (b.year ?? -9999) - (a.year ?? -9999);
+          if (sortBy === "year-asc") return (a.year ?? 9999) - (b.year ?? 9999);
+          if (sortBy === "title") return a.title.localeCompare(b.title);
+          if (sortBy === "highlights") return (highlightCounts.get(b.id) ?? 0) - (highlightCounts.get(a.id) ?? 0);
+          return 0;
+        }),
+    [publications, filter, activeCollection, showDuplicatesOnly, duplicatePubIdSet, facet, highlightCounts, search, fulltextHitByPub, sortBy]
+  );
+
+  // Resolve selected publication from the active filtered view first so Favorites/Queue/Collection filters match the inspector!
+  const selected = filtered.find(p => p.id === selectedID) ?? filtered[0] ?? null;
   const selectedHighlights = selected ? highlights.filter(h => h.publicationID === selected.id) : [];
 
   // Keyboard-first Library Triage when browsing List/Matrix (j/k, Enter, f, q, c)
@@ -292,10 +320,14 @@ export function LibraryWorkspace({
 
   useEffect(() => {
     if (!jumpToPageRequest) return;
+    if (selected && jumpToPageRequest.pubID !== selected.id) return;
     setMode("pdf");
     setJumpToPage(null);
-    setTimeout(() => setJumpToPage(jumpToPageRequest.page), 60);
-  }, [jumpToPageRequest]);
+    const t = window.setTimeout(() => {
+      setJumpToPage(jumpToPageRequest.page);
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [jumpToPageRequest, selected?.id]);
 
   const onReadingPdfChangeRef = useRef(onReadingPdfChange);
   onReadingPdfChangeRef.current = onReadingPdfChange;
@@ -330,7 +362,14 @@ export function LibraryWorkspace({
       onToast("Please choose a PDF file (.pdf).");
       return;
     }
-    await savePDFBlob(pub.id, file);
+    try {
+      await savePDFBlob(pub.id, file);
+    } catch (err) {
+      onToast(`Could not store PDF locally: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    }
+    // Purge stale full-text index entries from any prior PDF version before re-extraction
+    deletePdfFulltext(pub.id).catch(() => {});
     justAttachedRef.current = { id: pub.id, blob: file };
     onUpdatePub({ ...pub, hasLocalPDF: true, localPDFName: file.name });
     setPdfBlob(file);
@@ -1450,6 +1489,11 @@ export function LibraryWorkspace({
                   pdfBlob={pdfBlob}
                   highlights={selectedHighlights}
                   jumpToPage={jumpToPage}
+                  onJumpConsumed={() => {
+                    setJumpToPage(null);
+                    onJumpToPageConsumed?.();
+                  }}
+                  readerStorageNonce={readerStorageNonce}
                   isActive={isActive && mode === "pdf"}
                   researcherName={researcherName}
                   onAttachPDF={file => attachLocalPDF(selected, file)}
@@ -1491,8 +1535,13 @@ export function LibraryWorkspace({
                   onAddAndAttachRefPDF={async (pub, pdfFile) => {
                     let target = pub;
                     if (pdfFile) {
-                      await savePDFBlob(pub.id, pdfFile);
-                      target = { ...pub, hasLocalPDF: true, localPDFName: pdfFile.name };
+                      try {
+                        await savePDFBlob(pub.id, pdfFile);
+                        target = { ...pub, hasLocalPDF: true, localPDFName: pdfFile.name };
+                      } catch (err) {
+                        onToast(`Could not store reference PDF locally: ${err instanceof Error ? err.message : String(err)}`);
+                        return;
+                      }
                     }
                     const exists = publications.some(p => p.id === target.id);
                     if (exists) onUpdatePub(target);

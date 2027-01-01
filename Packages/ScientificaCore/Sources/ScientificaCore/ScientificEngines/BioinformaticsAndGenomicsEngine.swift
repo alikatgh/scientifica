@@ -136,7 +136,9 @@ public enum BioinformaticsEngine {
         let wallaceTm = n < 14
             ? Double(2 * (a + t) + 4 * (g + c))
             : 64.9 + 41.0 * Double(g + c - 16) / Double(n)
-        let saltTm = 81.5 + 16.6 * log10(max(1e-6, naMolar)) + 0.41 * gcPct - (675.0 / Double(n))
+        let saltTm = n < 14
+            ? wallaceTm
+            : 81.5 + 16.6 * log10(max(1e-6, naMolar)) + 0.41 * gcPct - (675.0 / Double(n))
         let mw = Double(a) * 313.21 + Double(t) * 304.20 + Double(g) * 329.21 + Double(c) * 289.18 - 61.96
 
         return NucleotideAnalysis(

@@ -10,7 +10,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class JoinedLabRoom(val roomId: String, val name: String, val inviteCode: String, val blindScreening: Boolean)
+data class JoinedLabRoom(
+    val roomId: String,
+    val name: String,
+    val inviteCode: String,
+    val blindScreening: Boolean,
+    val memberToken: String = ""
+)
 data class RoomSnapshotSummary(
     val roomId: String,
     val roomName: String,
@@ -71,7 +77,8 @@ object CollabClient {
                 roomId = json.getString("roomId"),
                 name = json.getString("name"),
                 inviteCode = json.getString("inviteCode"),
-                blindScreening = json.optBoolean("blindScreening", true)
+                blindScreening = json.optBoolean("blindScreening", true),
+                memberToken = json.optString("memberToken", "")
             )
         } finally {
             conn.disconnect()
@@ -109,7 +116,8 @@ object CollabClient {
                 roomId = json.getString("roomId"),
                 name = json.getString("name"),
                 inviteCode = json.getString("inviteCode"),
-                blindScreening = json.optBoolean("blindScreening", true)
+                blindScreening = json.optBoolean("blindScreening", true),
+                memberToken = json.optString("memberToken", "")
             )
         } finally {
             conn.disconnect()
@@ -128,6 +136,9 @@ object CollabClient {
             connectTimeout = 15_000
             readTimeout = 15_000
             setRequestProperty("X-Scientifica-Invite", room.inviteCode)
+            if (room.memberToken.isNotBlank()) {
+                setRequestProperty("X-Scientifica-Member-Token", room.memberToken)
+            }
         }
         try {
             val (status, body) = readResponse(conn)
@@ -161,6 +172,10 @@ object CollabClient {
             readTimeout = 15_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("X-Scientifica-Invite", room.inviteCode)
+            if (room.memberToken.isNotBlank()) {
+                setRequestProperty("X-Scientifica-Member-Token", room.memberToken)
+            }
         }
         try {
             val payload = JSONObject()

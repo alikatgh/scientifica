@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.3.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.4.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v6-4-0">v6.4.0</a> &middot;
         <a href="#v6-3-0">v6.3.0</a> &middot;
         <a href="#v6-2-0">v6.2.0</a> &middot;
         <a href="#v6-1-0">v6.1.0</a> &middot;
@@ -79,6 +80,31 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v6-4-0">
+          <div class="entry-meta">
+            <strong>v6.4.0</strong>
+            <time datetime="2027-01-01">2027-01-01</time>
+            <span>Forensic Security, PDF Reliability &amp; Scientific Correctness Hardening &middot; <a href="/blog/scientifica-6-4-security-correctness-and-hardening.html">Release Post &rarr;</a></span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>PDF Studio &amp; Binary PDF Integrity</dt>
+              <dd>Fixed web text-selection highlight geometry and rotated markup alignment, guaranteed virtualized canvas memory eviction, enforced fail-closed 16 MP forensic redaction rasterization, blocked exporting PDFs with unapplied redaction boxes, and upgraded Double-Blind sanitizers across Web, Rust, Apple &amp; Android to clean non-incremental rewrites leaving zero residual author bytes.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Cloudflare Workers DLP &amp; Lab Room Security</dt>
+              <dd>Hardened Gateway DLP with full PEM key redaction, linear non-ReDoS regexes, query-string &amp; JSON-key scanning, and <code>gzip</code>/<code>deflate</code> decompression; upgraded Lab Rooms to per-member cryptographic <code>X-Scientifica-Member-Token</code> auth, header-only <code>X-Scientifica-Invite</code>, blind-screening role enforcement, per-IP rate limiting, and O(1)-RAM OA PDF streaming. Moved Gemini BYOK keys to the <code>x-goog-api-key</code> header.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Scientific Math, File Parsers &amp; Canonical ELN Hashing</dt>
+              <dd>Moved ELN SHA-256 witnessing to canonical sorted JSON, moved Fisher's exact test to log-gamma space, added exact small-<em>n</em> Mann&ndash;Whitney/Wilcoxon distributions, fixed <code>statcheck</code> scientific-notation &amp; inequality checks, GRIMMER <code>n=2,3</code> realizability, multi-molecule SDF implicit hydrogens &amp; IUPAC Hill formulas, European CSV decimals, case-sensitive SI units, and short-oligo <code>saltAdjustedTmC</code>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Persistence, Rust FFI &amp; Native Apple/Android Stability</dt>
+              <dd>Protected IndexedDB libraries from silent read-failure overwrites, fixed Rust UTF-8 char-boundary slicing across <code>statcheck</code>/RIS/BibTeX/outlines, guarded all C-ABI entrypoints with <code>catch_unwind</code>, removed wildcard CORS on <code>scientifica serve</code>, enforced HTTPS-only CLI downloads, and fixed macOS/iPad/Android PDF touch/drag coordinates and bounded URI reads.</dd>
+            </div>
+          </dl>
+        </li>
         <li class="entry-item" id="v6-3-0">
           <div class="entry-meta">
             <strong>v6.3.0</strong>
@@ -697,7 +723,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v6.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v6.4.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

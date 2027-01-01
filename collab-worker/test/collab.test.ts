@@ -226,9 +226,11 @@ describe("scientifica-collab-worker", () => {
     );
     expect(voteRes.status).toBe(200);
 
-    // Bob fetches snapshot BEFORE voting -> must NOT see Alice's vote (blind mode!)
+    // Bob fetches snapshot BEFORE voting using X-Scientifica-Invite header -> must NOT see Alice's vote (blind mode!)
     const bobSnapBefore = await handleCollabRequest(
-      new Request(`https://collab.scientifica.aulenor.com/api/rooms/${created.roomId}/snapshot?inviteCode=${created.inviteCode}&reviewer=Dr.%20Bob`),
+      new Request(`https://collab.scientifica.aulenor.com/api/rooms/${created.roomId}/snapshot?reviewer=Dr.%20Bob`, {
+        headers: { "X-Scientifica-Invite": created.inviteCode },
+      }),
       backend
     );
     expect(bobSnapBefore.status).toBe(200);
@@ -238,9 +240,18 @@ describe("scientifica-collab-worker", () => {
     expect(snapJson.comments).toHaveLength(1);
     expect(snapJson.prismaVotes).toHaveLength(0);
 
-    // Unauthorized invite code returns 403
+    // Passing ?inviteCode= in URL query string is rejected (400) so bearer codes never hit URL logs
+    const queryInviteRes = await handleCollabRequest(
+      new Request(`https://collab.scientifica.aulenor.com/api/rooms/${created.roomId}/snapshot?inviteCode=${created.inviteCode}&reviewer=Dr.%20Bob`),
+      backend
+    );
+    expect(queryInviteRes.status).toBe(400);
+
+    // Unauthorized invite code in header returns 403
     const badRes = await handleCollabRequest(
-      new Request(`https://collab.scientifica.aulenor.com/api/rooms/${created.roomId}/snapshot?inviteCode=SCI-WRONG-CODE&reviewer=Dr.%20Bob`),
+      new Request(`https://collab.scientifica.aulenor.com/api/rooms/${created.roomId}/snapshot?reviewer=Dr.%20Bob`, {
+        headers: { "X-Scientifica-Invite": "SCI-WRONG-CODE" },
+      }),
       backend
     );
     expect(badRes.status).toBe(403);

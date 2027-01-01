@@ -51,16 +51,17 @@ export function diffPageText(textA: string, textB: string, page: number): PageTe
     }
   }
 
-  // Detect changed numeric values (p-values, sample sizes, metrics) when delete is immediately followed by insert
+  // Detect changed numeric values (including sign flips like -0.42 -> 0.42 and scientific notation)
   const changedNumbers: Array<{ before: string; after: string }> = [];
-  const numRe = /\d+(?:\.\d+)?%?/g;
+  const numRe = /[+-−]?\d+(?:\.\d+)?(?:[eE][+-−]?\d+)?%?/g;
+  const normNums = (s: string) => (s.match(numRe) ?? []).map(x => x.replace(/−/g, "-"));
   for (let i = 0; i < tokens.length - 1; i++) {
     const a = tokens[i]!;
     const b = tokens[i + 1]!;
     if (a.op === "delete" && b.op === "insert") {
-      const numsA = a.text.match(numRe);
-      const numsB = b.text.match(numRe);
-      if (numsA && numsB && numsA.join(",") !== numsB.join(",")) {
+      const numsA = normNums(a.text);
+      const numsB = normNums(b.text);
+      if (numsA.length > 0 && numsB.length > 0 && numsA.join(",") !== numsB.join(",")) {
         changedNumbers.push({ before: a.text.slice(0, 60), after: b.text.slice(0, 60) });
       }
     }

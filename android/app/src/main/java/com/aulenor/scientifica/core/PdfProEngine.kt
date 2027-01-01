@@ -802,31 +802,121 @@ object PdfBinaryProEngine {
         return s
     }
 
+    private fun findStreamKeywordOffset(body: String): Int {
+        // Locate `stream` ONLY after the top-level dictionary's balanced `>>` so titles containing "stream" never truncate dict parsing
+        var depth = 0
+        var i = 0
+        val n = body.length
+        while (i < n) {
+            if (body[i] == '(') {
+                i++
+                var pDepth = 1
+                while (i < n && pDepth > 0) {
+                    if (body[i] == '\\' && i + 1 < n) {
+                        i += 2
+                        continue
+                    }
+                    if (body[i] == '(') pDepth++
+                    else if (body[i] == ')') pDepth--
+                    i++
+                }
+                continue
+            }
+            if (i + 1 < n && body[i] == '<' && body[i + 1] == '<') {
+                depth++
+                i += 2
+                continue
+            }
+            if (i + 1 < n && body[i] == '>' && body[i + 1] == '>') {
+                depth = (depth - 1).coerceAtLeast(0)
+                i += 2
+                if (depth == 0) {
+                    val restIdx = body.indexOf("stream", i)
+                    return restIdx
+                }
+                continue
+            }
+            i++
+        }
+        return body.indexOf("stream")
+    }
+
+    private fun extractDictEntryValue(dict: String, key: String): String? {
+        val m = Regex("${Regex.escape(key)}\\s*(\\[[^\\]]*\\]|<<[\\s\\S]*?>>|\\d+\\s+0\\s+R|-?\\d+(?:\\.\\d+)?)").find(dict)
+        return m?.groupValues?.get(1)?.trim()
+    }
+
+    private fun resolveInheritedPageEntry(objs: Map<Int, String>, pageId: Int, key: String): String? {
+        val visited = mutableSetOf<Int>()
+        var curId: Int? = pageId
+        while (curId != null && visited.add(curId)) {
+            val body = objs[curId] ?: break
+            val found = extractDictEntryValue(body, key)
+            if (found != null) return found
+            curId = Regex("/Parent\\s+(\\d+)\\s+0\\s+R").find(body)?.groupValues?.get(1)?.toIntOrNull()
+        }
+        return null
+    }
+
+    private fun parseBoxArray(raw: String?): PdfBoxRect {
+        if (raw != null) {
+            val nums = Regex("-?\\d+(?:\\.\\d+)?").findAll(raw).mapNotNull { it.value.toDoubleOrNull() }.toList()
+            if (nums.size >= 4) {
+                val x0 = min(nums[0], nums[2])
+                val y0 = min(nums[1], nums[3])
+                val w = max(1.0, abs(nums[2] - nums[0]))
+                val h = max(1.0, abs(nums[3] - nums[1]))
+                return PdfBoxRect(x0, y0, w, h)
+            }
+        }
+        return PdfBoxRect(0.0, 0.0, 612.0, 792.0)
+    }
+
     private fun injectEntry(dict: String, key: String, value: String): String {
-        val cleaned = dict.replace(Regex("${Regex.escape(key)}\\s*(\\[[^\\]]*\\]|[^/>]+)"), " ")
+        val stIdx = findStreamKeywordOffset(dict)
+        val head = if (stIdx >= 0) dict.substring(0, stIdx) else dict
+        val tail = if (stIdx >= 0) dict.substring(stIdx) else ""
+        val cleaned = head.replace(
+            Regex("${Regex.escape(key)}\\s*(\\[[^\\]]*\\]|<<[\\s\\S]*?>>|\\((?:\\\\.|[^\\\\)])*\\)|<[0-9A-Fa-f\\s]*>|\\d+\\s+0\\s+R|/[A-Za-z0-9._-]+|true|false|null|-?\\d+(?:\\.\\d+)?)"),
+            " "
+        )
         val end = cleaned.lastIndexOf(">>")
-        return if (end >= 0) cleaned.substring(0, end) + " $key $value >>" else cleaned
+        val updatedHead = if (end >= 0) cleaned.substring(0, end) + " $key $value >>" else cleaned
+        return updatedHead + tail
     }
 
     fun stripMetadataDoubleBlind(bytes: ByteArray): ByteArray {
         val objs = parseObjects(bytes)
         val rootId = findCatalogId(objs)
-        val maxId = objs.keys.maxOrNull() ?: 1
-        // Wipe XMP packet in-place with ASCII spaces so byte offsets remain intact
-        val base = bytes.copyOf()
-        val s = String(base, latin1)
-        val xs = s.indexOf("<x:xmpmeta")
-        val xe = if (xs >= 0) s.indexOf("</x:xmpmeta>", xs) else -1
-        if (xs >= 0 && xe > xs) {
-            for (k in xs until (xe + 12)) base[k] = ' '.code.toByte()
+        val dropped = mutableSetOf<Int>()
+        objs[rootId]?.let { cat ->
+            Regex("/Metadata\\s+(\\d+)\\s+0\\s+R").find(cat)?.groupValues?.get(1)?.toIntOrNull()?.let { dropped.add(it) }
         }
-        val infoId = maxId + 1
-        val updates = mutableMapOf<Int, String>()
-        updates[infoId] = "<< /Title () /Author () /Subject () /Keywords () /Creator () /Producer () >>"
-        val cat = objs[rootId] ?: "<< /Type /Catalog >>"
-        val cleanCat = cat.replace(Regex("/(Metadata|OpenAction)\\s+[^/>]+"), " ")
-        updates[rootId] = cleanCat
-        return finalizeUpdates(base, objs, updates, rootId, infoId, infoId + 1)
+        val tailStr = String(bytes.copyOfRange(max(0, bytes.size - 8192), bytes.size), latin1)
+        Regex("/Info\\s+(\\d+)\\s+0\\s+R").find(tailStr)?.groupValues?.get(1)?.toIntOrNull()?.let { dropped.add(it) }
+
+        val cleanObjs = sortedMapOf<Int, ByteArray>()
+        for ((id, body) in objs) {
+            if (id in dropped) continue
+            val h = body.take(384)
+            if (h.contains("/ObjStm") || h.contains("/XRef") ||
+                h.contains("/Type /Metadata") || h.contains("/Type/Metadata") ||
+                h.contains("/Subtype /XML") || h.contains("/Subtype/XML")
+            ) continue
+            if (!h.contains("/Type ") && !h.contains("/Type/") && findStreamKeywordOffset(body) < 0 &&
+                (h.contains("/Author") || h.contains("/Creator") || h.contains("/Producer"))
+            ) continue
+            val nextBody = when {
+                id == rootId -> body.replace(Regex("/(Metadata|OpenAction|AA)\\s+(\\d+\\s+0\\s+R|<<[\\s\\S]*?>>|\\[[^\\]]*\\]|/[A-Za-z0-9._-]+)"), " ")
+                findStreamKeywordOffset(body) < 0 && (h.contains("/Metadata") || h.contains("/AA")) ->
+                    body.replace(Regex("/(Metadata|AA)\\s+(\\d+\\s+0\\s+R|<<[\\s\\S]*?>>)"), " ")
+                else -> body
+            }
+            cleanObjs[id] = nextBody.toByteArray(latin1)
+        }
+        val newInfoId = (cleanObjs.keys.maxOrNull() ?: rootId) + 1
+        cleanObjs[newInfoId] = "<< /Title () /Author () /Subject () /Keywords () /Creator () /Producer () >>".toByteArray(latin1)
+        return serializeObjects(cleanObjs, rootId, newInfoId)
     }
 
     fun applyWatermark(bytes: ByteArray, text: String, angleDeg: Double = 45.0, fontSize: Double = 44.0, pageRange: String = "all"): ByteArray {
@@ -892,10 +982,16 @@ object PdfBinaryProEngine {
         val lf = leftPct.coerceIn(0.0, 35.0) / 100.0
         pageIds.forEachIndexed { idx, pid ->
             if ((idx + 1) !in targets) return@forEachIndexed
-            val nx = 612.0 * lf
-            val ny = 792.0 * bf
-            val nw = max(72.0, 612.0 * (1.0 - lf - rf))
-            val nh = max(72.0, 792.0 * (1.0 - tf - bf))
+            val box = parseBoxArray(
+                resolveInheritedPageEntry(objs, pid, "/CropBox")
+                    ?: resolveInheritedPageEntry(objs, pid, "/MediaBox")
+            )
+            val minW = min(72.0, box.width)
+            val minH = min(72.0, box.height)
+            val nw = max(minW, box.width * (1.0 - lf - rf))
+            val nh = max(minH, box.height * (1.0 - tf - bf))
+            val nx = min(box.x + box.width - nw, box.x + box.width * lf)
+            val ny = min(box.y + box.height - nh, box.y + box.height * bf)
             val boxStr = String.format(Locale.US, "[ %.2f %.2f %.2f %.2f ]", nx, ny, nx + nw, ny + nh)
             updates[pid] = injectEntry(objs.getValue(pid), "/CropBox", boxStr)
         }
@@ -944,7 +1040,17 @@ object PdfBinaryProEngine {
                 val origPid = pageIds.getOrNull(op.sourcePage - 1) ?: continue
                 val origBody = objs[origPid] ?: continue
                 val pid = nextId++
-                var b = injectEntry(origBody, "/Parent", "$pagesRootId 0 R")
+                var b = origBody
+                if (extractDictEntryValue(b, "/MediaBox") == null) {
+                    resolveInheritedPageEntry(objs, origPid, "/MediaBox")?.let { b = injectEntry(b, "/MediaBox", it) }
+                }
+                if (extractDictEntryValue(b, "/Resources") == null) {
+                    resolveInheritedPageEntry(objs, origPid, "/Resources")?.let { b = injectEntry(b, "/Resources", it) }
+                }
+                if (extractDictEntryValue(b, "/Rotate") == null) {
+                    resolveInheritedPageEntry(objs, origPid, "/Rotate")?.let { b = injectEntry(b, "/Rotate", it) }
+                }
+                b = injectEntry(b, "/Parent", "$pagesRootId 0 R")
                 val delta = PdfGeometry.normalizeAngle(op.rotateDelta)
                 if (delta != 0) {
                     val existing = Regex("/Rotate\\s+(-?\\d+)").find(b)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -967,21 +1073,37 @@ object PdfBinaryProEngine {
         val refRe = Regex("(\\d+)\\s+0\\s+R(?![A-Za-z0-9])")
         for (doc in docs) {
             val objs = parseObjects(doc)
-            val pageSet = findPageIds(objs).toSet()
+            val orderedPageIds = findPageIds(objs)
+            val pageSet = orderedPageIds.toSet()
             val maxId = objs.keys.maxOrNull() ?: 0
-            for ((oldId, body) in objs) {
-                val h = body.take(256)
+            for ((oldId, rawBody) in objs) {
+                val h = rawBody.take(256)
                 if (h.contains("/ObjStm") || h.contains("/XRef") || h.contains("/Catalog") || h.contains("/Type /Pages") || h.contains("/Type/Pages")) continue
+                var body = rawBody
+                if (oldId in pageSet) {
+                    if (extractDictEntryValue(body, "/MediaBox") == null) {
+                        resolveInheritedPageEntry(objs, oldId, "/MediaBox")?.let { body = injectEntry(body, "/MediaBox", it) }
+                    }
+                    if (extractDictEntryValue(body, "/Resources") == null) {
+                        resolveInheritedPageEntry(objs, oldId, "/Resources")?.let { body = injectEntry(body, "/Resources", it) }
+                    }
+                    if (extractDictEntryValue(body, "/Rotate") == null) {
+                        resolveInheritedPageEntry(objs, oldId, "/Rotate")?.let { body = injectEntry(body, "/Rotate", it) }
+                    }
+                }
                 val newId = oldId + offset
-                val streamIdx = body.indexOf("stream")
+                val streamIdx = findStreamKeywordOffset(body)
                 val head = if (streamIdx >= 0) body.substring(0, streamIdx) else body
                 val tail = if (streamIdx >= 0) body.substring(streamIdx) else ""
                 var shiftedHead = refRe.replace(head) { m -> "${m.groupValues[1].toInt() + offset} 0 R" }
                 if (oldId in pageSet) {
                     shiftedHead = injectEntry(shiftedHead, "/Parent", "2 0 R")
-                    allPageIds.add(newId)
                 }
                 merged[newId] = (shiftedHead + tail).toByteArray(latin1)
+            }
+            // Preserve authentic /Kids page order
+            for (pid in orderedPageIds) {
+                allPageIds.add(pid + offset)
             }
             offset += maxId
         }

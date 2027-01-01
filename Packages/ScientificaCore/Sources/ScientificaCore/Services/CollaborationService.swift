@@ -69,7 +69,7 @@ public final class CollaborationService: Sendable {
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
-        struct CreateResp: Decodable { let roomId: String; let name: String; let inviteCode: String; let blindScreening: Bool }
+        struct CreateResp: Decodable { let roomId: String; let name: String; let inviteCode: String; let blindScreening: Bool; let memberToken: String? }
         let parsed = try makeDecoder().decode(CreateResp.self, from: data)
         return LabRoom(
             id: parsed.roomId,
@@ -80,6 +80,7 @@ public final class CollaborationService: Sendable {
             memberORCID: memberORCID,
             role: .pi,
             blindScreeningEnabled: parsed.blindScreening,
+            memberToken: parsed.memberToken,
             lastSyncedAt: Date()
         )
     }
@@ -105,7 +106,7 @@ public final class CollaborationService: Sendable {
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
-        struct JoinResp: Decodable { let roomId: String; let name: String; let inviteCode: String; let blindScreening: Bool }
+        struct JoinResp: Decodable { let roomId: String; let name: String; let inviteCode: String; let blindScreening: Bool; let memberToken: String? }
         let parsed = try makeDecoder().decode(JoinResp.self, from: data)
         return LabRoom(
             id: parsed.roomId,
@@ -116,6 +117,7 @@ public final class CollaborationService: Sendable {
             memberORCID: memberORCID,
             role: role,
             blindScreeningEnabled: parsed.blindScreening,
+            memberToken: parsed.memberToken,
             lastSyncedAt: Date()
         )
     }
@@ -129,6 +131,9 @@ public final class CollaborationService: Sendable {
         guard let url = comps?.url else { throw CollabError.invalidEndpoint(base) }
         var req = URLRequest(url: url)
         req.setValue(room.inviteCode, forHTTPHeaderField: "X-Scientifica-Invite")
+        if let token = room.memberToken, !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Scientifica-Member-Token")
+        }
         let (data, resp) = try await session.data(for: req)
         try validateHTTP(resp, data: data)
         return try makeDecoder().decode(RemoteRoomSnapshot.self, from: data)
@@ -152,6 +157,10 @@ public final class CollaborationService: Sendable {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(room.inviteCode, forHTTPHeaderField: "X-Scientifica-Invite")
+            if let token = room.memberToken, !token.isEmpty {
+                req.setValue(token, forHTTPHeaderField: "X-Scientifica-Member-Token")
+            }
             req.httpBody = try enc.encode(SyncBody(inviteCode: room.inviteCode, memberName: room.memberName, publications: chunk))
             let (data, resp) = try await session.data(for: req)
             try validateHTTP(resp, data: data)
@@ -165,6 +174,10 @@ public final class CollaborationService: Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(room.inviteCode, forHTTPHeaderField: "X-Scientifica-Invite")
+        if let token = room.memberToken, !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Scientifica-Member-Token")
+        }
         struct CommentBody: Encodable {
             let inviteCode: String
             let comment: PaperDiscussionComment
@@ -184,6 +197,10 @@ public final class CollaborationService: Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(room.inviteCode, forHTTPHeaderField: "X-Scientifica-Invite")
+        if let token = room.memberToken, !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Scientifica-Member-Token")
+        }
         let body: [String: Any] = [
             "inviteCode": room.inviteCode,
             "publicationKey": publicationKey,

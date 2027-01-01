@@ -782,9 +782,12 @@ export function BiostatisticsStudio() {
       })
       .filter((x): x is SurvivalObs => Boolean(x));
   const km = kaplanMeierLogRank([...parseKmArm(kmArmA, 0), ...parseKmArm(kmArmB, 1)]);
+  const safeAlpha = Number.isFinite(alpha) ? Math.min(0.9999, Math.max(1e-6, alpha)) : 0.05;
+  const safePower = Number.isFinite(power) ? Math.min(0.9999, Math.max(0.05, power)) : 0.8;
+  const safeD = Number.isFinite(dPower) ? Math.max(0.05, Math.abs(dPower)) : 0.5;
   const nPerGroup = Math.max(
     2,
-    Math.ceil(2 * ((inverseStandardNormal(1 - alpha / 2) + inverseStandardNormal(power)) / Math.max(0.05, dPower)) ** 2)
+    Math.ceil(2 * ((inverseStandardNormal(1 - safeAlpha / 2) + inverseStandardNormal(safePower)) / safeD) ** 2)
   );
 
   return (

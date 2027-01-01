@@ -613,18 +613,22 @@ pub fn inspect_cif(text: &str) -> StructureInspection {
 
 pub fn inspect_mol_sdf(text: &str) -> ChemistryInspection {
     let mut molecules = Vec::new();
-    for block in text.split("$$$$") {
+    for raw_block in text.split("$$$$") {
+        let block = raw_block.trim_start_matches(['\r', '\n']);
         let lines: Vec<&str> = block.lines().collect();
         let trimmed_nonempty = lines.iter().any(|l| !l.trim().is_empty());
         if !trimmed_nonempty || lines.len() < 4 {
             continue;
         }
         let name = lines[0].trim().to_string();
-        // Line index 3 is counts line in V2000: aaabbb...
+        // Line index 3 is counts line in V2000: aaabbb... (char-safe slicing)
         let counts_line = lines.get(3).copied().unwrap_or("");
-        let (atom_count, bond_count) = if counts_line.len() >= 6 {
-            let a = counts_line[0..3].trim().parse::<usize>().unwrap_or(0);
-            let b = counts_line[3..6].trim().parse::<usize>().unwrap_or(0);
+        let counts_chars: Vec<char> = counts_line.chars().collect();
+        let (atom_count, bond_count) = if counts_chars.len() >= 6 {
+            let a_str: String = counts_chars[0..3].iter().collect();
+            let b_str: String = counts_chars[3..6].iter().collect();
+            let a = a_str.trim().parse::<usize>().unwrap_or(0);
+            let b = b_str.trim().parse::<usize>().unwrap_or(0);
             (a, b)
         } else {
             let parts: Vec<&str> = counts_line.split_whitespace().collect();
@@ -635,27 +639,30 @@ pub fn inspect_mol_sdf(text: &str) -> ChemistryInspection {
 
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for atom_line in lines.iter().skip(4).take(atom_count) {
-            let sym = if atom_line.len() >= 34 {
-                atom_line[31..34].trim()
+            let sym_owned: String = if atom_line.chars().count() >= 34 {
+                atom_line.chars().skip(31).take(3).collect::<String>().trim().to_string()
             } else {
-                atom_line.split_whitespace().nth(3).unwrap_or("")
+                atom_line.split_whitespace().nth(3).unwrap_or("").to_string()
             };
-            if !sym.is_empty() && sym.chars().all(|c| c.is_ascii_alphabetic()) {
-                *counts.entry(sym.to_string()).or_insert(0) += 1;
+            if !sym_owned.is_empty() && sym_owned.chars().all(|c| c.is_ascii_alphabetic()) {
+                *counts.entry(sym_owned).or_insert(0) += 1;
             }
         }
-        // Hill system order: C, H, then alphabetical
+        // True IUPAC Hill order: C, H first ONLY when Carbon is present; alphabetical otherwise
         let mut formula = String::new();
-        for el in ["C", "H"] {
-            if let Some(&n) = counts.get(el) {
-                formula.push_str(el);
-                if n > 1 {
-                    formula.push_str(&n.to_string());
+        let has_carbon = counts.contains_key("C");
+        if has_carbon {
+            for el in ["C", "H"] {
+                if let Some(&n) = counts.get(el) {
+                    formula.push_str(el);
+                    if n > 1 {
+                        formula.push_str(&n.to_string());
+                    }
                 }
             }
         }
         for (el, &n) in &counts {
-            if el == "C" || el == "H" {
+            if has_carbon && (el == "C" || el == "H") {
                 continue;
             }
             formula.push_str(el);

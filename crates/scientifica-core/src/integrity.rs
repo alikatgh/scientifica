@@ -481,15 +481,29 @@ pub fn export_research_pack(dir: &Path, pack: &ResearchPackData) -> Result<PackM
     fs::create_dir_all(&papers_dir).map_err(|e| format!("Failed creating papers dir: {}", e))?;
     fs::create_dir_all(&eln_dir).map_err(|e| format!("Failed creating lab-notebook dir: {}", e))?;
 
+    let mut used_paper_stems = std::collections::HashSet::new();
     for (idx, p) in pack.publications.iter().enumerate() {
-        let stem = sanitize_stem(&p.citekey, &format!("paper_{}", idx + 1));
+        let base_stem = sanitize_stem(&p.citekey, &format!("paper_{}", idx + 1));
+        let mut stem = base_stem.clone();
+        let mut dup = 2usize;
+        while !used_paper_stems.insert(stem.to_lowercase()) {
+            stem = format!("{}_{}", base_stem, dup);
+            dup += 1;
+        }
         let path = papers_dir.join(format!("{}.json", stem));
         let json = serde_json::to_string_pretty(p).map_err(|e| e.to_string())?;
         fs::write(path, json).map_err(|e| e.to_string())?;
     }
 
+    let mut used_eln_stems = std::collections::HashSet::new();
     for (idx, e) in pack.lab_entries.iter().enumerate() {
-        let stem = sanitize_stem(&e.id, &format!("eln_{}", idx + 1));
+        let base_stem = sanitize_stem(&e.id, &format!("eln_{}", idx + 1));
+        let mut stem = base_stem.clone();
+        let mut dup = 2usize;
+        while !used_eln_stems.insert(stem.to_lowercase()) {
+            stem = format!("{}_{}", base_stem, dup);
+            dup += 1;
+        }
         let path = eln_dir.join(format!("{}.json", stem));
         let json = serde_json::to_string_pretty(e).map_err(|e| e.to_string())?;
         fs::write(path, json).map_err(|e| e.to_string())?;

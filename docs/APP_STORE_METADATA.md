@@ -1,10 +1,10 @@
-# Scientifica — Mac App Store & iOS App Store Release Metadata (v6.3.0)
+# Scientifica — Mac App Store & iOS App Store Release Metadata (v6.4.0)
 
 - **App Name:** Scientifica
 - **Subtitle:** Native Scientific PDF & Research Suite
-- **Bundle ID:** `com.aulenor.scientifica` (macOS) / `com.aulenor.scientifica.mobile` (iOS & iPadOS)
+- **Bundle ID:** `com.aulenor.scientifica` (macOS) / `com.aulenor.scientifica.ios` (iOS & iPadOS)
 - **Development Team:** `9M2B2P4KSA` (Aulenor LLC)
-- **Version:** `6.3.0` (macOS/iOS) · Android `versionCode = 18` (`6.3.0`)
+- **Version:** `6.4.0` (macOS/iOS) · Android `versionCode = 19` (`6.4.0`)
 - **Primary Category:** Reference (`public.app-category.reference`)
 - **Secondary Category:** Education / Productivity
 - **Copyright:** © 2026–2027 Aulenor LLC

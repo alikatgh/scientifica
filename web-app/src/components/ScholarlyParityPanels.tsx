@@ -232,6 +232,9 @@ export function CitationLineagePanel({
   const [listFilter, setListFilter] = useState<"references" | "citedBy">("references");
   const [addedNodeIDs, setAddedNodeIDs] = useState<Record<string, boolean>>({});
   const [upgradeOffer, setUpgradeOffer] = useState<{ publishedDOI: string; note: string } | null>(null);
+  const pubIdRef = useRef(publication.id);
+  pubIdRef.current = publication.id;
+  const verifySeqRef = useRef(0);
 
   const loadLineage = useCallback(
     async (pub: Publication, signal?: { cancelled: boolean }) => {
@@ -267,19 +270,22 @@ export function CitationLineagePanel({
   }, [publication.id, publication.doi, publication.arxivID, loadLineage]);
 
   const handleVerifyIntegrity = async () => {
+    const targetPub = publication;
+    const reqId = ++verifySeqRef.current;
     setVerifying(true);
     try {
-      const res = await reverifyPublicationIntegrity(publication);
+      const res = await reverifyPublicationIntegrity(targetPub);
+      if (reqId !== verifySeqRef.current || pubIdRef.current !== targetPub.id) return;
       if (res.openAccessPDF) {
         setFocalOAPDF(res.openAccessPDF);
       }
-      if (res.publishedDOI && res.publishedDOI !== publication.doi) {
+      if (res.publishedDOI && res.publishedDOI !== targetPub.doi) {
         setUpgradeOffer({ publishedDOI: res.publishedDOI, note: res.note });
       } else {
         setUpgradeOffer(null);
       }
       onUpdatePublication({
-        ...publication,
+        ...targetPub,
         integrityStatus: res.status,
         integrityNote: res.note,
       });
@@ -291,9 +297,10 @@ export function CitationLineagePanel({
             : `Integrity verified: ${res.note}`
       );
     } catch (err) {
+      if (reqId !== verifySeqRef.current || pubIdRef.current !== targetPub.id) return;
       onToast(`Integrity check failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setVerifying(false);
+      if (reqId === verifySeqRef.current) setVerifying(false);
     }
   };
 
@@ -1268,8 +1275,15 @@ export function BYOKScientificAIPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Switch active thread cleanly when opening a different paper
+  // Switch active thread cleanly when opening a different paper & reset per-paper transient AI state
   useEffect(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setAsking(false);
+    setAttachedContexts([]);
+    setError(null);
+    setLastFailedQuestion(null);
+    setAnswerQuotePopup(null);
     const existing = persistedThreads.find(t => t.publicationID === publication.id);
     if (existing) {
       setActiveThreadId(existing.id);
@@ -1423,6 +1437,10 @@ export function BYOKScientificAIPanel({
         ctrl.signal,
         attachedContexts
       );
+      if (ctrl.signal.aborted) {
+        updateActiveMessages(prev => prev.filter(m => m.id !== userMsg.id));
+        return;
+      }
       const assistantMsg: AIChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
@@ -1433,6 +1451,8 @@ export function BYOKScientificAIPanel({
       updateActiveMessages(prev => [...prev, assistantMsg], question);
       setAttachedContexts(prev => prev.filter(c => c.kind !== "image"));
     } catch (err) {
+      // Roll back optimistic user message so aborted/failed turns never corrupt role alternation
+      updateActiveMessages(prev => prev.filter(m => m.id !== userMsg.id));
       if (ctrl.signal.aborted) return;
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
@@ -1440,8 +1460,10 @@ export function BYOKScientificAIPanel({
       if (!overrideQuestion) setDraft(question);
       onToast("AI request failed. Your question and context were preserved.");
     } finally {
-      if (abortControllerRef.current === ctrl) abortControllerRef.current = null;
-      setAsking(false);
+      if (abortControllerRef.current === ctrl) {
+        abortControllerRef.current = null;
+        setAsking(false);
+      }
     }
   };
 

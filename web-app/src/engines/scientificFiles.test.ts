@@ -63,7 +63,7 @@ describe("Native Scientific File Engine (Web PWA)", () => {
       "  1  2  1  0\n  2  3  1  0\nM  END\n$$$$\n";
     const s = parseScientificFileContent("ethanol.sdf", sdf);
     expect(s.kind).toBe("chemistry");
-    expect(s.molecules?.[0].formula).toBe("C2O");
+    expect(s.molecules?.[0].formula).toBe("C2H6O");
     expect(s.molecules?.[0].bonds.length).toBe(2);
 
     const tex = "\\section{Results}\nWe cite \\cite{vaswani2017} and observe t(28) = 2.45, p = 0.021.\n";

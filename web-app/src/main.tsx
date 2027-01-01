@@ -36,8 +36,11 @@ class WorkbenchErrorBoundary extends Component<
               </button>
               <button
                 onClick={() => {
-                  indexedDB.deleteDatabase("scientifica-browser-db");
-                  window.location.reload();
+                  const req = indexedDB.deleteDatabase("scientifica-browser-db");
+                  const finish = () => window.location.reload();
+                  req.onsuccess = finish;
+                  req.onerror = finish;
+                  req.onblocked = finish;
                 }}
                 className="rounded-md border border-[#d4d0c5] px-3 py-1.5 text-xs font-medium dark:border-[#333b49]"
               >
@@ -70,9 +73,11 @@ try {
 // Auto-recover if a code-split lazy chunk hash was superseded by a fresh Cloudflare deploy
 window.addEventListener("vite:preloadError", (event) => {
   event.preventDefault();
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   try {
-    if (sessionStorage.getItem("scientifica_chunk_recover")) return;
-    sessionStorage.setItem("scientifica_chunk_recover", "1");
+    const last = Number(sessionStorage.getItem("scientifica_chunk_recover") ?? "0");
+    if (Number.isFinite(last) && Date.now() - last < 15_000) return;
+    sessionStorage.setItem("scientifica_chunk_recover", String(Date.now()));
   } catch {
     // ignore storage errors
   }
