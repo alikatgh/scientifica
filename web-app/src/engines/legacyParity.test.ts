@@ -2,9 +2,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSourceProvenance,
+  compileAnnotationsToMarkdownNote,
   detectBibliographyRowAtSpan,
   extractQuotedPaperTitles,
   scoreTitleSimilarity,
+  searchPdfFulltextIndex,
   verifyPdfIdentity,
   type TextSpanBox,
 } from "./legacyParity";
@@ -92,5 +94,53 @@ describe("legacyParity engines", () => {
     expect(prov.origin).toContain("bibliography");
     expect(prov.links.some(l => l.label === "DOI record")).toBe(true);
     expect(prov.links.some(l => l.label === "arXiv PDF")).toBe(true);
+  });
+
+  it("searches indexed PDF full text with snippets and compiles highlights into Markdown notes", () => {
+    const hits = searchPdfFulltextIndex(
+      [
+        {
+          pubID: "p1",
+          pages: [
+            { page: 1, text: "Introduction to transformer layers." },
+            { page: 4, text: "We compute scaled dot-product attention with sqrt(dk) normalization." },
+          ],
+        },
+        {
+          pubID: "p2",
+          pages: [{ page: 2, text: "Protein folding with Evoformer blocks." }],
+        },
+      ],
+      "scaled dot-product"
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.pubID).toBe("p1");
+    expect(hits[0]?.page).toBe(4);
+    expect(hits[0]?.snippet).toContain("scaled dot-product attention");
+
+    const pub: Publication = {
+      id: "p1",
+      title: "Attention Is All You Need",
+      authors: "Vaswani, A.",
+      year: 2017,
+      venue: "NeurIPS",
+      citekey: "vaswani2017",
+      abstractText: "",
+      tags: [],
+      isFavorite: false,
+      inReadingQueue: false,
+      integrityStatus: "verified",
+      evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+      notes: "",
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    const md = compileAnnotationsToMarkdownNote(
+      pub,
+      [{ pageNumber: 4, color: "amber", quote: "Scaled dot-product attention.", note: "Check scaling factor" }],
+      [{ page: 6, text: "Verify BLEU table" }]
+    );
+    expect(md).toContain("[p. 4 · amber]");
+    expect(md).toContain("Check scaling factor");
+    expect(md).toContain("**[p. 6 · sticky]** Verify BLEU table");
   });
 });

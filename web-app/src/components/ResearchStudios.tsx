@@ -30,7 +30,6 @@ import {
   type MetaStudyInput,
   type SurvivalObs,
 } from "../engines/scientificMath";
-import { renderLabEntryPdf, renderRebuttalPdf } from "./pdf/pdfExporter";
 import type { LabEntry, Publication, RebuttalProject, ScreeningDecision, ScreeningRecord } from "../engines/types";
 import { downloadTextFile } from "../services/storage";
 
@@ -110,17 +109,17 @@ export function PrismaStudio({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-sm font-semibold text-[var(--ink)]">PRISMA 2020 Systematic Review</h2>
-          <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-            <span className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 sm:px-5 sm:py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="font-serif text-[15px] font-semibold text-[var(--ink)]">PRISMA 2020 Systematic Review</h2>
+          <div className="flex items-center gap-1 font-mono text-[11px] tabular-nums">
+            <span className="rounded-[3px] border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-0.5 text-[var(--muted)]">
               Identified <strong className="text-[var(--ink)]">{publications.length}</strong>
             </span>
-            <span className="rounded-md bg-[var(--ok-subtle)] px-2 py-0.5 text-[var(--ok)]">
+            <span className="rounded-[3px] bg-[var(--ok-subtle)] px-2 py-0.5 text-[var(--ok)]">
               Included <strong>{includedCount}</strong>
             </span>
-            <span className="rounded-md bg-[var(--danger-subtle)] px-2 py-0.5 text-[var(--danger)]">
+            <span className="rounded-[3px] bg-[var(--danger-subtle)] px-2 py-0.5 text-[var(--danger)]">
               Excluded <strong>{excludedCount}</strong>
             </span>
           </div>
@@ -170,7 +169,7 @@ export function PrismaStudio({
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-3">
-        <div className="overflow-y-auto border-b border-[var(--border)] bg-[var(--surface)] p-2.5 md:border-b-0 md:border-r">
+        <div className="overflow-y-auto border-b border-[var(--border)] bg-[var(--panel-bg)] p-2.5 md:border-b-0 md:border-r">
           <div className="mb-2 flex items-center gap-1 font-mono text-[10.5px]">
             {(
               [
@@ -434,16 +433,16 @@ export function LabNotebookStudio({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 sm:px-5 sm:py-3">
         <div>
-          <h2 className="text-sm font-semibold text-[var(--ink)]">Electronic Lab Notebook</h2>
+          <h2 className="font-serif text-[15px] font-semibold text-[var(--ink)]">Electronic Lab Notebook</h2>
           <p className="text-xs text-[var(--muted)]">
             Tamper-evident protocol ledger with local Web Crypto SHA-256 witness seals
           </p>
         </div>
         <button
           onClick={createNew}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+          className="inline-flex h-8 items-center gap-1.5 rounded-[3px] bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>New Entry</span>
@@ -451,7 +450,7 @@ export function LabNotebookStudio({
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-3">
-        <div className="overflow-y-auto border-b border-[var(--border)] bg-[var(--surface)] p-2.5 md:border-b-0 md:border-r">
+        <div className="overflow-y-auto border-b border-[var(--border)] bg-[var(--panel-bg)] p-2.5 md:border-b-0 md:border-r">
           {entries.length === 0 ? (
             <div className="p-4 text-xs text-[var(--muted)]">No experiments logged yet.</div>
           ) : (
@@ -549,6 +548,7 @@ export function LabNotebookStudio({
                     <button
                       onClick={async () => {
                         try {
+                          const { renderLabEntryPdf } = await import("./pdf/pdfExporter");
                           const bytes = await renderLabEntryPdf(selected);
                           const copy = new Uint8Array(bytes.byteLength);
                           copy.set(bytes);
@@ -789,12 +789,16 @@ export function BiostatisticsStudio() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
-        <div>
-          <h2 className="text-sm font-semibold text-[var(--ink)]">Biostatistics &amp; Meta-Analysis</h2>
+      <div className="flex flex-col gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="shrink-0">
+          <h2 className="font-serif text-[15px] font-semibold text-[var(--ink)]">Biostatistics &amp; Meta-Analysis</h2>
           <p className="text-xs text-[var(--muted)]">Offline statistical checks, random-effects synthesis, and power analysis</p>
         </div>
-        <div className="flex flex-wrap items-center rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-xs">
+        <div
+          role="tablist"
+          aria-label="Biostatistics calculators"
+          className="no-scrollbar flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[3px] border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-[11.5px]"
+        >
           {(
             [
               ["meta", "Meta-Analysis"],
@@ -811,10 +815,13 @@ export function BiostatisticsStudio() {
           ).map(([k, lbl]) => (
             <button
               key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
               onClick={() => setTab(k)}
-              className={`h-7 rounded px-2.5 font-medium transition-colors ${
+              className={`h-7 shrink-0 whitespace-nowrap rounded-[2px] px-2.5 font-medium transition-colors ${
                 tab === k
-                  ? "bg-[var(--surface)] text-[var(--ink)] shadow-xs"
+                  ? "bg-[var(--surface)] text-[var(--ink)] ring-1 ring-[var(--border-strong)]/45"
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
@@ -824,7 +831,7 @@ export function BiostatisticsStudio() {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
         <div className="mx-auto max-w-5xl space-y-4">
           {tab === "meta" && meta && (
             <>
@@ -1814,6 +1821,7 @@ export function RebuttalStudio({
               <button
                 onClick={async () => {
                   try {
+                    const { renderRebuttalPdf } = await import("./pdf/pdfExporter");
                     const bytes = await renderRebuttalPdf(selected);
                     const copy = new Uint8Array(bytes.byteLength);
                     copy.set(bytes);
@@ -2043,9 +2051,9 @@ function DecisionPill({ decision }: { decision: ScreeningDecision }) {
 
 function StatCard({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
   return (
-    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
-      <div className="text-[11px] font-medium text-[var(--muted)]">{label}</div>
-      <div className={`mt-1 font-mono text-sm font-semibold tabular-nums ${accent ? "text-[var(--accent)]" : "text-[var(--ink)]"}`}>
+    <div className="rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+      <div className="font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-[var(--muted)]">{label}</div>
+      <div className={`mt-1 font-mono text-[15px] font-semibold tabular-nums ${accent ? "text-[var(--accent)]" : "text-[var(--ink)]"}`}>
         {value}
       </div>
     </div>

@@ -121,14 +121,7 @@ const PDFOrganizeModal = lazy(() =>
 const PDFSignatureModal = lazy(() =>
   import("./pdf/PDFSignatureModal").then(m => ({ default: m.PDFSignatureModal }))
 );
-import {
-  applyForensicRedactionsToPdf,
-  embedOutlinesIntoPdf,
-  exportAnnotatedPdf,
-  exportPdfAsCleanMarkdown,
-  exportPdfAsWordRtf,
-  type PageOperation,
-} from "./pdf/pdfExporter";
+import type { PageOperation } from "./pdf/pdfExporter";
 import {
   autoDetectPdfHeadings,
   computePdfDocumentStats,
@@ -191,6 +184,7 @@ export interface PDFStudioReaderProps {
   onDeleteHighlight: (id: string) => void;
   onPagesExtracted?: (pages: Array<{ page: number; text: string }>) => void;
   onExportHighlightsMarkdown: () => void;
+  onCompileToNotes?: (stickyNotes: Array<{ page: number; text: string }>) => void;
   onBackToLibrary?: () => void;
   onSelectPublication?: (id: string) => void;
   onImportPublication?: (pub: Publication) => void;
@@ -292,10 +286,10 @@ function themeStageBg(theme: ReadingTheme): string {
     case "sepia":
       return "#efe7d6";
     case "night":
-      return "#0c1017";
+      return "#0b0d11";
     case "paper":
     default:
-      return "var(--surface-alt)";
+      return "var(--stage-bg)";
   }
 }
 
@@ -379,7 +373,7 @@ function PDFPageCanvas({ doc, pageNumber, scale, rotation, theme, badge }: PDFPa
   return (
     <div className="relative inline-flex flex-col items-center">
       <div
-        className="relative overflow-hidden rounded-md border border-[var(--border)] bg-white shadow-[0_6px_24px_rgba(17,19,24,0.10)]"
+        className="pdf-page-sheet relative overflow-hidden bg-white"
         style={{
           filter: themeCanvasFilter(theme),
           transition: "filter 160ms ease",
@@ -422,6 +416,7 @@ export function PDFStudioReader({
   onDeleteHighlight,
   onPagesExtracted,
   onExportHighlightsMarkdown,
+  onCompileToNotes,
   onBackToLibrary,
   onSelectPublication,
   onImportPublication,
@@ -1186,6 +1181,7 @@ export function PDFStudioReader({
     setExportingAnnotated(true);
     try {
       const buf = await pdfBlob.arrayBuffer();
+      const { exportAnnotatedPdf } = await import("./pdf/pdfExporter");
       const outBytes = await exportAnnotatedPdf(new Uint8Array(buf), annotations);
       const copy = new Uint8Array(outBytes.byteLength);
       copy.set(outBytes);
@@ -1268,6 +1264,7 @@ export function PDFStudioReader({
       }
 
       const srcBytes = new Uint8Array(await pdfBlob.arrayBuffer());
+      const { applyForensicRedactionsToPdf } = await import("./pdf/pdfExporter");
       const outBytes = await applyForensicRedactionsToPdf(srcBytes, rasterized, true);
       const copy = new Uint8Array(outBytes.byteLength);
       copy.set(outBytes);
@@ -1540,6 +1537,7 @@ export function PDFStudioReader({
       let printBlob: Blob = pdfBlob;
       if (annotations.length > 0) {
         const buf = new Uint8Array(await pdfBlob.arrayBuffer());
+        const { exportAnnotatedPdf } = await import("./pdf/pdfExporter");
         const burned = await exportAnnotatedPdf(buf, annotations);
         const copy = new Uint8Array(burned.byteLength);
         copy.set(burned);
@@ -2188,7 +2186,7 @@ export function PDFStudioReader({
         </div>
         </div>
         {drawerOpen && (paperInspectorNode || aiChatNode) && (
-          <aside className="flex w-[min(92vw,356px)] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl md:w-[348px] xl:w-[364px]">
+          <aside className="flex w-[min(92vw,356px)] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--panel-bg)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl md:w-[348px] xl:w-[364px]">
             {drawerTab === "ai" && aiChatNode ? (
               <div className="min-h-0 flex-1 overflow-hidden p-2.5">{aiChatNode}</div>
             ) : (
@@ -2245,15 +2243,15 @@ export function PDFStudioReader({
       {/* ================================================================= */}
       {/* Single-Row Quiet PDF Reader Bar (40px + 2px progress hairline)    */}
       {/* ================================================================= */}
-      <div className="relative flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-2.5">
+      <div className="relative flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[var(--border)] bg-[var(--bg)] px-1.5 sm:gap-2 sm:px-2.5">
         {/* Left: Back to Library, Thumbnails/TOC toggle, Page Nav, Zoom + Fit */}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {onBackToLibrary && (
             <button
               type="button"
               onClick={onBackToLibrary}
               title="Back to Library List"
-              className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              className="inline-flex h-7 items-center gap-1 rounded-[3px] px-1.5 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] sm:px-2"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Library</span>
@@ -2266,7 +2264,7 @@ export function PDFStudioReader({
             disabled={!pdfDoc}
             title={leftRailOpen ? "Hide Page Thumbnails & Outline" : "Show Page Thumbnails & Table of Contents"}
             aria-label="Toggle Page Thumbnails and Outline"
-            className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors disabled:opacity-40 ${
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-[3px] transition-colors disabled:opacity-40 ${
               leftRailOpen
                 ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
                 : "text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
@@ -2275,16 +2273,16 @@ export function PDFStudioReader({
             <PanelLeftOpen className="h-3.5 w-3.5" />
           </button>
 
-          <span className="mx-0.5 h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+          <span className="mx-0.5 hidden h-3.5 w-px bg-[var(--border)] sm:inline-block" aria-hidden="true" />
 
-          <div className="inline-flex items-center rounded bg-[var(--surface-alt)] p-0.5">
+          <div className="inline-flex items-center rounded-[3px] border border-[var(--border)] bg-[var(--surface-alt)] p-0.5">
             <button
               type="button"
               onClick={() => stepPage(-1)}
               disabled={currentPage <= 1 || !pdfDoc}
               title="Previous Page (←)"
               aria-label="Previous Page"
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-35"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-30"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -2308,7 +2306,7 @@ export function PDFStudioReader({
                   else setPageInput(String(currentPage));
                 }}
                 aria-label="Current Page Number"
-                className="w-7 rounded border border-transparent bg-[var(--bg)] px-0.5 py-0.5 text-center font-mono text-[11px] font-semibold text-[var(--ink)] focus:border-[var(--accent)]"
+                className="w-7 rounded-[2px] border border-transparent bg-[var(--bg)] px-0.5 py-0.5 text-center font-mono text-[11px] font-semibold text-[var(--ink)] focus:border-[var(--accent)]"
               />
               <span className="pr-0.5 text-[var(--muted)]">/ {numPages || "–"}</span>
             </form>
@@ -2318,47 +2316,61 @@ export function PDFStudioReader({
               disabled={currentPage >= numPages || !pdfDoc}
               title="Next Page (→)"
               aria-label="Next Page"
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-35"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-30"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {(navBackStack.length > 0 || navForwardStack.length > 0) && (
-            <div className="inline-flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={navigateBack}
-                disabled={navBackStack.length === 0}
-                title="Jump Back (Alt+← / ⌘[)"
-                aria-label="Jump Back"
-                className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] disabled:opacity-35"
-              >
-                <ArrowLeft className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={navigateForward}
-                disabled={navForwardStack.length === 0}
-                title="Jump Forward (Alt+→ / ⌘])"
-                aria-label="Jump Forward"
-                className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] disabled:opacity-35"
-              >
-                <ArrowRight className="h-3 w-3" />
-              </button>
-            </div>
+          {/* Mobile <640px: single high-signal return button only after a citation jump */}
+          {navBackStack.length > 0 && (
+            <button
+              type="button"
+              onClick={navigateBack}
+              title="Return to citation origin (Alt+←)"
+              aria-label="Jump Back"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] bg-[var(--accent-subtle)] text-[var(--accent)] sm:hidden"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
           )}
 
-          <div className="inline-flex items-center rounded bg-[var(--surface-alt)] p-0.5">
+          {/* Desktop >=640px: permanently reserved history slot prevents mid-reading toolbar shift */}
+          <div className="hidden items-center gap-0.5 sm:inline-flex">
+            <button
+              type="button"
+              onClick={navigateBack}
+              disabled={navBackStack.length === 0}
+              title="Jump Back (Alt+← / ⌘[)"
+              aria-label="Jump Back"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] disabled:pointer-events-none disabled:opacity-25"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={navigateForward}
+              disabled={navForwardStack.length === 0}
+              title="Jump Forward (Alt+→ / ⌘])"
+              aria-label="Jump Forward"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] disabled:pointer-events-none disabled:opacity-25"
+            >
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <span aria-hidden="true" className="mx-0.5 hidden h-3.5 w-px bg-[var(--border)] sm:inline-block" />
+
+          <div className="inline-flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setZoom(z => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
               disabled={zoom <= MIN_ZOOM}
               title="Zoom Out (-)"
               aria-label="Zoom Out"
-              className="hidden h-6 w-6 items-center justify-center rounded text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-35 sm:inline-flex"
+              className="hidden h-7 w-7 items-center justify-center rounded-[3px] text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] disabled:opacity-30 sm:inline-flex"
             >
-              <ZoomOut className="h-3 w-3" />
+              <ZoomOut className="h-3.5 w-3.5" />
             </button>
             <select
               aria-label="Zoom Preset"
@@ -2368,7 +2380,7 @@ export function PDFStudioReader({
                 if (v === "fit-width" || v === "fit-page") applyFitZoom(v);
                 else setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(v) / 100)));
               }}
-              className="h-6 w-[60px] border-0 bg-transparent pl-1.5 pr-4 font-mono text-[11px] tabular-nums text-[var(--ink)] outline-none sm:w-auto sm:pr-5"
+              className="h-7 w-[64px] rounded-[3px] border border-transparent bg-transparent pl-1.5 font-mono text-[11.5px] font-medium tabular-nums text-[var(--ink)] outline-none transition-colors hover:bg-[var(--surface-alt)] focus-visible:border-[var(--accent)] sm:w-[72px]"
             >
               {![50, 75, 100, 125, 150, 200, 300].includes(Math.round(zoom * 100)) && (
                 <option value={String(Math.round(zoom * 100))}>{Math.round(zoom * 100)}%</option>
@@ -2389,47 +2401,57 @@ export function PDFStudioReader({
               disabled={zoom >= MAX_ZOOM}
               title="Zoom In (+)"
               aria-label="Zoom In"
-              className="hidden h-6 w-6 items-center justify-center rounded text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-35 sm:inline-flex"
+              className="hidden h-7 w-7 items-center justify-center rounded-[3px] text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] disabled:opacity-30 sm:inline-flex"
             >
-              <ZoomIn className="h-3 w-3" />
+              <ZoomIn className="h-3.5 w-3.5" />
             </button>
           </div>
 
+          <span aria-hidden="true" className="mx-0.5 hidden h-3.5 w-px bg-[var(--border)] md:inline-block" />
+
           {/* Select Text vs Hand Pan Tool */}
-          <div className="hidden items-center rounded bg-[var(--surface-alt)] p-0.5 md:inline-flex">
+          <div
+            role="group"
+            aria-label="Cursor Mode"
+            className="hidden h-7 items-center rounded-[3px] border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 md:inline-flex"
+          >
             <button
               type="button"
               onClick={() => setTool("select")}
               title="Text Selection Tool (V)"
               aria-label="Text Selection Tool"
-              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
-                tool === "select" ? "bg-[var(--bg)] text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--ink)]"
+              className={`inline-flex h-[22px] w-6 items-center justify-center rounded-[2px] transition-colors ${
+                tool === "select"
+                  ? "bg-[var(--surface)] text-[var(--accent)] ring-1 ring-[var(--border-strong)]/50"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
-              <MousePointer2 className="h-3 w-3" />
+              <MousePointer2 className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => setTool("hand")}
               title="Hand Pan Tool (H)"
               aria-label="Hand Pan Tool"
-              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
-                tool === "hand" ? "bg-[var(--bg)] text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--ink)]"
+              className={`inline-flex h-[22px] w-6 items-center justify-center rounded-[2px] transition-colors ${
+                tool === "hand"
+                  ? "bg-[var(--surface)] text-[var(--accent)] ring-1 ring-[var(--border-strong)]/50"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
-              <Hand className="h-3 w-3" />
+              <Hand className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Center: Quiet Paper Switcher / Manuscript Title */}
-        <div className="hidden min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden px-2 lg:flex">
+        {/* Center: Editorial Running-Header Switcher */}
+        <div className="hidden min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden px-2 lg:flex">
           {onSelectPublication && allPublications.length > 1 ? (
             <select
               value={publication.id}
               onChange={e => onSelectPublication(e.target.value)}
               aria-label="Switch paper"
-              className="h-7 min-w-0 max-w-[260px] truncate rounded border border-transparent bg-transparent px-2 pr-6 font-serif text-[13.5px] font-medium text-[var(--ink)] outline-none hover:bg-[var(--surface-alt)] focus:border-[var(--accent)] xl:max-w-[340px]"
+              className="h-7 min-w-0 flex-1 max-w-[280px] truncate rounded-[3px] border border-transparent bg-transparent pl-2 font-serif text-[13px] font-medium tracking-[-0.01em] text-[var(--ink)] outline-none transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-alt)] focus-visible:border-[var(--accent)] xl:max-w-[340px]"
             >
               {allPublications.map(p => (
                 <option key={p.id} value={p.id}>
@@ -2439,38 +2461,46 @@ export function PDFStudioReader({
               ))}
             </select>
           ) : (
-            <span className="truncate font-serif text-[13.5px] font-medium text-[var(--ink)]" title={publication.title}>
+            <span
+              className="max-w-[360px] truncate font-serif text-[13px] font-medium tracking-[-0.01em] text-[var(--ink)]"
+              title={publication.title}
+            >
               {publication.title}
             </span>
           )}
           {numPages > 0 && (
-            <span
-              className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]"
-              title={`${Math.round((currentPage / numPages) * 100)}% read · ~${estRemainingMinutes} min remaining`}
-            >
-              ~{estRemainingMinutes}m
-            </span>
+            <>
+              <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
+              <span
+                className="shrink-0 font-mono text-[10.5px] tracking-[-0.02em] tabular-nums text-[var(--muted)]"
+                title={`${Math.round((currentPage / numPages) * 100)}% read · ~${estRemainingMinutes} min remaining`}
+              >
+                {estRemainingMinutes}m left
+              </span>
+            </>
           )}
         </div>
 
-        {/* Right: Quiet Borderless Reader Actions & Unified Inspector Toggle */}
-        <div className="flex shrink-0 items-center gap-0.5">
+        {/* Right: 3-Tier Reader Actions (Markup | Document Tools | Search & Inspector) */}
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => setMarkupBarOpen(v => !v)}
             disabled={!pdfDoc}
             title="Toggle Acrobat Markup Bar (Highlight, Ink Pen, Box, Sticky Note, Text, Eraser, Export Annotated PDF)"
             aria-label="Toggle PDF Markup Tools"
-            className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors disabled:opacity-40 ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border px-2 text-[12px] font-medium transition-colors disabled:opacity-35 ${
               markupBarOpen || (tool !== "select" && tool !== "hand")
-                ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                ? "border-[var(--accent)]/30 bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-transparent text-[var(--ink)] hover:bg-[var(--surface-alt)]"
             }`}
           >
-            <PenTool className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Annotate</span>
+            <PenTool className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden md:inline">Annotate</span>
             {annotations.length > 0 && (
-              <span className="font-mono text-[10px] tabular-nums opacity-75">{annotations.length}</span>
+              <span className="rounded-[2px] bg-[var(--surface-alt)] px-1 py-px font-mono text-[10px] leading-none tabular-nums text-[var(--ink-2)]">
+                {annotations.length}
+              </span>
             )}
           </button>
 
@@ -2478,17 +2508,19 @@ export function PDFStudioReader({
             type="button"
             onClick={() => setAcrobatToolsOpen(v => !v)}
             disabled={!pdfDoc}
-            title="Acrobat Pro PDF Tools Ribbon (Organize, Split, Watermark, Bates, Crop, Forms, Sign, Redact, Preflight, Compare, Export)"
-            aria-label="Toggle Acrobat Pro PDF Tools"
-            className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors disabled:opacity-40 ${
+            title="Document Tools Ribbon (Organize, Split, Watermark, Bates, Crop, Forms, Sign, Redact, Preflight, Compare, Export)"
+            aria-label="Toggle Document PDF Tools"
+            className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border px-2 text-[12px] font-medium transition-colors disabled:opacity-35 ${
               acrobatToolsOpen
-                ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                ? "border-[var(--border-strong)] bg-[var(--surface-alt)] text-[var(--ink)]"
+                : "border-transparent text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Acrobat Tools</span>
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden xl:inline">Tools</span>
           </button>
+
+          <span aria-hidden="true" className="mx-0.5 hidden h-3.5 w-px bg-[var(--border)] sm:inline-block" />
 
           <button
             type="button"
@@ -2637,13 +2669,15 @@ export function PDFStudioReader({
                   <MenuRow icon={<GitCompare className="h-3.5 w-3.5" />} label="Compare Revisions (v1 vs v2 Diff)…" onClick={() => { setDiffModalOpen(true); setViewMenuOpen(false); }} />
                   <MenuRow icon={<PenLine className="h-3.5 w-3.5" />} label="Fill & Sign Signature…" onClick={() => { setSignatureModalOpen(true); setViewMenuOpen(false); }} />
                   <MenuRow icon={<FileDown className="h-3.5 w-3.5" />} label="Export Annotated PDF…" onClick={() => { handleExportAnnotatedPdf(); setViewMenuOpen(false); }} />
-                  <MenuRow icon={<FileText className="h-3.5 w-3.5" />} label="Convert PDF → Clean Markdown (.md)" onClick={() => {
+                  <MenuRow icon={<FileText className="h-3.5 w-3.5" />} label="Convert PDF → Clean Markdown (.md)" onClick={async () => {
+                    const { exportPdfAsCleanMarkdown } = await import("./pdf/pdfExporter");
                     const md = exportPdfAsCleanMarkdown(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
                     downloadTextFile(`${publication.citekey || "paper"}.md`, md, "text/markdown");
                     onToast("Converted PDF to de-hyphenated Markdown (.md).");
                     setViewMenuOpen(false);
                   }} />
-                  <MenuRow icon={<FileText className="h-3.5 w-3.5" />} label="Convert PDF → Word Rich Text (.rtf)" onClick={() => {
+                  <MenuRow icon={<FileText className="h-3.5 w-3.5" />} label="Convert PDF → Word Rich Text (.rtf)" onClick={async () => {
+                    const { exportPdfAsWordRtf } = await import("./pdf/pdfExporter");
                     const rtf = exportPdfAsWordRtf(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
                     downloadTextFile(`${publication.citekey || "paper"}.rtf`, rtf, "application/rtf");
                     onToast("Converted PDF to Word-compatible Rich Text (.rtf).");
@@ -2693,12 +2727,12 @@ export function PDFStudioReader({
       </div>
 
       {/* ================================================================= */}
-      {/* Collapsible Adobe Acrobat Pro Tools Ribbon (1-click workflows)    */}
+      {/* Collapsible Adobe Acrobat Pro Tools Ribbon (3 semantic clusters)  */}
       {/* ================================================================= */}
       {acrobatToolsOpen && pdfDoc && (
         <div
           aria-label="Acrobat Pro Tools Ribbon"
-          className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-[var(--border)] bg-[var(--surface-alt)]/65 px-2.5 py-1 text-[11px]"
+          className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)]/55 px-3 py-1 text-[11px]"
         >
           {(
             [
@@ -2706,12 +2740,27 @@ export function PDFStudioReader({
               { label: "Watermark", icon: <Stamp className="h-3 w-3" />, onClick: () => setDocToolsTab("watermark") },
               { label: "Bates", icon: <FileText className="h-3 w-3" />, onClick: () => setDocToolsTab("bates") },
               { label: "Crop", icon: <Maximize2 className="h-3 w-3" />, onClick: () => setDocToolsTab("crop") },
+              { label: "Images→PDF", icon: <FileDown className="h-3 w-3" />, onClick: () => setDocToolsTab("export") },
+            ] as Array<{ label: string; icon: ReactNode; onClick: () => void }>
+          ).map(item => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <span className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border)]" aria-hidden="true" />
+          {(
+            [
               { label: "Fill & Sign", icon: <PenLine className="h-3 w-3" />, onClick: () => setSignatureModalOpen(true) },
               { label: "Forms", icon: <SlidersHorizontal className="h-3 w-3" />, onClick: () => setDocToolsTab("forms") },
               { label: "Redact", icon: <EyeOff className="h-3 w-3" />, onClick: () => { setTool("redact"); setMarkupBarOpen(true); } },
               { label: "Blind Clean", icon: <ShieldAlert className="h-3 w-3" />, onClick: () => setDocToolsTab("metadata") },
               { label: "Preflight", icon: <Check className="h-3 w-3" />, onClick: () => setDocToolsTab("preflight") },
-              { label: "Images→PDF", icon: <FileDown className="h-3 w-3" />, onClick: () => setDocToolsTab("export") },
               { label: "Compare", icon: <GitCompare className="h-3 w-3" />, onClick: () => setDiffModalOpen(true) },
             ] as Array<{ label: string; icon: ReactNode; onClick: () => void }>
           ).map(item => (
@@ -2719,43 +2768,47 @@ export function PDFStudioReader({
               key={item.label}
               type="button"
               onClick={item.onClick}
-              className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)]"
             >
               {item.icon}
               <span>{item.label}</span>
             </button>
           ))}
-          <span className="mx-1 h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
-          <button
-            type="button"
-            onClick={handleExportAnnotatedPdf}
-            className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent-subtle)] px-2 font-mono text-[10.5px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
-          >
-            <FileDown className="h-3 w-3" />
-            <span>Burn .pdf</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const md = exportPdfAsCleanMarkdown(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
-              downloadTextFile(`${publication.citekey || "paper"}.md`, md, "text/markdown");
-              onToast("Converted PDF to clean Markdown (.md).");
-            }}
-            className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-mono text-[10.5px] text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
-          >
-            <span>→ .md</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const rtf = exportPdfAsWordRtf(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
-              downloadTextFile(`${publication.citekey || "paper"}.rtf`, rtf, "application/rtf");
-              onToast("Converted PDF to Word Rich Text (.rtf).");
-            }}
-            className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-mono text-[10.5px] text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
-          >
-            <span>→ .rtf</span>
-          </button>
+          <span className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border)]" aria-hidden="true" />
+          <div className="inline-flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={handleExportAnnotatedPdf}
+              className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent-subtle)] px-2 font-mono text-[10.5px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
+            >
+              <FileDown className="h-3 w-3" />
+              <span>Burn .pdf</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const { exportPdfAsCleanMarkdown } = await import("./pdf/pdfExporter");
+                const md = exportPdfAsCleanMarkdown(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
+                downloadTextFile(`${publication.citekey || "paper"}.md`, md, "text/markdown");
+                onToast("Converted PDF to clean Markdown (.md).");
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-mono text-[10.5px] text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+            >
+              <span>→ .md</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const { exportPdfAsWordRtf } = await import("./pdf/pdfExporter");
+                const rtf = exportPdfAsWordRtf(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
+                downloadTextFile(`${publication.citekey || "paper"}.rtf`, rtf, "application/rtf");
+                onToast("Converted PDF to Word Rich Text (.rtf).");
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-mono text-[10.5px] text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+            >
+              <span>→ .rtf</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -3211,6 +3264,7 @@ export function PDFStudioReader({
               if (!pdfBlob || bookmarks.length === 0) return;
               try {
                 const src = new Uint8Array(await pdfBlob.arrayBuffer());
+                const { embedOutlinesIntoPdf } = await import("./pdf/pdfExporter");
                 const out = await embedOutlinesIntoPdf(
                   src,
                   bookmarks.map(b => ({ title: b.label, page: b.page }))
@@ -3240,6 +3294,7 @@ export function PDFStudioReader({
               }
               try {
                 const src = new Uint8Array(await pdfBlob.arrayBuffer());
+                const { embedOutlinesIntoPdf } = await import("./pdf/pdfExporter");
                 const out = await embedOutlinesIntoPdf(src, headings);
                 const copy = new Uint8Array(out.byteLength);
                 copy.set(out);
@@ -3392,7 +3447,7 @@ export function PDFStudioReader({
           onMouseLeave={() => {
             handPanRef.current.active = false;
           }}
-          className={`relative flex min-w-0 flex-1 overflow-auto px-6 py-5 ${
+          className={`relative flex min-w-0 flex-1 overflow-auto px-2 py-3 sm:px-6 sm:py-5 ${
             tool === "hand" ? "cursor-grab active:cursor-grabbing select-none" : ""
           } ${scrollMode === "horizontal" ? "flex-row items-start" : "flex-col"}`}
           style={{ backgroundColor: themeStageBg(readingTheme) }}
@@ -3658,10 +3713,10 @@ export function PDFStudioReader({
 
         {/* Single Unified Collapsible Right Inspector Drawer */}
         {drawerOpen && (
-          <aside className="flex w-[min(92vw,356px)] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl md:w-[348px] xl:w-[364px]">
-            {/* Primary Drawer Tab Strip — crisp underline tabs, zero clipping */}
-            <div className="flex h-10 shrink-0 items-stretch justify-between gap-1 border-b border-[var(--border)] bg-[var(--surface-alt)]/55 px-2">
-              <div className="flex min-w-0 flex-1 items-stretch justify-between text-[11.5px]">
+          <aside className="flex w-[min(92vw,356px)] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--panel-bg)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl md:w-[348px] xl:w-[364px]">
+            {/* Primary Drawer Tab Strip — crisp underline tabs, zero overlap or clipping */}
+            <div className="flex h-10 shrink-0 items-stretch border-b border-[var(--border)] bg-[var(--surface-alt)]/55 px-2">
+              <div className="no-scrollbar flex min-w-0 flex-1 items-stretch justify-between gap-1 overflow-x-auto text-[11.5px]">
                 {(
                   [
                     { id: "highlights", label: "Notes", count: pubHighlights.length, alert: false },
@@ -3708,20 +3763,6 @@ export function PDFStudioReader({
                   );
                 })}
               </div>
-              {drawerTab === "highlights" && (
-                <div className="flex shrink-0 items-center pl-1">
-                  <button
-                    type="button"
-                    onClick={onExportHighlightsMarkdown}
-                    disabled={pubHighlights.length === 0}
-                    title="Export all highlights as Markdown"
-                    className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
-                  >
-                    <Download className="h-3 w-3" />
-                    <span>.md</span>
-                  </button>
-                </div>
-              )}
             </div>
 
             {drawerTab === "ai" && aiChatNode ? (
@@ -4448,15 +4489,41 @@ export function PDFStudioReader({
               </div>
             ) : (
               <>
-            {/* Compact Note Composer Toggle (keeps Notes panel quiet until needed) */}
-            <div className="border-b border-[var(--border)] px-3 py-2">
+            {/* Compact Note Composer & Export Action Row */}
+            <div className="flex items-center gap-1.5 border-b border-[var(--border)] px-3 py-2">
               <button
                 type="button"
                 onClick={() => setComposerOpen(v => !v)}
-                className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[3px] border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
-                <Plus className="h-3 w-3" />
-                <span>{composerOpen ? "Hide note composer" : `Add note on p. ${currentPage}`}</span>
+                <Plus className="h-3 w-3 shrink-0" />
+                <span className="truncate">{composerOpen ? "Hide composer" : `Add note · p. ${currentPage}`}</span>
+              </button>
+              {onCompileToNotes && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const stickies = annotations
+                      .filter((a): a is Extract<PageAnnotation, { kind: "note" | "text" }> => a.kind === "note" || a.kind === "text")
+                      .map(a => ({ page: a.page, text: a.text }));
+                    onCompileToNotes(stickies);
+                  }}
+                  disabled={pubHighlights.length === 0 && !annotations.some(a => a.kind === "note" || a.kind === "text")}
+                  title="Compile highlights & sticky notes into structured Research Notes"
+                  className="inline-flex h-7 shrink-0 items-center rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-40"
+                >
+                  → Notes
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onExportHighlightsMarkdown}
+                disabled={pubHighlights.length === 0}
+                title="Export all highlights as Markdown"
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+              >
+                <Download className="h-3 w-3" />
+                <span>.md</span>
               </button>
             </div>
 

@@ -207,18 +207,20 @@ export function LiteratureSearchStudio({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
       {/* Search Bar & Controls */}
-      <div className="shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3.5">
-        <div className="mx-auto max-w-5xl space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h1 className="text-sm font-semibold text-[var(--ink)]">Find &amp; Download Papers</h1>
-              <p className="text-xs text-[var(--muted)]">
-                Search OpenAlex (250M+ works), arXiv, and PubMed / Europe PMC directly inside Scientifica — 1-click legal Open-Access PDF download to local IndexedDB.
-              </p>
+      <div className="shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2.5">
+        <div className="mx-auto max-w-5xl space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-2">
+              <h1 className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--ink)]">
+                Literature Index
+              </h1>
+              <span className="hidden font-mono text-[11px] text-[var(--muted)] sm:inline">
+                OpenAlex · arXiv · Europe PMC
+              </span>
             </div>
             {hasSearched && !loading && (
               <div className="font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                {results.length} results · <span className="text-[var(--ok)]">{oaCount} direct PDF</span>
+                {results.length} works · <span className="text-[var(--ok)]">{oaCount} OA PDF</span>
               </div>
             )}
           </div>
@@ -251,26 +253,32 @@ export function LiteratureSearchStudio({
           </form>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-1">
+            <div
+              role="tablist"
+              aria-label="Literature index source"
+              className="inline-flex h-7 items-center rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5"
+            >
               {(
                 [
                   ["all", "All Sources"],
                   ["openalex", "OpenAlex"],
                   ["arxiv", "arXiv"],
-                  ["europepmc", "PubMed / Europe PMC"],
+                  ["europepmc", "PubMed / PMC"],
                 ] as Array<[LiteratureSource, string]>
               ).map(([val, label]) => (
                 <button
                   key={val}
                   type="button"
+                  role="tab"
+                  aria-selected={source === val}
                   onClick={() => {
                     setSource(val);
                     if (query.trim()) runSearch(query, val, sort, openAccessOnly);
                   }}
-                  className={`h-7 rounded px-2.5 text-[11.5px] font-medium transition-colors ${
+                  className={`h-6 rounded-[4px] px-2.5 text-[11.5px] font-medium transition-colors ${
                     source === val
-                      ? "bg-[var(--ink)] text-[var(--surface)]"
-                      : "border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                      ? "bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-black/5 dark:ring-white/10"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                 >
                   {label}
@@ -278,30 +286,36 @@ export function LiteratureSearchStudio({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[var(--ink)]">
-                <input
-                  type="checkbox"
-                  checked={openAccessOnly}
-                  onChange={e => {
-                    const next = e.target.checked;
-                    setOpenAccessOnly(next);
-                    if (query.trim()) runSearch(query, source, sort, next);
-                  }}
-                  className="rounded"
-                />
-                <span>Direct PDF only</span>
-              </label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={openAccessOnly}
+                onClick={() => {
+                  const next = !openAccessOnly;
+                  setOpenAccessOnly(next);
+                  if (query.trim()) runSearch(query, source, sort, next);
+                }}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors ${
+                  openAccessOnly
+                    ? "border-[var(--ok)]/40 bg-[var(--ok-subtle)] text-[var(--ok)]"
+                    : "border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${openAccessOnly ? "bg-[var(--ok)]" : "bg-[var(--border-strong)]"}`} />
+                <span>OA PDF only</span>
+              </button>
 
               <input
                 type="number"
+                inputMode="numeric"
                 min={1900}
                 max={2030}
                 value={yearFrom}
                 onChange={e => setYearFrom(e.target.value)}
                 placeholder="Year ≥"
                 aria-label="Minimum publication year"
-                className="h-7 w-20 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                className="h-7 w-[74px] rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] tabular-nums text-[var(--ink)] outline-none transition-colors [appearance:textfield] focus:border-[var(--accent)] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               />
 
               <select

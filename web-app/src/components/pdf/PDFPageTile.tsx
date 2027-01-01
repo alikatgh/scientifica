@@ -809,11 +809,10 @@ export function PDFPageTile({
         data-pdf-page-box={pageNumber}
         onContextMenu={e => openAnnotationContextMenu(e)}
         onClick={() => ctxMenu && setCtxMenu(null)}
-        className="relative border border-[var(--border)] bg-white"
+        className="pdf-page-sheet relative bg-white"
         style={{
           width: `${width}px`,
           height: `${height}px`,
-          boxShadow: "0 1px 4px rgba(20, 23, 28, 0.08)",
         }}
       >
         {/* Inner clipped layer for Canvas + SVG + TextLayer + Links */}

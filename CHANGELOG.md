@@ -1,5 +1,21 @@
 # Changelog
 
+## 6.3.0 — 2027-01-01
+
+Cross-Library Full-Text PDF Search, Saved Smart Searches, Reciprocal Related Papers, 1-Click Notes-from-Annotations Compiler & True Zero-Warning Lazy `pdf-lib` Code Splitting — closing the final daily-workflow and bundle-efficiency gaps before v7.0 native store distribution.
+
+### Highlights
+- **IndexedDB Cross-Library Full-Text PDF Search (`storage.ts`, `legacyParity.ts`, `LibraryWorkspace.tsx`, `CommandPalette.tsx`, `App.tsx`):**
+  - Upgraded browser IndexedDB schema (`v2`, `pdf_fulltext` store) to persist extracted per-page text locally whenever any PDF is opened. Searching in the Library bar OR `⌘K` Command Palette now matches phrases across every indexed PDF, shows highlighted **`p. N · K×`** snippet previews, and jumps straight to the exact matching PDF page on click.
+- **Saved Smart Searches, Reciprocal Related Papers & 1-Click `→ Notes` Compiler (`LibraryWorkspace.tsx`, `PDFStudioReader.tsx`, `legacyParity.ts`):**
+  - Save any query + facet combination as a persistent 1-click **Smart Search** chip; link/unlink **Related Papers** reciprocally (`A ↔ B`) inside `Paper → Info` with 1-click jump; and compile all PDF highlights & sticky notes into structured Markdown Research Notes with 1 click (`→ Notes` in the `Notes` drawer).
+- **True Lazy `pdf-lib` Code Splitting & Release Readiness (`PDFStudioReader.tsx`, `LibraryWorkspace.tsx`, `ResearchStudios.tsx`, `docs/APP_STORE_METADATA.md`, `site/roadmap.html`):**
+  - Replaced all static `pdfExporter.ts` imports in the initial bundle path with on-demand `await import("./pdf/pdfExporter")`, keeping `pdf-lib` (`437 KB`) lazily loaded only when exporting/editing binary PDFs and eliminating Vite's static/dynamic chunk warning. Updated `APP_STORE_METADATA.md` and `site/roadmap.html` to `v6.3.0`.
+- **Archival Reading Room & Workbench UI Polish (`index.css`, `PDFStudioReader.tsx`, `PDFPageTile.tsx`, `App.tsx`, `LibraryWorkspace.tsx`, `LiteratureSearchStudio.tsx`, `ScholarlyParityPanels.tsx`, `ResearchStudios.tsx`):**
+  - Added recessed dual-mode desk (`--stage-bg`), distinct inspector panel surface (`--panel-bg`), hairline trim + contact paper shadow (`.pdf-page-sheet`), and scoped 10px vector `<select>` chevrons with zero label collision.
+  - Refined PDF Studio into a 3-tier toolbar (`Annotate` | `Tools` | `Find` & `Panel`) with stable citation jump-history controls, flattened zoom readout, 3-cluster Document Tools ribbon, and zero-overlap 7-tab right drawer.
+  - Streamlined `Find Papers` with a single inset segmented source tablist and tactile `OA PDF only` switch, compacted the Scientific AI drawer header (`36px` + `30px` context scope rail), unified Library export/citation rows, upgraded Biostatistics/PRISMA/ELN studio headers and scrollable tab rails, and verified `0px` horizontal overflow across `390×844` mobile views.
+
 ## 6.2.0 — 2027-01-01
 
 Complete Day-1 Legacy Feature Parity Across All 6 Platforms — onboarding every foundational workflow built since Scientifica's original Zotero & early-Rust editions across Browser PWA, Rust Core/CLI/Python SDK, macOS, iOS/iPadOS, Android, and Linux/Windows GPUI Desktop.

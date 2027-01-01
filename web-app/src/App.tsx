@@ -25,6 +25,7 @@ import {
   FolderOpen,
   FileSearch,
   FileText,
+  Globe,
   Trash2,
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
@@ -67,16 +68,27 @@ import {
 } from "./engines/scientificFiles";
 import type {
   AuthSession,
+  FulltextIndexedPaper,
   LabEntry,
   LabRoom,
   PDFHighlight,
   Publication,
   RebuttalProject,
+  SavedSmartSearch,
   ScreeningRecord,
   UserCollection,
 } from "./engines/types";
 import { fetchAulenorSession, logoutAulenor, resolveDOIorArxiv, securityHubURL, startAulenorOAuth } from "./services/network";
-import { copyPDFBlob, deletePDFBlob, loadWorkspace, savePDFBlob, saveWorkspace, STARTER_PUBLICATIONS } from "./services/storage";
+import {
+  copyPDFBlob,
+  deletePDFBlob,
+  deletePdfFulltext,
+  loadAllPdfFulltext,
+  loadWorkspace,
+  savePDFBlob,
+  saveWorkspace,
+  STARTER_PUBLICATIONS,
+} from "./services/storage";
 import { mergePublicationReaderStorage, purgePublicationReaderStorage } from "./components/pdf/pdfAnnotations";
 
 type NavDest =
@@ -102,6 +114,9 @@ export default function App() {
   const [labEntries, setLabEntries] = useState<LabEntry[]>([]);
   const [rebuttalProjects, setRebuttalProjects] = useState<RebuttalProject[]>([]);
   const [labRooms, setLabRooms] = useState<LabRoom[]>([]);
+  const [savedSearches, setSavedSearches] = useState<SavedSmartSearch[]>([]);
+  const [fulltextIndex, setFulltextIndex] = useState<FulltextIndexedPaper[]>([]);
+  const [jumpToPageRequest, setJumpToPageRequest] = useState<{ pubID: string; page: number; nonce: number } | null>(null);
   const [researcherName, setResearcherName] = useState("Researcher");
   const [researcherORCID, setResearcherORCID] = useState("");
 
@@ -155,6 +170,10 @@ export default function App() {
       setPublications(snap.publications);
       setCollections(snap.collections ?? []);
       setHighlights(snap.highlights ?? []);
+      setSavedSearches(snap.savedSearches ?? []);
+      loadAllPdfFulltext().then(ft => {
+        if (!cancelled) setFulltextIndex(ft);
+      });
       setScreeningRecords(snap.screeningRecords);
       setLabEntries(snap.labEntries);
       setRebuttalProjects(snap.rebuttalProjects);
@@ -181,6 +200,7 @@ export default function App() {
         publications,
         collections,
         highlights,
+        savedSearches,
         screeningRecords,
         labEntries,
         rebuttalProjects,
@@ -215,7 +235,7 @@ export default function App() {
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, [loaded, publications, collections, highlights, screeningRecords, labEntries, rebuttalProjects, labRooms, researcherName, researcherORCID]);
+  }, [loaded, publications, collections, highlights, savedSearches, screeningRecords, labEntries, rebuttalProjects, labRooms, researcherName, researcherORCID]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -787,7 +807,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.2.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.3.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -819,18 +839,19 @@ export default function App() {
           </span>
         </button>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex h-full shrink-0 items-center gap-0.5">
           <button
             onClick={() => selectDestination("discover")}
-            className={`hidden h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors sm:inline-flex ${
+            aria-current={dest === "discover" ? "page" : undefined}
+            className={`relative hidden h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors sm:inline-flex ${
               dest === "discover"
-                ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                ? "bg-[var(--surface-alt)] text-[var(--ink)] after:absolute after:-bottom-[8px] after:inset-x-1.5 after:h-[2px] after:rounded-full after:bg-[var(--accent)]"
+                : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             }`}
             title="Search OpenAlex, Crossref, arXiv & PubMed"
           >
-            <Search className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Find Papers</span>
+            <Globe className="h-3.5 w-3.5 text-[var(--muted)]" />
+            <span>Find Papers</span>
           </button>
           <button
             onClick={() => universalFileInputRef.current?.click()}
@@ -879,7 +900,7 @@ export default function App() {
             {authMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-10 z-40 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 text-xs shadow-lg"
+                className="absolute right-0 top-[calc(100%+6px)] z-40 w-64 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-xs shadow-md"
               >
                 {auth.authenticated ? (
                   <div className="space-y-1">
@@ -962,7 +983,7 @@ export default function App() {
         <div
           role="tablist"
           aria-label="Open scientific documents"
-          className="flex h-8 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)]/65 px-2 text-[11.5px]"
+          className="no-scrollbar flex h-8 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)]/65 px-2 text-[11.5px]"
         >
           {openPdfTabIDs.map(pid => {
             const pub = publications.find(p => p.id === pid);
@@ -1121,6 +1142,8 @@ export default function App() {
                 );
                 setScreeningRecords(prev => prev.filter(r => r.publicationID !== id));
                 deletePDFBlob(id).catch(() => {});
+                deletePdfFulltext(id).catch(() => {});
+                setFulltextIndex(prev => prev.filter(f => f.pubID !== id));
                 purgePublicationReaderStorage(id);
                 notify("Removed publication, PDF blob, annotations, and linked records.");
               }}
@@ -1144,6 +1167,14 @@ export default function App() {
               }}
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               openPdfNonce={openPdfNonce}
+              jumpToPageRequest={jumpToPageRequest}
+              fulltextIndex={fulltextIndex}
+              onFulltextIndexed={entry =>
+                setFulltextIndex(prev => [entry, ...prev.filter(x => x.pubID !== entry.pubID)])
+              }
+              savedSearches={savedSearches}
+              onSaveSmartSearch={s => setSavedSearches(prev => [s, ...prev.filter(x => x.name !== s.name)].slice(0, 12))}
+              onDeleteSmartSearch={id => setSavedSearches(prev => prev.filter(x => x.id !== id))}
               onReadingPdfChange={handleReadingPdfChange}
               onFindPapersForSelection={q => {
                 setDiscoverQuery(q);
@@ -1525,23 +1556,28 @@ export default function App() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         publications={publications}
+        fulltextIndex={fulltextIndex}
         onNavigate={(d, sub) => {
           setDest(d === "library" ? "all" : (d as NavDest));
           if (sub) setToolkitTab(sub);
         }}
-        onOpenPaper={id => {
+        onOpenPaper={(id, page) => {
           setSelectedPubID(id);
           setDest("all");
+          if (page) {
+            setOpenPdfNonce(n => n + 1);
+            setJumpToPageRequest({ pubID: id, page, nonce: Date.now() });
+          }
         }}
         onToast={notify}
       />
 
-      {/* Quiet Status Toast */}
+      {/* Quiet Status Toast (centered bottom pill so it never obscures right-inspector controls) */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-10 right-4 z-50 max-w-sm rounded-lg border border-[var(--border)] bg-[var(--ink)] px-3.5 py-2 text-xs font-medium text-[var(--bg)] shadow-lg"
+          className="pointer-events-none fixed bottom-9 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-md border border-[var(--border-strong)] bg-[var(--ink)] px-3.5 py-2 text-xs font-medium text-[var(--bg)] shadow-lg"
         >
           {toast}
         </div>

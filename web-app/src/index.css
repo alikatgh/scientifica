@@ -25,6 +25,13 @@
   --bg: #fbfbf8;
   --surface: #fbfbf8;
   --surface-alt: #f3f2ec;
+  --stage-bg: #eae8df;
+  --panel-bg: #f7f6f1;
+  --paper-ring: rgba(20, 23, 28, 0.11);
+  --shadow-paper:
+    0 1px 2px rgba(20, 23, 28, 0.06),
+    0 6px 20px -4px rgba(20, 23, 28, 0.10);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2359616e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --bg-code: #f0efe8;
   --ink: #14171c;
   --ink-2: #343b46;
@@ -49,6 +56,13 @@
   --bg: #111419;
   --surface: #111419;
   --surface-alt: #181c23;
+  --stage-bg: #0b0d11;
+  --panel-bg: #14181f;
+  --paper-ring: rgba(236, 239, 244, 0.14);
+  --shadow-paper:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 10px 28px -6px rgba(0, 0, 0, 0.62);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238e98a8' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --bg-code: #161a21;
   --ink: #eceff4;
   --ink-2: #c5ccd6;
@@ -141,34 +155,58 @@ main pre {
   font-variant-numeric: tabular-nums;
 }
 
-/* Focus visibility matching manual.css */
+/* Focus visibility matching manual.css (clean ring on buttons/links; crisp non-doubled glow on form inputs) */
 a:focus-visible,
-button:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-subtle);
+}
+
+/* Scoped crisp 10px vector chevron + safe right padding so labels never collide with dropdown arrow */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 0.4rem center;
+  background-size: 10px 10px;
+  padding-right: 1.45rem;
+  cursor: pointer;
+}
+
+select option {
+  font-family: var(--font-sans);
+  background-color: var(--surface);
+  color: var(--ink);
+}
+
+.pdf-page-sheet {
+  box-shadow: 0 0 0 1px var(--paper-ring), var(--shadow-paper);
+  border-radius: 1.5px;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* ── Utilitarian Form Controls (inside @layer base so Tailwind utilities like border-0 win) ── */
 @layer base {
   select {
-    appearance: none;
-    -webkit-appearance: none;
-    -moz-appearance: none;
     border: 1px solid var(--border);
-    padding-right: 1.75rem;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2359616e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 0.5rem center;
-    background-size: 12px 12px;
-    cursor: pointer;
     transition: border-color 120ms ease, background-color 120ms ease;
-  }
-
-  .dark select {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238e98a8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 
   select:hover:not(:disabled) {

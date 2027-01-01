@@ -19,6 +19,7 @@ import {
   GitBranch,
   GitMerge,
   HardDrive,
+  History,
   KeyRound,
   Layers,
   Link2,
@@ -1477,7 +1478,7 @@ export function BYOKScientificAIPanel({
       .filter(Boolean)
       .join("\n");
     setAttachedContexts(prev =>
-      [...prev.filter(c => c.id !== id), { id, kind: "paper" as const, label: `Paper: ${p.citekey}`, text }].slice(-6)
+      [...prev.filter(c => c.id !== id), { id, kind: "paper" as const, label: `@${p.citekey}`, text }].slice(-6)
     );
     setContextPickerOpen(false);
     onToast(`Added ${p.citekey} for multi-paper comparison.`);
@@ -1507,48 +1508,57 @@ export function BYOKScientificAIPanel({
         }
       }}
     >
-      {/* Header Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <MessageSquareText className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-          <span className="text-xs font-semibold text-[var(--ink)]">Scientific AI</span>
-          <span className="max-w-[115px] truncate rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
-            {model || activePreset.defaultModel}
+      {/* Compact 36px Archival Header Strip (single-line, zero wrap jitter) */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-2.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="text-[11.5px] font-semibold tracking-[-0.01em] text-[var(--ink)]">
+            Assistant
           </span>
+          <button
+            type="button"
+            onClick={() => setConfigOpen(v => !v)}
+            title="Configure model & endpoint"
+            className={`inline-flex h-5 max-w-[152px] items-center gap-1 rounded border px-1.5 font-mono text-[10px] transition-colors ${
+              configOpen || !hasKeyOrLocal
+                ? "border-[var(--accent)]/50 bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                hasKeyOrLocal ? "bg-[var(--ok)]" : "bg-[var(--warn)]"
+              }`}
+            />
+            <span className="truncate">
+              {hasKeyOrLocal ? (model || activePreset.defaultModel) : "Set API Key"}
+            </span>
+            <Settings2 className="h-2.5 w-2.5 shrink-0 opacity-70" />
+          </button>
         </div>
-        <div className="flex items-center gap-1">
+
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={() => setHistoryOpen(v => !v)}
-            title="Conversation history (last 20)"
-            className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium transition-colors ${
+            aria-expanded={historyOpen}
+            title={`Conversation history (${persistedThreads.length})`}
+            className={`inline-flex h-6 items-center gap-1 rounded px-1.5 font-mono text-[10.5px] tabular-nums transition-colors ${
               historyOpen
-                ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--bg)]"
+                ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             }`}
           >
-            <span>History ({persistedThreads.length})</span>
+            <History className="h-3.5 w-3.5" />
+            {persistedThreads.length > 0 && <span>{persistedThreads.length}</span>}
           </button>
           <button
             type="button"
             onClick={startNewThread}
-            title="Start new conversation"
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[10.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg)]"
+            title="New thread"
+            aria-label="Start new conversation"
+            className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
           >
-            <Plus className="h-3 w-3" />
-            <span>New</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfigOpen(v => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium transition-colors ${
-              configOpen
-                ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--bg)]"
-            }`}
-          >
-            <Settings2 className="h-3 w-3" />
-            <span>{hasKeyOrLocal ? activePreset.label : "Key"}</span>
+            <Plus className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -1601,44 +1611,41 @@ export function BYOKScientificAIPanel({
         </div>
       )}
 
-      {/* Privacy, Open-Paper vs General Toggle & + Add Context Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Single-Line 30px Context Scope Rail (never steals vertical transcript rows) */}
+      <div className="no-scrollbar flex h-[30px] shrink-0 items-center justify-between gap-1.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)]/55 px-2.5 text-[11px]">
+        <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setIncludeOpenPaper(v => !v)}
+            aria-pressed={includeOpenPaper}
             title="Toggle including the currently open paper in AI context (General chat when off)"
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium tabular-nums transition-colors ${
+            className={`inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 font-mono text-[10.5px] tabular-nums transition-colors ${
               includeOpenPaper
-                ? "border-[var(--accent)]/40 bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]"
+                ? "border-[var(--accent)]/35 bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-dashed border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--ink)]"
             }`}
           >
-            <FileText className="h-3 w-3" />
-            <span>
+            <span className={`h-1.5 w-1.5 rounded-full ${includeOpenPaper ? "bg-[var(--accent)]" : "bg-[var(--muted)]/50"}`} />
+            <span className="max-w-[110px] truncate">
               {includeOpenPaper
                 ? pageTexts.length > 0
-                  ? `Paper (${pageTexts.length} pp.)`
-                  : "Paper (meta)"
+                  ? `@${publication.citekey || "paper"} · ${pageTexts.length}p`
+                  : `@${publication.citekey || "paper"}`
                 : "General chat"}
             </span>
           </button>
           <button
             type="button"
             onClick={() => setContextPickerOpen(v => !v)}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            className="inline-flex h-5 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[10.5px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
           >
-            <Plus className="h-3 w-3" />
-            <span>Add Context</span>
+            <Plus className="h-2.5 w-2.5" />
+            <span>Context</span>
           </button>
-          <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">
-            ~{estimatedTokens.toLocaleString()} tok
-          </span>
         </div>
-        <div className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)]">
-          <KeyRound className="h-3 w-3 text-[var(--ok)]" />
-          <span>Session key</span>
-        </div>
+        <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">
+          ~{estimatedTokens.toLocaleString()} tok
+        </span>
       </div>
 
       {/* Multi-Source Context Picker (Compare library papers or attach local files/images) */}

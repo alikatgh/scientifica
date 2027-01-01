@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.2.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.3.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -84,43 +84,43 @@
               <td>Shared Rust Core &amp; CLI</td>
               <td><code>crates/scientifica-core</code> + <code>scientifica-cli</code> (SQLite WAL/FTS5, ISO 32000 PDF 1.4&ndash;1.7, C-ABI &amp; UDL)</td>
               <td>Quantitative engines, BibTeX/RIS/CSL-JSON, PDF Preflight/Optimizer/AcroForm/Outlines, air-gapped HPC CLI</td>
-              <td class="status-pass">Shipped (v6.2.0)</td>
+              <td class="status-pass">Shipped (v6.3.0)</td>
             </tr>
             <tr>
               <td>Linux &amp; Windows Desktop</td>
               <td><code>crates/scientifica-desktop</code> (Zed GPUI 0.3 + PDFium + <code>pdf_pro</code>)</td>
               <td>Native Vulkan/DX12 3-pane library, PDFium tile viewer, Pin Page Peek, binary PDF Pro &amp; offline studios</td>
-              <td class="status-pass">Shipped (v6.2.0)</td>
+              <td class="status-pass">Shipped (v6.3.0)</td>
             </tr>
             <tr>
               <td>macOS Native</td>
               <td>SwiftUI + AppKit + PDFKit/CoreGraphics + <code>ScientificaCore</code> + Keychain</td>
               <td>Native macOS PDF Pro studio, interactive Organize/Preflight/Fill &amp; Sign, Live <code>.bib</code> sync, PRISMA/ELN/Biostats</td>
-              <td class="status-pass">Shipped (v6.2.0)</td>
+              <td class="status-pass">Shipped (v6.3.0)</td>
             </tr>
             <tr>
               <td>Browser Workbench (PWA)</td>
               <td><code>web-app/</code> (TypeScript, React, IndexedDB, <code>pdfjs-dist</code>, lazy <code>pdf-lib</code>)</td>
               <td>Zero-install offline browser studio at <a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a></td>
-              <td class="status-pass">Live (v6.2.0)</td>
+              <td class="status-pass">Live (v6.3.0)</td>
             </tr>
             <tr>
               <td>Lab Rooms &amp; Gateway DLP</td>
               <td><code>collab-worker/</code> (SQLite DO + OA PDF relay) + <code>gateway-worker/</code></td>
               <td>Blind dual-reviewer PRISMA rooms, legal OA PDF relay &amp; institutional JSON PHI/secret redaction</td>
-              <td class="status-pass">Live (v6.2.0)</td>
+              <td class="status-pass">Live (v6.3.0)</td>
             </tr>
             <tr>
               <td>iOS &amp; iPadOS Companion</td>
               <td><code>Sources/ScientificaMobile/</code> sharing <code>ScientificaCore</code> (PDFKit + SwiftUI)</td>
               <td>Mobile PDF Pro studio (Fill &amp; Sign, Bulk Redact, Preflight, Optimizer, Audit), PRISMA &amp; ELN</td>
-              <td class="status-pass">Verified (v6.2.0)</td>
+              <td class="status-pass">Verified (v6.3.0)</td>
             </tr>
             <tr>
               <td>Android Companion</td>
               <td><code>android/</code> (Kotlin, Jetpack Compose, <code>PdfRenderer</code>, <code>PdfDocument</code>, <code>PdfBinaryProEngine</code>)</td>
               <td>Full-text PDF Search, Forensic Audit, On-Page Markup Canvas, Preflight, Optimizer, AcroForms &amp; Organize</td>
-              <td class="status-pass">Verified (v6.2.0)</td>
+              <td class="status-pass">Verified (v6.3.0)</td>
             </tr>
           </tbody>
         </table>
@@ -205,13 +205,23 @@
               <td class="status-pass">Shipped</td>
             </tr>
             <tr>
-              <td class="col-mono">v6.2.0</td>
-              <td>Zero-dependency Native Python <code>ctypes</code> C-ABI SDK (<code>bindings/python/scientifica.py</code> verified live against <code>libscientifica_core</code>), unified Multi-Runtime GitHub Actions CI, reproducible CLI/C-ABI release packager with SHA-256 sums, modernized <code>README.md</code> &amp; Bridge/SDK docs, and <code>157/157</code> automated tests + 12-gate isolated Headless Chrome E2E QA.</td>
+              <td class="col-mono">v5.0.0 &ndash; v5.1.0</td>
+              <td>Zero-dependency Native Python <code>ctypes</code> C-ABI SDK, unified Multi-Runtime CI, reproducible CLI release packager, Archival Reading Room UI/UX refinement, single-active TOC, zoomed left-edge scroll fix, WCAG AAA dark contrast &amp; mobile polish.</td>
               <td class="status-pass">Shipped</td>
             </tr>
             <tr>
-              <td class="col-mono">v5.1+</td>
-              <td>Signed App Store Connect (macOS/iOS) &amp; Google Play Closed Testing store releases, Linux <code>.deb</code>/<code>.rpm</code>/AppImage &amp; Windows Winget binaries, and PyPI wheel distribution for <code>scientifica-core</code>.</td>
+              <td class="col-mono">v6.0.0 &ndash; v6.2.0</td>
+              <td>Super-native OS file handling for PDFs &amp; 20+ scientific formats across all 6 platforms, Adobe Acrobat Pro Tools Ribbon, Multi-Document Tab Strip, Talk to Selection &amp; 300-DPI Figure AI, direct clickable PDF bibliography rows, batch <code>Trace Public PDFs</code>, PDF identity guard, Source Provenance, full Markdown/Multi-Paper AI workbench, and safe read-only Zotero SQLite import.</td>
+              <td class="status-pass">Shipped</td>
+            </tr>
+            <tr>
+              <td class="col-mono">v6.3.0</td>
+              <td>IndexedDB Cross-Library Full-Text PDF Search with <code>p. N</code> snippet jumps in Library &amp; <code>&#8984;K</code>, Saved Smart Searches, Reciprocal Related Papers, 1-Click <code>&rarr; Notes</code> annotations compiler, and true zero-warning lazy <code>pdf-lib</code> code splitting.</td>
+              <td class="status-pass">Shipped</td>
+            </tr>
+            <tr>
+              <td class="col-mono">v7.0+</td>
+              <td>Signed App Store Connect (macOS/iOS) &amp; Google Play Closed Testing (<code>alpha</code>) store builds, GitHub Release binaries (Linux <code>.deb</code>/AppImage, Windows MSIX, PyPI wheel), Browser Web Clipper extension, Word/Google Docs/Overleaf live cite plugin, local on-device OCR for scanned PDFs, and optional E2E encrypted cross-device sync.</td>
               <td class="col-mono">Next</td>
             </tr>
           </tbody>
@@ -221,7 +231,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v6.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v6.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

@@ -411,3 +411,87 @@ export async function fileToAIStagedContext(file: File): Promise<AIStagedContext
     text,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 7. Cross-Library Full-Text PDF Search Index & Snippet Extractor (OS-11)
+// ---------------------------------------------------------------------------
+
+export interface FulltextSearchHit {
+  pubID: string;
+  page: number;
+  snippet: string;
+  matchCount: number;
+}
+
+export function searchPdfFulltextIndex(
+  index: Array<{ pubID: string; pages: Array<{ page: number; text: string }> }>,
+  rawQuery: string,
+  maxHits = 24
+): FulltextSearchHit[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (q.length < 3) return [];
+  const hits: FulltextSearchHit[] = [];
+
+  for (const entry of index) {
+    let totalMatches = 0;
+    let firstHitPage = -1;
+    let firstSnippet = "";
+
+    for (const pg of entry.pages) {
+      const lower = pg.text.toLowerCase();
+      let pos = lower.indexOf(q);
+      if (pos < 0) continue;
+      if (firstHitPage < 0) {
+        firstHitPage = pg.page;
+        const start = Math.max(0, pos - 55);
+        const end = Math.min(pg.text.length, pos + q.length + 95);
+        firstSnippet =
+          (start > 0 ? "…" : "") +
+          pg.text.slice(start, end).replace(/\s+/g, " ").trim() +
+          (end < pg.text.length ? "…" : "");
+      }
+      while (pos >= 0) {
+        totalMatches++;
+        pos = lower.indexOf(q, pos + q.length);
+      }
+    }
+
+    if (totalMatches > 0 && firstHitPage > 0) {
+      hits.push({
+        pubID: entry.pubID,
+        page: firstHitPage,
+        snippet: firstSnippet,
+        matchCount: totalMatches,
+      });
+    }
+  }
+
+  return hits.sort((a, b) => b.matchCount - a.matchCount).slice(0, maxHits);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Compile Highlights & Sticky Notes → Structured Markdown Research Note (OS-06-10)
+// ---------------------------------------------------------------------------
+
+export function compileAnnotationsToMarkdownNote(
+  pub: Publication,
+  highlights: Array<{ pageNumber: number; color: string; quote: string; note: string }>,
+  stickyNotes: Array<{ page: number; text: string }> = []
+): string {
+  const lines: string[] = [
+    `### Reading Synthesis — ${pub.citekey} (${new Date().toISOString().slice(0, 10)})`,
+  ];
+  const sortedH = [...highlights].sort((a, b) => a.pageNumber - b.pageNumber);
+  for (const h of sortedH) {
+    lines.push(`- **[p. ${h.pageNumber} · ${h.color}]** “${h.quote.replace(/\s+/g, " ").trim()}”`);
+    if (h.note.trim()) {
+      lines.push(`  - *Note:* ${h.note.trim()}`);
+    }
+  }
+  const sortedN = [...stickyNotes].sort((a, b) => a.page - b.page);
+  for (const n of sortedN) {
+    if (!n.text.trim()) continue;
+    lines.push(`- **[p. ${n.page} · sticky]** ${n.text.trim()}`);
+  }
+  return lines.join("\n");
+}

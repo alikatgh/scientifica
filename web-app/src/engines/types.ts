@@ -28,8 +28,23 @@ export interface Publication {
   evidence: EvidenceMatrixRow;
   hasLocalPDF?: boolean;
   localPDFName?: string;
+  relatedIDs?: string[];
   notes: string;
   createdAt: string;
+}
+
+export interface SavedSmartSearch {
+  id: string;
+  name: string;
+  query: string;
+  facet: "all" | "has-pdf" | "no-pdf" | "annotated" | "flagged";
+  createdAt: string;
+}
+
+export interface FulltextIndexedPaper {
+  pubID: string;
+  updatedAt: string;
+  pages: Array<{ page: number; text: string }>;
 }
 
 export type ScreeningDecision = "Undecided" | "Include" | "Exclude" | "Maybe";

@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.2.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.3.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v6-3-0">v6.3.0</a> &middot;
         <a href="#v6-2-0">v6.2.0</a> &middot;
         <a href="#v6-1-0">v6.1.0</a> &middot;
         <a href="#v6-0-0">v6.0.0</a> &middot;
@@ -78,6 +79,31 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v6-3-0">
+          <div class="entry-meta">
+            <strong>v6.3.0</strong>
+            <time datetime="2027-01-01">2027-01-01</time>
+            <span>Cross-Library Full-Text PDF Search, Smart Searches, Related Papers &amp; Lazy <code>pdf-lib</code> &middot; <a href="/blog/scientifica-6-3-fulltext-pdf-search-and-smart-library.html">Release Post &rarr;</a></span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>IndexedDB Full-Text PDF Search (Library &amp; <code>&#8984;K</code>)</dt>
+              <dd>Automatically indexes opened PDFs locally in IndexedDB (<code>v2</code>) so searching in the Library bar or <code>&#8984;K</code> surfaces exact <code>p. N &middot; K&times;</code> snippet hits and jumps straight to the matching PDF page.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Saved Smart Searches, Reciprocal Related Papers &amp; <code>&rarr; Notes</code></dt>
+              <dd>Save reusable query + facet filters as Smart Search chips, link Related Papers reciprocally (<code>A &harr; B</code>), and compile highlights &amp; sticky notes into Markdown Research Notes in one click.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Zero-Warning Lazy <code>pdf-lib</code> Splitting &amp; Store Readiness</dt>
+              <dd>Deferred all <code>pdfExporter</code> imports to on-demand dynamic chunks (keeping <code>pdf-lib</code> off initial page load) and updated macOS/iOS/Android store metadata &amp; roadmap to <code>v6.3.0</code>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Archival Reading Room &amp; Workbench UI Polish</dt>
+              <dd>Added recessed dual-mode reading desk tokens, crisp paper trim elevation, scoped 10px select chevrons, a 3-tier PDF toolbar with stable citation history, compact 36px AI drawer chrome, unified Literature Index &amp; Biostatistics tab rails, and verified 0px mobile overflow at <code>390&times;844</code>.</dd>
+            </div>
+          </dl>
+        </li>
         <li class="entry-item" id="v6-2-0">
           <div class="entry-meta">
             <strong>v6.2.0</strong>
@@ -671,7 +697,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v6.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v6.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

@@ -18,7 +18,14 @@ import {
   SlidersHorizontal,
   FolderPlus,
 } from "lucide-react";
-import type { CitationStyle, PDFHighlight, Publication, UserCollection } from "../engines/types";
+import type {
+  CitationStyle,
+  FulltextIndexedPaper,
+  PDFHighlight,
+  Publication,
+  SavedSmartSearch,
+  UserCollection,
+} from "../engines/types";
 import { exportBibTeX } from "../engines/scientificMath";
 import {
   CITATION_STYLES,
@@ -38,10 +45,13 @@ import {
   parseCSLJSON,
   parseRIS,
 } from "../engines/parityEngines";
-import { mergeReadingPacketPdf } from "./pdf/pdfExporter";
-import { buildSourceProvenance } from "../engines/legacyParity";
+import {
+  buildSourceProvenance,
+  compileAnnotationsToMarkdownNote,
+  searchPdfFulltextIndex,
+} from "../engines/legacyParity";
 import type { AIStagedContextItem } from "../services/network";
-import { downloadTextFile, loadPDFBlob, savePDFBlob } from "../services/storage";
+import { downloadTextFile, loadPDFBlob, savePDFBlob, savePdfFulltext } from "../services/storage";
 import { PDFStudioReader } from "./PDFStudioReader";
 
 const BYOKScientificAIPanel = lazy(() =>
@@ -68,6 +78,12 @@ interface Props {
   onAddHighlight: (h: PDFHighlight) => void;
   onDeleteHighlight: (id: string) => void;
   openPdfNonce?: number;
+  jumpToPageRequest?: { pubID: string; page: number; nonce: number } | null;
+  fulltextIndex?: FulltextIndexedPaper[];
+  onFulltextIndexed?: (entry: FulltextIndexedPaper) => void;
+  savedSearches?: SavedSmartSearch[];
+  onSaveSmartSearch?: (s: SavedSmartSearch) => void;
+  onDeleteSmartSearch?: (id: string) => void;
   onReadingPdfChange?: (readingPdf: boolean) => void;
   onFindPapersForSelection?: (query: string) => void;
   externalAIContext?: AIStagedContextItem | null;
@@ -94,6 +110,12 @@ export function LibraryWorkspace({
   onAddHighlight,
   onDeleteHighlight,
   openPdfNonce,
+  jumpToPageRequest,
+  fulltextIndex = [],
+  onFulltextIndexed,
+  savedSearches = [],
+  onSaveSmartSearch,
+  onDeleteSmartSearch,
   onReadingPdfChange,
   onFindPapersForSelection,
   externalAIContext,
@@ -189,6 +211,10 @@ export function LibraryWorkspace({
   const annotatedCount = publications.filter(p => (highlightCounts.get(p.id) ?? 0) > 0).length;
   const flaggedCount = publications.filter(p => p.integrityStatus === "retracted" || p.integrityStatus === "concern").length;
 
+  const fulltextHitByPub = new Map(
+    searchPdfFulltextIndex(fulltextIndex, search, 60).map(h => [h.pubID, h])
+  );
+
   const filtered = publications
     .filter(p => {
       if (filter === "favorites" && !p.isFavorite) return false;
@@ -206,7 +232,8 @@ export function LibraryWorkspace({
         p.authors.toLowerCase().includes(q) ||
         p.venue.toLowerCase().includes(q) ||
         p.citekey.toLowerCase().includes(q) ||
-        p.tags.some(t => t.toLowerCase().includes(q))
+        p.tags.some(t => t.toLowerCase().includes(q)) ||
+        fulltextHitByPub.has(p.id)
       );
     })
     .sort((a, b) => {
@@ -262,6 +289,13 @@ export function LibraryWorkspace({
       setMode("pdf");
     }
   }, [openPdfNonce]);
+
+  useEffect(() => {
+    if (!jumpToPageRequest) return;
+    setMode("pdf");
+    setJumpToPage(null);
+    setTimeout(() => setJumpToPage(jumpToPageRequest.page), 60);
+  }, [jumpToPageRequest]);
 
   const onReadingPdfChangeRef = useRef(onReadingPdfChange);
   onReadingPdfChangeRef.current = onReadingPdfChange;
@@ -652,6 +686,83 @@ export function LibraryWorkspace({
               />
             </div>
 
+            {/* Reciprocal Related Papers (OS-09-01) */}
+            {publications.length > 1 && (
+              <div className="border-t border-[var(--border)] pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[var(--ink)]">Related Papers</h3>
+                  <select
+                    aria-label="Link related paper"
+                    value=""
+                    onChange={e => {
+                      const targetID = e.target.value;
+                      if (!targetID) return;
+                      const other = publications.find(p => p.id === targetID);
+                      if (!other) return;
+                      const nextMine = Array.from(new Set([...(selected.relatedIDs ?? []), targetID]));
+                      const nextOther = Array.from(new Set([...(other.relatedIDs ?? []), selected.id]));
+                      onUpdatePub({ ...selected, relatedIDs: nextMine });
+                      onUpdatePub({ ...other, relatedIDs: nextOther });
+                      onToast(`Linked related paper: ${other.citekey}`);
+                    }}
+                    className="h-6 max-w-[170px] rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] text-[var(--ink)]"
+                  >
+                    <option value="">+ Link paper…</option>
+                    {publications
+                      .filter(p => p.id !== selected.id && !(selected.relatedIDs ?? []).includes(p.id))
+                      .slice(0, 30)
+                      .map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.citekey} — {p.title.slice(0, 32)}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                {(selected.relatedIDs ?? []).length > 0 ? (
+                  <div className="mt-2 space-y-1">
+                    {(selected.relatedIDs ?? [])
+                      .map(rid => publications.find(p => p.id === rid))
+                      .filter((p): p is Publication => Boolean(p))
+                      .map(rel => (
+                        <div
+                          key={rel.id}
+                          className="flex items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onSelect(rel.id)}
+                            className="min-w-0 flex-1 truncate text-left font-medium text-[var(--accent)] hover:underline"
+                          >
+                            {rel.citekey} · {rel.title}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Unlink ${rel.citekey}`}
+                            onClick={() => {
+                              onUpdatePub({
+                                ...selected,
+                                relatedIDs: (selected.relatedIDs ?? []).filter(id => id !== rel.id),
+                              });
+                              onUpdatePub({
+                                ...rel,
+                                relatedIDs: (rel.relatedIDs ?? []).filter(id => id !== selected.id),
+                              });
+                            }}
+                            className="text-[var(--muted)] hover:text-[var(--danger)]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-[11px] text-[var(--muted)]">
+                    Link replications, preprints, or companion studies reciprocally.
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Source Provenance Card (Day-1 Scientifica provenance links & acquisition audit) */}
             {(() => {
               const prov = buildSourceProvenance(selected);
@@ -735,32 +846,42 @@ export function LibraryWorkspace({
               )}
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => copyRichCitation(selected, citeStyle)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  onClick={() => copyRichCitation(selected, citeStyle)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>Copy</span>
+                </button>
+                <button
+                  onClick={() => copyText(formatCitation(selected, citeStyle), `${citeStyle} plain text`)}
+                  className="inline-flex h-7 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                >
+                  Plain
+                </button>
+              </div>
+              <div
+                role="group"
+                aria-label="Copy markup citekey"
+                className="inline-flex h-7 items-stretch divide-x divide-[var(--border)] overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg)] font-mono text-[10.5px]"
               >
-                <Copy className="h-3.5 w-3.5" />
-                <span>Copy Formatted</span>
-              </button>
-              <button
-                onClick={() => copyText(formatCitation(selected, citeStyle), `${citeStyle} plain text`)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-              >
-                <span>Copy Plain</span>
-              </button>
-              <button
-                onClick={() => copyText(`[@${selected.citekey}]`, "Quarto / Pandoc citation")}
-                className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-              >
-                Quarto [@key]
-              </button>
-              <button
-                onClick={() => copyText(`@${selected.citekey}`, "Typst citation")}
-                className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-              >
-                Typst @key
-              </button>
+                <button
+                  onClick={() => copyText(`[@${selected.citekey}]`, "Quarto / Pandoc citation")}
+                  title={`Copy [@${selected.citekey}] for Quarto / Pandoc`}
+                  className="inline-flex items-center px-2 text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                >
+                  [@key]
+                </button>
+                <button
+                  onClick={() => copyText(`@${selected.citekey}`, "Typst citation")}
+                  title={`Copy @${selected.citekey} for Typst`}
+                  className="inline-flex items-center px-2 text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                >
+                  @key
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -774,15 +895,15 @@ export function LibraryWorkspace({
       <div className={`flex min-w-0 flex-1 flex-col ${mode !== "pdf" ? "lg:border-r lg:border-[var(--border)]" : ""}`}>
         {/* Library List / Matrix Toolbar (hidden in PDF mode so the PDF gets full height) */}
         {mode !== "pdf" && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2">
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
               <input
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Filter title, author, venue, tag…"
-                className="h-8 w-52 rounded-md border border-[var(--border)] bg-[var(--bg)] pl-8 pr-7 text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] sm:w-60"
+                placeholder="Filter library & indexed PDF text…"
+                className="h-7 w-52 rounded-md border border-[var(--border)] bg-[var(--bg)] pl-8 pr-7 text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] sm:w-64"
               />
               {search && (
                 <button
@@ -795,14 +916,14 @@ export function LibraryWorkspace({
               )}
             </div>
 
-            <div className="flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-xs">
+            <div className="flex h-7 items-center rounded-md border border-[var(--border)] bg-[var(--surface-alt)] p-0.5 text-[11.5px]">
               {(["list", "matrix", "pdf"] as const).map(m => (
                 <button
                   key={m}
                   onClick={() => setMode(m)}
-                  className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                  className={`h-6 rounded-[4px] px-2.5 font-medium transition-colors ${
                     mode === m
-                      ? "bg-[var(--surface)] text-[var(--ink)] shadow-xs"
+                      ? "bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-black/5 dark:ring-white/10"
                       : "text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                 >
@@ -814,24 +935,25 @@ export function LibraryWorkspace({
 
           <div className="flex items-center gap-2">
             {duplicateGroups.length > 0 && (
-              <div className="inline-flex items-center gap-1">
+              <div className="inline-flex h-7 items-stretch divide-x divide-[var(--warn)]/30 overflow-hidden rounded-md border border-[var(--warn)]/40 bg-[var(--warn-subtle)]/60 font-mono text-[11px]">
                 <button
                   type="button"
+                  aria-pressed={showDuplicatesOnly}
                   onClick={() => setShowDuplicatesOnly(v => !v)}
-                  className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2 font-medium transition-colors ${
                     showDuplicatesOnly
-                      ? "border-[var(--warn)] bg-[var(--warn-subtle)] text-[var(--warn)]"
-                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--warn)] hover:bg-[var(--surface-alt)]"
+                      ? "bg-[var(--warn-subtle)] text-[var(--warn)]"
+                      : "text-[var(--warn)] hover:bg-[var(--warn-subtle)]/80"
                   }`}
                 >
-                  <AlertTriangle className="h-3 w-3" />
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
                   <span>{duplicateGroups.length} dup{duplicateGroups.length === 1 ? "" : "s"}</span>
                 </button>
                 {onMergeDuplicates && (
                   <button
                     type="button"
                     onClick={() => setDupModalOpen(true)}
-                    className="inline-flex h-8 items-center rounded-md border border-[var(--warn)] bg-[var(--warn-subtle)] px-2 font-mono text-[11px] font-semibold text-[var(--warn)] hover:opacity-90"
+                    className="inline-flex items-center px-2 font-semibold text-[var(--warn)] transition-colors hover:bg-[var(--warn-subtle)]"
                   >
                     Resolve
                   </button>
@@ -841,17 +963,24 @@ export function LibraryWorkspace({
             <span className="hidden font-mono text-[11px] tabular-nums text-[var(--muted)] sm:inline">
               {filtered.length} {filtered.length === 1 ? "paper" : "papers"}
             </span>
-            <div className="inline-flex h-8 items-stretch divide-x divide-[var(--border)] overflow-hidden rounded border border-[var(--border)] bg-[var(--surface)]">
+            <span className="hidden h-3.5 w-px bg-[var(--border)] sm:block" aria-hidden="true" />
+            <div
+              role="group"
+              aria-label="Export references"
+              className="inline-flex h-7 items-stretch divide-x divide-[var(--border)] overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg)]"
+            >
+              <span className="inline-flex items-center px-1.5 text-[var(--muted)]" aria-hidden="true">
+                <Download className="h-3 w-3" />
+              </span>
               <button
                 onClick={() => {
                   downloadTextFile("scientifica-references.bib", exportBibTeX(filtered));
                   onToast(`Exported ${filtered.length} BibTeX entries.`);
                 }}
                 title="Export filtered library as BibTeX"
-                className="inline-flex items-center gap-1 px-2 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
+                className="inline-flex items-center px-2 font-mono text-[11px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
               >
-                <Download className="h-3 w-3 text-[var(--muted)]" />
-                <span className="font-mono text-[11px]">.bib</span>
+                .bib
               </button>
               <button
                 onClick={() => {
@@ -925,8 +1054,29 @@ export function LibraryWorkspace({
               ))}
             </div>
             <div className="flex items-center gap-2 font-mono text-[10.5px] text-[var(--muted)]">
+              {onSaveSmartSearch && (search.trim().length > 0 || facet !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const label = search.trim()
+                      ? `${facet !== "all" ? `${facet}: ` : ""}"${search.trim().slice(0, 24)}"`
+                      : facet;
+                    onSaveSmartSearch({
+                      id: `smart-${Date.now()}`,
+                      name: label,
+                      query: search.trim(),
+                      facet,
+                      createdAt: new Date().toISOString(),
+                    });
+                    onToast(`Saved smart search "${label}".`);
+                  }}
+                  className="rounded border border-[var(--accent)]/40 bg-[var(--accent-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                >
+                  + Save Smart Search
+                </button>
+              )}
               <span className="hidden md:inline" title="Keyboard triage: j/k navigate, Enter open PDF, f star, q queue, c copy cite">
-                PDFs {publications.length > 0 ? Math.round((pdfAttachedCount / publications.length) * 100) : 0}% · {highlights.length} hl · j/k
+                PDFs {publications.length > 0 ? Math.round((pdfAttachedCount / publications.length) * 100) : 0}% · {fulltextIndex.length} indexed · {highlights.length} hl
               </span>
               <select
                 aria-label="Sort library"
@@ -941,6 +1091,40 @@ export function LibraryWorkspace({
                 <option value="highlights">Sort: Highlights</option>
               </select>
             </div>
+          </div>
+        )}
+
+        {/* Saved Smart Searches Strip (OS-10-04) */}
+        {mode !== "pdf" && savedSearches.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-1.5 text-[10.5px]">
+            <span className="font-mono text-[10px] font-semibold uppercase text-[var(--muted)]">Smart:</span>
+            {savedSearches.map(ss => (
+              <span
+                key={ss.id}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch(ss.query);
+                    setFacet(ss.facet);
+                  }}
+                  className="text-[var(--ink)] hover:text-[var(--accent)]"
+                >
+                  {ss.name}
+                </button>
+                {onDeleteSmartSearch && (
+                  <button
+                    type="button"
+                    aria-label={`Delete smart search ${ss.name}`}
+                    onClick={() => onDeleteSmartSearch(ss.id)}
+                    className="text-[var(--muted)] hover:text-[var(--danger)]"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </span>
+            ))}
           </div>
         )}
 
@@ -972,6 +1156,7 @@ export function LibraryWorkspace({
                         });
                       }
                     }
+                    const { mergeReadingPacketPdf } = await import("./pdf/pdfExporter");
                     const packet = await mergeReadingPacketPdf(items);
                     const copy = new Uint8Array(packet.byteLength);
                     copy.set(packet);
@@ -1141,6 +1326,26 @@ export function LibraryWorkspace({
                             )}
                             <span className="line-clamp-1">{p.title}</span>
                           </button>
+                          {(() => {
+                            const ft = fulltextHitByPub.get(p.id);
+                            if (!ft) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  onSelect(p.id);
+                                  handleJumpToPage(ft.page);
+                                }}
+                                className="mt-1 flex max-w-md items-center gap-1.5 text-left font-normal text-[11px] text-[var(--muted)] hover:text-[var(--accent)]"
+                              >
+                                <span className="shrink-0 rounded bg-[var(--accent-subtle)] px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[var(--accent)]">
+                                  p. {ft.page} · {ft.matchCount}×
+                                </span>
+                                <span className="truncate">{ft.snippet}</span>
+                              </button>
+                            );
+                          })()}
                         </td>
                         <td className="hidden max-w-[180px] truncate px-3 py-2.5 text-[var(--muted)] sm:table-cell">
                           {p.authors}
@@ -1250,11 +1455,30 @@ export function LibraryWorkspace({
                   onAttachPDF={file => attachLocalPDF(selected, file)}
                   onAddHighlight={onAddHighlight}
                   onDeleteHighlight={onDeleteHighlight}
-                  onPagesExtracted={setPageTexts}
+                  onPagesExtracted={pages => {
+                    setPageTexts(pages);
+                    if (pages.length > 0) {
+                      savePdfFulltext(selected.id, pages).catch(() => {});
+                      onFulltextIndexed?.({
+                        pubID: selected.id,
+                        updatedAt: new Date().toISOString(),
+                        pages: pages.slice(0, 250).map(p => ({ page: p.page, text: p.text.slice(0, 12_000) })),
+                      });
+                    }
+                  }}
                   onExportHighlightsMarkdown={() => {
                     const md = exportHighlightsMarkdown(selected, selectedHighlights);
                     downloadTextFile(`${selected.citekey}-highlights.md`, md, "text/markdown");
                     onToast(`Exported ${selectedHighlights.length} highlights to Markdown.`);
+                  }}
+                  onCompileToNotes={stickyNotes => {
+                    const compiled = compileAnnotationsToMarkdownNote(selected, selectedHighlights, stickyNotes);
+                    const mergedNotes = selected.notes.trim()
+                      ? `${selected.notes.trim()}\n\n${compiled}`
+                      : compiled;
+                    onUpdatePub({ ...selected, notes: mergedNotes });
+                    setInspectorTab("info");
+                    onToast(`Compiled ${selectedHighlights.length + stickyNotes.length} mark(s) into Research Notes.`);
                   }}
                   onBackToLibrary={() => setMode("list")}
                   onSelectPublication={onSelect}

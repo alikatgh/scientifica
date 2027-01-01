@@ -2,19 +2,22 @@
 // Local-first IndexedDB storage for Scientifica Browser Workbench (papers, PDF Blobs, PRISMA, ELN, Rebuttals, Rooms).
 
 import type {
+  FulltextIndexedPaper,
   LabEntry,
   LabRoom,
   PDFHighlight,
   Publication,
   RebuttalProject,
+  SavedSmartSearch,
   ScreeningRecord,
   UserCollection,
 } from "../engines/types";
 
 const DB_NAME = "scientifica-browser-db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_KV = "workspace_kv";
 const STORE_PDFS = "pdf_blobs";
+const STORE_FULLTEXT = "pdf_fulltext";
 
 export interface WorkspaceSnapshot {
   publications: Publication[];
@@ -26,6 +29,7 @@ export interface WorkspaceSnapshot {
   researcherORCID: string;
   collections?: UserCollection[];
   highlights?: PDFHighlight[];
+  savedSearches?: SavedSmartSearch[];
 }
 
 export const STARTER_PUBLICATIONS: Publication[] = [
@@ -111,6 +115,7 @@ function openDB(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_KV)) db.createObjectStore(STORE_KV);
       if (!db.objectStoreNames.contains(STORE_PDFS)) db.createObjectStore(STORE_PDFS);
+      if (!db.objectStoreNames.contains(STORE_FULLTEXT)) db.createObjectStore(STORE_FULLTEXT);
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -139,6 +144,7 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
         ...saved,
         collections: Array.isArray(saved.collections) ? saved.collections : [],
         highlights: Array.isArray(saved.highlights) ? saved.highlights : [],
+        savedSearches: Array.isArray(saved.savedSearches) ? saved.savedSearches : [],
       };
     }
   } catch {
@@ -219,6 +225,58 @@ export async function loadPDFBlob(pubID: string): Promise<Blob | null> {
     return res ?? null;
   } catch {
     return null;
+  }
+}
+
+export async function savePdfFulltext(
+  pubID: string,
+  pages: Array<{ page: number; text: string }>
+): Promise<void> {
+  if (!pages.length) return;
+  try {
+    const db = await openDB();
+    const compact: FulltextIndexedPaper = {
+      pubID,
+      updatedAt: new Date().toISOString(),
+      // Cap per-page text to 12 KB so IndexedDB stays fast even across hundreds of papers
+      pages: pages.slice(0, 250).map(p => ({ page: p.page, text: p.text.slice(0, 12_000) })),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_FULLTEXT, "readwrite");
+      tx.objectStore(STORE_FULLTEXT).put(compact, pubID);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function loadAllPdfFulltext(): Promise<FulltextIndexedPaper[]> {
+  try {
+    const db = await openDB();
+    return await new Promise<FulltextIndexedPaper[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_FULLTEXT, "readonly");
+      const req = tx.objectStore(STORE_FULLTEXT).getAll();
+      req.onsuccess = () => resolve((req.result as FulltextIndexedPaper[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function deletePdfFulltext(pubID: string): Promise<void> {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_FULLTEXT, "readwrite");
+      tx.objectStore(STORE_FULLTEXT).delete(pubID);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // non-fatal
   }
 }
 

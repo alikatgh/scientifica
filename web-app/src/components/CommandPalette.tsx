@@ -3,14 +3,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, Copy, ArrowRight, X } from "lucide-react";
 import { searchOmniCatalog, type OmniResult } from "../engines/scientificMath";
-import type { Publication } from "../engines/types";
+import { searchPdfFulltextIndex } from "../engines/legacyParity";
+import type { FulltextIndexedPaper, Publication } from "../engines/types";
 
 interface Props {
   open: boolean;
   onClose: () => void;
   publications: Publication[];
+  fulltextIndex?: FulltextIndexedPaper[];
   onNavigate: (dest: string, subtab?: string) => void;
-  onOpenPaper: (id: string) => void;
+  onOpenPaper: (id: string, page?: number) => void;
   onToast: (msg: string) => void;
 }
 
@@ -25,13 +27,39 @@ const STARTER_QUERIES = [
   "hbar",
 ];
 
-export function CommandPalette({ open, onClose, publications, onNavigate, onOpenPaper, onToast }: Props) {
+export function CommandPalette({
+  open,
+  onClose,
+  publications,
+  fulltextIndex = [],
+  onNavigate,
+  onOpenPaper,
+  onToast,
+}: Props) {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const results = useMemo(() => searchOmniCatalog(query, publications, 24), [query, publications]);
+  const results = useMemo(() => {
+    const base = searchOmniCatalog(query, publications, 20);
+    if (query.trim().length < 3 || fulltextIndex.length === 0) return base;
+    const ftHits = searchPdfFulltextIndex(fulltextIndex, query, 6);
+    const ftResults: Array<OmniResult & { jumpPage?: number }> = [];
+    for (const h of ftHits) {
+      const pub = publications.find(p => p.id === h.pubID);
+      if (!pub) continue;
+      ftResults.push({
+        id: `ft-${h.pubID}-${h.page}`,
+        title: `${pub.citekey} · p. ${h.page} (${h.matchCount}×)`,
+        subtitle: h.snippet,
+        category: "PDF Full-Text",
+        action: { type: "paper", id: pub.id },
+        jumpPage: h.page,
+      });
+    }
+    return [...ftResults, ...base].slice(0, 24);
+  }, [query, publications, fulltextIndex]);
   const liveAnswer = query.trim().length > 0 && results[0] && !results[0].action ? results[0] : null;
 
   useEffect(() => {
@@ -52,11 +80,11 @@ export function CommandPalette({ open, onClose, publications, onNavigate, onOpen
 
   if (!open) return null;
 
-  const execute = (item: OmniResult) => {
+  const execute = (item: OmniResult & { jumpPage?: number }) => {
     if (item.action?.type === "nav") {
       onNavigate(item.action.dest, item.action.subtab);
     } else if (item.action?.type === "paper") {
-      onOpenPaper(item.action.id);
+      onOpenPaper(item.action.id, item.jumpPage);
     } else {
       const val = item.copyValue ?? item.title;
       navigator.clipboard?.writeText(val).catch(() => {});

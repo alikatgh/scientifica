@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 6.3: Cross-Library Full-Text PDF Search, Smart Searches &amp; Related Papers</title>
+  <meta name="description" content="Scientifica 6.3 adds local IndexedDB full-text PDF search across your entire library and Command Palette with [p. N] snippet jumps, saved smart searches, reciprocal Related Papers, 1-click Notes-from-Annotations, and true lazy pdf-lib code splitting.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.3.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 6.3: Cross-Library Full-Text PDF Search, Smart Searches &amp; Related Papers</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-01">January 1, 2027</time>
+        <strong>v6.3.0</strong>
+        <span>Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 6.3 closes the remaining daily-reading and library-organization gaps across your local workspace while making the Browser PWA measurably leaner on first load.
+      </p>
+
+      <h2>What Ships in Scientifica 6.3</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>IndexedDB Cross-Library Full-Text PDF Search</dt>
+          <dd>Every opened PDF automatically persists a compact per-page text index locally in IndexedDB (<code>v2</code>). Typing any phrase, reagent, or statistical claim in the Library filter bar or <code>&#8984;K</code> Command Palette surfaces exact <code>p. N &middot; K&times;</code> snippet hits and jumps straight to that PDF page on click.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Saved Smart Searches &amp; Reciprocal Related Papers</dt>
+          <dd>Pin any search query and facet filter as a persistent 1-click Smart Search chip, and link replications, preprints, or companion papers reciprocally (<code>A &harr; B</code>) inside <code>Paper &rarr; Info</code>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>1-Click <code>&rarr; Notes</code> Compiler</dt>
+          <dd>Compile all color-coded highlights and on-page sticky notes into clean, page-cited Markdown Research Notes directly from the PDF Studio <code>Notes</code> drawer.</dd>
+        </div>
+        <div class="def-row">
+          <dt>True Lazy <code>pdf-lib</code> Code Splitting &amp; Store Release Readiness</dt>
+          <dd>Removed static <code>pdfExporter</code> imports from the initial bundle path so <code>pdf-lib</code> only downloads on demand when exporting or editing binary PDFs, and updated App Store &amp; roadmap documentation for v6.3.0.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Archival Reading Room &amp; Cross-Workbench UI Polish</dt>
+          <dd>Introduced a recessed dual-mode PDF reading desk (<code>#eae8df</code> light / <code>#0b0d11</code> dark) with hairline paper elevation, unified 3-tier PDF Studio toolbar and 3-cluster Document Tools ribbon, compact 36px Scientific AI header, single segmented Literature Index source rail, scrollable Biostatistics calculator strip, and verified zero-overflow <code>390&times;844</code> mobile layout.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v6.3.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
