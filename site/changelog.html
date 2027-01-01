@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v5.0.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v5.1.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v5-1-0">v5.1.0</a> &middot;
         <a href="#v5-0-0">v5.0.0</a> &middot;
         <a href="#v4-8-0">v4.8.0</a> &middot;
         <a href="#v4-7-0">v4.7.0</a> &middot;
@@ -74,6 +75,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v5-1-0">
+          <div class="entry-meta">
+            <strong>v5.1.0</strong>
+            <time datetime="2027-01-01">2027-01-01</time>
+            <span>Archival Reading Room UI &amp; UX Refinement — Calm Chrome, Zero-Clipping Drawer &amp; TOC, Zoomed Scroll Fix &amp; Dark AAA Contrast</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Calm Two-Row Chrome &amp; Razor-Thin Progress Hairline</dt>
+              <dd>Eliminated border fatigue across the top bar and PDF Studio toolbar by grouping borderless ghost controls behind <code>1px</code> hairlines, removing internal <code>IndexedDB</code> and literal <code>[PDF] </code> prefixes, fixing Tailwind v4 <code>@layer base</code> select double-borders, and replacing the cramped percentage pill with a <code>2px</code> bottom reading progress hairline.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Zero-Clipping Right Drawer, Structured Actions &amp; Wrapping Evidence Matrix</dt>
+              <dd>Widened the PDF Studio inspector drawer (<code>348px</code>/<code>364px</code>, overlay on mobile) with clean underline primary tabs (<code>Notes</code>, <code>Marks</code>, <code>Refs</code>, <code>Terms</code>, <code>Audit</code>, <code>Paper</code>) and subordinate <code>Info | Lineage | AI Chat | Cite</code> sub-tabs, hid the redundant <code>Open PDF</code> CTA inside PDF Studio, unified <code>\cite | [@key] | @typst | Bib</code> into a single segmented strip (plus Library <code>.bib | .ris | CSL | Digest</code>), and upgraded all 5 Evidence Matrix fields to multi-line wrapping textareas.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Single-Active TOC Tree, Zoomed Left-Edge Scroll Fix &amp; Dark Mode AAA Contrast</dt>
+              <dd>Added single-node active TOC resolution with a <code>2px</code> left accent bar (eliminating stacked multi-highlighted rows on shared pages), fixed CSS flexbox negative-left-overflow clipping on zoomed PDF pages via <code>mx-auto w-fit</code>, upgraded Dark Mode solid accent buttons to <code>7.8:1</code> AAA archival navy contrast, and verified <code>0px</code> mobile (<code>390&times;844</code>) &amp; desktop overflow in Headless Chrome. See <a href="/blog/scientifica-5-1-archival-reading-room-ui-ux-refinement.html">v5.1 design notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v5-0-0">
           <div class="entry-meta">
             <strong>v5.0.0</strong>
@@ -580,7 +603,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v5.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v5.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

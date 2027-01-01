@@ -1,5 +1,23 @@
 # Changelog
 
+## 5.1.0 — 2027-01-01
+
+Archival Reading Room UI & UX Refinement — calm, borderless two-row top chrome & PDF Studio toolbar, zero-clipping right inspector tabs & single-active TOC navigation, zoomed PDF left-edge scroll fix, cohesive 4-way citation strip, multi-line wrapping Evidence Matrix fields, WCAG AAA dark-mode primary button contrast, and clean responsive mobile (`390×844`) PDF Studio chrome.
+
+### Highlights
+- **Calm Top Chrome & Quiet PDF Studio Toolbar (`App.tsx`, `PDFStudioReader.tsx`, `index.css`):**
+  - Removed internal `IndexedDB` badge noise and excessive box borders from the header and PDF toolbar, replacing ~14 competing bordered boxes with grouped borderless ghost controls separated by `1px` hairlines while keeping recessed pills only on numeric page/zoom controls and active toggles.
+  - Removed the literal `[PDF] ` prefix from the paper title switcher and replaced the cramped `20%` badge (and stray `Reading progress:` tooltip) with a razor-thin `2px` reading progress hairline along the bottom edge of the toolbar.
+  - Layered base `<select>` styles inside `@layer base` so Tailwind utility classes (`border-0`, `border-transparent`) eliminate double borders around zoom presets and the center manuscript title.
+- **Zero-Clipping Right Drawer, Subordinate Paper Sub-Tabs & Action Hierarchy (`PDFStudioReader.tsx`, `LibraryWorkspace.tsx`):**
+  - Widened the right inspector drawer (`348px`/`364px`, responsive overlay on mobile) and upgraded the 6-tab strip (`Notes`, `Marks`, `Refs`, `Terms`, `Audit`, `Paper`) to crisp underline tabs with zero-noise count badges (only shown when `> 0`), permanently eliminating `"Pape"` clipping.
+  - Subordinated `Info | Lineage | AI Chat | Cite` into a quiet recessed sub-bar, hid the redundant `Open PDF` CTA when already reading inside PDF Studio, turned `\cite{citekey}` into a 1-click copy chip, consolidated `\cite | [@key] | @typst | Bib` into one cohesive segmented control bar (plus a matching Library `.bib | .ris | CSL | Digest` segmented export group), and upgraded all 5 Evidence Matrix inputs to multi-line wrapping `<textarea>` fields.
+- **Single-Active TOC Tree & Zoomed PDF Left-Edge Scroll Fix (`PDFThumbnailsAndOutline.tsx`, `PDFStudioReader.tsx`):**
+  - Added single-node `findActiveOutlineId` resolution (plus explicit click pinning) so only one TOC heading highlights at a time with a crisp `2px` left accent bar, eliminating stacked double-highlighted rows when multiple sections share a page.
+  - Fixed the CSS flex-centering overflow bug (`items-center` on horizontally scrollable `flex-col` stage) by centering via `mx-auto w-fit`, guaranteeing zero left-edge PDF clipping at `150%`–`300%` zoom with sidebars open.
+- **Dark Mode WCAG AAA Contrast & Mobile `390×844` Polish (`index.css`, `App.tsx`, `PDFStudioReader.tsx`):**
+  - Added deep archival navy (`#245190` + `#f8fafc` text, `7.8:1` AAA contrast) for solid primary accent buttons in Dark Mode, and refined `< 640px` mobile header/PDF toolbar density so all essential controls fit cleanly with `0px` horizontal overflow (`44/44` web unit tests passing + 5-view isolated Headless Chrome visual audit verified).
+
 ## 5.0.0 — 2026-12-31
 
 Scientifica 5.0 Milestone — Native Python `ctypes` C-ABI SDK, Multi-Runtime CI Pipeline, Reproducible Release Packager, Modernized Ecosystem Docs & Complete 6-Runtime + 12-Gate Real Chromium Verification (`157/157` automated tests passing across Rust, Apple, Web, Android, Cloudflare Workers & Python `ctypes` SDK).

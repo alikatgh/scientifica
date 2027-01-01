@@ -139,27 +139,62 @@ function LazyThumbnail({
   );
 }
 
+function findActiveOutlineId(nodes: OutlineNode[], currentPage: number): string | null {
+  let exactMatch: string | null = null;
+  let precedingMatch: string | null = null;
+
+  const walk = (list: OutlineNode[]) => {
+    for (const node of list) {
+      if (node.pageNumber !== null) {
+        if (node.pageNumber === currentPage && exactMatch === null) {
+          exactMatch = node.id;
+        } else if (node.pageNumber < currentPage) {
+          precedingMatch = node.id;
+        }
+      }
+      if (node.children.length > 0) {
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return exactMatch ?? precedingMatch;
+}
+
+function findOutlineNodePage(nodes: OutlineNode[], targetId: string): number | null {
+  for (const node of nodes) {
+    if (node.id === targetId) return node.pageNumber;
+    if (node.children.length > 0) {
+      const found = findOutlineNodePage(node.children, targetId);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
+
 function OutlineItem({
   node,
   depth,
-  currentPage,
-  onSelectPage,
+  activeOutlineId,
+  onSelectNode,
 }: {
   node: OutlineNode;
   depth: number;
-  currentPage: number;
-  onSelectPage: (page: number) => void;
+  activeOutlineId: string | null;
+  onSelectNode: (node: OutlineNode) => void;
 }) {
   const [expanded, setExpanded] = useState(depth < 1);
   const hasChildren = node.children.length > 0;
-  const isCurrent = node.pageNumber === currentPage;
+  const isCurrent = activeOutlineId === node.id;
 
   return (
     <div>
       <div
-        style={{ paddingLeft: `${4 + depth * 12}px` }}
-        className={`flex items-start gap-1 rounded pr-1.5 ${
-          isCurrent ? "bg-[var(--accent-subtle)] text-[var(--accent)]" : "hover:bg-[var(--surface-alt)]"
+        style={{ paddingLeft: `${6 + depth * 14}px` }}
+        className={`flex items-start gap-1 border-l-2 pr-2 transition-colors ${
+          isCurrent
+            ? "border-[var(--accent)] bg-[var(--accent-subtle)]/75 text-[var(--accent)]"
+            : "border-transparent hover:bg-[var(--surface-alt)]"
         }`}
       >
         {hasChildren ? (
@@ -167,22 +202,38 @@ function OutlineItem({
             type="button"
             onClick={() => setExpanded(v => !v)}
             aria-label={expanded ? "Collapse section" : "Expand section"}
-            className="mt-1.5 inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
+            className="mt-1.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--ink)]"
           >
             {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
           </button>
         ) : (
-          <span className="w-4 shrink-0" />
+          <span className="w-4 shrink-0" aria-hidden="true" />
         )}
         <button
           type="button"
           disabled={node.pageNumber === null}
-          onClick={() => node.pageNumber && onSelectPage(node.pageNumber)}
-          className="flex min-w-0 flex-1 items-start justify-between gap-2 py-1.5 text-left text-[11.5px] leading-snug disabled:opacity-50"
+          onClick={() => onSelectNode(node)}
+          className="flex min-w-0 flex-1 items-start justify-between gap-2 py-1.5 text-left text-[12px] leading-snug disabled:opacity-50"
         >
-          <span className={`line-clamp-2 ${isCurrent ? "font-semibold" : "text-[var(--ink)]"}`}>{node.title}</span>
+          <span
+            className={`line-clamp-2 ${
+              isCurrent
+                ? "font-semibold text-[var(--accent)]"
+                : depth === 0
+                  ? "font-medium text-[var(--ink)]"
+                  : "text-[var(--ink-2)]"
+            }`}
+          >
+            {node.title}
+          </span>
           {node.pageNumber !== null && (
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--muted)]">{node.pageNumber}</span>
+            <span
+              className={`shrink-0 pt-0.5 font-mono text-[10px] tabular-nums ${
+                isCurrent ? "font-semibold text-[var(--accent)]" : "text-[var(--muted)]"
+              }`}
+            >
+              {node.pageNumber}
+            </span>
           )}
         </button>
       </div>
@@ -193,8 +244,8 @@ function OutlineItem({
               key={child.id}
               node={child}
               depth={depth + 1}
-              currentPage={currentPage}
-              onSelectPage={onSelectPage}
+              activeOutlineId={activeOutlineId}
+              onSelectNode={onSelectNode}
             />
           ))}
         </div>
@@ -223,6 +274,7 @@ export function PDFThumbnailsAndOutline({
   );
   const userPickedTabRef = useRef(false);
   const [bmLabel, setBmLabel] = useState("");
+  const [pinnedOutlineId, setPinnedOutlineId] = useState<string | null>(null);
 
   // Auto-select TOC when async outline resolves (unless user manually picked a tab)
   useEffect(() => {
@@ -231,22 +283,36 @@ export function PDFThumbnailsAndOutline({
     }
   }, [outline]);
 
+  const activeOutlineId = (() => {
+    if (pinnedOutlineId && findOutlineNodePage(outline, pinnedOutlineId) === currentPage) {
+      return pinnedOutlineId;
+    }
+    return findActiveOutlineId(outline, currentPage);
+  })();
+
+  const handleSelectOutlineNode = (node: OutlineNode) => {
+    if (node.pageNumber !== null) {
+      setPinnedOutlineId(node.id);
+      onSelectPage(node.pageNumber);
+    }
+  };
+
   const chooseTab = (next: "thumbs" | "outline" | "bookmarks") => {
     userPickedTabRef.current = true;
     setTab(next);
   };
 
   return (
-    <aside className="flex w-[220px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg)]">
-      <div className="flex items-center justify-between gap-1 border-b border-[var(--border)] bg-[var(--surface-alt)] px-1.5 py-1.5">
-        <div className="flex items-center gap-0.5 font-mono text-[10px]">
+    <aside className="flex w-[228px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg)] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-xl">
+      <div className="flex h-10 shrink-0 items-stretch justify-between gap-1 border-b border-[var(--border)] bg-[var(--surface-alt)]/55 px-2">
+        <div className="flex items-stretch gap-1 text-[11.5px]">
           <button
             type="button"
             onClick={() => chooseTab("thumbs")}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
+            className={`inline-flex items-center gap-1 border-b-2 px-1.5 font-medium transition-colors ${
               tab === "thumbs"
-                ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
-                : "text-[var(--muted)] hover:text-[var(--ink)]"
+                ? "border-[var(--accent)] text-[var(--ink)]"
+                : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
             }`}
           >
             <Grid2X2 className="h-3 w-3" />
@@ -255,10 +321,10 @@ export function PDFThumbnailsAndOutline({
           <button
             type="button"
             onClick={() => chooseTab("outline")}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
+            className={`inline-flex items-center gap-1 border-b-2 px-1.5 font-medium transition-colors ${
               tab === "outline"
-                ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
-                : "text-[var(--muted)] hover:text-[var(--ink)]"
+                ? "border-[var(--accent)] text-[var(--ink)]"
+                : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
             }`}
           >
             <ListTree className="h-3 w-3" />
@@ -267,25 +333,31 @@ export function PDFThumbnailsAndOutline({
           <button
             type="button"
             onClick={() => chooseTab("bookmarks")}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium ${
+            title="Saved Page Bookmarks"
+            aria-label="Bookmarks"
+            className={`inline-flex items-center gap-1 border-b-2 px-1.5 font-medium transition-colors ${
               tab === "bookmarks"
-                ? "border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
-                : "text-[var(--muted)] hover:text-[var(--ink)]"
+                ? "border-[var(--accent)] text-[var(--ink)]"
+                : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
             }`}
           >
             <Bookmark className="h-3 w-3" />
-            <span>{bookmarks.length}</span>
+            {bookmarks.length > 0 && (
+              <span className="font-mono text-[9.5px] tabular-nums">{bookmarks.length}</span>
+            )}
           </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          title="Close pages sidebar"
-          aria-label="Close pages sidebar"
-          className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center">
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close pages sidebar"
+            aria-label="Close pages sidebar"
+            className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       {tab === "thumbs" ? (
@@ -303,9 +375,9 @@ export function PDFThumbnailsAndOutline({
           ))}
         </div>
       ) : tab === "outline" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 overflow-y-auto py-2 pr-1">
           {outline.length === 0 ? (
-            <div className="space-y-2.5 rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
+            <div className="mx-2 space-y-2.5 rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
               <BookOpen className="mx-auto h-4 w-4 text-[var(--muted)]" />
               <p>
                 No embedded outline in this PDF. Use <strong>Pages</strong>, <strong>Bookmarks</strong>, or auto-detect headings below.
@@ -328,8 +400,8 @@ export function PDFThumbnailsAndOutline({
                   key={node.id}
                   node={node}
                   depth={0}
-                  currentPage={currentPage}
-                  onSelectPage={onSelectPage}
+                  activeOutlineId={activeOutlineId}
+                  onSelectNode={handleSelectOutlineNode}
                 />
               ))}
             </div>

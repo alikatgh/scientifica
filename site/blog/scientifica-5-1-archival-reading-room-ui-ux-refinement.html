@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 5.1: Archival Reading Room UI &amp; UX Refinement</title>
+  <meta name="description" content="Scientifica 5.1 release notes: borderless calm top chrome and PDF Studio toolbar, zero-clipping right inspector tabs, single-active TOC navigation, zoomed PDF left-edge scroll fix, multi-line wrapping Evidence Matrix fields, Dark Mode AAA button contrast, and responsive 390px mobile reading.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v5.1.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 5.1: Archival Reading Room UI &amp; UX Refinement</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-01">January 1, 2027</time>
+        <strong>v5.1.0</strong>
+        <span>UI &amp; UX Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 5.1 focuses entirely on craft and ergonomics inside the PDF reading room and reference inspector. After auditing real Light Mode, Dark Mode, and narrow mobile screenshots pixel by pixel, we removed visual chrome friction so manuscripts, tables, and equations take center stage without losing a single scientific tool or keyboard shortcut.
+      </p>
+
+      <h2>What Changed in Scientifica 5.1</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Calm Two-Row Chrome &amp; Razor-Thin Progress Hairline</dt>
+          <dd>Replaced fourteen competing bordered boxes across the top header and PDF Studio toolbar with grouped borderless ghost controls separated by <code>1px</code> hairlines. Recessed fills now mark only active toggles and genuine numeric controls (page stepper and zoom). Removed internal <code>IndexedDB</code> plumbing from the topbar, stripped literal <code>[PDF] </code> prefixes from the manuscript title switcher, fixed Tailwind v4 <code>@layer base</code> double-borders on <code>&lt;select&gt;</code> elements, and replaced the cramped percentage pill (and stray hover tooltip) with a quiet <code>2px</code> reading progress hairline.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Zero-Clipping Right Drawer &amp; Clean Action Hierarchy</dt>
+          <dd>Widened the right inspector drawer (<code>348px</code> / <code>364px</code> on desktop, responsive overlay drawer on phones) and replaced boxed mono tabs with crisp underline primary tabs (<code>Notes</code>, <code>Marks</code>, <code>Refs</code>, <code>Terms</code>, <code>Audit</code>, <code>Paper</code>) that show count badges only when non-zero &mdash; permanently eliminating tab clipping. Subordinated <code>Info | Lineage | AI Chat | Cite</code> into a quiet recessed pill strip, hid the redundant <code>Open PDF</code> CTA when already inside PDF Studio, turned <code>\cite{citekey}</code> into a 1-click copy chip, consolidated citation formats (<code>\cite | [@key] | @typst | Bib</code>) and Library exports (<code>.bib | .ris | CSL | Digest</code>) into cohesive segmented bars, and upgraded all five Evidence Matrix inputs to multi-line wrapping <code>&lt;textarea&gt;</code> fields.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Single-Active TOC Navigation &amp; Zoomed Left-Edge Scroll Fix</dt>
+          <dd>Replaced naive page-equality matching in the Table of Contents tree with deterministic single-node resolution (plus click pinning) and a crisp <code>2px</code> left accent indicator so multiple sections starting on the same page never double-highlight. Fixed the CSS flexbox centering overflow bug on zoomed PDF stages using <code>mx-auto w-fit</code> so opening the TOC sidebar at <code>150%&ndash;300%</code> zoom preserves complete horizontal scrollability from the left margin.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Dark Mode WCAG AAA Primary Contrast &amp; 390px Mobile Polish</dt>
+          <dd>Upgraded solid primary accent buttons in Dark Mode to deep archival navy (<code>#245190</code> with <code>#f8fafc</code> text, <code>7.8:1</code> AAA contrast) while keeping <code>#84b0ec</code> readable for links and icons. Tightened narrow-viewport header and PDF toolbar breakpoints so every essential control fits cleanly on <code>390&times;844</code> phones with <code>0px</code> horizontal overflow and zero console errors.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v5.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

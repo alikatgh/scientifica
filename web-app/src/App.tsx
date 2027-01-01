@@ -550,12 +550,12 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Plain Technical Index Topbar (matching scientifica.aulenor.com) */}
+      {/* Calm Technical Index Topbar (matching scientifica.aulenor.com) */}
       <header className="flex h-11 shrink-0 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--bg)] px-3">
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             onClick={() => setSidebarOpen(s => !s)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-transparent text-[var(--muted)] transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             aria-label="Toggle navigation rail"
             aria-expanded={sidebarOpen}
             title="Toggle navigation rail"
@@ -564,65 +564,71 @@ export default function App() {
           </button>
           <a
             href="https://scientifica.aulenor.com"
-            className="inline-flex items-baseline gap-2 px-1 py-0.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]"
+            className="inline-flex items-baseline gap-1.5 px-1 py-0.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]"
             title="Scientifica Manual & Index"
           >
-            <span className="text-[14.5px] font-bold tracking-[-0.01em]">Scientifica</span>
-            <span className="font-mono text-[11.5px] font-medium text-[var(--muted)]">v5.0.0</span>
+            <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v5.1.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
             href="https://scientifica.aulenor.com/docs.html"
-            className="hidden font-mono text-[11.5px] text-[var(--muted)] no-underline hover:text-[var(--accent)] hover:underline lg:inline"
+            className="hidden rounded px-1.5 py-0.5 font-mono text-[11px] text-[var(--muted)] no-underline transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] lg:inline"
           >
             Docs
           </a>
-          <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
-          <span className="hidden items-center gap-1.5 font-mono text-[11px] text-[var(--muted)] lg:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
-            <span>{loaded ? "IndexedDB" : "loading…"}</span>
-          </span>
+          {!loaded && (
+            <span className="hidden font-mono text-[10.5px] text-[var(--muted)] lg:inline">syncing…</span>
+          )}
         </div>
 
-        {/* Plain Hairline ⌘K Omni-Trigger */}
+        {/* Hairline ⌘K Omni-Trigger (collapses cleanly to icon on <640px mobile) */}
         <button
           onClick={() => setPaletteOpen(true)}
-          className="group flex h-7 min-w-0 max-w-md flex-1 items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 text-xs text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+          aria-label="Open command palette"
+          title="Search papers, units, formulas, GRIM / GRIMMER (⌘K)"
+          className="group flex h-7 w-7 shrink-0 items-center justify-center rounded text-xs text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] sm:w-auto sm:min-w-0 sm:max-w-md sm:flex-1 sm:justify-between sm:gap-2 sm:border sm:border-[var(--border)] sm:bg-[var(--surface-alt)]/75 sm:px-2.5 sm:hover:border-[var(--border-strong)]"
         >
           <span className="flex min-w-0 items-center gap-2">
-            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-            <span className="truncate">Search papers, units, formulas, GRIM / GRIMMER…</span>
+            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)] group-hover:text-[var(--accent)]" />
+            <span className="hidden truncate sm:inline">Search papers, units, formulas, GRIM / GRIMMER…</span>
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ink)]">
+          <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
+            <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--muted)]">
               ⌘K
             </kbd>
           </span>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             onClick={() => selectDestination("discover")}
-            className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)] px-2.5 font-mono text-[11.5px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            className={`hidden h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors sm:inline-flex ${
+              dest === "discover"
+                ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+            }`}
+            title="Search OpenAlex, Crossref, arXiv & PubMed"
           >
-            <Search className="h-3 w-3" />
+            <Search className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Find Papers</span>
           </button>
           <button
             onClick={() => setShowAddDOI(true)}
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 font-mono text-[11.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
+            className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            title="Import publication by DOI, arXiv ID, or PMID"
           >
-            <Plus className="h-3 w-3" />
-            <span className="hidden md:inline">DOI</span>
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Add DOI</span>
           </button>
+          <span className="mx-1 hidden h-3.5 w-px bg-[var(--border)] sm:block" aria-hidden="true" />
           <button
             onClick={() => setDark(d => !d)}
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 font-mono text-[11px] text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             aria-label="Toggle color theme"
             title={dark ? "Switch to light mode" : "Switch to dark mode"}
           >
-            {dark ? <Sun className="h-3 w-3" /> : <Moon className="h-3 w-3" />}
-            <span className="hidden sm:inline">theme</span>
+            {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
 
           {/* Optional Aulenor Unified SSO & Opt-In 2FA Hub */}
@@ -631,7 +637,7 @@ export default function App() {
               onClick={() => setAuthMenuOpen(o => !o)}
               aria-expanded={authMenuOpen}
               aria-haspopup="menu"
-              className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
+              className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             >
               {auth.authenticated ? (
                 <>
