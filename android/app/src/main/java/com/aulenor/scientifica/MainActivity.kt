@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.aulenor.scientifica.core.CollabClient
 import com.aulenor.scientifica.core.JoinedLabRoom
 import com.aulenor.scientifica.core.LabNoteRecord
+import com.aulenor.scientifica.core.LegacyParityEngine
 import com.aulenor.scientifica.core.PdfBinaryProEngine
 import com.aulenor.scientifica.core.PersistedAndroidState
 import com.aulenor.scientifica.core.ScientificaEngine
@@ -385,6 +386,25 @@ fun ScientificaAndroidApp(
                                             fontFamily = FontFamily.Monospace,
                                             color = MaterialTheme.colorScheme.primary
                                         )
+                                        val prov = LegacyParityEngine.buildSourceProvenance(title = p.title, hasLocalPdf = true)
+                                        Text(
+                                            "Provenance: ${prov.origin} · ${prov.method}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                val ctxPrompt = LegacyParityEngine.buildMultiSourceAiPrompt(
+                                                    title = p.title,
+                                                    authors = p.authors,
+                                                    year = p.year
+                                                )
+                                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Scientifica AI Context", ctxPrompt))
+                                            }
+                                        ) {
+                                            Text("Copy Grounded AI Context [S1]")
+                                        }
                                     }
                                 }
                             }

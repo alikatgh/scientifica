@@ -80,6 +80,13 @@ import {
   fetchCitationLineage,
   reverifyPublicationIntegrity,
 } from "../services/network";
+import {
+  extractQuotedPaperTitles,
+  fileToAIStagedContext,
+  loadPersistedAIThreads,
+  savePersistedAIThreads,
+  type PersistedAIThread,
+} from "../engines/legacyParity";
 import { downloadTextFile } from "../services/storage";
 
 // MARK: - Shared Helpers
@@ -841,9 +848,11 @@ function IntegrityBadge({ status }: { status: Publication["integrityStatus"] }) 
 
 export interface BYOKScientificAIPanelProps {
   publication: Publication;
+  allPublications?: Publication[];
   pageTexts: Array<{ page: number; text: string }>;
   incomingContext?: AIStagedContextItem | null;
   onConsumeIncomingContext?: () => void;
+  onFindPapersForQuery?: (query: string) => void;
   onJumpToPage: (page: number) => void;
   onToast: (msg: string) => void;
 }
@@ -938,12 +947,15 @@ function extractCitedPages(text: string): number[] {
   return Array.from(found).sort((a, b) => a - b);
 }
 
-function renderMessageWithPagePills(
-  content: string,
-  onJumpToPage: (page: number) => void
+function renderInlineRich(
+  text: string,
+  onJumpToPage: (page: number) => void,
+  onFindPapers?: (query: string) => void
 ): ReactNode {
-  const tokenRegex = /(\[(?:p{1,2}\.?\s*\d+(?:\s*[,;]\s*(?:p{1,2}\.?\s*)?\d+)*)\])/gi;
-  const parts = content.split(tokenRegex);
+  // Tokenize inline page pills `[p. N]`, bold `**x**`, inline code `` `x` ``, inline math `$x$`, and quoted paper titles `"..."`
+  const tokenRegex =
+    /(\[(?:p{1,2}\.?\s*\d+(?:\s*[,;]\s*(?:p{1,2}\.?\s*)?\d+)*)\]|\*\*[^*\n]+\*\*|`[^`\n]+`|\$[^$\n]{1,120}\$|[“"][^”"\n]{14,160}[”"])/gi;
+  const parts = text.split(tokenRegex);
 
   return parts.map((segment, idx) => {
     if (!segment) return null;
@@ -952,7 +964,6 @@ function renderMessageWithPagePills(
         .map(Number)
         .filter(n => Number.isInteger(n) && n > 0);
       if (pageNumbers.length === 0) return <Fragment key={idx}>{segment}</Fragment>;
-
       return (
         <span key={idx} className="inline-flex flex-wrap items-center gap-1 align-baseline">
           {pageNumbers.map((page, pIdx) => (
@@ -969,8 +980,232 @@ function renderMessageWithPagePills(
         </span>
       );
     }
+    if (segment.startsWith("**") && segment.endsWith("**") && segment.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[var(--ink)]">
+          {segment.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (segment.startsWith("`") && segment.endsWith("`") && segment.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-[var(--surface-alt)] px-1 py-0.5 font-mono text-[11px] text-[var(--ink)]"
+        >
+          {segment.slice(1, -1)}
+        </code>
+      );
+    }
+    if (segment.startsWith("$") && segment.endsWith("$") && segment.length > 2) {
+      return (
+        <span
+          key={idx}
+          className="rounded bg-[var(--surface-alt)] px-1 py-0.5 font-serif italic text-[var(--ink)]"
+        >
+          {segment.slice(1, -1)}
+        </span>
+      );
+    }
+    if (
+      onFindPapers &&
+      ((segment.startsWith('"') && segment.endsWith('"')) || (segment.startsWith("“") && segment.endsWith("”")))
+    ) {
+      const inner = segment.slice(1, -1).trim();
+      const words = inner.split(/\s+/);
+      if (words.length >= 3 && words.length <= 24 && /[A-Z]/.test(inner) && !/[{}[\]=<>]/.test(inner)) {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => onFindPapers(inner)}
+            title={`Verify "${inner}" in Find Papers`}
+            className="inline rounded border-b border-dashed border-[var(--accent)]/60 bg-[var(--accent-subtle)]/45 px-1 text-left font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+          >
+            {segment}
+          </button>
+        );
+      }
+    }
     return <Fragment key={idx}>{segment}</Fragment>;
   });
+}
+
+function renderRichScientificMarkdown(
+  content: string,
+  onJumpToPage: (page: number) => void,
+  onCopyCode: (code: string) => void,
+  onFindPapers?: (query: string) => void
+): ReactNode {
+  const blocks: ReactNode[] = [];
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+
+    // Fenced code block (with Copy button)
+    if (line.trim().startsWith("```")) {
+      const lang = line.trim().slice(3).trim();
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i]!.trim().startsWith("```")) {
+        codeLines.push(lines[i]!);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const code = codeLines.join("\n");
+      blocks.push(
+        <div key={`code-${i}`} className="my-2 overflow-hidden rounded border border-[var(--border)] bg-[var(--bg)]">
+          <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-alt)] px-2.5 py-1 font-mono text-[10px] text-[var(--muted)]">
+            <span>{lang || "code"}</span>
+            <button
+              type="button"
+              onClick={() => onCopyCode(code)}
+              className="inline-flex items-center gap-1 text-[var(--ink)] hover:text-[var(--accent)]"
+            >
+              <Copy className="h-3 w-3" />
+              <span>Copy</span>
+            </button>
+          </div>
+          <pre className="overflow-x-auto p-2.5 font-mono text-[11px] leading-relaxed text-[var(--ink)]">
+            <code>{code}</code>
+          </pre>
+        </div>
+      );
+      continue;
+    }
+
+    // Markdown table
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?\s*[-:]+[-|\s:]*$/.test(lines[i + 1]!)
+    ) {
+      const splitRow = (r: string) =>
+        r
+          .trim()
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map(c => c.trim());
+      const headers = splitRow(line);
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && lines[i]!.includes("|") && lines[i]!.trim().length > 0) {
+        bodyRows.push(splitRow(lines[i]!));
+        i++;
+      }
+      blocks.push(
+        <div key={`tbl-${i}`} className="my-2 overflow-x-auto rounded border border-[var(--border)]">
+          <table className="w-full border-collapse text-[11px]">
+            <thead className="bg-[var(--surface-alt)]">
+              <tr>
+                {headers.map((h, hi) => (
+                  <th
+                    key={hi}
+                    className="border-b border-[var(--border)] px-2 py-1 text-left font-semibold text-[var(--ink)]"
+                  >
+                    {renderInlineRich(h, onJumpToPage, onFindPapers)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {bodyRows.map((row, ri) => (
+                <tr key={ri}>
+                  {row.map((cell, ci) => (
+                    <td key={ci} className="px-2 py-1 align-top text-[var(--ink)]">
+                      {renderInlineRich(cell, onJumpToPage, onFindPapers)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    // Headings
+    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      blocks.push(
+        <div
+          key={`h-${i}`}
+          className={`mt-2 mb-1 font-semibold text-[var(--ink)] ${
+            level === 1 ? "text-[13.5px]" : level === 2 ? "text-[12.5px]" : "text-xs"
+          }`}
+        >
+          {renderInlineRich(headingMatch[2]!, onJumpToPage, onFindPapers)}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Bullet list
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i]!)) {
+        items.push(lines[i]!.replace(/^\s*[-*•]\s+/, ""));
+        i++;
+      }
+      blocks.push(
+        <ul key={`ul-${i}`} className="my-1.5 list-disc space-y-1 pl-4">
+          {items.map((it, idx) => (
+            <li key={idx}>{renderInlineRich(it, onJumpToPage, onFindPapers)}</li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    // Ordered list
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!)) {
+        items.push(lines[i]!.replace(/^\s*\d+[.)]\s+/, ""));
+        i++;
+      }
+      blocks.push(
+        <ol key={`ol-${i}`} className="my-1.5 list-decimal space-y-1 pl-4">
+          {items.map((it, idx) => (
+            <li key={idx}>{renderInlineRich(it, onJumpToPage, onFindPapers)}</li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+
+    // Paragraph
+    const para: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i]!.trim().length > 0 &&
+      !lines[i]!.trim().startsWith("```") &&
+      !/^#{1,3}\s+/.test(lines[i]!) &&
+      !/^\s*[-*•]\s+/.test(lines[i]!) &&
+      !/^\s*\d+[.)]\s+/.test(lines[i]!)
+    ) {
+      para.push(lines[i]!);
+      i++;
+    }
+    blocks.push(
+      <p key={`p-${i}`} className="my-1 leading-relaxed">
+        {renderInlineRich(para.join(" "), onJumpToPage, onFindPapers)}
+      </p>
+    );
+  }
+
+  return blocks;
 }
 
 const QUICK_PROMPTS = [
@@ -981,9 +1216,11 @@ const QUICK_PROMPTS = [
 
 export function BYOKScientificAIPanel({
   publication,
+  allPublications = [],
   pageTexts,
   incomingContext,
   onConsumeIncomingContext,
+  onFindPapersForQuery,
   onJumpToPage,
   onToast,
 }: BYOKScientificAIPanelProps) {
@@ -1006,17 +1243,47 @@ export function BYOKScientificAIPanel({
   const [baseURL, setBaseURL] = useState<string>(activePreset.defaultBaseURL);
   const [apiKey, setApiKey] = useState<string>(() => readSessionKey(provider));
   const [showKey, setShowKey] = useState(false);
-  const [configOpen, setConfigOpen] = useState<boolean>(() => !readSessionKey(provider));
+  const [configOpen, setConfigOpen] = useState<boolean>(false);
+  const [includeOpenPaper, setIncludeOpenPaper] = useState(true);
+  const [contextPickerOpen, setContextPickerOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [threadsByPub, setThreadsByPub] = useState<Record<string, AIChatMessage[]>>({});
+  const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
+  const [persistedThreads, setPersistedThreads] = useState<PersistedAIThread[]>(() => loadPersistedAIThreads());
+  const [activeThreadId, setActiveThreadId] = useState<string>(() => {
+    const existing = loadPersistedAIThreads().find(t => t.publicationID === publication.id);
+    return existing?.id ?? `thread-${publication.id}-${Date.now()}`;
+  });
   const [attachedContexts, setAttachedContexts] = useState<AIStagedContextItem[]>([]);
   const [answerQuotePopup, setAnswerQuotePopup] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [showJumpLatest, setShowJumpLatest] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const transcriptContainerRef = useRef<HTMLDivElement>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Absorb incoming PDF text selection or snipped figure from "Ask AI / Talk to"
+  // Switch active thread cleanly when opening a different paper
+  useEffect(() => {
+    const existing = persistedThreads.find(t => t.publicationID === publication.id);
+    if (existing) {
+      setActiveThreadId(existing.id);
+    } else {
+      setActiveThreadId(`thread-${publication.id}-${Date.now()}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publication.id]);
+
+  // Persist thread history (last 20 conversations, zero keys or raw image bytes)
+  useEffect(() => {
+    savePersistedAIThreads(persistedThreads);
+  }, [persistedThreads]);
+
+  // Absorb incoming PDF text selection, snipped figure, or Find Papers record
   useEffect(() => {
     if (!incomingContext) return;
     setAttachedContexts(prev => {
@@ -1027,7 +1294,42 @@ export function BYOKScientificAIPanel({
     requestAnimationFrame(() => composerRef.current?.focus());
   }, [incomingContext, onConsumeIncomingContext]);
 
-  const messages = threadsByPub[publication.id] ?? [];
+  const activeThread = useMemo(
+    () => persistedThreads.find(t => t.id === activeThreadId) ?? null,
+    [persistedThreads, activeThreadId]
+  );
+  const messages = activeThread?.messages ?? [];
+
+  const updateActiveMessages = (updater: (prev: AIChatMessage[]) => AIChatMessage[], titleHint?: string) => {
+    setPersistedThreads(prev => {
+      const idx = prev.findIndex(t => t.id === activeThreadId);
+      const now = new Date().toISOString();
+      if (idx >= 0) {
+        const current = prev[idx]!;
+        const nextMsgs = updater(current.messages);
+        const updated: PersistedAIThread = {
+          ...current,
+          title: current.title || titleHint || publication.citekey,
+          updatedAt: now,
+          messages: nextMsgs,
+        };
+        const copy = [...prev];
+        copy[idx] = updated;
+        return copy;
+      }
+      const nextMsgs = updater([]);
+      return [
+        {
+          id: activeThreadId,
+          publicationID: publication.id,
+          title: titleHint?.slice(0, 64) || publication.citekey,
+          updatedAt: now,
+          messages: nextMsgs,
+        },
+        ...prev,
+      ];
+    });
+  };
 
   const handleProviderChange = (next: AIProviderID) => {
     const preset = PROVIDER_PRESETS.find(p => p.id === next) ?? PROVIDER_PRESETS[0]!;
@@ -1049,24 +1351,36 @@ export function BYOKScientificAIPanel({
   };
 
   const estimatedTokens = useMemo(() => {
-    const metaChars =
-      publication.title.length +
-      publication.authors.length +
-      publication.abstractText.length +
-      publication.notes.length;
-    const pdfChars = Math.min(
-      48_000,
-      pageTexts.reduce((acc, p) => acc + p.text.trim().length, 0)
+    const baseChars = includeOpenPaper
+      ? publication.title.length +
+        publication.authors.length +
+        publication.abstractText.length +
+        publication.notes.length +
+        Math.min(
+          48_000,
+          pageTexts.reduce((acc, p) => acc + p.text.trim().length, 0)
+        )
+      : 0;
+    const extraChars = attachedContexts.reduce(
+      (acc, c) => acc + (c.text?.length ?? (c.kind === "image" ? 3200 : 0)),
+      0
     );
-    return Math.max(1, Math.round((metaChars + pdfChars) / 4));
-  }, [publication, pageTexts]);
+    return Math.max(1, Math.round((baseChars + extraChars) / 4));
+  }, [publication, pageTexts, includeOpenPaper, attachedContexts]);
 
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages.length, asking]);
 
-  const submitAsk = async () => {
-    const question = draft.trim();
+  const stopAsking = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setAsking(false);
+    onToast("Stopped AI request.");
+  };
+
+  const submitAsk = async (overrideQuestion?: string) => {
+    const question = (overrideQuestion ?? draft).trim();
     if (!question || asking) return;
     if (activePreset.requiresKey && !apiKey.trim()) {
       setConfigOpen(true);
@@ -1081,13 +1395,15 @@ export function BYOKScientificAIPanel({
       createdAt: new Date().toISOString(),
     };
 
-    setThreadsByPub(prev => ({
-      ...prev,
-      [publication.id]: [...(prev[publication.id] ?? []), userMsg],
-    }));
-    setDraft("");
+    const priorHistory = messages.map(m => ({ role: m.role, content: m.content }));
+    updateActiveMessages(prev => [...prev, userMsg], question);
+    if (!overrideQuestion) setDraft("");
     setError(null);
+    setLastFailedQuestion(null);
     setAsking(true);
+
+    const ctrl = new AbortController();
+    abortControllerRef.current = ctrl;
 
     const config: AIProviderConfig = {
       provider,
@@ -1097,17 +1413,13 @@ export function BYOKScientificAIPanel({
     };
 
     try {
-      const priorHistory = (threadsByPub[publication.id] ?? []).map(m => ({
-        role: m.role,
-        content: m.content,
-      }));
       const reply = await askBYOKScientificAI(
         config,
         question,
-        publication,
-        pageTexts,
+        includeOpenPaper ? publication : null,
+        includeOpenPaper ? pageTexts : [],
         priorHistory,
-        undefined,
+        ctrl.signal,
         attachedContexts
       );
       const assistantMsg: AIChatMessage = {
@@ -1117,88 +1429,275 @@ export function BYOKScientificAIPanel({
         createdAt: new Date().toISOString(),
         provider: `${activePreset.label} / ${config.model}`,
       };
-      setThreadsByPub(prev => ({
-        ...prev,
-        [publication.id]: [...(prev[publication.id] ?? []), assistantMsg],
-      }));
-      // Clear single-use figure images after asking (matches Zotero assistant.mjs behavior)
+      updateActiveMessages(prev => [...prev, assistantMsg], question);
       setAttachedContexts(prev => prev.filter(c => c.kind !== "image"));
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
-      onToast("AI request failed. Inspect provider settings or endpoint CORS policy.");
+      setLastFailedQuestion(question);
+      if (!overrideQuestion) setDraft(question);
+      onToast("AI request failed. Your question and context were preserved.");
     } finally {
+      if (abortControllerRef.current === ctrl) abortControllerRef.current = null;
       setAsking(false);
     }
   };
 
-  const clearThread = () => {
-    setThreadsByPub(prev => ({ ...prev, [publication.id]: [] }));
+  const startNewThread = () => {
+    setActiveThreadId(`thread-${publication.id}-${Date.now()}`);
     setError(null);
+    setLastFailedQuestion(null);
+    setHistoryOpen(false);
+  };
+
+  const attachLocalFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList).slice(0, 4);
+    for (const f of files) {
+      try {
+        const ctx = await fileToAIStagedContext(f);
+        setAttachedContexts(prev => [...prev.filter(c => c.id !== ctx.id), ctx].slice(-6));
+        onToast(`Attached ${f.name} to AI context.`);
+      } catch (e) {
+        onToast(e instanceof Error ? e.message : `Could not attach ${f.name}`);
+      }
+    }
+  };
+
+  const attachLibraryPaper = (p: Publication) => {
+    const id = `paper-${p.id}`;
+    const text = [
+      `Title: ${p.title}`,
+      `Authors: ${p.authors}`,
+      `Year: ${p.year ?? "n.d."} | Venue: ${p.venue || "n/a"}`,
+      p.doi ? `DOI: ${p.doi}` : "",
+      p.abstractText ? `Abstract: ${p.abstractText}` : "",
+      p.notes ? `Notes: ${p.notes}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    setAttachedContexts(prev =>
+      [...prev.filter(c => c.id !== id), { id, kind: "paper" as const, label: `Paper: ${p.citekey}`, text }].slice(-6)
+    );
+    setContextPickerOpen(false);
+    onToast(`Added ${p.citekey} for multi-paper comparison.`);
   };
 
   const hasKeyOrLocal = !activePreset.requiresKey || apiKey.trim().length > 0;
+  const comparablePapers = useMemo(
+    () => allPublications.filter(p => p.id !== publication.id).slice(0, 20),
+    [allPublications, publication.id]
+  );
 
   return (
-    <div className="flex h-full min-h-[420px] flex-col rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+    <div
+      className={`flex h-full min-h-[420px] flex-col rounded-lg border bg-[var(--surface)] overflow-hidden ${
+        isDragOver ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/25" : "border-[var(--border)]"
+      }`}
+      onDragOver={e => {
+        e.preventDefault();
+        setIsDragOver(true);
+      }}
+      onDragLeave={() => setIsDragOver(false)}
+      onDrop={e => {
+        e.preventDefault();
+        setIsDragOver(false);
+        if (e.dataTransfer.files?.length) {
+          void attachLocalFiles(e.dataTransfer.files);
+        }
+      }}
+    >
       {/* Header Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <MessageSquareText className="h-4 w-4 text-[var(--accent)]" />
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <MessageSquareText className="h-4 w-4 shrink-0 text-[var(--accent)]" />
           <span className="text-xs font-semibold text-[var(--ink)]">Scientific AI</span>
-          <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
+          <span className="max-w-[115px] truncate rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
             {model || activePreset.defaultModel}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(v => !v)}
+            title="Conversation history (last 20)"
+            className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium transition-colors ${
+              historyOpen
+                ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--bg)]"
+            }`}
+          >
+            <span>History ({persistedThreads.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={startNewThread}
+            title="Start new conversation"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[10.5px] font-medium text-[var(--ink)] hover:bg-[var(--bg)]"
+          >
+            <Plus className="h-3 w-3" />
+            <span>New</span>
+          </button>
           <button
             type="button"
             onClick={() => setConfigOpen(v => !v)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+            className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium transition-colors ${
               configOpen
                 ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
                 : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--bg)]"
             }`}
           >
             <Settings2 className="h-3 w-3" />
-            <span>{hasKeyOrLocal ? activePreset.label : "Configure Key"}</span>
+            <span>{hasKeyOrLocal ? activePreset.label : "Key"}</span>
           </button>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={clearThread}
-              title="Clear conversation"
-              aria-label="Clear conversation"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Privacy & Staged Context Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[11px]">
+      {/* Collapsible Conversation History Switcher (Last 20 local threads) */}
+      {historyOpen && (
+        <div className="max-h-44 overflow-y-auto border-b border-[var(--border)] bg-[var(--bg)] p-2 space-y-1 text-xs">
+          <div className="flex items-center justify-between px-1 text-[10.5px] font-medium text-[var(--muted)]">
+            <span>Saved Local Conversations (no API keys stored)</span>
+            <button type="button" onClick={() => setHistoryOpen(false)} className="hover:text-[var(--ink)]">
+              Close
+            </button>
+          </div>
+          {persistedThreads.length === 0 ? (
+            <p className="px-1 py-2 text-[11px] text-[var(--muted)]">No saved threads yet.</p>
+          ) : (
+            persistedThreads.map(t => (
+              <div
+                key={t.id}
+                className={`flex items-center justify-between gap-2 rounded px-2 py-1.5 ${
+                  t.id === activeThreadId
+                    ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                    : "hover:bg-[var(--surface-alt)] text-[var(--ink)]"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveThreadId(t.id);
+                    setHistoryOpen(false);
+                  }}
+                  className="min-w-0 flex-1 truncate text-left text-[11px] font-medium"
+                >
+                  {t.title} <span className="font-mono text-[9.5px] opacity-70">({t.messages.length})</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Delete thread"
+                  onClick={() => {
+                    setPersistedThreads(prev => prev.filter(x => x.id !== t.id));
+                    if (t.id === activeThreadId) startNewThread();
+                  }}
+                  className="text-[var(--muted)] hover:text-[var(--danger)]"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Privacy, Open-Paper vs General Toggle & + Add Context Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-subtle)] px-2 py-0.5 font-medium tabular-nums text-[var(--accent)]">
+          <button
+            type="button"
+            onClick={() => setIncludeOpenPaper(v => !v)}
+            title="Toggle including the currently open paper in AI context (General chat when off)"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium tabular-nums transition-colors ${
+              includeOpenPaper
+                ? "border-[var(--accent)]/40 bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]"
+            }`}
+          >
             <FileText className="h-3 w-3" />
             <span>
-              {pageTexts.length > 0
-                ? `${pageTexts.length} extracted PDF ${pageTexts.length === 1 ? "page" : "pages"} staged`
-                : "Abstract + Metadata"}
+              {includeOpenPaper
+                ? pageTexts.length > 0
+                  ? `Paper (${pageTexts.length} pp.)`
+                  : "Paper (meta)"
+                : "General chat"}
             </span>
-          </span>
-          <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+          </button>
+          <button
+            type="button"
+            onClick={() => setContextPickerOpen(v => !v)}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            <Plus className="h-3 w-3" />
+            <span>Add Context</span>
+          </button>
+          <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">
             ~{estimatedTokens.toLocaleString()} tok
           </span>
         </div>
-        <div className="inline-flex items-center gap-1.5 text-[10.5px] text-[var(--muted)]">
+        <div className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)]">
           <KeyRound className="h-3 w-3 text-[var(--ok)]" />
-          <span>Session-only key</span>
-          <span className="text-[var(--border)]" aria-hidden="true">/</span>
-          <span>Explicit ask only</span>
+          <span>Session key</span>
         </div>
       </div>
+
+      {/* Multi-Source Context Picker (Compare library papers or attach local files/images) */}
+      {contextPickerOpen && (
+        <div className="space-y-2 border-b border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[var(--ink)]">
+              Add Multi-Paper or File Context
+            </span>
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,.txt,.md,.csv,.tsv,.tex,.bib,.json,.py,.r"
+                className="hidden"
+                onChange={e => {
+                  if (e.target.files?.length) void attachLocalFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+              >
+                <Upload className="h-3 w-3" />
+                <span>Attach File / Image</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setContextPickerOpen(false)}
+                className="text-[11px] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          {comparablePapers.length > 0 ? (
+            <div className="max-h-28 space-y-1 overflow-y-auto">
+              {comparablePapers.map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => attachLibraryPaper(p)}
+                  className="flex w-full items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-left text-[11px] hover:border-[var(--accent)]"
+                >
+                  <span className="truncate font-medium text-[var(--ink)]">{p.title}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-[var(--accent)]">+ {p.citekey}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-[var(--muted)]">
+              Drag &amp; drop or paste screenshots (`⌘V`) or CSV/TeX/MD files directly into the composer.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Collapsible BYOK Provider Config */}
       {configOpen && (
@@ -1254,7 +1753,11 @@ export function BYOKScientificAIPanel({
                 onChange={e => handleKeyChange(e.target.value)}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={activePreset.requiresKey ? "sk-… (cleared automatically when tab closes)" : "Optional Bearer token"}
+                placeholder={
+                  activePreset.requiresKey
+                    ? "sk-… (cleared automatically when tab closes)"
+                    : "Optional Bearer token"
+                }
                 className="h-8 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] pl-2.5 pr-8 font-mono text-[11.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
               <button
@@ -1279,13 +1782,19 @@ export function BYOKScientificAIPanel({
           </div>
 
           <p className="text-[11px] leading-relaxed text-[var(--muted)]">
-            Keys remain strictly in browser <code className="font-mono text-[10.5px]">sessionStorage</code> and are never saved to IndexedDB or exported in research packs.
+            Keys remain strictly in browser <code className="font-mono text-[10.5px]">sessionStorage</code> and are never saved to IndexedDB or exported.
           </p>
         </div>
       )}
 
-      {/* Transcript Area (with Zotero-style select-answer-text "Ask about this" follow-up) */}
+      {/* Transcript Area (Markdown + Code Copy + Quoted Title Verification + Select-to-Quote) */}
       <div
+        ref={transcriptContainerRef}
+        onScroll={e => {
+          const el = e.currentTarget;
+          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+          setShowJumpLatest(distFromBottom > 140);
+        }}
         className="relative min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--bg)] p-3"
         onMouseUp={() => {
           const sel = window.getSelection();
@@ -1334,16 +1843,19 @@ export function BYOKScientificAIPanel({
             Ask about this
           </button>
         )}
+
         {messages.length === 0 ? (
           <div className="space-y-3 py-2">
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs leading-relaxed text-[var(--muted)]">
-              <p className="font-semibold text-[var(--ink)]">Grounded verification on {publication.citekey}</p>
+              <p className="font-semibold text-[var(--ink)]">
+                {includeOpenPaper ? `Grounded verification on ${publication.citekey}` : "General Scientific Chat"}
+              </p>
               <p className="mt-1">
-                Assistant answers cite exact PDF pages as clickable{" "}
-                <span className="inline-flex rounded-full border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-[var(--accent)]">
+                Answers render Markdown tables, code blocks, clickable{" "}
+                <span className="inline-flex rounded-full border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-1.5 font-mono text-[10.5px] font-semibold text-[var(--accent)]">
                   p. N
                 </span>{" "}
-                pills so you can verify every claim against the primary source.
+                page citations, and clickable quoted paper titles for 1-click verification.
               </p>
             </div>
             <div className="space-y-1.5">
@@ -1365,6 +1877,8 @@ export function BYOKScientificAIPanel({
         ) : (
           messages.map(msg => {
             const citedPages = msg.role === "assistant" ? extractCitedPages(msg.content) : [];
+            const quotedTitles =
+              msg.role === "assistant" && onFindPapersForQuery ? extractQuotedPaperTitles(msg.content) : [];
             return (
               <div
                 key={msg.id}
@@ -1382,21 +1896,47 @@ export function BYOKScientificAIPanel({
                   >
                     {msg.role === "user" ? "You" : "Scientifica"}
                   </span>
-                  {msg.provider && (
-                    <span className="truncate font-mono text-[10px] text-[var(--muted)]">{msg.provider}</span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {msg.provider && (
+                      <span className="max-w-[140px] truncate font-mono text-[10px] text-[var(--muted)]">
+                        {msg.provider}
+                      </span>
+                    )}
+                    {msg.role === "assistant" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await copyPlainText(msg.content);
+                          onToast("Copied assistant answer.");
+                        }}
+                        title="Copy answer"
+                        className="inline-flex h-5 items-center gap-1 rounded px-1.5 font-mono text-[10px] text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>Copy</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div
                   data-ai-answer={msg.role === "assistant" ? "true" : undefined}
-                  className="whitespace-pre-wrap leading-relaxed text-[var(--ink)]"
+                  className="leading-relaxed text-[var(--ink)]"
                 >
                   {msg.role === "assistant"
-                    ? renderMessageWithPagePills(msg.content, onJumpToPage)
-                    : msg.content}
+                    ? renderRichScientificMarkdown(
+                        msg.content,
+                        onJumpToPage,
+                        async code => {
+                          await copyPlainText(code);
+                          onToast("Copied code block.");
+                        },
+                        onFindPapersForQuery
+                      )
+                    : <span className="whitespace-pre-wrap">{msg.content}</span>}
                 </div>
                 {citedPages.length > 0 && (
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-2">
-                    <span className="text-[10.5px] font-medium text-[var(--muted)]">Jump to cited page:</span>
+                    <span className="text-[10.5px] font-medium text-[var(--muted)]">Pages:</span>
                     {citedPages.map(page => (
                       <button
                         key={page}
@@ -1409,27 +1949,71 @@ export function BYOKScientificAIPanel({
                     ))}
                   </div>
                 )}
+                {quotedTitles.length > 0 && onFindPapersForQuery && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--border)] pt-2">
+                    <span className="text-[10.5px] font-medium text-[var(--muted)]">Verify quoted works:</span>
+                    {quotedTitles.slice(0, 4).map(t => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => onFindPapersForQuery(t)}
+                        className="inline-flex max-w-full items-center gap-1 truncate rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[10.5px] text-[var(--accent)] hover:border-[var(--accent)]"
+                      >
+                        <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{t}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })
         )}
 
         {asking && (
-          <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--muted)]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-            <span>Querying {activePreset.label} with staged paper context…</span>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--muted)]">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+              <span>Querying {activePreset.label} with staged context…</span>
+            </div>
+            <button
+              type="button"
+              onClick={stopAsking}
+              className="rounded border border-[var(--danger)]/40 bg-[var(--danger-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--danger)] hover:opacity-90"
+            >
+              Stop
+            </button>
           </div>
         )}
 
         {error && (
-          <div className="rounded-lg border border-[var(--danger)]/35 bg-[var(--danger-subtle)] p-2.5 text-xs leading-relaxed text-[var(--danger)]">
-            {error}
+          <div className="flex items-start justify-between gap-2 rounded-lg border border-[var(--danger)]/35 bg-[var(--danger-subtle)] p-2.5 text-xs leading-relaxed text-[var(--danger)]">
+            <span>{error}</span>
+            {lastFailedQuestion && (
+              <button
+                type="button"
+                onClick={() => void submitAsk(lastFailedQuestion)}
+                className="shrink-0 rounded border border-[var(--danger)]/50 bg-[var(--surface)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white"
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
         <div ref={transcriptEndRef} />
+
+        {showJumpLatest && (
+          <button
+            type="button"
+            onClick={() => transcriptEndRef.current?.scrollIntoView({ behavior: "smooth" })}
+            className="sticky bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 font-mono text-[10.5px] font-medium text-[var(--ink)] shadow-md hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            ↓ Latest
+          </button>
+        )}
       </div>
 
-      {/* Explicit Ask Composer + Attached Selection / Figure Context Chips */}
+      {/* Explicit Ask Composer + Attached Selection / Paper / File / Figure Context Chips */}
       <div className="border-t border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
         {attachedContexts.length > 0 && (
           <div className="space-y-1.5">
@@ -1471,6 +2055,7 @@ export function BYOKScientificAIPanel({
                   ["Explain", "Explain this selected passage clearly in the context of the paper, citing relevant pages."],
                   ["Critique", "Critique the assumptions, controls, and strength of evidence in this selected passage."],
                   ["Verify math/stats", "Check the numbers, equations, and statistical claims in this selected passage against the rest of the paper."],
+                  ["Compare", "Compare the methodology, datasets, and findings across all staged papers with a Markdown comparison table."],
                 ] as const
               ).map(([label, prompt]) => (
                 <button
@@ -1492,31 +2077,49 @@ export function BYOKScientificAIPanel({
           ref={composerRef}
           value={draft}
           onChange={e => setDraft(e.target.value)}
+          onPaste={e => {
+            const files = e.clipboardData?.files;
+            if (files && files.length > 0) {
+              e.preventDefault();
+              void attachLocalFiles(files);
+            }
+          }}
           onKeyDown={e => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
               e.preventDefault();
-              submitAsk();
+              void submitAsk();
             }
           }}
           rows={3}
           placeholder={
             attachedContexts.length > 0
-              ? "Ask about the attached selection or figure… (⌘Enter to ask)"
-              : "Ask about methods, equations, datasets, or limitations… (⌘Enter to ask)"
+              ? "Ask about attached passages, papers, files, or figures… (⌘Enter)"
+              : "Ask about methods, equations, datasets, or drop/paste images & files… (⌘Enter)"
           }
           className="w-full resize-none rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
         />
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-[var(--muted)]">Nothing sends until you press Ask.</span>
-          <button
-            type="button"
-            disabled={asking || !draft.trim()}
-            onClick={submitAsk}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
-          >
-            {asking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            <span>Ask</span>
-          </button>
+          <span className="text-[11px] text-[var(--muted)]">Drop/paste files or screenshots · Explicit ask only</span>
+          {asking ? (
+            <button
+              type="button"
+              onClick={stopAsking}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--danger)] px-3 text-xs font-medium text-white hover:opacity-90"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!draft.trim()}
+              onClick={() => void submitAsk()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>Ask</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

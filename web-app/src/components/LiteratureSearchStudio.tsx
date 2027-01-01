@@ -20,17 +20,20 @@ import {
   formatByteSize,
   searchResultToPublication,
   searchScientificLiterature,
+  type AIStagedContextItem,
   type LiteratureSearchResult,
   type LiteratureSort,
   type LiteratureSource,
   type PDFDownloadProgress,
 } from "../services/network";
+import { scoreTitleSimilarity } from "../engines/legacyParity";
 
 interface LiteratureSearchStudioProps {
   publications: Publication[];
   initialQuery?: string;
   onAddAndAttachPDF: (pub: Publication, pdfFile: File | null, openInReader: boolean) => Promise<void>;
   onOpenExistingPublication: (pubId: string) => void;
+  onAddRecordToChat?: (ctx: AIStagedContextItem) => void;
   onToast: (msg: string) => void;
 }
 
@@ -47,6 +50,7 @@ export function LiteratureSearchStudio({
   initialQuery = "",
   onAddAndAttachPDF,
   onOpenExistingPublication,
+  onAddRecordToChat,
   onToast,
 }: LiteratureSearchStudioProps) {
   const [query, setQuery] = useState(initialQuery);
@@ -178,6 +182,27 @@ export function LiteratureSearchStudio({
   };
 
   const oaCount = useMemo(() => results.filter(r => Boolean(r.pdfUrl)).length, [results]);
+
+  // Day-1 Zotero publication-panel disambiguation: when searching a specific title (>= 4 words),
+  // separate confident title matches (>= 0.65) from weak/unverified alternatives so researchers never cite the wrong paper.
+  const { primaryResults, unverifiedResults, isTitleVerificationMode } = useMemo(() => {
+    const words = query.trim().split(/\s+/).filter(Boolean);
+    const titleMode = words.length >= 4 && !/^10\.\d{4,9}\//.test(query.trim());
+    if (!titleMode || results.length <= 3) {
+      return { primaryResults: results, unverifiedResults: [] as LiteratureSearchResult[], isTitleVerificationMode: false };
+    }
+    const scored = results.map(r => ({ r, score: scoreTitleSimilarity(query, r.title) }));
+    const strong = scored.filter(s => s.score >= 0.65).sort((a, b) => b.score - a.score);
+    if (strong.length === 0 || strong.length === results.length) {
+      return { primaryResults: results, unverifiedResults: [] as LiteratureSearchResult[], isTitleVerificationMode: false };
+    }
+    const strongSet = new Set(strong.map(s => s.r.id));
+    return {
+      primaryResults: strong.map(s => s.r),
+      unverifiedResults: results.filter(r => !strongSet.has(r.id)),
+      isTitleVerificationMode: true,
+    };
+  }, [query, results]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
@@ -340,18 +365,30 @@ export function LiteratureSearchStudio({
               No matching works found. Try broadening your query or unchecking &ldquo;Direct PDF only&rdquo;.
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border)] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-              {results.map(hit => {
+            <div className="space-y-4">
+              {isTitleVerificationMode && (
+                <div className="rounded-md border border-[var(--accent)]/30 bg-[var(--accent-subtle)] px-3 py-2 text-xs text-[var(--accent)]">
+                  <strong>{primaryResults.length} confident title {primaryResults.length === 1 ? "match" : "matches"}</strong> · verify authors &amp; year before citing. {unverifiedResults.length} lower-similarity record(s) collapsed below.
+                </div>
+              )}
+              <div className="divide-y divide-[var(--border)] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+              {primaryResults.map(hit => {
                 const existing = findExistingMatch(hit);
                 const isBusy = busyId === hit.id;
                 const isExpanded = expandedId === hit.id;
                 const canDirectDownload = Boolean(hit.pdfUrl || hit.arxivID || hit.pmcid);
+                const isExact = isTitleVerificationMode && scoreTitleSimilarity(query, hit.title) >= 0.8;
 
                 return (
                   <div key={hit.id} className="p-4 transition-colors hover:bg-[var(--surface-alt)]/40">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                          {isExact && (
+                            <span className="rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 font-semibold text-[var(--accent)]">
+                              Exact title match
+                            </span>
+                          )}
                           {hit.sources.map(src => (
                             <span
                               key={src}
@@ -467,6 +504,34 @@ export function LiteratureSearchStudio({
                           </button>
                         ) : null}
 
+                        {onAddRecordToChat && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const recText = [
+                                `Title: ${hit.title}`,
+                                `Authors: ${hit.authors}`,
+                                `Year: ${hit.year ?? "n.d."} | Venue: ${hit.venue || "n/a"}`,
+                                hit.doi ? `DOI: ${hit.doi}` : "",
+                                hit.arxivID ? `arXiv: ${hit.arxivID}` : "",
+                                hit.abstractText ? `Abstract: ${hit.abstractText}` : "",
+                              ]
+                                .filter(Boolean)
+                                .join("\n");
+                              onAddRecordToChat({
+                                id: `search-${hit.id}`,
+                                kind: "paper",
+                                label: `Indexed record: ${hit.title.slice(0, 48)}`,
+                                text: recText,
+                              });
+                            }}
+                            title="Attach indexed publication details to Scientific AI chat"
+                            className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--accent)] hover:border-[var(--accent)]"
+                          >
+                            <span>+ Chat</span>
+                          </button>
+                        )}
+
                         {hit.landingUrl && (
                           <a
                             href={hit.landingUrl}
@@ -518,6 +583,63 @@ export function LiteratureSearchStudio({
                   </div>
                 );
               })}
+              </div>
+              {unverifiedResults.length > 0 && (
+                <details className="rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+                  <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]">
+                    {unverifiedResults.length} other results · not verified as an exact title match
+                  </summary>
+                  <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+                    {unverifiedResults.map(hit => {
+                      const existing = findExistingMatch(hit);
+                      const isBusy = busyId === hit.id;
+                      const canDirectDownload = Boolean(hit.pdfUrl || hit.arxivID || hit.pmcid);
+                      return (
+                        <div key={hit.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-[var(--ink)]">{hit.title}</div>
+                            <div className="mt-0.5 text-[11px] text-[var(--muted)]">
+                              {hit.authors}
+                              {hit.year ? ` (${hit.year})` : ""}
+                              {hit.doi ? ` · DOI ${hit.doi}` : ""}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {existing?.hasLocalPDF ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenExistingPublication(existing.id)}
+                                className="rounded border border-[var(--ok)]/40 bg-[var(--ok-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--ok)]"
+                              >
+                                Open Local PDF
+                              </button>
+                            ) : canDirectDownload ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleDownloadAndRead(hit, existing)}
+                                className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+                              >
+                                Download PDF
+                              </button>
+                            ) : null}
+                            {hit.landingUrl && (
+                              <a
+                                href={hit.landingUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-1.5 font-mono text-[11px] text-[var(--accent)] hover:underline"
+                              >
+                                Source
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              )}
             </div>
           )}
         </div>

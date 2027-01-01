@@ -114,6 +114,37 @@ struct MobilePublicationDetailView: View {
                 }
                 .buttonStyle(.bordered)
 
+                Button {
+                    let bundle = LegacyParityEngine.buildMultiSourceAIPrompt(papers: [publication])
+                    UIPasteboard.general.string = bundle
+                } label: {
+                    Label("Copy Grounded AI Context [S1]", systemImage: "sparkles")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                let hasPDF = state.attachments.contains { $0.publicationID == publication.id && $0.kind.isPDF }
+                let prov = LegacyParityEngine.buildSourceProvenance(for: publication, hasLocalPDF: hasPDF)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Source Provenance")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("\(prov.method) · \(prov.origin)")
+                        .font(.caption)
+                    if !prov.links.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(prov.links.prefix(3)) { link in
+                                Link(link.label, destination: link.url)
+                                    .font(.caption.weight(.medium))
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
                 if !publication.abstractText.isEmpty {
                     Text("Abstract")
                         .font(.caption.weight(.semibold))

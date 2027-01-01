@@ -1010,4 +1010,49 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(stats.headingCount, 3)
         XCTAssertGreaterThanOrEqual(stats.doiCount, 2)
     }
+
+    func testLegacyParityIdentityProvenanceAndQuotedTitles() {
+        XCTAssertEqual(
+            LegacyParityEngine.verifyPDFIdentity(
+                firstPagesText: "Nature 2021 doi: 10.1038/s41586-021-03819-2 Highly accurate protein structure prediction with AlphaFold",
+                expectedDOI: "10.1038/s41586-021-03819-2",
+                expectedTitle: "Highly accurate protein structure prediction with AlphaFold"
+            ),
+            .matched
+        )
+        XCTAssertEqual(
+            LegacyParityEngine.verifyPDFIdentity(
+                firstPagesText: "Completely unrelated paper 10.1126/science.9999999",
+                expectedDOI: "10.1038/s41586-021-03819-2",
+                expectedTitle: "Highly accurate protein structure prediction with AlphaFold"
+            ),
+            .mismatch
+        )
+        XCTAssertEqual(LegacyParityEngine.scoreTitleSimilarity("Attention Is All You Need", "Attention is all you need"), 1.0, accuracy: 1e-9)
+
+        let titles = LegacyParityEngine.extractQuotedPaperTitles(
+            from: #"Compare "Attention Is All You Need" [p. 2] with “Highly Accurate Protein Structure Prediction with AlphaFold”."#
+        )
+        XCTAssertEqual(titles, [
+            "Attention Is All You Need",
+            "Highly Accurate Protein Structure Prediction with AlphaFold"
+        ])
+
+        let pub = Publication(
+            title: "Attention Is All You Need",
+            creators: [Creator(firstName: "Ashish", lastName: "Vaswani")],
+            year: 2017,
+            venue: "NeurIPS",
+            doi: "10.48550/arXiv.1706.03762",
+            arxivID: "1706.03762",
+            citekey: "vaswani2017attention",
+            tags: ["cited-by:jumper2021"]
+        )
+        let prov = LegacyParityEngine.buildSourceProvenance(for: pub, hasLocalPDF: true)
+        XCTAssertTrue(prov.links.contains(where: { $0.label == "DOI Record" }))
+        XCTAssertTrue(prov.links.contains(where: { $0.label == "arXiv PDF" }))
+        let prompt = LegacyParityEngine.buildMultiSourceAIPrompt(papers: [pub], selectedPassage: "Scaled dot-product attention.")
+        XCTAssertTrue(prompt.contains("[S1]"))
+        XCTAssertTrue(prompt.contains("[S2]"))
+    }
 }

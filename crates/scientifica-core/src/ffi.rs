@@ -823,6 +823,60 @@ pub unsafe extern "C" fn scientifica_inspect_file_path_json(path_utf8: *const c_
     to_c_string(json)
 }
 
+/// Safely import a Zotero `zotero.sqlite` database (read-only snapshot) and return `ZoteroImportReport` JSON.
+///
+/// # Safety
+/// `zotero_sqlite_path_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_import_zotero_sqlite_json(
+    zotero_sqlite_path_utf8: *const c_char,
+) -> *mut c_char {
+    if zotero_sqlite_path_utf8.is_null() {
+        return to_c_string(r#"{"error":"null path"}"#.into());
+    }
+    let path_str = CStr::from_ptr(zotero_sqlite_path_utf8)
+        .to_string_lossy()
+        .into_owned();
+    let json = std::panic::catch_unwind(|| {
+        match crate::legacy_parity::import_zotero_sqlite(std::path::Path::new(&path_str)) {
+            Ok(report) => serde_json::to_string(&report).unwrap_or_else(|_| "null".into()),
+            Err(e) => serde_json::json!({ "error": e }).to_string(),
+        }
+    })
+    .unwrap_or_else(|_| r#"{"error":"panic during Zotero SQLite import"}"#.into());
+    to_c_string(json)
+}
+
+/// Verify whether extracted first-page PDF text matches an expected DOI/title (`matched` | `mismatch` | `needs_review`).
+///
+/// # Safety
+/// `payload_utf8` must be a valid JSON C string `{"text":"...","doi":"...","title":"..."}`.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_verify_pdf_identity_json(
+    payload_utf8: *const c_char,
+) -> *mut c_char {
+    if payload_utf8.is_null() {
+        return to_c_string(r#"{"verdict":"needs_review"}"#.into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Req {
+        text: String,
+        doi: Option<String>,
+        title: String,
+    }
+    let raw = CStr::from_ptr(payload_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match serde_json::from_str::<Req>(&raw) {
+        Ok(r) => {
+            let verdict =
+                crate::legacy_parity::verify_pdf_identity(&r.text, r.doi.as_deref(), &r.title);
+            serde_json::json!({ "verdict": verdict }).to_string()
+        }
+        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+    })
+    .unwrap_or_else(|_| r#"{"verdict":"needs_review"}"#.into());
+    to_c_string(json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

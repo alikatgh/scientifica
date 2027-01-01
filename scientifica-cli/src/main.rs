@@ -18,6 +18,9 @@ use scientifica_core::integrity::{
     export_research_pack, export_synthesis_digest_markdown, grim_test, import_research_pack,
     inspect_research_pack, sha256_hex, ResearchPackData,
 };
+use scientifica_core::legacy_parity::{
+    build_ai_context_bundle, build_source_provenance, import_zotero_into_store,
+};
 use scientifica_core::manuscript::{
     audit_double_blind, audit_manuscript, grimmer_test, statcheck_text, StatCheckStatus,
 };
@@ -70,6 +73,9 @@ fn print_usage() {
          USAGE:\n\
            scientifica --version                           Print version\n\
            scientifica inspect <FILE> [--json]             Inspect any scientific file (.pdf, .csv, .tsv, .ipynb, .fasta, .fastq, .pdb, .cif, .sdf, .mol, .tex, .qmd, .typ, .bib, .ris, .xfdf)\n\
+           scientifica import-zotero <zotero.sqlite>       Safely import a Zotero SQLite database (read-only snapshot: papers, collections & PDF annotations)\n\
+           scientifica context <PUB_ID> [--compare ID2] [--passage TEXT] [--file PATH] [--json] Build grounded [S1]/[S2] multi-source AI context bundle\n\
+           scientifica provenance <PUB_ID> [--json]        Inspect article & PDF source provenance links\n\
            scientifica eval <QUERY...>                     Instant ⌘K/Ctrl+K evaluator ('532nm to eV', 'MW CuSO4·5H2O', 'NaCl', 'buffer PBS')\n\
            scientifica search <QUERY...> [--download] [--limit N] Search OpenAlex/arXiv literature & optionally download legal OA PDF into local library\n\
            scientifica lib list                            List publications in local SQLite WAL store\n\
@@ -1665,6 +1671,113 @@ fn main() {
                             m.molar_mass_g_mol.map(|w| format!(" · MW {:.3} g/mol", w)).unwrap_or_default()
                         );
                     }
+                }
+            }
+        }
+        "import-zotero" if args.len() >= 2 => {
+            let store = open_store();
+            let zpath = Path::new(&args[1]);
+            match import_zotero_into_store(&store, zpath) {
+                Ok(report) => {
+                    println!(
+                        "Imported Zotero SQLite ({}) -> {} publications, {} PDF highlights, {} collections (skipped {} deleted)",
+                        report.source_path,
+                        report.publications.len(),
+                        report.highlights.len(),
+                        report.collections.len(),
+                        report.skipped_deleted
+                    );
+                    for w in &report.warnings {
+                        println!("  warning: {}", w);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Zotero import failed: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "context" if args.len() >= 2 => {
+            let store = open_store();
+            let pubs = store.list_publications().unwrap_or_default();
+            let primary = pubs
+                .iter()
+                .find(|p| p.id == args[1] || p.citekey.eq_ignore_ascii_case(&args[1]))
+                .cloned();
+            let Some(p0) = primary else {
+                eprintln!("Publication not found: {}", args[1]);
+                process::exit(1);
+            };
+            let mut selected_pubs = vec![p0];
+            let mut passage: Option<String> = None;
+            let mut extra_paths: Vec<PathBuf> = Vec::new();
+            let as_json = args.iter().any(|a| a == "--json");
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--compare" if i + 1 < args.len() => {
+                        let key = &args[i + 1];
+                        if let Some(found) = pubs
+                            .iter()
+                            .find(|p| p.id == *key || p.citekey.eq_ignore_ascii_case(key))
+                        {
+                            selected_pubs.push(found.clone());
+                        }
+                        i += 2;
+                    }
+                    "--passage" if i + 1 < args.len() => {
+                        passage = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--file" if i + 1 < args.len() => {
+                        extra_paths.push(PathBuf::from(&args[i + 1]));
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            let file_refs: Vec<&Path> = extra_paths.iter().map(|p| p.as_path()).collect();
+            let bundle = build_ai_context_bundle(
+                &selected_pubs,
+                passage.as_deref().map(|s| (s, None)),
+                &file_refs,
+            );
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&bundle).unwrap_or_else(|_| "{}".into())
+                );
+            } else {
+                println!(
+                    "Scientifica Multi-Source AI Context ({} sources, ~{} tokens)\n\n{}",
+                    bundle.sources.len(),
+                    bundle.total_estimated_tokens,
+                    bundle.prompt_block
+                );
+            }
+        }
+        "provenance" if args.len() >= 2 => {
+            let store = open_store();
+            let pubs = store.list_publications().unwrap_or_default();
+            let Some(pub_item) = pubs
+                .iter()
+                .find(|p| p.id == args[1] || p.citekey.eq_ignore_ascii_case(&args[1]))
+            else {
+                eprintln!("Publication not found: {}", args[1]);
+                process::exit(1);
+            };
+            let prov = build_source_provenance(pub_item, None, None, None);
+            if args.iter().any(|a| a == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&prov).unwrap_or_else(|_| "{}".into())
+                );
+            } else {
+                println!("Source Provenance: {}", prov.title);
+                println!("  Method: {}", prov.method);
+                println!("  Origin: {}", prov.bibliography_origin);
+                for l in &prov.links {
+                    println!("  • {}: {}", l.label, l.url);
                 }
             }
         }

@@ -31,6 +31,7 @@ import {
 } from "./pdfGeometry";
 import { extractTableFromTextBoxes, type ExtractedTable, type RawTextGlyphBox } from "./pdfTableExtractor";
 import { resolveDestinationToPage } from "./pdfTypes";
+import { detectBibliographyRowAtSpan, type TextSpanBox } from "../../engines/legacyParity";
 
 interface LinkAnnotationBox {
   id: string;
@@ -80,6 +81,11 @@ export interface PDFPageTileProps {
   onFigureSnipped?: (payload: SnippedFigurePayload) => void;
   onTableExtracted?: (page: number, table: ExtractedTable) => void;
   onJumpToPage?: (page: number) => void;
+  isReferencesPage?: boolean;
+  selectedBibIndex?: number | null;
+  onBibliographyRowClick?: (refIndex: number, page: number) => void;
+  onRotatePageView?: (delta: number) => void;
+  onAskAiAboutPage?: (page: number) => void;
   registerPageElement?: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
 
@@ -114,6 +120,11 @@ export function PDFPageTile({
   onFigureSnipped,
   onTableExtracted,
   onJumpToPage,
+  isReferencesPage = false,
+  selectedBibIndex = null,
+  onBibliographyRowClick,
+  onRotatePageView,
+  onAskAiAboutPage,
   registerPageElement,
 }: PDFPageTileProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -1127,12 +1138,98 @@ export function PDFPageTile({
             </svg>
           )}
 
-          {/* 3. Real Selectable PDF.js TextLayer (with .endOfContent anti-column-jump guard) */}
+          {/* 3. Real Selectable PDF.js TextLayer (with .endOfContent anti-column-jump guard + clickable bibliography rows) */}
           <div
             ref={textLayerRef}
             data-pdf-page={pageNumber}
             onMouseDown={() => tool === "select" && setSelecting(true)}
             onMouseUp={() => setSelecting(false)}
+            onMouseMove={e => {
+              if (tool !== "select" || selecting || !onBibliographyRowClick) return;
+              const tl = textLayerRef.current;
+              if (!tl) return;
+              const target = e.target instanceof HTMLSpanElement ? e.target : null;
+              const spans = Array.from(tl.querySelectorAll<HTMLSpanElement>("span"));
+              const clearHover = () => {
+                for (const s of spans) {
+                  if (s.dataset.bibHover) delete s.dataset.bibHover;
+                }
+              };
+              if (!target) {
+                clearHover();
+                return;
+              }
+              const idx = spans.indexOf(target);
+              if (idx < 0) {
+                clearHover();
+                return;
+              }
+              const boxes: TextSpanBox[] = spans.map(s => {
+                const r = s.getBoundingClientRect();
+                return {
+                  text: s.textContent ?? "",
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  right: r.right,
+                  bottom: r.bottom,
+                };
+              });
+              const hit = detectBibliographyRowAtSpan(boxes, idx, isReferencesPage);
+              clearHover();
+              if (hit) {
+                for (const si of hit.spanIndices) {
+                  const sp = spans[si];
+                  if (sp) {
+                    sp.dataset.bibHover = "true";
+                    sp.title = `Reference [${hit.index}] — click to inspect & fetch public PDF`;
+                  }
+                }
+              }
+            }}
+            onMouseLeave={() => {
+              const tl = textLayerRef.current;
+              if (!tl) return;
+              for (const s of tl.querySelectorAll<HTMLSpanElement>("span[data-bib-hover]")) {
+                delete s.dataset.bibHover;
+              }
+            }}
+            onClick={e => {
+              if (tool !== "select" || !onBibliographyRowClick) return;
+              const sel = window.getSelection();
+              if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+              const tl = textLayerRef.current;
+              if (!tl) return;
+              const target = e.target instanceof HTMLSpanElement ? e.target : null;
+              if (!target) return;
+              const spans = Array.from(tl.querySelectorAll<HTMLSpanElement>("span"));
+              const idx = spans.indexOf(target);
+              if (idx < 0) return;
+              const boxes: TextSpanBox[] = spans.map(s => {
+                const r = s.getBoundingClientRect();
+                return {
+                  text: s.textContent ?? "",
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  right: r.right,
+                  bottom: r.bottom,
+                };
+              });
+              const hit = detectBibliographyRowAtSpan(boxes, idx, isReferencesPage);
+              if (hit) {
+                for (const s of spans) {
+                  if (s.dataset.bibSelected) delete s.dataset.bibSelected;
+                }
+                for (const si of hit.spanIndices) {
+                  if (spans[si]) spans[si]!.dataset.bibSelected = "true";
+                }
+                onBibliographyRowClick(hit.index, pageNumber);
+              }
+            }}
+            data-selected-bib={selectedBibIndex ?? undefined}
             className={`scientifica-text-layer ${selecting ? "selecting" : ""} ${tool !== "select" ? "hand-mode" : ""}`}
           />
 
@@ -1675,6 +1772,43 @@ export function PDFPageTile({
                   >
                     + Place Stamp ({stampPreset})
                   </button>
+                  {onRotatePageView && (
+                    <>
+                      <div className="my-1 border-t border-[var(--border)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRotatePageView(90);
+                          setCtxMenu(null);
+                        }}
+                        className="block w-full rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                      >
+                        ↻ Rotate View 90° CW
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRotatePageView(270);
+                          setCtxMenu(null);
+                        }}
+                        className="block w-full rounded px-2 py-1 text-left text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                      >
+                        ↺ Rotate View 90° CCW
+                      </button>
+                    </>
+                  )}
+                  {onAskAiAboutPage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAskAiAboutPage(pageNumber);
+                        setCtxMenu(null);
+                      }}
+                      className="block w-full rounded px-2 py-1 text-left font-medium text-[var(--accent)] hover:bg-[var(--surface-alt)]"
+                    >
+                      Ask AI about p. {pageNumber}
+                    </button>
+                  )}
                 </>
               )}
             </div>

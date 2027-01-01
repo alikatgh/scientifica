@@ -1,5 +1,21 @@
 # Changelog
 
+## 6.2.0 — 2027-01-01
+
+Complete Day-1 Legacy Feature Parity Across All 6 Platforms — onboarding every foundational workflow built since Scientifica's original Zotero & early-Rust editions across Browser PWA, Rust Core/CLI/Python SDK, macOS, iOS/iPadOS, Android, and Linux/Windows GPUI Desktop.
+
+### Highlights
+- **Direct Clickable Bibliography Rows in PDF TextLayer (`PDFPageTile.tsx`, `legacyParity.ts`, `PDFStudioReader.tsx`):**
+  - Column-aware bibliography span detection highlights entire numbered reference entries (including wrapped continuation lines and two-column bibliographies) on hover and opens a pinned **Selected Reference Card** in the `Refs` drawer on click (`Open Saved PDF`, `Fetch Public PDF`, `Search copies`, `Copy`).
+- **Batch Reference PDF Tracing, PDF Identity Verification & Source Provenance (`PDFStudioReader.tsx`, `LibraryWorkspace.tsx`, `legacy_parity.rs`, `LegacyParityEngine.swift`, `LegacyParityEngine.kt`):**
+  - Added 1-click **`Trace Public PDFs`** in `Refs` with paced concurrency (`<= 3` concurrent lookups), live progress bar, anti-wrong-article PDF identity checks (`verifyPdfIdentity`), reference search & status filters, and a **Source Provenance** card on `Paper → Info` across Web, macOS, iOS, Android, GPUI Desktop, and CLI (`scientifica provenance <PUB_ID>`).
+- **Full-Parity Scientific AI Workbench + Top-Level 1-Click `AI` Tab (`ScholarlyParityPanels.tsx`, `PDFStudioReader.tsx`, `AIChatAndConnectionsView.swift`):**
+  - Promoted **`AI`** to a top-level right-drawer tab (and 1-click `AI Chat` on no-PDF headers), added rich Markdown rendering (headings, GFM tables, lists, inline math, fenced code blocks with **Copy**), clickable **quoted paper title chips** (`Verify quoted works` → `Find Papers`), **`+ Add Context`** multi-paper comparison + drag/drop/paste local files & screenshots, **"Paper vs General chat"** toggle, **`Stop` (`AbortController`)**, **Copy Answer**, **Retry**, **Jump to latest ↓**, and **20-thread local history persistence** (zero API keys stored).
+- **Safe Read-Only Zotero SQLite Importer & Multi-Source AI Context Packager (`legacy_parity.rs`, `ffi.rs`, `bindings/python/scientifica.py`, `scientifica-cli`, `scientifica-desktop`):**
+  - Added snapshot-copy read-only `import_zotero_sqlite` (`scientifica import-zotero <zotero.sqlite>`, GPUI Desktop `.sqlite` open/drop, C-ABI `scientifica_import_zotero_sqlite_json`, Python SDK `sci.import_zotero_sqlite(...)`) importing papers, authors, collections, tags, and Zotero PDF highlights without locking live Zotero, alongside `scientifica context <PUB_ID> [--compare ID2] [--passage TEXT] [--file PATH]`.
+- **Search Confidence Disambiguation & `+ Chat` (`LiteratureSearchStudio.tsx`, `App.tsx`):**
+  - Title verification searches separate confident matches at top with `Exact title match` badges, collapse lower-similarity records under `"Other unverified records"`, prioritize `"Open Local PDF"`, and let users click **`+ Chat`** to attach any indexed record straight into Scientific AI.
+
 ## 6.1.0 — 2027-01-01
 
 Talk to Selection, Talk to Figure (Multimodal Vision) & Ask-About-Answer Follow-Up — restoring and expanding the signature Zotero-Scientifica passage-dialogue workflow directly inside PDF Studio (`Ask AI` & `Find Papers` right in the floating PDF text-selection popover, `Ask AI` directly from 300-DPI Figure Snips with OpenAI/Anthropic/Gemini/OpenRouter vision support, multi-turn conversation history, and highlight-to-quote `Ask about this` inside AI answers).

@@ -38,4 +38,6 @@ namespace scientifica_core {
   string scientifica_pdf_refs_json(string path_utf8);
   string scientifica_pdf_stats_json(string path_utf8);
   string scientifica_inspect_file_path_json(string path_utf8);
+  string scientifica_import_zotero_sqlite_json(string zotero_sqlite_path_utf8);
+  string scientifica_verify_pdf_identity_json(string payload_utf8);
 };

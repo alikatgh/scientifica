@@ -360,6 +360,35 @@ struct InfoInspectorView: View {
                                 .disabled(newTagText.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
+
+                    // Source Provenance Section (Day-1 Scientifica provenance audit)
+                    let hasLocalPDF = state.attachments.contains { $0.publicationID == pub.id && $0.kind.isPDF }
+                    let provenance = LegacyParityEngine.buildSourceProvenance(for: pub, hasLocalPDF: hasLocalPDF)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Source Provenance")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(provenance.method)
+                            .font(.caption2)
+                        Text("Origin: \(provenance.origin)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        if !provenance.links.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(provenance.links.prefix(3)) { link in
+                                    Button(link.label) {
+                                        NSWorkspace.shared.open(link.url)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ScientificaTheme.secondarySurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
                 .padding(12)
             }

@@ -581,7 +581,7 @@ function defaultBaseURLForProvider(provider: AIProviderConfig["provider"]): stri
  */
 export interface AIStagedContextItem {
   id: string;
-  kind: "passage" | "image";
+  kind: "passage" | "image" | "paper" | "file";
   label: string;
   page?: number;
   text?: string;
@@ -591,7 +591,7 @@ export interface AIStagedContextItem {
 export async function askBYOKScientificAI(
   config: AIProviderConfig,
   question: string,
-  stagedPaper: Publication,
+  stagedPaper: Publication | null,
   pageTexts: Array<{ page: number; text: string }>,
   history: Array<{ role: "user" | "assistant"; content: string }> = [],
   signal?: AbortSignal,
@@ -614,42 +614,49 @@ export async function askBYOKScientificAI(
 
   const base = (config.baseURL?.trim() || defaultBaseURLForProvider(config.provider)).replace(/\/+$/, "");
 
-  const contextParts: string[] = [
-    "<staged_paper>",
-    `Title: ${stagedPaper.title}`,
-    `Authors: ${stagedPaper.authors}`,
-    `Year: ${stagedPaper.year ?? "n.d."}`,
-    `Venue: ${stagedPaper.venue || "Unspecified"}`,
-    `Citekey: ${stagedPaper.citekey}`,
-  ];
-  if (stagedPaper.doi) contextParts.push(`DOI: ${stagedPaper.doi}`);
-  if (stagedPaper.arxivID) contextParts.push(`arXiv: ${stagedPaper.arxivID}`);
-  if (stagedPaper.abstractText.trim()) {
-    contextParts.push(`\nAbstract:\n${stagedPaper.abstractText.trim()}`);
-  }
-  if (stagedPaper.notes.trim()) {
-    contextParts.push(`\nResearcher Notes:\n${stagedPaper.notes.trim()}`);
-  }
-
-  let remainingChars = 48_000;
-  const sortedPages = [...pageTexts].sort((a, b) => a.page - b.page);
-  for (const pt of sortedPages) {
-    if (remainingChars <= 0) break;
-    const body = pt.text.trim();
-    if (!body) continue;
-    const slice = body.slice(0, remainingChars);
-    remainingChars -= slice.length;
-    contextParts.push(`\n[p. ${pt.page}]\n${slice}`);
-  }
-  contextParts.push("</staged_paper>");
-
-  const passages = attachedContexts.filter(c => c.kind === "passage" && c.text?.trim());
-  if (passages.length > 0) {
-    contextParts.push("\n<selected_passages>");
-    for (const p of passages) {
-      contextParts.push(`[${p.label}${p.page ? ` · p. ${p.page}` : ""}]\n${p.text!.trim().slice(0, 12000)}`);
+  const contextParts: string[] = [];
+  if (stagedPaper) {
+    contextParts.push(
+      "<staged_paper>",
+      `Title: ${stagedPaper.title}`,
+      `Authors: ${stagedPaper.authors}`,
+      `Year: ${stagedPaper.year ?? "n.d."}`,
+      `Venue: ${stagedPaper.venue || "Unspecified"}`,
+      `Citekey: ${stagedPaper.citekey}`
+    );
+    if (stagedPaper.doi) contextParts.push(`DOI: ${stagedPaper.doi}`);
+    if (stagedPaper.arxivID) contextParts.push(`arXiv: ${stagedPaper.arxivID}`);
+    if (stagedPaper.abstractText.trim()) {
+      contextParts.push(`\nAbstract:\n${stagedPaper.abstractText.trim()}`);
     }
-    contextParts.push("</selected_passages>");
+    if (stagedPaper.notes.trim()) {
+      contextParts.push(`\nResearcher Notes:\n${stagedPaper.notes.trim()}`);
+    }
+
+    let remainingChars = 48_000;
+    const sortedPages = [...pageTexts].sort((a, b) => a.page - b.page);
+    for (const pt of sortedPages) {
+      if (remainingChars <= 0) break;
+      const body = pt.text.trim();
+      if (!body) continue;
+      const slice = body.slice(0, remainingChars);
+      remainingChars -= slice.length;
+      contextParts.push(`\n[p. ${pt.page}]\n${slice}`);
+    }
+    contextParts.push("</staged_paper>");
+  }
+
+  const textualExtras = attachedContexts.filter(
+    c => (c.kind === "passage" || c.kind === "paper" || c.kind === "file") && c.text?.trim()
+  );
+  if (textualExtras.length > 0) {
+    contextParts.push("\n<attached_sources>");
+    for (const item of textualExtras) {
+      contextParts.push(
+        `[${item.label}${item.page ? ` · p. ${item.page}` : ""}]\n${item.text!.trim().slice(0, 12000)}`
+      );
+    }
+    contextParts.push("</attached_sources>");
   }
 
   const images = attachedContexts.filter(c => c.kind === "image" && c.imageDataUrl);

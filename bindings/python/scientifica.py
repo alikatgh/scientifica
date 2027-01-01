@@ -100,6 +100,8 @@ class ScientificaCore:
             "scientifica_pdf_refs_json",
             "scientifica_pdf_stats_json",
             "scientifica_inspect_file_path_json",
+            "scientifica_import_zotero_sqlite_json",
+            "scientifica_verify_pdf_identity_json",
         ]
         for sym in one_str:
             fn = getattr(self._lib, sym)
@@ -217,3 +219,14 @@ class ScientificaCore:
     def inspect_file(self, file_path: str | Path) -> Optional[Dict[str, Any]]:
         """Inspect any scientific file (.pdf, .csv, .tsv, .ipynb, .fasta, .fastq, .pdb, .cif, .sdf, .mol, .tex, .bib, .ris, .xfdf)."""
         return self._consume_json(self._lib.scientifica_inspect_file_path_json(str(file_path).encode("utf-8")))
+
+    def import_zotero_sqlite(self, zotero_sqlite_path: str | Path) -> Optional[Dict[str, Any]]:
+        """Safely import a Zotero zotero.sqlite database (read-only snapshot) into publications, collections, and PDF annotations."""
+        return self._consume_json(
+            self._lib.scientifica_import_zotero_sqlite_json(str(zotero_sqlite_path).encode("utf-8"))
+        )
+
+    def verify_pdf_identity(self, first_pages_text: str, title: str, doi: Optional[str] = None) -> Dict[str, Any]:
+        """Verify whether extracted first-page PDF text matches an expected DOI/title ('matched' | 'mismatch' | 'needs_review')."""
+        payload = json.dumps({"text": first_pages_text, "doi": doi, "title": title}).encode("utf-8")
+        return self._consume_json(self._lib.scientifica_verify_pdf_identity_json(payload))

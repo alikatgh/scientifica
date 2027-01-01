@@ -265,6 +265,7 @@ export default function App() {
   const [activeSciFileID, setActiveSciFileID] = useState<string | null>(null);
   const [openPdfTabIDs, setOpenPdfTabIDs] = useState<string[]>([]);
   const [discoverQuery, setDiscoverQuery] = useState("");
+  const [externalAIContext, setExternalAIContext] = useState<import("./services/network").AIStagedContextItem | null>(null);
   const [globalFileDrag, setGlobalFileDrag] = useState(false);
   const universalFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -786,7 +787,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.1.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.2.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -1149,6 +1150,8 @@ export default function App() {
                 setActiveSciFileID(null);
                 setDest("discover");
               }}
+              externalAIContext={externalAIContext}
+              onConsumeExternalAIContext={() => setExternalAIContext(null)}
               onToast={notify}
             />
           </div>
@@ -1185,6 +1188,11 @@ export default function App() {
                 setSelectedPubID(pubId);
                 setDest("all");
                 setOpenPdfNonce(n => n + 1);
+              }}
+              onAddRecordToChat={ctx => {
+                setExternalAIContext(ctx);
+                setDest("all");
+                notify(`Added "${ctx.label}" to Scientific AI chat.`);
               }}
               onToast={notify}
             />

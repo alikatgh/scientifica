@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.1.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.2.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v6-2-0">v6.2.0</a> &middot;
         <a href="#v6-1-0">v6.1.0</a> &middot;
         <a href="#v6-0-0">v6.0.0</a> &middot;
         <a href="#v5-1-0">v5.1.0</a> &middot;
@@ -77,6 +78,31 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v6-2-0">
+          <div class="entry-meta">
+            <strong>v6.2.0</strong>
+            <time datetime="2027-01-01">2027-01-01</time>
+            <span>Complete Day-1 Legacy Feature Parity Across All 6 Platforms &middot; <a href="/blog/scientifica-6-2-complete-legacy-feature-parity.html">Release Post &rarr;</a></span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Direct Clickable Bibliography Rows in PDF TextLayer</dt>
+              <dd>Column-aware bibliography span detection highlights entire numbered reference entries (including wrapped lines and two-column layouts) on hover and opens a pinned <strong>Selected Reference Card</strong> in <code>Refs</code> on click.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Batch <code>Trace Public PDFs</code>, PDF Identity Guard &amp; Source Provenance</dt>
+              <dd>Added 1-click paced reference OA PDF tracing (&le;3 concurrent lookups), anti-wrong-article PDF identity verification, and a <strong>Source Provenance</strong> audit card across Web, macOS, iOS, Android, GPUI Desktop &amp; CLI.</dd>
+            </div>
+            <div class="def-row">
+              <dt>1-Click Top-Level <code>AI</code> Tab &amp; Full Scholarly Markdown Workbench</dt>
+              <dd>Rich Markdown tables, fenced code blocks with Copy, clickable quoted paper title verification chips (<code>Verify quoted works</code>), <strong>+ Add Context</strong> multi-paper &amp; file/screenshot attachments, Paper vs. General chat toggle, Stop/Retry, and 20-thread local history (zero keys saved).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Safe Read-Only Zotero SQLite Importer &amp; Search Confidence Disambiguation</dt>
+              <dd>Snapshot-copy read-only <code>scientifica import-zotero &lt;zotero.sqlite&gt;</code> across Rust Core, CLI, GPUI Desktop, Apple Core &amp; Python SDK, plus title-match confidence grouping and <code>+ Chat</code> inside Find Papers.</dd>
+            </div>
+          </dl>
+        </li>
         <li class="entry-item" id="v6-1-0">
           <div class="entry-meta">
             <strong>v6.1.0</strong>
@@ -645,7 +671,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v6.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v6.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

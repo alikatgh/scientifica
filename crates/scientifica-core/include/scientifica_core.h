@@ -49,6 +49,8 @@ char *scientifica_biostats_paired_json(const char *payload_utf8);
 char *scientifica_pdf_refs_json(const char *path_utf8);
 char *scientifica_pdf_stats_json(const char *path_utf8);
 char *scientifica_inspect_file_path_json(const char *path_utf8);
+char *scientifica_import_zotero_sqlite_json(const char *zotero_sqlite_path_utf8);
+char *scientifica_verify_pdf_identity_json(const char *payload_utf8);
 
 #ifdef __cplusplus
 }

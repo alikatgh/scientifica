@@ -196,6 +196,8 @@ export interface PDFStudioReaderProps {
   onImportPublication?: (pub: Publication) => void;
   onTalkToContext?: (ctx: AIStagedContextItem) => void;
   onFindPapersForSelection?: (query: string) => void;
+  onAddAndAttachRefPDF?: (pub: Publication, pdfFile: File | null) => Promise<void>;
+  aiChatNode?: ReactNode;
   paperInspectorNode?: ReactNode;
   onToast: (msg: string) => void;
 }
@@ -425,6 +427,8 @@ export function PDFStudioReader({
   onImportPublication,
   onTalkToContext,
   onFindPapersForSelection,
+  onAddAndAttachRefPDF,
+  aiChatNode,
   paperInspectorNode,
   onToast,
 }: PDFStudioReaderProps) {
@@ -560,7 +564,19 @@ export function PDFStudioReader({
 
   // Single Unified Collapsible Right Drawer (CLOSED by default for edge-to-edge PDF reading)
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<"highlights" | "marks" | "refs" | "glossary" | "audit" | "paper">("highlights");
+  const [drawerTab, setDrawerTab] = useState<"highlights" | "marks" | "refs" | "glossary" | "audit" | "ai" | "paper">("highlights");
+  const [selectedRefIndex, setSelectedRefIndex] = useState<{ index: number; page?: number } | null>(null);
+  const [refTraceStatus, setRefTraceStatus] = useState<
+    Record<string, { state: "checking" | "ready" | "needs_copy" | "error"; detail: string; pubId?: string }>
+  >({});
+  const [tracingAllRefs, setTracingAllRefs] = useState(false);
+  const [traceProgress, setTraceProgress] = useState<{ checked: number; total: number; ready: number }>({
+    checked: 0,
+    total: 0,
+    ready: 0,
+  });
+  const [refFilter, setRefFilter] = useState<"all" | "ready" | "missing">("all");
+  const [refSearchQuery, setRefSearchQuery] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [activeColor, setActiveColor] = useState<HighlightColor>("amber");
   const [filterColor, setFilterColor] = useState<HighlightColor | "all">("all");
@@ -1744,6 +1760,97 @@ export function PDFStudioReader({
 
   const pdfAudit = useMemo(() => auditPdfPages(extractedPages), [extractedPages]);
   const parsedBibRefs = useMemo(() => parseBibliographyFromPages(extractedPages), [extractedPages]);
+  const referencesPageSet = useMemo(() => new Set(parsedBibRefs.map(r => r.page)), [parsedBibRefs]);
+
+  const fetchSingleRefPdf = useCallback(
+    async (r: (typeof parsedBibRefs)[number]): Promise<"ready" | "needs_copy" | "error"> => {
+      setRefTraceStatus(prev => ({
+        ...prev,
+        [r.id]: { state: "checking", detail: "Finding public PDF…" },
+      }));
+      const existing = allPublications.find(
+        p =>
+          (r.doi && p.doi?.toLowerCase() === r.doi.toLowerCase()) ||
+          p.title.trim().toLowerCase() === r.titleGuess.trim().toLowerCase()
+      );
+      if (existing?.hasLocalPDF) {
+        setRefTraceStatus(prev => ({
+          ...prev,
+          [r.id]: { state: "ready", detail: "Already in library with local PDF", pubId: existing.id },
+        }));
+        return "ready";
+      }
+      if (!r.doi && !r.arxiv) {
+        setRefTraceStatus(prev => ({
+          ...prev,
+          [r.id]: { state: "needs_copy", detail: "No DOI/arXiv in citation — use Find copies" },
+        }));
+        return "needs_copy";
+      }
+      try {
+        const pub = existing ?? parsedRefToPublication(r, publication.citekey);
+        const { file, sourceUrl } = await downloadOpenAccessPDF({
+          title: pub.title,
+          citekey: pub.citekey,
+          doi: r.doi,
+          arxivID: r.arxiv,
+        });
+        if (onAddAndAttachRefPDF) {
+          await onAddAndAttachRefPDF(
+            { ...pub, tags: Array.from(new Set([...pub.tags, "traced-reference", `cited-by:${publication.citekey}`])) },
+            file
+          );
+        }
+        const host = (() => {
+          try {
+            return new URL(sourceUrl).hostname;
+          } catch {
+            return "OA repository";
+          }
+        })();
+        setRefTraceStatus(prev => ({
+          ...prev,
+          [r.id]: { state: "ready", detail: `Saved ${formatByteSize(file.size)} from ${host}`, pubId: pub.id },
+        }));
+        return "ready";
+      } catch {
+        setRefTraceStatus(prev => ({
+          ...prev,
+          [r.id]: { state: "needs_copy", detail: "No public OA PDF — publisher gated or search copies" },
+        }));
+        return "needs_copy";
+      }
+    },
+    [allPublications, onAddAndAttachRefPDF, publication.citekey]
+  );
+
+  const traceAllReferencePdfs = useCallback(async () => {
+    if (tracingAllRefs || parsedBibRefs.length === 0) return;
+    const candidates = parsedBibRefs.filter(r => r.doi || r.arxiv).slice(0, 30);
+    if (candidates.length === 0) {
+      onToast("No DOIs or arXiv IDs detected in extracted references — use Find copies on individual rows.");
+      return;
+    }
+    setTracingAllRefs(true);
+    let checked = 0;
+    let ready = 0;
+    setTraceProgress({ checked: 0, total: candidates.length, ready: 0 });
+    // Paced concurrency (<= 3 concurrent requests, matching Day-1 Zotero core.mjs fairness rule)
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < candidates.length) {
+        const idx = cursor++;
+        const r = candidates[idx]!;
+        const outcome = await fetchSingleRefPdf(r);
+        checked++;
+        if (outcome === "ready") ready++;
+        setTraceProgress({ checked, total: candidates.length, ready });
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    setTracingAllRefs(false);
+    onToast(`Traced ${checked} references: ${ready} public PDF(s) saved locally.`);
+  }, [fetchSingleRefPdf, onToast, parsedBibRefs, tracingAllRefs]);
   const detectedHeadings = useMemo(() => autoDetectPdfHeadings(extractedPages), [extractedPages]);
   const docStats = useMemo(
     () => computePdfDocumentStats(extractedPages, parsedBibRefs, detectedHeadings),
@@ -1904,23 +2011,42 @@ export function PDFStudioReader({
               </select>
             )}
           </div>
-          {paperInspectorNode && (
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerTab("paper");
-                setDrawerOpen(v => !v);
-              }}
-              className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors ${
-                drawerOpen
-                  ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-                  : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-              }`}
-            >
-              <PanelRightOpen className="h-3.5 w-3.5" />
-              <span>Paper Info</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {aiChatNode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerTab("ai");
+                  setDrawerOpen(v => (drawerTab === "ai" ? !v : true));
+                }}
+                className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors ${
+                  drawerOpen && drawerTab === "ai"
+                    ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                    : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>AI Chat</span>
+              </button>
+            )}
+            {paperInspectorNode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerTab("paper");
+                  setDrawerOpen(v => (drawerTab === "paper" ? !v : true));
+                }}
+                className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors ${
+                  drawerOpen && drawerTab === "paper"
+                    ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                    : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <PanelRightOpen className="h-3.5 w-3.5" />
+                <span>Paper Info</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <input
@@ -2061,9 +2187,13 @@ export function PDFStudioReader({
           )}
         </div>
         </div>
-        {drawerOpen && paperInspectorNode && (
+        {drawerOpen && (paperInspectorNode || aiChatNode) && (
           <aside className="flex w-[min(92vw,356px)] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl md:w-[348px] xl:w-[364px]">
-            {paperInspectorNode}
+            {drawerTab === "ai" && aiChatNode ? (
+              <div className="min-h-0 flex-1 overflow-hidden p-2.5">{aiChatNode}</div>
+            ) : (
+              paperInspectorNode
+            )}
           </aside>
         )}
         </div>
@@ -3386,6 +3516,30 @@ export function PDFStudioReader({
                           setTool("select");
                         }}
                         onJumpToPage={goToPage}
+                        isReferencesPage={referencesPageSet.has(pageNum)}
+                        selectedBibIndex={selectedRefIndex?.index ?? null}
+                        onBibliographyRowClick={(refIdx, pg) => {
+                          setSelectedRefIndex({ index: refIdx, page: pg });
+                          setDrawerTab("refs");
+                          setDrawerOpen(true);
+                        }}
+                        onRotatePageView={delta => setRotation(r => (r + delta) % 360)}
+                        onAskAiAboutPage={
+                          onTalkToContext
+                            ? pg => {
+                                const pageText = extractedPages.find(p => p.page === pg)?.text ?? "";
+                                onTalkToContext({
+                                  id: `page-${pg}-${Date.now()}`,
+                                  kind: "passage",
+                                  label: `Page ${pg} excerpt`,
+                                  page: pg,
+                                  text: pageText.slice(0, 6000) || `Focus on PDF page ${pg}.`,
+                                });
+                                setDrawerTab(aiChatNode ? "ai" : "paper");
+                                setDrawerOpen(true);
+                              }
+                            : undefined
+                        }
                         registerPageElement={registerPageElement}
                       />
                     );
@@ -3520,6 +3674,7 @@ export function PDFStudioReader({
                       count: pdfAudit.stats.length + pdfAudit.captions.length,
                       alert: pdfAuditAlertCount > 0,
                     },
+                    ...(aiChatNode ? [{ id: "ai", label: "AI", count: 0, alert: false }] : []),
                     ...(paperInspectorNode ? [{ id: "paper", label: "Paper", count: 0, alert: false }] : []),
                   ] as Array<{ id: typeof drawerTab; label: string; count: number; alert: boolean }>
                 ).map(t => {
@@ -3569,7 +3724,9 @@ export function PDFStudioReader({
               )}
             </div>
 
-            {drawerTab === "paper" && paperInspectorNode ? (
+            {drawerTab === "ai" && aiChatNode ? (
+              <div className="min-h-0 flex-1 overflow-hidden p-2.5">{aiChatNode}</div>
+            ) : drawerTab === "paper" && paperInspectorNode ? (
               <div className="min-h-0 flex-1 overflow-hidden">{paperInspectorNode}</div>
             ) : drawerTab === "marks" ? (
               <div className="flex min-h-0 flex-1 flex-col">
@@ -3770,7 +3927,7 @@ export function PDFStudioReader({
               </div>
             ) : drawerTab === "refs" ? (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 text-[10.5px]">
+                <div className="border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 text-[10.5px] space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[var(--muted)]">
                     <span>
                       <strong className="text-[var(--ink)]">{docStats.wordCount.toLocaleString()}</strong> words (~{docStats.estimatedReadMinutes}m)
@@ -3779,7 +3936,18 @@ export function PDFStudioReader({
                       {docStats.headingCount}h · {docStats.figureCount} fig · {docStats.tableCount} tbl · {docStats.doiCount} DOI
                     </span>
                   </div>
-                  <div className="mt-2 flex items-center gap-1.5 font-mono text-[10px]">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                    {onAddAndAttachRefPDF && (
+                      <button
+                        type="button"
+                        disabled={tracingAllRefs || parsedBibRefs.length === 0}
+                        onClick={() => void traceAllReferencePdfs()}
+                        className="inline-flex items-center gap-1 rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-45"
+                      >
+                        {tracingAllRefs ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+                        <span>{tracingAllRefs ? `Tracing ${traceProgress.checked}/${traceProgress.total}` : "Trace Public PDFs"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={parsedBibRefs.length === 0}
@@ -3818,13 +3986,135 @@ export function PDFStudioReader({
                           }
                           onToast(added > 0 ? `Imported ${added} cited paper(s) into local library.` : "All extracted references are already in your library.");
                         }}
-                        className="rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                        className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
                       >
-                        Import All ({parsedBibRefs.length})
+                        + All ({parsedBibRefs.length})
                       </button>
                     )}
                   </div>
+                  {tracingAllRefs && traceProgress.total > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[var(--muted)]">
+                        <span>Checking DOIs &amp; arXiv OA copies…</span>
+                        <span>{traceProgress.ready} PDFs ready</span>
+                      </div>
+                      <div className="h-1 w-full overflow-hidden rounded bg-[var(--border)]">
+                        <div
+                          className="h-full bg-[var(--accent)] transition-all"
+                          style={{ width: `${Math.round((traceProgress.checked / traceProgress.total) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {parsedBibRefs.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="search"
+                        value={refSearchQuery}
+                        onChange={e => setRefSearchQuery(e.target.value)}
+                        placeholder="Find a reference…"
+                        aria-label="Search references"
+                        className="h-7 min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <select
+                        value={refFilter}
+                        onChange={e => setRefFilter(e.target.value as "all" | "ready" | "missing")}
+                        aria-label="Filter references"
+                        className="h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] text-[var(--ink)]"
+                      >
+                        <option value="all">All</option>
+                        <option value="ready">PDF ready</option>
+                        <option value="missing">Needs copy</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
+
+                {/* Pinned Selected Reference Card (clicked directly in PDF bibliography or list) */}
+                {selectedRefIndex && (() => {
+                  const pinnedRef = parsedBibRefs.find(r => r.index === selectedRefIndex.index);
+                  const pinnedStatus = pinnedRef ? refTraceStatus[pinnedRef.id] : undefined;
+                  const savedMatch = pinnedRef
+                    ? allPublications.find(
+                        p =>
+                          (pinnedRef.doi && p.doi?.toLowerCase() === pinnedRef.doi.toLowerCase()) ||
+                          p.title.trim().toLowerCase() === pinnedRef.titleGuess.trim().toLowerCase()
+                      )
+                    : undefined;
+                  return (
+                    <div className="border-b border-[var(--accent)]/35 bg-[var(--accent-subtle)]/45 p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-semibold uppercase text-[var(--accent)]">
+                          Reference [{selectedRefIndex.index}]
+                          {selectedRefIndex.page ? ` · PDF p.${selectedRefIndex.page}` : ""}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRefIndex(null)}
+                          className="text-[var(--muted)] hover:text-[var(--ink)]"
+                          aria-label="Dismiss selected reference"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      {pinnedRef ? (
+                        <>
+                          <div className="font-semibold leading-snug text-[var(--ink)]">{pinnedRef.titleGuess}</div>
+                          <p className="line-clamp-3 text-[11px] leading-snug text-[var(--muted)]">{pinnedRef.rawText}</p>
+                          {pinnedStatus && (
+                            <div className="font-mono text-[10px] text-[var(--accent)]">{pinnedStatus.detail}</div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1 font-mono text-[10px]">
+                            {savedMatch?.hasLocalPDF && onSelectPublication ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectPublication(savedMatch.id)}
+                                className="rounded bg-[var(--ok)] px-2 py-0.5 font-medium text-white hover:opacity-90"
+                              >
+                                Open Saved PDF
+                              </button>
+                            ) : (
+                              onAddAndAttachRefPDF && (
+                                <button
+                                  type="button"
+                                  disabled={pinnedStatus?.state === "checking"}
+                                  onClick={() => void fetchSingleRefPdf(pinnedRef)}
+                                  className="rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                                >
+                                  {pinnedStatus?.state === "checking" ? "Checking…" : "Fetch Public PDF"}
+                                </button>
+                              )
+                            )}
+                            {onFindPapersForSelection && (
+                              <button
+                                type="button"
+                                onClick={() => onFindPapersForSelection(pinnedRef.titleGuess || pinnedRef.rawText.slice(0, 120))}
+                                className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)] hover:border-[var(--accent)]"
+                              >
+                                Search copies
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(pinnedRef.rawText).catch(() => {});
+                                onToast("Copied reference citation.");
+                              }}
+                              className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)] hover:border-[var(--accent)]"
+                            >
+                              Copy
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-[var(--muted)]">
+                          Citation [{selectedRefIndex.index}] was not matched in the parsed bibliography. Click a citation or search manually.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
                   {extractingText ? (
                     <div className="flex items-center gap-2 py-6 text-xs text-[var(--muted)]">
@@ -3833,68 +4123,139 @@ export function PDFStudioReader({
                     </div>
                   ) : parsedBibRefs.length === 0 ? (
                     <div className="rounded border border-dashed border-[var(--border)] p-4 text-center text-[11px] text-[var(--muted)]">
-                      No structured References section detected in this PDF.
+                      No structured References section detected in this PDF. Tip: click any numbered row in a PDF bibliography to inspect it here.
                     </div>
                   ) : (
-                    parsedBibRefs.map(r => {
-                      const alreadyInLib = allPublications.some(
-                        p =>
-                          (r.doi && p.doi?.toLowerCase() === r.doi.toLowerCase()) ||
-                          p.title.trim().toLowerCase() === r.titleGuess.trim().toLowerCase()
-                      );
-                      return (
-                        <div key={r.id} className="rounded border border-[var(--border)] bg-[var(--surface-alt)] p-2 text-xs space-y-1">
-                          <div className="flex items-center justify-between gap-1 font-mono text-[10px]">
-                            <button
-                              type="button"
-                              onClick={() => goToPage(r.page)}
-                              className="font-semibold text-[var(--accent)] hover:underline"
-                            >
-                              {r.index !== undefined ? `[${r.index}]` : "•"} p.{r.page}
-                              {r.year ? ` · ${r.year}` : ""}
-                            </button>
-                            {onImportPublication && (
+                    parsedBibRefs
+                      .filter(r => {
+                        const q = refSearchQuery.trim().toLowerCase();
+                        if (q && !r.rawText.toLowerCase().includes(q) && !r.titleGuess.toLowerCase().includes(q)) return false;
+                        const status = refTraceStatus[r.id];
+                        const hasSavedPdf = allPublications.some(
+                          p =>
+                            p.hasLocalPDF &&
+                            ((r.doi && p.doi?.toLowerCase() === r.doi.toLowerCase()) ||
+                              p.title.trim().toLowerCase() === r.titleGuess.trim().toLowerCase())
+                        );
+                        if (refFilter === "ready") return hasSavedPdf || status?.state === "ready";
+                        if (refFilter === "missing") return !hasSavedPdf && status?.state !== "ready";
+                        return true;
+                      })
+                      .map(r => {
+                        const matchedPub = allPublications.find(
+                          p =>
+                            (r.doi && p.doi?.toLowerCase() === r.doi.toLowerCase()) ||
+                            p.title.trim().toLowerCase() === r.titleGuess.trim().toLowerCase()
+                        );
+                        const trace = refTraceStatus[r.id];
+                        const isPinned = selectedRefIndex?.index !== undefined && selectedRefIndex.index === r.index;
+                        return (
+                          <div
+                            key={r.id}
+                            onClick={() => r.index !== undefined && setSelectedRefIndex({ index: r.index, page: r.page })}
+                            className={`cursor-pointer rounded border p-2 text-xs space-y-1 transition-colors ${
+                              isPinned
+                                ? "border-[var(--accent)] bg-[var(--accent-subtle)]/40"
+                                : "border-[var(--border)] bg-[var(--surface-alt)] hover:border-[var(--accent)]/60"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 font-mono text-[10px]">
                               <button
                                 type="button"
-                                disabled={alreadyInLib}
-                                onClick={() => {
-                                  onImportPublication(parsedRefToPublication(r, publication.citekey));
-                                  onToast(`Added "${r.titleGuess.slice(0, 44)}" to Library.`);
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  goToPage(r.page);
                                 }}
-                                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-45"
+                                className="font-semibold text-[var(--accent)] hover:underline"
                               >
-                                {alreadyInLib ? "In Library" : "+ Library"}
+                                {r.index !== undefined ? `[${r.index}]` : "•"} p.{r.page}
+                                {r.year ? ` · ${r.year}` : ""}
                               </button>
+                              <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                                {matchedPub?.hasLocalPDF && onSelectPublication ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectPublication(matchedPub.id)}
+                                    className="rounded bg-[var(--ok-subtle)] px-1.5 py-0.5 font-semibold text-[var(--ok)]"
+                                  >
+                                    Open PDF
+                                  </button>
+                                ) : onAddAndAttachRefPDF && (r.doi || r.arxiv) ? (
+                                  <button
+                                    type="button"
+                                    disabled={trace?.state === "checking"}
+                                    onClick={() => void fetchSingleRefPdf(r)}
+                                    className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-50"
+                                  >
+                                    {trace?.state === "checking" ? "…" : "Get PDF"}
+                                  </button>
+                                ) : null}
+                                {onFindPapersForSelection && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onFindPapersForSelection(r.titleGuess || r.rawText.slice(0, 120))}
+                                    className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--muted)] hover:text-[var(--ink)]"
+                                  >
+                                    Find
+                                  </button>
+                                )}
+                                {onImportPublication && !matchedPub && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onImportPublication(parsedRefToPublication(r, publication.citekey));
+                                      onToast(`Added "${r.titleGuess.slice(0, 44)}" to Library.`);
+                                    }}
+                                    className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--ink)] hover:border-[var(--accent)]"
+                                  >
+                                    + Lib
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="line-clamp-3 text-[11px] leading-snug text-[var(--ink)]">{r.rawText}</div>
+                            {trace && (
+                              <div
+                                className={`font-mono text-[10px] ${
+                                  trace.state === "ready"
+                                    ? "text-[var(--ok)]"
+                                    : trace.state === "checking"
+                                      ? "text-[var(--accent)]"
+                                      : "text-[var(--muted)]"
+                                }`}
+                              >
+                                {trace.detail}
+                              </div>
+                            )}
+                            {(r.doi || r.arxiv) && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5 font-mono text-[10px]">
+                                {r.doi && (
+                                  <a
+                                    href={`https://doi.org/${encodeURIComponent(r.doi)}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={e => e.stopPropagation()}
+                                    className="text-[var(--accent)] hover:underline"
+                                  >
+                                    doi:{r.doi}
+                                  </a>
+                                )}
+                                {r.arxiv && (
+                                  <a
+                                    href={`https://arxiv.org/abs/${encodeURIComponent(r.arxiv)}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={e => e.stopPropagation()}
+                                    className="text-[var(--accent)] hover:underline"
+                                  >
+                                    arXiv:{r.arxiv}
+                                  </a>
+                                )}
+                              </div>
                             )}
                           </div>
-                          <div className="line-clamp-3 text-[11px] leading-snug text-[var(--ink)]">{r.rawText}</div>
-                          {(r.doi || r.arxiv) && (
-                            <div className="flex flex-wrap gap-1.5 pt-0.5 font-mono text-[10px]">
-                              {r.doi && (
-                                <a
-                                  href={`https://doi.org/${encodeURIComponent(r.doi)}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-[var(--accent)] hover:underline"
-                                >
-                                  doi:{r.doi}
-                                </a>
-                              )}
-                              {r.arxiv && (
-                                <a
-                                  href={`https://arxiv.org/abs/${encodeURIComponent(r.arxiv)}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-[var(--accent)] hover:underline"
-                                >
-                                  arXiv:{r.arxiv}
-                                </a>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
+                        );
+                      })
                   )}
                 </div>
               </div>
@@ -4388,7 +4749,7 @@ export function PDFStudioReader({
                   page: selectionPopover.page,
                   text: cleaned,
                 });
-                setDrawerTab("paper");
+                setDrawerTab(aiChatNode ? "ai" : "paper");
                 setDrawerOpen(true);
                 setSelectionPopover(null);
                 window.getSelection()?.removeAllRanges();
@@ -4662,7 +5023,7 @@ export function PDFStudioReader({
                         imageDataUrl: snippedFigure.dataUrl,
                       });
                       setSnippedFigure(null);
-                      setDrawerTab("paper");
+                      setDrawerTab(aiChatNode ? "ai" : "paper");
                       setDrawerOpen(true);
                       onToast(`Attached p. ${snippedFigure.page} figure to Scientific AI.`);
                     }}

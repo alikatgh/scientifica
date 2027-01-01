@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 6.2: Complete Day-1 Legacy Feature Parity Across All 6 Platforms</title>
+  <meta name="description" content="Scientifica 6.2 onboards every foundational feature built since Day 1 — direct clickable PDF bibliography rows, batch public reference PDF tracing, Source Provenance, full Markdown/Multi-Paper AI workbench, publication search disambiguation, and read-only Zotero SQLite import across all 6 platforms.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.2.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 6.2: Complete Day-1 Legacy Feature Parity Across All 6 Platforms</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-01">January 1, 2027</time>
+        <strong>v6.2.0</strong>
+        <span>Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        We audited every single capability built since Scientifica's very first Zotero and early-Rust prototypes and onboarded every remaining workflow cleanly across our Browser PWA, Rust Core/CLI/Python SDK, macOS, iOS/iPadOS, Android, and Linux/Windows GPUI Desktop apps.
+      </p>
+
+      <h2>What Ships in Scientifica 6.2</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Direct Clickable Bibliography Rows in PDF TextLayer</dt>
+          <dd>Hover any numbered reference entry in a paper's References section &mdash; including wrapped continuation lines and two-column bibliographies &mdash; to highlight the full entry and click straight into a pinned <strong>Selected Reference Card</strong> with <code>Fetch Public PDF</code>, <code>Open Saved PDF</code>, <code>Search copies</code>, and <code>Copy</code>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Batch Reference PDF Tracing, Identity Verification &amp; Source Provenance</dt>
+          <dd>Run 1-click <strong>Trace Public PDFs</strong> (paced at &le;3 concurrent lookups) to retrieve legal Open-Access reference PDFs directly into local storage, verify downloaded PDF identity against expected DOI/title, and audit exact provenance links (DOI, Crossref, arXiv abstract/PDF) across Web, macOS, iOS, Android, GPUI Desktop, and CLI.</dd>
+        </div>
+        <div class="def-row">
+          <dt>1-Click Top-Level <code>AI</code> Tab &amp; Full Scholarly Markdown Workbench</dt>
+          <dd>Scientific AI now lives one click away in the PDF Studio right drawer with rich Markdown tables, headings, fenced code blocks with Copy, clickable quoted paper titles (<code>Verify quoted works</code> &rarr; Find Papers), <strong>+ Add Context</strong> multi-paper comparison and drag/drop/paste files &amp; screenshots, Paper vs. General chat mode, <strong>Stop</strong> cancellation, Retry, Copy Answer, and 20-thread local history (zero keys stored).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Safe Read-Only Zotero SQLite Importer &amp; Multi-Source AI Context CLI</dt>
+          <dd>Import existing <code>zotero.sqlite</code> libraries safely via a read-only snapshot (never locking live Zotero) in Rust Core, CLI (<code>scientifica import-zotero</code>), GPUI Desktop, Apple Core, and Python SDK, and build grounded <code>[S1]</code>/<code>[S2]</code> multi-paper context bundles via <code>scientifica context</code>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Search Confidence Disambiguation &amp; <code>+ Chat</code></dt>
+          <dd>Literature search now groups confident exact title matches at top, collapses weak unverified hits, highlights already-saved local PDFs first, and lets you stage any indexed record directly into Scientific AI with <code>+ Chat</code>.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v6.2.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

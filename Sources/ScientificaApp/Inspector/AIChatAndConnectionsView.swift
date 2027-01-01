@@ -203,11 +203,45 @@ struct AIChatInspectorView: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }
+                if msg.role == .assistant {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(msg.content, forType: .string)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy assistant answer")
+                }
             }
 
             Text((try? AttributedString(markdown: msg.content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(msg.content))
                 .font(.system(size: 12.5))
                 .textSelection(.enabled)
+
+            let quotedTitles = msg.role == .assistant ? LegacyParityEngine.extractQuotedPaperTitles(from: msg.content) : []
+            if !quotedTitles.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(quotedTitles.prefix(4), id: \.self) { title in
+                            Button {
+                                if let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                                   let url = URL(string: "https://openalex.org/works?search=\(encoded)") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            } label: {
+                                Label(title, systemImage: "magnifyingglass")
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 180)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+            }
 
             if !msg.citations.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

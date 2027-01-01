@@ -529,10 +529,23 @@ struct PDFReaderView: View {
                 Button {
                     state.stagePDFPassage(text: selectedText, pageNumber: currentPage, attachment: attachment)
                 } label: {
-                    Label("Stage for Chat", systemImage: "text.quote")
+                    Label("Ask AI", systemImage: "sparkles")
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button {
+                    let q = selectedText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(180)
+                    if let encoded = String(q).addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                       let url = URL(string: "https://openalex.org/works?search=\(encoded)") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    Label("Find Papers", systemImage: "magnifyingglass")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
                 .controlSize(.small)
             }
 

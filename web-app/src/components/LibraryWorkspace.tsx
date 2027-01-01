@@ -39,6 +39,7 @@ import {
   parseRIS,
 } from "../engines/parityEngines";
 import { mergeReadingPacketPdf } from "./pdf/pdfExporter";
+import { buildSourceProvenance } from "../engines/legacyParity";
 import type { AIStagedContextItem } from "../services/network";
 import { downloadTextFile, loadPDFBlob, savePDFBlob } from "../services/storage";
 import { PDFStudioReader } from "./PDFStudioReader";
@@ -69,6 +70,8 @@ interface Props {
   openPdfNonce?: number;
   onReadingPdfChange?: (readingPdf: boolean) => void;
   onFindPapersForSelection?: (query: string) => void;
+  externalAIContext?: AIStagedContextItem | null;
+  onConsumeExternalAIContext?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -93,6 +96,8 @@ export function LibraryWorkspace({
   openPdfNonce,
   onReadingPdfChange,
   onFindPapersForSelection,
+  externalAIContext,
+  onConsumeExternalAIContext,
   onToast,
 }: Props) {
   const [search, setSearch] = useState("");
@@ -324,11 +329,33 @@ export function LibraryWorkspace({
     copyText(plain, `${style} citation`);
   };
 
+  useEffect(() => {
+    if (!externalAIContext) return;
+    setPendingAIContext(externalAIContext);
+    setInspectorTab("ai");
+    onConsumeExternalAIContext?.();
+  }, [externalAIContext, onConsumeExternalAIContext]);
+
   const handleJumpToPage = (page: number) => {
     setMode("pdf");
     setJumpToPage(null);
     setTimeout(() => setJumpToPage(page), 0);
   };
+
+  const aiChatNode = selected ? (
+    <Suspense fallback={<div className="p-3 font-mono text-[11px] text-[var(--muted)]">Loading AI panel…</div>}>
+      <BYOKScientificAIPanel
+        publication={selected}
+        allPublications={publications}
+        pageTexts={pageTexts}
+        incomingContext={pendingAIContext}
+        onConsumeIncomingContext={() => setPendingAIContext(null)}
+        onFindPapersForQuery={onFindPapersForSelection}
+        onJumpToPage={handleJumpToPage}
+        onToast={onToast}
+      />
+    </Suspense>
+  ) : null;
 
   const emptyMessage = search.trim()
     ? `No publications match "${search.trim()}".`
@@ -624,6 +651,34 @@ export function LibraryWorkspace({
                 className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
               />
             </div>
+
+            {/* Source Provenance Card (Day-1 Scientifica provenance links & acquisition audit) */}
+            {(() => {
+              const prov = buildSourceProvenance(selected);
+              return (
+                <div className="border-t border-[var(--border)] pt-4">
+                  <h3 className="text-xs font-semibold text-[var(--ink)]">Source Provenance</h3>
+                  <p className="mt-1 text-[11px] leading-snug text-[var(--muted)]">{prov.method}</p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[var(--muted)]">Origin: {prov.origin}</p>
+                  {prov.links.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {prov.links.map(l => (
+                        <a
+                          key={l.url}
+                          href={l.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10px] text-[var(--accent)] hover:border-[var(--accent)]"
+                        >
+                          <span>{l.label}</span>
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -642,16 +697,7 @@ export function LibraryWorkspace({
 
         {inspectorTab === "ai" && (
           <div className="h-full p-3">
-            <Suspense fallback={<div className="p-3 font-mono text-[11px] text-[var(--muted)]">Loading AI panel…</div>}>
-              <BYOKScientificAIPanel
-                publication={selected}
-                pageTexts={pageTexts}
-                incomingContext={pendingAIContext}
-                onConsumeIncomingContext={() => setPendingAIContext(null)}
-                onJumpToPage={handleJumpToPage}
-                onToast={onToast}
-              />
-            </Suspense>
+            {aiChatNode}
           </div>
         )}
 
@@ -1218,6 +1264,17 @@ export function LibraryWorkspace({
                     setInspectorTab("ai");
                   }}
                   onFindPapersForSelection={onFindPapersForSelection}
+                  onAddAndAttachRefPDF={async (pub, pdfFile) => {
+                    let target = pub;
+                    if (pdfFile) {
+                      await savePDFBlob(pub.id, pdfFile);
+                      target = { ...pub, hasLocalPDF: true, localPDFName: pdfFile.name };
+                    }
+                    const exists = publications.some(p => p.id === target.id);
+                    if (exists) onUpdatePub(target);
+                    else onAddPub(target, false);
+                  }}
+                  aiChatNode={aiChatNode}
                   paperInspectorNode={inspectorBody}
                   onToast={onToast}
                 />

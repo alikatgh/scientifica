@@ -19,6 +19,9 @@ use scientifica_core::citations::{
     Publication,
 };
 use scientifica_core::integrity::{LabEntry, PrismaDecision, RebuttalItem, ScreeningRecord};
+use scientifica_core::legacy_parity::{
+    build_ai_context_bundle, build_source_provenance, import_zotero_into_store,
+};
 use scientifica_core::manuscript::{audit_double_blind, statcheck_text, StatCheckStatus};
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_pro::{
@@ -168,6 +171,23 @@ impl ScientificaWorkbench {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("document");
+        if fname.to_lowercase().ends_with(".sqlite") || fname.to_lowercase().ends_with(".sqlite3") {
+            match import_zotero_into_store(&self.store, path) {
+                Ok(rep) => {
+                    self.reload_publications();
+                    self.toast = Some(format!(
+                        "Imported Zotero SQLite: {} papers, {} highlights, {} collections",
+                        rep.publications.len(),
+                        rep.highlights.len(),
+                        rep.collections.len()
+                    ));
+                }
+                Err(e) => {
+                    self.toast = Some(format!("SQLite import skipped: {}", e));
+                }
+            }
+            return;
+        }
         let report = inspect_scientific_bytes(fname, &bytes);
         match report.kind {
             ScientificFileKind::Pdf => {
@@ -1533,6 +1553,8 @@ impl ScientificaWorkbench {
         match self.inspector_tab {
             InspectorTab::Metadata => {
                 let artifacts = extract_repro_artifacts(&p.abstract_text);
+                let provenance = build_source_provenance(&p, None, None, None);
+                let ai_ctx_copy = build_ai_context_bundle(std::slice::from_ref(&p), None, &[]).prompt_block;
                 pane = pane
                     .child(
                         div()
@@ -1559,7 +1581,55 @@ impl ScientificaWorkbench {
                             .gap_1p5()
                             .child(div().text_xs().text_color(theme.stone).child("RESEARCHER NOTES"))
                             .child(div().text_sm().text_color(theme.fog).child(p.notes.clone())),
-                    );
+                    )
+                    .child({
+                        let mut prov_box = div()
+                            .p_3()
+                            .rounded_sm()
+                            .bg(theme.void)
+                            .border_1()
+                            .border_color(theme.smoke)
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(theme.accent).child("SOURCE PROVENANCE & AI CONTEXT"))
+                                    .child(tool_btn(
+                                        "copy-ai-context-s1",
+                                        "Copy AI Context [S1]",
+                                        theme,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.copy_text(ai_ctx_copy.clone(), "Grounded AI Context [S1]", cx)
+                                        }),
+                                    )),
+                            )
+                            .child(div().text_xs().text_color(theme.fog).child(provenance.method.clone()))
+                            .child(div().text_xs().text_color(theme.stone).child(format!("Origin: {}", provenance.bibliography_origin)));
+                        if !provenance.links.is_empty() {
+                            let mut link_row = div().flex().flex_wrap().gap_2();
+                            for (idx, link) in provenance.links.into_iter().enumerate() {
+                                let url = link.url.clone();
+                                link_row = link_row.child(
+                                    div()
+                                        .id(("prov-link", idx))
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(theme.accent)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| cx.open_url(&url)),
+                                        )
+                                        .child(format!("{} ↗", link.label)),
+                                );
+                            }
+                            prov_box = prov_box.child(link_row);
+                        }
+                        prov_box
+                    });
 
                 if !artifacts.is_empty() {
                     let mut art_box = div()
