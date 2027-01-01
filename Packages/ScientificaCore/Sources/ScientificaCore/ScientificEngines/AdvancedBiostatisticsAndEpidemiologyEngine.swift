@@ -394,14 +394,15 @@ public enum AdvancedBiostatisticsEngine {
         let c1 = a + c
         let n = r1 + r2
         guard n > 0 else { return 1.0 }
-        let pObs = hypergeometricProb(k: a, r1: r1, r2: r2, c1: c1, n: n)
+        let logDen = logChoose(n, c1)
+        let logPObs = logChoose(r1, a) + logChoose(r2, c1 - a) - logDen
         let lo = max(0, c1 - r2)
         let hi = min(r1, c1)
         var pSum = 0.0
         for k in lo...hi {
-            let pk = hypergeometricProb(k: k, r1: r1, r2: r2, c1: c1, n: n)
-            if pk <= pObs + 1e-12 {
-                pSum += pk
+            let logPk = logChoose(r1, k) + logChoose(r2, c1 - k) - logDen
+            if logPk <= logPObs + 1e-12 {
+                pSum += exp(logPk)
             }
         }
         return min(1.0, pSum)
@@ -760,11 +761,12 @@ public enum AdvancedBiostatisticsEngine {
         let hi = min(r1, c1)
         let fisherP: Double
         if hi >= lo && (hi - lo) <= 100_000 {
-            let pObs = hypergeometricProb(k: a, r1: r1, r2: r2, c1: c1, n: totalN)
+            let logDen = logChoose(totalN, c1)
+            let logPObs = logChoose(r1, a) + logChoose(r2, c1 - a) - logDen
             var sum = 0.0
             for k in lo...hi {
-                let pk = hypergeometricProb(k: k, r1: r1, r2: r2, c1: c1, n: totalN)
-                if pk <= pObs * (1.0 + 1e-12) + 1e-15 { sum += pk }
+                let logPk = logChoose(r1, k) + logChoose(r2, c1 - k) - logDen
+                if logPk <= logPObs + 1e-12 { sum += exp(logPk) }
             }
             fisherP = min(1.0, max(0.0, sum))
         } else {

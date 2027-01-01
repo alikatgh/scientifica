@@ -9,21 +9,48 @@ struct MobileRootTabView: View {
     @Bindable var state: MobileAppState
 
     var body: some View {
-        TabView {
-            MobileLibraryTab(state: state)
-                .tabItem { Label("Library", systemImage: "books.vertical") }
+        ZStack(alignment: .top) {
+            TabView {
+                MobileLibraryTab(state: state)
+                    .tabItem { Label("Library", systemImage: "books.vertical") }
 
-            MobilePrismaTab(state: state)
-                .tabItem { Label("PRISMA", systemImage: "checklist") }
+                MobilePrismaTab(state: state)
+                    .tabItem { Label("PRISMA", systemImage: "checklist") }
 
-            MobileNotebookTab(state: state)
-                .tabItem { Label("Notebook", systemImage: "flask") }
+                MobileNotebookTab(state: state)
+                    .tabItem { Label("Notebook", systemImage: "flask") }
 
-            MobileToolkitTab(state: state)
-                .tabItem { Label("Toolkit", systemImage: "wrench.and.screwdriver") }
+                MobileToolkitTab(state: state)
+                    .tabItem { Label("Toolkit", systemImage: "wrench.and.screwdriver") }
 
-            MobileCollabTab(state: state)
-                .tabItem { Label("Lab Rooms", systemImage: "person.2.wave.2") }
+                MobileCollabTab(state: state)
+                    .tabItem { Label("Lab Rooms", systemImage: "person.2.wave.2") }
+            }
+
+            if let msg = state.statusMessage, !msg.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(.teal)
+                    Text(msg)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        state.statusMessage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.25), lineWidth: 0.5))
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
     }
 }

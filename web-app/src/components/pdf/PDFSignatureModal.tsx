@@ -31,6 +31,7 @@ export function PDFSignatureModal({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    setHasStroke(false);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = 480 * dpr;
     canvas.height = 150 * dpr;
@@ -90,8 +91,11 @@ export function PDFSignatureModal({
     ctx.fillStyle = inkColor;
     ctx.font = 'italic 54px Georgia, "Times New Roman", serif';
     ctx.textBaseline = "middle";
-    ctx.fillText(clean, 24, 92);
-    commitSignature(c.toDataURL("image/png"), clean);
+    ctx.fillText(clean, 24, 92, c.width - 48);
+    const url = c.toDataURL("image/png");
+    c.width = 0;
+    c.height = 0;
+    commitSignature(url, clean);
   };
 
   const handleUploadPng = async (file: File | null | undefined) => {

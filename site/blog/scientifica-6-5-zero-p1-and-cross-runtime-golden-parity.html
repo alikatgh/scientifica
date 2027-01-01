@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 6.5: Cross-Runtime Golden Parity &amp; Zero-P1 Engineering Polish</title>
+  <meta name="description" content="Scientifica 6.5 introduces a shared cross-runtime golden vector test contract across Web, Rust, Apple Swift, and Android Kotlin alongside exact Tukey HSD, rotated PDF operations, Patience text diffing, RFC-4180/PDB/FASTQ parser hardening, and atomic CLI file writes.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.5.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 6.5: Cross-Runtime Golden Parity &amp; Zero-P1 Engineering Polish</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-02">January 2, 2027</time>
+        <strong>v6.5.0</strong>
+        <span>Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Building directly on our v6.4.0 security and critical-defect wave, Scientifica 6.5 eliminates numerical drift between our four native and browser compute engines by introducing a single shared golden-vector contract (<code>Tests/golden_vectors.json</code>) executed identically by Vitest (TypeScript), Cargo (Rust), SwiftPM (Apple Swift), and JUnit (Android Kotlin) &mdash; pushing verified automated coverage to <code>192 / 192</code> passing tests across all 6 runtimes.
+      </p>
+
+      <h2>What Ships in Scientifica 6.5</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Single Shared Cross-Runtime Golden Contract</dt>
+          <dd>Every engine now loads <code>Tests/golden_vectors.json</code> directly from the repository root and asserts exact parity on Welch's <em>t</em>, small-<em>p</em> log-space Fisher's Exact 2&times;2 (eliminating additive <code>+1e-15</code> probability drift simultaneously across Rust, Swift, Kotlin, and TypeScript), short-oligo (&lt;14 bp Wallace) &amp; long-oligo DNA <em>T</em><sub>m</sub>, GRIM/GRIMMER, <code>statcheck</code>, and Transformer VRAM estimation.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Rotated PDF Binary Ops, Patience Anchor Diff &amp; StrictMode Undo/Redo</dt>
+          <dd>Watermarks, Headers/Footers/Bates numbers, and Margin Crops now honor intrinsic <code>/Rotate 90/180/270</code> page transforms cleanly. Manuscript v1 vs v2 text diffing uses Patience-style unique-anchor partitioning so inserting a paragraph into a 500+ word page never cascades into false diffs. Bulk Search &amp; Redact reconstructs visual lines to match multi-word phrases split across PDF text runs, Optimize preserves <code>/Outlines</code> TOCs and <code>/AcroForm</code> fields in place, whole-word search supports Unicode scripts, and Undo/Redo syncs cleanly with the Notes highlight sidebar.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Exact Tukey HSD, <code>erfc</code> Normal Tails &amp; Scientific Parser Hardening</dt>
+          <dd>One-Way ANOVA now computes exact Studentized Range Tukey HSD p-values (<code>tukeyP</code>), normal CDF evaluation uses direct <code>erfc</code> to avoid lower-tail cancellation, high-df &chi;&sup2; uses Wilson&ndash;Hilferty approximation, CSV parsing handles RFC-4180 multiline quoted cells, PDB/mmCIF parsing respects <code>ENDMDL</code>, <code>altLoc</code>, and dynamic <code>_atom_site.*</code> columns, FASTQ handles wrapped reads, citation scanning supports Typst <code>@citekey</code> without false-flagging bracketed emails, and <code>CITATION.cff</code> / RIS exports are properly escaped.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Atomic Rust File Writes, Python C-ABI Validation &amp; Native Apple Polish</dt>
+          <dd>Rust CLI PDF transforms and <code>--watch-bib</code> now write via atomic sibling temp + <code>sync_all</code> + rename, Rust <code>dna_summary</code> strips FASTA header lines before counting bases, Python <code>ctypes</code> validates non-negative integer arguments before crossing FFI, iOS surfaces dismissible status banners in <code>MobileRootTabView</code>, and macOS Organize Pages caches thumbnails once instead of re-parsing PDF data per tap.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v6.5.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "description": "Canonical cross-runtime numerical & integrity golden vectors verified identically across Web (TypeScript/Vitest), Rust (scientifica-core), Apple (SwiftPM ScientificaCore), and Android (Kotlin/JUnit).",
+  "welch_t": {
+    "a": [10.2, 11.4, 9.8, 12.1, 10.9],
+    "b": [7.1, 8.0, 6.9, 7.5, 8.2],
+    "expected_t": 6.934298,
+    "expected_df": 6.60111,
+    "expected_p_max": 0.001,
+    "tol": 0.005
+  },
+  "fisher_2x2_small_p": {
+    "a": 42,
+    "b": 8,
+    "c": 6,
+    "d": 94,
+    "expected_or": 82.25,
+    "expected_p_max": 1e-18
+  },
+  "dna_short_oligo": {
+    "sequence": "ATGCGATC",
+    "expected_length": 8,
+    "expected_gc_percent": 50.0,
+    "expected_salt_tm_c": 24.0,
+    "tol": 0.05
+  },
+  "dna_long_oligo": {
+    "sequence": "ATGCGATCGATCGATCGATC",
+    "expected_length": 20,
+    "expected_gc_percent": 50.0,
+    "expected_salt_tm_c": 46.6331,
+    "tol": 0.15
+  },
+  "grim_cases": [
+    { "mean": 3.45, "n": 18, "decimals": 2, "expected_possible": false },
+    { "mean": 3.44, "n": 18, "decimals": 2, "expected_possible": true }
+  ],
+  "grimmer_cases": [
+    { "mean": 5.0, "sd": 1.0, "n": 10, "mean_decimals": 2, "sd_decimals": 2, "expected_passed": false },
+    { "mean": 5.0, "sd": 0.94, "n": 10, "mean_decimals": 2, "sd_decimals": 2, "expected_passed": true }
+  ],
+  "statcheck_cases": [
+    { "text": "Result: t(28) = 2.45, p = 0.021.", "expected_consistent": true, "expected_decision_error": false },
+    { "text": "Error: t(18) = 0.50, p = 0.01.", "expected_consistent": false, "expected_decision_error": true },
+    { "text": "Sci: t(20) = 2.10, p = 1.2e-5.", "expected_consistent": false, "expected_decision_error": false }
+  ],
+  "vram_14b_8k": {
+    "params_b": 14.0,
+    "bytes_per_weight": 2.0,
+    "ctx": 8192,
+    "expected_weights_gb": 26.07703,
+    "expected_kv_gb": 1.25,
+    "expected_inf_gb": 30.45628,
+    "tol": 0.05
+  }
+}

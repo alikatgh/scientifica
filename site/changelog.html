@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.4.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.5.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v6-5-0">v6.5.0</a> &middot;
         <a href="#v6-4-0">v6.4.0</a> &middot;
         <a href="#v6-3-0">v6.3.0</a> &middot;
         <a href="#v6-2-0">v6.2.0</a> &middot;
@@ -80,6 +81,31 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v6-5-0">
+          <div class="entry-meta">
+            <strong>v6.5.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Cross-Runtime Golden Vector Parity Suite &amp; P1/P2 Polish &middot; <a href="/blog/scientifica-6-5-zero-p1-and-cross-runtime-golden-parity.html">Release Post &rarr;</a></span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Shared Cross-Runtime Golden Vectors (<code>Tests/golden_vectors.json</code>)</dt>
+              <dd>Added a single canonical numerical &amp; integrity vector suite executed identically by Vitest (Web), Cargo (Rust), SwiftPM (Apple), and JUnit (Android) &mdash; closing log-space Fisher 2&times;2, short-oligo DNA <em>T</em><sub>m</sub>, Welch <em>t</em>, GRIM/GRIMMER, <code>statcheck</code>, and VRAM drift across all 4 engines (<code>192 / 192</code> passing tests).</dd>
+            </div>
+            <div class="def-row">
+              <dt>PDF Studio Rotation, Anchor Diff &amp; StrictMode Undo/Redo</dt>
+              <dd>Added <code>/Rotate 90/180/270</code> alignment to Watermark, Bates/Headers, and Crop, Patience-style unique-anchor text diffing for long pages, visual-line multi-word bulk redaction, in-place <code>/Outlines</code> &amp; <code>/AcroForm</code> preservation in Optimize, Unicode whole-word PDF search, and StrictMode-safe Undo/Redo synced with the Notes rail.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Exact Tukey HSD, <code>erfc</code> Tails &amp; RFC-4180 / PDB / FASTQ Parsers</dt>
+              <dd>Implemented Studentized Range Tukey HSD p-values, non-cancelling <code>erfc</code> normal tails, high-df Wilson&ndash;Hilferty &chi;&sup2;, multiline RFC-4180 CSV, PDB <code>ENDMDL</code>/<code>altLoc</code> + dynamic mmCIF columns, wrapped FASTQ, Typst <code>@citekey</code> scanning, YAML-safe <code>CITATION.cff</code>, OS <code>.csljson</code>/<code>.xfdf</code> routing, and quota-safe AI chat persistence.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Atomic Rust Writes, Python C-ABI Guards &amp; Native Apple Polish</dt>
+              <dd>Added atomic temp+rename file writes across CLI PDF transforms and <code>--watch-bib</code>, FASTA header stripping in Rust <code>dna_summary</code>, negative-integer validation in Python <code>ctypes</code>, iOS status banners in <code>MobileRootTabView</code>, cached macOS Organize thumbnails, and dynamic bundle version readout.</dd>
+            </div>
+          </dl>
+        </li>
         <li class="entry-item" id="v6-4-0">
           <div class="entry-meta">
             <strong>v6.4.0</strong>
@@ -723,7 +749,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v6.4.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v6.5.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

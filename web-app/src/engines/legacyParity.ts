@@ -345,6 +345,8 @@ export function extractQuotedPaperTitles(markdown: string): string[] {
 
 const AI_HISTORY_STORAGE_KEY = "scientifica_ai_threads_v1";
 const MAX_STORED_THREADS = 20;
+const MAX_MESSAGES_PER_THREAD = 40;
+const MAX_AI_HISTORY_BYTES = 400_000;
 
 export interface PersistedAIThread {
   id: string;
@@ -372,14 +374,35 @@ export function loadPersistedAIThreads(): PersistedAIThread[] {
 }
 
 export function savePersistedAIThreads(threads: PersistedAIThread[]): void {
+  const trimmed = [...threads]
+    .filter(t => t.messages.length > 0)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_STORED_THREADS)
+    .map(t => ({
+      ...t,
+      messages: t.messages.slice(-MAX_MESSAGES_PER_THREAD).map(m => ({
+        ...m,
+        content: m.content.length > 16_000 ? `${m.content.slice(0, 16_000)}…` : m.content,
+      })),
+    }));
+
+  // Enforce byte budget and evict oldest threads cleanly on QuotaExceededError
+  while (trimmed.length > 0) {
+    const payload = JSON.stringify(trimmed);
+    if (payload.length <= MAX_AI_HISTORY_BYTES) {
+      try {
+        localStorage.setItem(AI_HISTORY_STORAGE_KEY, payload);
+        return;
+      } catch {
+        // Evict oldest thread and retry
+      }
+    }
+    trimmed.pop();
+  }
   try {
-    const trimmed = [...threads]
-      .filter(t => t.messages.length > 0)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, MAX_STORED_THREADS);
-    localStorage.setItem(AI_HISTORY_STORAGE_KEY, JSON.stringify(trimmed));
+    localStorage.removeItem(AI_HISTORY_STORAGE_KEY);
   } catch {
-    // Quota exceeded or private mode — degrade cleanly
+    // Private browsing / disabled storage
   }
 }
 

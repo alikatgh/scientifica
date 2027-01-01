@@ -13,16 +13,52 @@ import type {
 export const AUTH_BASE = "https://auth.aulenor.com";
 export const DEFAULT_COLLAB_SERVER = "https://collab.scientifica.aulenor.com";
 
+export function sanitizeHttpUrl(raw: string | null | undefined): string | undefined {
+  if (!raw || typeof raw !== "string") return undefined;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return undefined;
+}
+
+async function formatHttpError(provider: string, res: Response): Promise<string> {
+  let detail = "";
+  try {
+    const raw = await res.text();
+    try {
+      const parsed = JSON.parse(raw) as { error?: { message?: string } | string; message?: string };
+      if (typeof parsed.error === "string") detail = parsed.error;
+      else if (parsed.error?.message) detail = parsed.error.message;
+      else if (parsed.message) detail = parsed.message;
+    } catch {
+      detail = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    }
+  } catch {
+    // ignore body read error
+  }
+  const clipped = detail.length > 280 ? `${detail.slice(0, 280)}…` : detail;
+  return clipped ? `${provider} returned HTTP ${res.status}: ${clipped}` : `${provider} returned HTTP ${res.status}.`;
+}
+
 // MARK: - Aulenor Unified SSO + Opt-In 2FA Security Hub
 
 export async function fetchAulenorSession(): Promise<AuthSession> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
-    const res = await fetch(`${AUTH_BASE}/api/session`, { credentials: "include" });
+    const res = await fetch(`${AUTH_BASE}/api/session`, { credentials: "include", signal: ctrl.signal });
     if (!res.ok) return { authenticated: false };
     const data = (await res.json()) as AuthSession;
     return data;
   } catch {
     return { authenticated: false };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -732,11 +768,11 @@ export async function askBYOKScientificAI(
     const endpoint = base.endsWith("/messages") ? base : `${base}/messages`;
     const anthropicUserContent: Array<Record<string, unknown>> = [{ type: "text", text: userPrompt }];
     for (const img of images) {
-      const m = img.imageDataUrl!.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      const m = img.imageDataUrl!.match(/^data:(image\/(?:jpeg|png|gif|webp));base64,(.+)$/i);
       if (m) {
         anthropicUserContent.push({
           type: "image",
-          source: { type: "base64", media_type: m[1], data: m[2] },
+          source: { type: "base64", media_type: m[1].toLowerCase(), data: m[2] },
         });
       }
     }
@@ -760,7 +796,7 @@ export async function askBYOKScientificAI(
       }),
     });
     if (!res.ok) {
-      throw new Error(`Anthropic returned HTTP ${res.status}: ${await res.text()}`);
+      throw new Error(await formatHttpError("Anthropic", res));
     }
     const json = (await res.json()) as {
       content?: Array<{ type?: string; text?: string }>;

@@ -22,19 +22,7 @@ export function diffPageText(textA: string, textB: string, page: number): PageTe
   const tokA = textA.trim() ? textA.trim().split(/\s+/) : [];
   const tokB = textB.trim() ? textB.trim().split(/\s+/) : [];
 
-  // Guard quadratic DP on extreme pages (>1200 words) by chunking into 400-word windows
-  const MAX_DP = 450;
-  const rawTokens: DiffToken[] = [];
-
-  if (tokA.length <= MAX_DP && tokB.length <= MAX_DP) {
-    rawTokens.push(...lcsDiffWords(tokA, tokB));
-  } else {
-    const step = 300;
-    const maxLen = Math.max(tokA.length, tokB.length);
-    for (let i = 0; i < maxLen; i += step) {
-      rawTokens.push(...lcsDiffWords(tokA.slice(i, i + step), tokB.slice(i, i + step)));
-    }
-  }
+  const rawTokens = diffWordArrays(tokA, tokB);
 
   // Coalesce adjacent tokens of identical operation for compact rendering
   const tokens: DiffToken[] = [];
@@ -68,6 +56,68 @@ export function diffPageText(textA: string, textB: string, page: number): PageTe
   }
 
   return { page, tokens, insertions, deletions, changedNumbers };
+}
+
+function diffWordArrays(a: string[], b: string[], depth = 0): DiffToken[] {
+  const MAX_DP = 450;
+  let start = 0;
+  let endA = a.length;
+  let endB = b.length;
+  while (start < endA && start < endB && a[start] === b[start]) start++;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+
+  const prefix: DiffToken[] = a.slice(0, start).map(w => ({ op: "equal", text: w }));
+  const suffix: DiffToken[] = a.slice(endA).map(w => ({ op: "equal", text: w }));
+  const midA = a.slice(start, endA);
+  const midB = b.slice(start, endB);
+
+  if (midA.length === 0) return [...prefix, ...midB.map(w => ({ op: "insert" as const, text: w })), ...suffix];
+  if (midB.length === 0) return [...prefix, ...midA.map(w => ({ op: "delete" as const, text: w })), ...suffix];
+  if (midA.length <= MAX_DP && midB.length <= MAX_DP) {
+    return [...prefix, ...lcsDiffWords(midA, midB), ...suffix];
+  }
+
+  // Patience-style unique anchor partitioning avoids false diffs on paragraph insertions >450 words
+  if (depth < 8) {
+    const posA = new Map<string, number>();
+    const posB = new Map<string, number>();
+    for (let i = 0; i < midA.length; i++) {
+      const w = midA[i]!;
+      posA.set(w, posA.has(w) ? -1 : i);
+    }
+    for (let j = 0; j < midB.length; j++) {
+      const w = midB[j]!;
+      posB.set(w, posB.has(w) ? -1 : j);
+    }
+    let bestAnchor: { i: number; j: number; score: number } | null = null;
+    for (const [w, i] of posA.entries()) {
+      if (i < 0) continue;
+      const j = posB.get(w);
+      if (j === undefined || j < 0) continue;
+      const balance = Math.min(i, midA.length - 1 - i) + Math.min(j, midB.length - 1 - j);
+      if (!bestAnchor || balance > bestAnchor.score) {
+        bestAnchor = { i, j, score: balance };
+      }
+    }
+    if (bestAnchor) {
+      const left = diffWordArrays(midA.slice(0, bestAnchor.i), midB.slice(0, bestAnchor.j), depth + 1);
+      const right = diffWordArrays(midA.slice(bestAnchor.i + 1), midB.slice(bestAnchor.j + 1), depth + 1);
+      return [...prefix, ...left, { op: "equal", text: midA[bestAnchor.i]! }, ...right, ...suffix];
+    }
+  }
+
+  // Fallback bounded windowed diff only if no unique anchors exist
+  const out: DiffToken[] = [...prefix];
+  const step = 300;
+  const maxLen = Math.max(midA.length, midB.length);
+  for (let i = 0; i < maxLen; i += step) {
+    out.push(...lcsDiffWords(midA.slice(i, i + step), midB.slice(i, i + step)));
+  }
+  out.push(...suffix);
+  return out;
 }
 
 function lcsDiffWords(a: string[], b: string[]): DiffToken[] {

@@ -570,19 +570,21 @@ export async function applyWatermarkToPdf(
   pages.forEach((page, idx) => {
     if (!targetPages.has(idx + 1)) return;
     const cb = getEffectiveCropBox(page);
+    const pageRot = normalizeAngle(page.getRotation().angle);
+    const drawAngle = (angle + pageRot) % 360;
     const textW = fontBold.widthOfTextAtSize(text, fontSize);
     if (opts.tiled) {
       const stepX = Math.max(180, textW * 1.35);
       const stepY = Math.max(150, fontSize * 3.5);
       for (let x = cb.x + 20; x < cb.x + cb.width; x += stepX) {
         for (let y = cb.y + 40; y < cb.y + cb.height; y += stepY) {
-          page.drawText(text, { x, y, size: fontSize * 0.65, font: fontBold, color, opacity, rotate: degrees(angle) });
+          page.drawText(text, { x, y, size: fontSize * 0.65, font: fontBold, color, opacity, rotate: degrees(drawAngle) });
         }
       }
     } else {
       const cx = cb.x + cb.width / 2;
       const cy = cb.y + cb.height / 2;
-      const rad = (angle * Math.PI) / 180;
+      const rad = (drawAngle * Math.PI) / 180;
       page.drawText(text, {
         x: cx - (textW / 2) * Math.cos(rad),
         y: cy - (textW / 2) * Math.sin(rad),
@@ -590,7 +592,7 @@ export async function applyWatermarkToPdf(
         font: fontBold,
         color,
         opacity,
-        rotate: degrees(angle),
+        rotate: degrees(drawAngle),
       });
     }
   });
@@ -606,7 +608,7 @@ export async function applyHeaderFooterAndBates(
   opts: HeaderFooterBatesOptions
 ): Promise<Uint8Array> {
   const { pdfLib, pdfDoc } = await loadMutablePdf(sourceBytes);
-  const { StandardFonts, rgb } = pdfLib;
+  const { StandardFonts, degrees, rgb } = pdfLib;
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const pages = pdfDoc.getPages();
   const total = pages.length;
@@ -638,9 +640,12 @@ export async function applyHeaderFooterAndBates(
     if (opts.skipFirstPage && pageNum === 1) return;
 
     const cb = getEffectiveCropBox(page);
+    const pageRot = normalizeAngle(page.getRotation().angle);
+    const visW = pageRot % 180 !== 0 ? cb.height : cb.width;
+    const visH = pageRot % 180 !== 0 ? cb.width : cb.height;
     const marginX = 32;
-    const headerY = cb.y + cb.height - 22;
-    const footerY = cb.y + 14;
+    const headerNormY = Math.max(0.015, 22 / Math.max(1, visH));
+    const footerNormY = Math.min(0.985, 1 - 14 / Math.max(1, visH));
 
     const batesStr = hasBates
       ? sanitizeWinAnsi(
@@ -665,24 +670,25 @@ export async function applyHeaderFooterAndBates(
       else if (pos === "headerLeft") hL = hL ? `${batesStr}  ${hL}` : batesStr;
     }
 
-    const drawAligned = (txt: string, y: number, align: "left" | "center" | "right") => {
+    const drawAligned = (txt: string, normY: number, align: "left" | "center" | "right") => {
       if (!txt) return;
       const w = font.widthOfTextAtSize(txt, fontSize);
-      const x =
+      const visX =
         align === "left"
-          ? cb.x + marginX
+          ? marginX
           : align === "center"
-            ? cb.x + (cb.width - w) / 2
-            : cb.x + cb.width - marginX - w;
-      page.drawText(txt, { x, y, size: fontSize, font, color });
+            ? (visW - w) / 2
+            : visW - marginX - w;
+      const pt = canonicalToPdfUserPoint({ x: Math.max(0, Math.min(1, visX / Math.max(1, visW))), y: normY }, cb, pageRot);
+      page.drawText(txt, { x: pt.x, y: pt.y, size: fontSize, font, color, rotate: degrees(pageRot) });
     };
 
-    drawAligned(hL, headerY, "left");
-    drawAligned(hC, headerY, "center");
-    drawAligned(hR, headerY, "right");
-    drawAligned(fL, footerY, "left");
-    drawAligned(fC, footerY, "center");
-    drawAligned(fR, footerY, "right");
+    drawAligned(hL, headerNormY, "left");
+    drawAligned(hC, headerNormY, "center");
+    drawAligned(hR, headerNormY, "right");
+    drawAligned(fL, footerNormY, "left");
+    drawAligned(fC, footerNormY, "center");
+    drawAligned(fR, footerNormY, "right");
   });
 
   return await pdfDoc.save();
@@ -708,12 +714,22 @@ export async function cropPdfPages(
   pages.forEach((page, idx) => {
     if (!targetPages.has(idx + 1)) return;
     const cb = getEffectiveCropBox(page);
+    // Permute visual (top, bottom, left, right) margins into raw PDF user-space box for /Rotate 90/180/270
+    const rot = normalizeAngle(page.getRotation().angle);
+    let uLeft = leftF, uRight = rightF, uBottom = bottomF, uTop = topF;
+    if (rot === 90) {
+      uLeft = topF; uRight = bottomF; uBottom = leftF; uTop = rightF;
+    } else if (rot === 180) {
+      uLeft = rightF; uRight = leftF; uBottom = topF; uTop = bottomF;
+    } else if (rot === 270) {
+      uLeft = bottomF; uRight = topF; uBottom = rightF; uTop = leftF;
+    }
     const minW = Math.min(72, cb.width);
     const minH = Math.min(72, cb.height);
-    const newW = Math.max(minW, cb.width * (1 - leftF - rightF));
-    const newH = Math.max(minH, cb.height * (1 - topF - bottomF));
-    const newX = Math.min(cb.x + cb.width - newW, cb.x + cb.width * leftF);
-    const newY = Math.min(cb.y + cb.height - newH, cb.y + cb.height * bottomF);
+    const newW = Math.max(minW, cb.width * (1 - uLeft - uRight));
+    const newH = Math.max(minH, cb.height * (1 - uTop - uBottom));
+    const newX = Math.min(cb.x + cb.width - newW, cb.x + cb.width * uLeft);
+    const newY = Math.min(cb.y + cb.height - newH, cb.y + cb.height * uBottom);
     page.setCropBox(newX, newY, newW, newH);
   });
 
@@ -1020,17 +1036,30 @@ export async function optimizePdfDocument(
   stripMetadata = false
 ): Promise<PdfOptimizeResult> {
   const { pdfLib, pdfDoc: src } = await loadMutablePdf(sourceBytes);
-  const { PDFDocument } = pdfLib;
-  const out = await PDFDocument.create();
-  const copied = await out.copyPages(src, src.getPageIndices());
-  for (const p of copied) out.addPage(p);
+  const { PDFDocument, PDFName } = pdfLib;
+  const hasOutlinesOrForms =
+    src.catalog.has(PDFName.of("Outlines")) || src.catalog.has(PDFName.of("AcroForm"));
 
-  if (!stripMetadata) {
-    if (src.getTitle()) out.setTitle(src.getTitle()!);
-    if (src.getAuthor()) out.setAuthor(src.getAuthor()!);
-    if (src.getSubject()) out.setSubject(src.getSubject()!);
+  let out: Awaited<ReturnType<typeof PDFDocument.create>>;
+  if (hasOutlinesOrForms) {
+    // Preserve interactive AcroForms & /Outlines TOC in-place while still compacting via PDF 1.5 object streams
+    out = src;
+    if (stripMetadata) stripAllMetadataDeep(out, pdfLib);
   } else {
-    stripAllMetadataDeep(out, pdfLib);
+    out = await PDFDocument.create();
+    const copied = await out.copyPages(src, src.getPageIndices());
+    for (const p of copied) out.addPage(p);
+
+    if (!stripMetadata) {
+      if (src.getTitle()) out.setTitle(src.getTitle()!);
+      if (src.getAuthor()) out.setAuthor(src.getAuthor()!);
+      if (src.getSubject()) out.setSubject(src.getSubject()!);
+      if (src.getKeywords()) out.setKeywords([src.getKeywords()!]);
+      if (src.getCreator()) out.setCreator(src.getCreator()!);
+      if (src.getProducer()) out.setProducer(src.getProducer()!);
+    } else {
+      stripAllMetadataDeep(out, pdfLib);
+    }
   }
 
   const bytes = await out.save({ useObjectStreams: true, addDefaultPage: false });

@@ -272,4 +272,81 @@ final class StressTortureTests: XCTestCase {
         XCTAssertTrue(PDFProEngine.extractReferences(data: Data()).isEmpty)
         XCTAssertEqual(PDFProEngine.computeDocumentStats(data: Data("not a pdf".utf8)).pageCount, 0)
     }
+
+    func testSharedGoldenVectorsJSONMatchesSwiftCore() throws {
+        let thisFile = URL(fileURLWithPath: #filePath)
+        let repoRoot = thisFile
+            .deletingLastPathComponent() // ScientificaCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // ScientificaCore
+            .deletingLastPathComponent() // Packages
+            .deletingLastPathComponent() // Scientifica root
+        let goldenURL = repoRoot.appendingPathComponent("Tests/golden_vectors.json")
+        let data = try Data(contentsOf: goldenURL)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        // 1. Welch t
+        let wt = try XCTUnwrap(obj["welch_t"] as? [String: Any])
+        let wa = try XCTUnwrap(wt["a"] as? [Double])
+        let wb = try XCTUnwrap(wt["b"] as? [Double])
+        let wTol = try XCTUnwrap(wt["tol"] as? Double)
+        let wRes = try XCTUnwrap(StatsWorkbench.welchTTest(groupA: wa, groupB: wb))
+        XCTAssertEqual(wRes.welchT, try XCTUnwrap(wt["expected_t"] as? Double), accuracy: wTol)
+        XCTAssertEqual(wRes.degreesOfFreedom, try XCTUnwrap(wt["expected_df"] as? Double), accuracy: wTol)
+        XCTAssertLessThan(wRes.twoTailedPValue, try XCTUnwrap(wt["expected_p_max"] as? Double))
+
+        // 2. Fisher 2x2 small-p (42, 8, 6, 94)
+        let f2 = try XCTUnwrap(obj["fisher_2x2_small_p"] as? [String: Any])
+        let c2 = try XCTUnwrap(AdvancedBiostatisticsEngine.contingency2x2Exact(
+            a: try XCTUnwrap(f2["a"] as? Int),
+            b: try XCTUnwrap(f2["b"] as? Int),
+            c: try XCTUnwrap(f2["c"] as? Int),
+            d: try XCTUnwrap(f2["d"] as? Int)
+        ))
+        XCTAssertEqual(c2.oddsRatio, try XCTUnwrap(f2["expected_or"] as? Double), accuracy: 1e-4)
+        XCTAssertLessThan(c2.fisherExactP, try XCTUnwrap(f2["expected_p_max"] as? Double))
+
+        // 3. DNA short & long Tm
+        let ds = try XCTUnwrap(obj["dna_short_oligo"] as? [String: Any])
+        let dsRes = try XCTUnwrap(BioinformaticsEngine.analyzeDNA(try XCTUnwrap(ds["sequence"] as? String)))
+        XCTAssertEqual(dsRes.length, try XCTUnwrap(ds["expected_length"] as? Int))
+        XCTAssertEqual(dsRes.saltAdjustedTmC, try XCTUnwrap(ds["expected_salt_tm_c"] as? Double), accuracy: try XCTUnwrap(ds["tol"] as? Double))
+
+        let dl = try XCTUnwrap(obj["dna_long_oligo"] as? [String: Any])
+        let dlRes = try XCTUnwrap(BioinformaticsEngine.analyzeDNA(try XCTUnwrap(dl["sequence"] as? String)))
+        XCTAssertEqual(dlRes.length, try XCTUnwrap(dl["expected_length"] as? Int))
+        XCTAssertEqual(dlRes.saltAdjustedTmC, try XCTUnwrap(dl["expected_salt_tm_c"] as? Double), accuracy: try XCTUnwrap(dl["tol"] as? Double))
+
+        // 4. GRIM & GRIMMER
+        for item in try XCTUnwrap(obj["grim_cases"] as? [[String: Any]]) {
+            let r = try XCTUnwrap(ResearchIntegrityEngine.grimTest(
+                reportedMean: try XCTUnwrap(item["mean"] as? Double),
+                sampleSize: try XCTUnwrap(item["n"] as? Int),
+                decimalPlaces: try XCTUnwrap(item["decimals"] as? Int)
+            ))
+            XCTAssertEqual(r.isPossible, try XCTUnwrap(item["expected_possible"] as? Bool))
+        }
+        for item in try XCTUnwrap(obj["grimmer_cases"] as? [[String: Any]]) {
+            let r = ResearchIntegrityEngine.grimmerTest(
+                mean: try XCTUnwrap(item["mean"] as? Double),
+                sd: try XCTUnwrap(item["sd"] as? Double),
+                sampleSize: try XCTUnwrap(item["n"] as? Int),
+                meanDecimals: try XCTUnwrap(item["mean_decimals"] as? Int),
+                sdDecimals: try XCTUnwrap(item["sd_decimals"] as? Int)
+            )
+            XCTAssertEqual(r.passed, try XCTUnwrap(item["expected_passed"] as? Bool))
+        }
+
+        // 5. VRAM 14B 8K parity
+        let vr = try XCTUnwrap(obj["vram_14b_8k"] as? [String: Any])
+        let vrRes = try XCTUnwrap(MLAndInfoTheoryEngine.estimateTransformerVRAM(
+            parametersBillions: try XCTUnwrap(vr["params_b"] as? Double),
+            bytesPerWeight: try XCTUnwrap(vr["bytes_per_weight"] as? Double),
+            contextLength: try XCTUnwrap(vr["ctx"] as? Int)
+        ))
+        let vTol = try XCTUnwrap(vr["tol"] as? Double)
+        XCTAssertEqual(vrRes.weightsGB, try XCTUnwrap(vr["expected_weights_gb"] as? Double), accuracy: vTol)
+        XCTAssertEqual(vrRes.kvCacheGB, try XCTUnwrap(vr["expected_kv_gb"] as? Double), accuracy: vTol)
+        XCTAssertEqual(vrRes.totalInferenceGB, try XCTUnwrap(vr["expected_inf_gb"] as? Double), accuracy: vTol)
+    }
 }

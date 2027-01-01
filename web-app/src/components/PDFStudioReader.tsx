@@ -1101,24 +1101,33 @@ export function PDFStudioReader({
     [numPages, scrollMode]
   );
 
+  const navBackRef = useRef(navBackStack);
+  navBackRef.current = navBackStack;
+  const navForwardRef = useRef(navForwardStack);
+  navForwardRef.current = navForwardStack;
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  const undoStackRef = useRef(undoStack);
+  undoStackRef.current = undoStack;
+  const redoStackRef = useRef(redoStack);
+  redoStackRef.current = redoStack;
+
   const navigateBack = useCallback(() => {
-    setNavBackStack(stack => {
-      if (stack.length === 0) return stack;
-      const target = stack[stack.length - 1]!;
-      setNavForwardStack(f => [...f.slice(-24), currentPageRef.current]);
-      goToPage(target, false);
-      return stack.slice(0, -1);
-    });
+    const stack = navBackRef.current;
+    if (stack.length === 0) return;
+    const target = stack[stack.length - 1]!;
+    setNavBackStack(stack.slice(0, -1));
+    setNavForwardStack(f => [...f.slice(-24), currentPageRef.current]);
+    goToPage(target, false);
   }, [goToPage]);
 
   const navigateForward = useCallback(() => {
-    setNavForwardStack(stack => {
-      if (stack.length === 0) return stack;
-      const target = stack[stack.length - 1]!;
-      setNavBackStack(b => [...b.slice(-24), currentPageRef.current]);
-      goToPage(target, false);
-      return stack.slice(0, -1);
-    });
+    const stack = navForwardRef.current;
+    if (stack.length === 0) return;
+    const target = stack[stack.length - 1]!;
+    setNavForwardStack(stack.slice(0, -1));
+    setNavBackStack(b => [...b.slice(-24), currentPageRef.current]);
+    goToPage(target, false);
   }, [goToPage]);
 
   // P1 FIX: Respect jumpToPage prop cleanly in continuous scroll mode via goToPage and consume!
@@ -1136,16 +1145,15 @@ export function PDFStudioReader({
     [currentPage, goToPage, spreadMode, scrollMode]
   );
 
-  // Persistent On-Page Annotation CRUD + Undo / Redo + Bookmarks + Export Annotated PDF
+  // Persistent On-Page Annotation CRUD + StrictMode-safe Undo / Redo + Highlight Sidebar Sync
   const commitAnnotations = useCallback(
     (updater: (prev: PageAnnotation[]) => PageAnnotation[]) => {
-      setAnnotations(prev => {
-        const next = updater(prev);
-        setUndoStack(stack => [...stack.slice(-39), prev]);
-        setRedoStack([]);
-        savePageAnnotations(publication.id, next);
-        return next;
-      });
+      const prev = annotationsRef.current;
+      const next = updater(prev);
+      setUndoStack(stack => [...stack.slice(-39), prev]);
+      setRedoStack([]);
+      setAnnotations(next);
+      savePageAnnotations(publication.id, next);
     },
     [publication.id]
   );
@@ -1174,31 +1182,55 @@ export function PDFStudioReader({
     [commitAnnotations, highlights, onDeleteHighlight]
   );
 
+  const syncHighlightSidebarDiff = useCallback(
+    (fromList: PageAnnotation[], toList: PageAnnotation[]) => {
+      const fromIds = new Set(fromList.filter(a => a.kind === "highlight").map(a => a.id));
+      const toIds = new Set(toList.filter(a => a.kind === "highlight").map(a => a.id));
+      for (const id of fromIds) {
+        if (!toIds.has(id) && highlights.some(h => h.id === id)) {
+          onDeleteHighlight(id);
+        }
+      }
+      for (const ann of toList) {
+        if (ann.kind === "highlight" && !fromIds.has(ann.id) && !highlights.some(h => h.id === ann.id)) {
+          onAddHighlight({
+            id: ann.id,
+            publicationID: publication.id,
+            pageNumber: ann.page,
+            color: ann.color,
+            quote: ann.quote || "",
+            note: "",
+            createdAt: ann.createdAt,
+          });
+        }
+      }
+    },
+    [highlights, onAddHighlight, onDeleteHighlight, publication.id]
+  );
+
   const handleUndo = useCallback(() => {
-    setUndoStack(stack => {
-      if (stack.length === 0) return stack;
-      const previous = stack[stack.length - 1]!;
-      setAnnotations(curr => {
-        setRedoStack(r => [...r.slice(-39), curr]);
-        savePageAnnotations(publication.id, previous);
-        return previous;
-      });
-      return stack.slice(0, -1);
-    });
-  }, [publication.id]);
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1]!;
+    const curr = annotationsRef.current;
+    setUndoStack(stack.slice(0, -1));
+    setRedoStack(r => [...r.slice(-39), curr]);
+    setAnnotations(previous);
+    savePageAnnotations(publication.id, previous);
+    syncHighlightSidebarDiff(curr, previous);
+  }, [publication.id, syncHighlightSidebarDiff]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack(stack => {
-      if (stack.length === 0) return stack;
-      const next = stack[stack.length - 1]!;
-      setAnnotations(curr => {
-        setUndoStack(u => [...u.slice(-39), curr]);
-        savePageAnnotations(publication.id, next);
-        return next;
-      });
-      return stack.slice(0, -1);
-    });
-  }, [publication.id]);
+    const stack = redoStackRef.current;
+    if (stack.length === 0) return;
+    const next = stack[stack.length - 1]!;
+    const curr = annotationsRef.current;
+    setRedoStack(stack.slice(0, -1));
+    setUndoStack(u => [...u.slice(-39), curr]);
+    setAnnotations(next);
+    savePageAnnotations(publication.id, next);
+    syncHighlightSidebarDiff(curr, next);
+  }, [publication.id, syncHighlightSidebarDiff]);
 
   const handleAddBookmark = useCallback(
     (page: number, label: string) => {
@@ -1698,10 +1730,10 @@ export function PDFStudioReader({
     const rawQ = searchQuery.trim();
     if (!rawQ || extractedPages.length === 0) return [];
     const escaped = rawQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-    const pattern = searchWholeWord ? `\\b${escaped}\\b` : escaped;
+    const pattern = searchWholeWord ? `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])` : escaped;
     let re: RegExp;
     try {
-      re = new RegExp(pattern, searchCaseSensitive ? "g" : "gi");
+      re = new RegExp(pattern, searchCaseSensitive ? "gu" : "giu");
     } catch {
       return [];
     }
@@ -1724,16 +1756,16 @@ export function PDFStudioReader({
       const end = Math.min(entry.text.length, idx + matchLen + 74);
       const prefix = start > 0 ? "…" : "";
       const suffix = end < entry.text.length ? "…" : "";
-      const rawSnippet = entry.text.slice(start, end).replace(/\s+/g, " ");
-      const relativeMatch = searchCaseSensitive
-        ? rawSnippet.indexOf(first[0])
-        : rawSnippet.toLowerCase().indexOf(first[0].toLowerCase());
+      const beforeSlice = entry.text.slice(start, idx).replace(/\s+/g, " ");
+      const matchedSlice = first[0].replace(/\s+/g, " ");
+      const afterSlice = entry.text.slice(idx + matchLen, end).replace(/\s+/g, " ");
+      const snippet = `${prefix}${beforeSlice}${matchedSlice}${afterSlice}${suffix}`;
 
       hits.push({
         page: entry.page,
-        snippet: `${prefix}${rawSnippet}${suffix}`,
-        matchIndex: relativeMatch >= 0 ? relativeMatch + prefix.length : -1,
-        matchLength: matchLen,
+        snippet,
+        matchIndex: prefix.length + beforeSlice.length,
+        matchLength: matchedSlice.length,
         occurrencesOnPage: count,
       });
     }

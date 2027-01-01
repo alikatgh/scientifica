@@ -1348,12 +1348,12 @@ pub fn contingency_2x2_exact(a: u64, b: u64, c: u64, d: u64) -> Option<Contingen
     let hi = r1.min(c1);
     let fisher_exact_p = if hi >= lo && (hi - lo) <= 100_000 {
         let log_den = log_choose_u64(total_n, c1);
-        let p_obs = (log_choose_u64(r1, a) + log_choose_u64(r2, c1 - a) - log_den).exp();
+        let log_p_obs = log_choose_u64(r1, a) + log_choose_u64(r2, c1 - a) - log_den;
         let mut p_sum = 0.0f64;
         for k in lo..=hi {
-            let pk = (log_choose_u64(r1, k) + log_choose_u64(r2, c1 - k) - log_den).exp();
-            if pk <= p_obs * (1.0 + 1e-12) + 1e-15 {
-                p_sum += pk;
+            let log_pk = log_choose_u64(r1, k) + log_choose_u64(r2, c1 - k) - log_den;
+            if log_pk <= log_p_obs + 1e-12 {
+                p_sum += log_pk.exp();
             }
         }
         p_sum.clamp(0.0, 1.0)

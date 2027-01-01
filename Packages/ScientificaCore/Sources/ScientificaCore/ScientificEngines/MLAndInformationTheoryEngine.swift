@@ -86,7 +86,7 @@ public enum MLAndInfoTheoryEngine {
         // 2 (K + V) * layers * kvHeads * headDim * seq * batch * bytes
         let kvBytes = 2.0 * Double(numLayers) * Double(kvHeads) * Double(headDim) * Double(contextLength) * Double(batchSize) * kvBytesPerElem
         let kvGB = kvBytes / 1_073_741_824.0
-        let actGB = max(0.5, weightsGB * 0.12 + kvGB * 0.15)
+        let actGB = max(0.5, weightsGB * 0.12)
         let totalInf = weightsGB + kvGB + actGB
         // QLoRA/LoRA: base weights + ~18% adapter/optimizer/activation buffer
         let loraGB = weightsGB + kvGB + max(2.0, parametersBillions * 0.28)

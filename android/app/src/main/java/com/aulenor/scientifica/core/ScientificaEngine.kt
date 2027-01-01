@@ -908,11 +908,11 @@ object ScientificaEngine {
         val hi = min(r1, c1)
         val fisherP = if (hi >= lo && (hi - lo) <= 100_000) {
             val logDen = logChoose(totalN, c1)
-            val pObs = exp(logChoose(r1, a) + logChoose(r2, c1 - a) - logDen)
+            val logPObs = logChoose(r1, a) + logChoose(r2, c1 - a) - logDen
             var sum = 0.0
             for (k in lo..hi) {
-                val pk = exp(logChoose(r1, k) + logChoose(r2, c1 - k) - logDen)
-                if (pk <= pObs * (1.0 + 1e-12) + 1e-15) sum += pk
+                val logPk = logChoose(r1, k) + logChoose(r2, c1 - k) - logDen
+                if (logPk <= logPObs + 1e-12) sum += exp(logPk)
             }
             sum.coerceIn(0.0, 1.0)
         } else chi2PP

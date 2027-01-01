@@ -79,6 +79,11 @@ function OrganizerPageThumb({
           // ignore
         }
       }
+      const c = canvasRef.current;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
     };
   }, [doc, sourcePage, rotateDelta]);
 

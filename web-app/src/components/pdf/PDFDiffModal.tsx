@@ -53,24 +53,32 @@ export function PDFDiffModal({
   const handleLoadRevised = async (file: File | null | undefined) => {
     if (!file) return;
     setLoading(true);
+    let prevTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     try {
-      if (revisedTaskRef.current) {
-        revisedTaskRef.current.destroy().catch(() => {});
-        revisedTaskRef.current = null;
-      }
       const buf = new Uint8Array(await file.arrayBuffer());
       const task = pdfjsLib.getDocument({ data: buf });
-      revisedTaskRef.current = task;
       const doc = await task.promise;
+      prevTask = revisedTaskRef.current;
+      revisedTaskRef.current = task;
+      if (prevTask) prevTask.destroy().catch(() => {});
       setRevisedDoc(doc);
       setRevisedName(file.name);
       setPage(1);
 
-      // Extract revised page text and run semantic diff across all pages
+      // Extract revised page text and run semantic diff across all pages (extracting v1 on demand if pending)
       const total = Math.max(baseDoc.numPages, doc.numPages);
       const results: PageTextDiffResult[] = [];
       for (let p = 1; p <= total; p++) {
-        const textA = baseExtractedPages.find(x => x.page === p)?.text ?? "";
+        let textA = baseExtractedPages.find(x => x.page === p)?.text ?? "";
+        if (!textA && p <= baseDoc.numPages) {
+          const pgA = await baseDoc.getPage(p);
+          const tcA = await pgA.getTextContent();
+          textA = tcA.items
+            .map(it => ("str" in it && typeof it.str === "string" ? it.str : ""))
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+        }
         let textB = "";
         if (p <= doc.numPages) {
           const pg = await doc.getPage(p);
@@ -98,6 +106,8 @@ export function PDFDiffModal({
     let cancelled = false;
 
     (async () => {
+      let cA: HTMLCanvasElement | null = null;
+      let cB: HTMLCanvasElement | null = null;
       try {
         const scale = 1.25;
         const renderToCanvas = async (d: PDFDocumentProxy, p: number) => {
@@ -121,7 +131,7 @@ export function PDFDiffModal({
           return c;
         };
 
-        const [cA, cB] = await Promise.all([renderToCanvas(baseDoc, page), renderToCanvas(revisedDoc, page)]);
+        [cA, cB] = await Promise.all([renderToCanvas(baseDoc, page), renderToCanvas(revisedDoc, page)]);
         if (cancelled) return;
 
         const w = Math.max(cA.width, cB.width);
@@ -130,11 +140,16 @@ export function PDFDiffModal({
           const tmp = document.createElement("canvas");
           tmp.width = w;
           tmp.height = h;
-          const ctx = tmp.getContext("2d")!;
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(src, 0, 0);
-          return ctx.getImageData(0, 0, w, h);
+          try {
+            const ctx = tmp.getContext("2d")!;
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(src, 0, 0);
+            return ctx.getImageData(0, 0, w, h);
+          } finally {
+            tmp.width = 0;
+            tmp.height = 0;
+          }
         };
 
         const dataA = norm(cA);
@@ -148,11 +163,17 @@ export function PDFDiffModal({
         const stats = computeVisualPixelDiff(dataA.data, dataB.data, outImg.data);
         outCtx.putImageData(outImg, 0, 0);
         setChangePct(stats.changePercent);
-
-        cA.width = 0;
-        cB.width = 0;
       } catch {
         // ignore render error
+      } finally {
+        if (cA) {
+          cA.width = 0;
+          cA.height = 0;
+        }
+        if (cB) {
+          cB.width = 0;
+          cB.height = 0;
+        }
       }
     })();
 

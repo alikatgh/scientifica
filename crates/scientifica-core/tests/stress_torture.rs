@@ -469,3 +469,68 @@ fn cross_runtime_golden_biostats_parity_and_degenerate_edge_cases() {
     assert!(scientifica_core::pdf_pro::extract_pdf_references(b"").is_err());
     assert!(scientifica_core::pdf_pro::compute_pdf_stats(b"not a pdf").is_err());
 }
+
+#[test]
+fn shared_golden_vectors_json_matches_rust_core() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let golden_path = manifest_dir.join("../../Tests/golden_vectors.json");
+    let raw = fs::read_to_string(&golden_path).expect("read Tests/golden_vectors.json");
+    let v: serde_json::Value = serde_json::from_str(&raw).expect("parse golden_vectors.json");
+
+    // 1. Welch t
+    let a: Vec<f64> = v["welch_t"]["a"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    let b: Vec<f64> = v["welch_t"]["b"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    let tol = v["welch_t"]["tol"].as_f64().unwrap();
+    let w = welch_t_test(&a, &b).expect("welch");
+    assert!((w.t - v["welch_t"]["expected_t"].as_f64().unwrap()).abs() < tol);
+    assert!((w.df - v["welch_t"]["expected_df"].as_f64().unwrap()).abs() < tol);
+    assert!(w.p_two_tailed < v["welch_t"]["expected_p_max"].as_f64().unwrap());
+
+    // 2. Fisher 2x2 small-p (42, 8, 6, 94)
+    let f2 = scientifica_core::biostats::contingency_2x2_exact(
+        v["fisher_2x2_small_p"]["a"].as_u64().unwrap(),
+        v["fisher_2x2_small_p"]["b"].as_u64().unwrap(),
+        v["fisher_2x2_small_p"]["c"].as_u64().unwrap(),
+        v["fisher_2x2_small_p"]["d"].as_u64().unwrap(),
+    ).expect("fisher");
+    assert!((f2.odds_ratio - v["fisher_2x2_small_p"]["expected_or"].as_f64().unwrap()).abs() < 1e-4);
+    assert!(f2.fisher_exact_p < v["fisher_2x2_small_p"]["expected_p_max"].as_f64().unwrap());
+
+    // 3. DNA short (<14 bp Wallace) & long (>=14 bp salt-adjusted) Tm
+    let ds = dna_summary(v["dna_short_oligo"]["sequence"].as_str().unwrap()).expect("dna short");
+    assert_eq!(ds.length_bp, v["dna_short_oligo"]["expected_length"].as_u64().unwrap() as usize);
+    assert!((ds.salt_tm_celsius - v["dna_short_oligo"]["expected_salt_tm_c"].as_f64().unwrap()).abs() < v["dna_short_oligo"]["tol"].as_f64().unwrap());
+
+    let dl = dna_summary(v["dna_long_oligo"]["sequence"].as_str().unwrap()).expect("dna long");
+    assert_eq!(dl.length_bp, v["dna_long_oligo"]["expected_length"].as_u64().unwrap() as usize);
+    assert!((dl.salt_tm_celsius - v["dna_long_oligo"]["expected_salt_tm_c"].as_f64().unwrap()).abs() < v["dna_long_oligo"]["tol"].as_f64().unwrap());
+
+    // 4. GRIM, GRIMMER & statcheck
+    for c in v["grim_cases"].as_array().unwrap() {
+        let (ok, _) = grim_test(
+            c["mean"].as_f64().unwrap(),
+            c["n"].as_u64().unwrap() as usize,
+            c["decimals"].as_u64().unwrap() as u32,
+        );
+        assert_eq!(ok, c["expected_possible"].as_bool().unwrap());
+    }
+    for c in v["grimmer_cases"].as_array().unwrap() {
+        let r = scientifica_core::manuscript::grimmer_test(
+            c["mean"].as_f64().unwrap(),
+            c["sd"].as_f64().unwrap(),
+            c["n"].as_u64().unwrap() as usize,
+            c["mean_decimals"].as_u64().unwrap() as u32,
+            c["sd_decimals"].as_u64().unwrap() as u32,
+            true,
+        );
+        assert_eq!(r.passed, c["expected_passed"].as_bool().unwrap());
+    }
+    for c in v["statcheck_cases"].as_array().unwrap() {
+        let findings = scientifica_core::manuscript::statcheck_text(c["text"].as_str().unwrap());
+        assert!(!findings.is_empty());
+        let is_cons = findings[0].status == scientifica_core::manuscript::StatCheckStatus::Consistent;
+        let is_dec = findings[0].status == scientifica_core::manuscript::StatCheckStatus::DecisionError;
+        assert_eq!(is_cons, c["expected_consistent"].as_bool().unwrap());
+        assert_eq!(is_dec, c["expected_decision_error"].as_bool().unwrap());
+    }
+}

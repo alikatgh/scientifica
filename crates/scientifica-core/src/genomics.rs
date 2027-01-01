@@ -81,7 +81,13 @@ pub fn translate_codon(codon: &str) -> Option<(&'static str, &'static str)> {
 }
 
 pub fn dna_summary(raw: &str) -> Option<DnaSummary> {
-    let seq: String = raw
+    // Strip FASTA header lines starting with '>' so header letters (A/C/G/T) are never counted as bases
+    let body: String = raw
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('>'))
+        .collect::<Vec<_>>()
+        .join("");
+    let seq: String = body
         .to_uppercase()
         .replace('U', "T")
         .chars()

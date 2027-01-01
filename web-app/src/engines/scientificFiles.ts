@@ -235,28 +235,68 @@ function parseDelimitedLine(line: string, delim: string): string[] {
   return out;
 }
 
+function parseRfc4180Rows(text: string, delim: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delim && !inQuotes) {
+      row.push(cur.trim());
+      cur = "";
+    } else if ((ch === "\n" || ch === "\r") && !inQuotes) {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cur.trim());
+      if (row.some(cell => cell.length > 0)) rows.push(row);
+      row = [];
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  row.push(cur.trim());
+  if (row.some(cell => cell.length > 0)) rows.push(row);
+  return rows;
+}
+
 export function parseTabularText(text: string, ext: string): TabularData {
-  const lines = text
-    .split(/\r?\n/)
-    .map(l => l.trimEnd())
-    .filter(l => l.trim().length > 0);
-  if (lines.length === 0) {
+  const cleaned = text.replace(/^\uFEFF/, "").trim();
+  if (!cleaned) {
     return { delimiter: ",", headers: [], rows: [], rowCount: 0, colCount: 0, numericSummaries: [] };
   }
   let delim = ext === "tsv" ? "\t" : ",";
   if (ext !== "tsv") {
-    const first = lines[0];
-    const tabs = (first.match(/\t/g) || []).length;
-    const commas = (first.match(/,/g) || []).length;
-    const semis = (first.match(/;/g) || []).length;
+    let tabs = 0, commas = 0, semis = 0, inQ = false;
+    for (let i = 0; i < cleaned.length; i++) {
+      const ch = cleaned[i]!;
+      if (ch === '"') inQ = !inQ;
+      else if ((ch === "\n" || ch === "\r") && !inQ) break;
+      else if (!inQ) {
+        if (ch === "\t") tabs++;
+        else if (ch === ",") commas++;
+        else if (ch === ";") semis++;
+      }
+    }
     if (tabs > commas && tabs > semis) delim = "\t";
     else if (semis > commas) delim = ";";
   }
-  const headers = parseDelimitedLine(lines[0], delim);
+  const allRows = parseRfc4180Rows(cleaned, delim);
+  if (allRows.length === 0) {
+    return { delimiter: delim, headers: [], rows: [], rowCount: 0, colCount: 0, numericSummaries: [] };
+  }
+  const headers = allRows[0]!;
   const rows: string[][] = [];
   const numericCols: number[][] = headers.map(() => []);
-  for (let i = 1; i < lines.length; i++) {
-    const cols = parseDelimitedLine(lines[i], delim);
+  for (let i = 1; i < allRows.length; i++) {
+    const cols = allRows[i]!;
     if (rows.length < 500) rows.push(cols);
     for (let c = 0; c < headers.length; c++) {
       let raw = (cols[c] ?? "").trim();
@@ -299,7 +339,7 @@ export function parseTabularText(text: string, ext: string): TabularData {
     delimiter: delim === "\t" ? "TAB" : delim,
     headers,
     rows,
-    rowCount: Math.max(0, lines.length - 1),
+    rowCount: Math.max(0, allRows.length - 1),
     colCount: headers.length,
     numericSummaries,
   };
@@ -435,34 +475,46 @@ export function parseFastaText(text: string): SequenceRecord[] {
 export function parseFastqText(text: string): SequenceRecord[] {
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const records: SequenceRecord[] = [];
-  for (let i = 0; i + 3 < lines.length; ) {
-    if (lines[i].startsWith("@") && lines[i + 2].startsWith("+")) {
-      const rest = lines[i].slice(1).trim();
-      const spaceIdx = rest.search(/\s/);
-      const id = spaceIdx >= 0 ? rest.slice(0, spaceIdx) : rest;
-      const description = spaceIdx >= 0 ? rest.slice(spaceIdx + 1).trim() : "";
-      const seq = lines[i + 1].toUpperCase();
-      const qual = lines[i + 3];
-      const phreds = Array.from(qual).map(c => Math.max(0, c.charCodeAt(0) - 33));
-      const meanPhred = phreds.length
-        ? Math.round((phreds.reduce((a, b) => a + b, 0) / phreds.length) * 100) / 100
-        : undefined;
-      const q30Percent = phreds.length
-        ? Math.round((phreds.filter(q => q >= 30).length / phreds.length) * 10000) / 100
-        : undefined;
-      records.push({
-        id,
-        description,
-        sequence: seq,
-        length: seq.length,
-        meanPhred,
-        q30Percent,
-        ...classifySeq(seq),
-      });
-      i += 4;
-    } else {
-      i += 1;
+  let i = 0;
+  while (i < lines.length) {
+    if (!lines[i]!.startsWith("@")) {
+      i++;
+      continue;
     }
+    const rest = lines[i]!.slice(1).trim();
+    const spaceIdx = rest.search(/\s/);
+    const id = spaceIdx >= 0 ? rest.slice(0, spaceIdx) : rest;
+    const description = spaceIdx >= 0 ? rest.slice(spaceIdx + 1).trim() : "";
+    i++;
+    let seq = "";
+    while (i < lines.length && !lines[i]!.startsWith("+")) {
+      seq += lines[i]!.toUpperCase();
+      i++;
+    }
+    if (i >= lines.length || !lines[i]!.startsWith("+")) break;
+    i++;
+    let qual = "";
+    while (i < lines.length && qual.length < seq.length) {
+      qual += lines[i]!;
+      i++;
+    }
+    if (!seq) continue;
+    const phreds = Array.from(qual.slice(0, seq.length)).map(c => Math.max(0, c.charCodeAt(0) - 33));
+    const meanPhred = phreds.length
+      ? Math.round((phreds.reduce((a, b) => a + b, 0) / phreds.length) * 100) / 100
+      : undefined;
+    const q30Percent = phreds.length
+      ? Math.round((phreds.filter(q => q >= 30).length / phreds.length) * 10000) / 100
+      : undefined;
+    records.push({
+      id,
+      description,
+      sequence: seq,
+      length: seq.length,
+      meanPhred,
+      q30Percent,
+      ...classifySeq(seq),
+    });
   }
   return records;
 }
@@ -478,9 +530,16 @@ export function parsePdbOrCifText(text: string, isCif: boolean): StructureData {
   const residues = new Set<string>();
   const ligands = new Set<string>();
   const backbonePoints: StructureAtomPoint[] = [];
+  let seenEndModel = false;
+  const cifCols: string[] = [];
+  let inAtomSiteLoop = false;
 
   for (const line of text.split(/\r?\n/)) {
     if (!isCif) {
+      if (line.startsWith("ENDMDL")) {
+        seenEndModel = true;
+        continue;
+      }
       if (line.startsWith("TITLE")) {
         const part = line.slice(10).trim();
         if (part) titleParts.push(part);
@@ -490,14 +549,17 @@ export function parsePdbOrCifText(text: string, isCif: boolean): StructureData {
         const after = line.split("RESOLUTION.")[1] || "";
         const m = after.match(/(\d+(?:\.\d+)?)/);
         if (m) resolution = Number(m[1]);
-      } else if (line.startsWith("ATOM  ")) {
+      } else if (line.startsWith("ATOM  ") && !seenEndModel) {
+        const altLoc = line.slice(16, 17);
+        if (altLoc && altLoc !== " " && altLoc !== "A") continue;
         atomCount++;
         const atomName = line.slice(12, 16).trim();
         const resName = line.slice(17, 20).trim();
         const chain = line.slice(21, 22).trim() || "A";
         const resSeq = line.slice(22, 26).trim();
+        const iCode = line.slice(26, 27).trim();
         chains.add(chain);
-        residues.add(`${chain}:${resSeq}`);
+        residues.add(`${chain}:${resSeq}${iCode}`);
         if (atomName === "CA" && backbonePoints.length < 1200) {
           const x = Number(line.slice(30, 38).trim());
           const y = Number(line.slice(38, 46).trim());
@@ -506,7 +568,7 @@ export function parsePdbOrCifText(text: string, isCif: boolean): StructureData {
             backbonePoints.push({ x, y, z, chain, resName });
           }
         }
-      } else if (line.startsWith("HETATM")) {
+      } else if (line.startsWith("HETATM") && !seenEndModel) {
         atomCount++;
         const res = line.slice(17, 20).trim();
         if (res && res !== "HOH" && res !== "WAT") ligands.add(res);
@@ -517,7 +579,13 @@ export function parsePdbOrCifText(text: string, isCif: boolean): StructureData {
       }
     } else {
       const t = line.trim();
-      if (t.startsWith("_struct.title")) {
+      if (t === "loop_") {
+        cifCols.length = 0;
+        inAtomSiteLoop = false;
+      } else if (t.startsWith("_atom_site.")) {
+        inAtomSiteLoop = true;
+        cifCols.push(t.split(/\s+/)[0]!);
+      } else if (t.startsWith("_struct.title")) {
         titleParts.push(t.replace("_struct.title", "").trim().replace(/^['"]|['"]$/g, ""));
       } else if (t.startsWith("_exptl.method")) {
         method = t.replace("_exptl.method", "").trim().replace(/^['"]|['"]$/g, "");
@@ -525,20 +593,38 @@ export function parsePdbOrCifText(text: string, isCif: boolean): StructureData {
         const v = Number(t.split(/\s+/)[1]);
         if (Number.isFinite(v)) resolution = v;
       } else if (t.startsWith("ATOM ") || t.startsWith("HETATM ")) {
-        atomCount++;
         const cols = t.split(/\s+/);
-        if (cols.length >= 13) {
-          const atomName = cols[3];
-          const resName = cols[5];
-          const chain = cols[6];
-          const resSeq = cols[8];
+        const colIdx = (name: string, fallback: number) => {
+          if (!inAtomSiteLoop || cifCols.length === 0) return fallback;
+          const idx = cifCols.indexOf(name);
+          return idx >= 0 ? idx : fallback;
+        };
+        const modelIdx = inAtomSiteLoop ? cifCols.indexOf("_atom_site.pdbx_PDB_model_num") : -1;
+        if (modelIdx >= 0 && cols[modelIdx] && cols[modelIdx] !== "1") continue;
+        const altIdx = inAtomSiteLoop ? cifCols.indexOf("_atom_site.label_alt_id") : -1;
+        if (altIdx >= 0 && cols[altIdx] && cols[altIdx] !== "." && cols[altIdx] !== "?" && cols[altIdx] !== "A") continue;
+
+        const iAtom = colIdx("_atom_site.label_atom_id", 3);
+        const iRes = colIdx("_atom_site.label_comp_id", 5);
+        const iChain = colIdx("_atom_site.auth_asym_id", colIdx("_atom_site.label_asym_id", 6));
+        const iSeq = colIdx("_atom_site.auth_seq_id", colIdx("_atom_site.label_seq_id", 8));
+        const iX = colIdx("_atom_site.Cartn_x", 10);
+        const iY = colIdx("_atom_site.Cartn_y", 11);
+        const iZ = colIdx("_atom_site.Cartn_z", 12);
+        const maxNeeded = Math.max(iAtom, iRes, iChain, iSeq, iX, iY, iZ);
+        if (cols.length > maxNeeded) {
+          atomCount++;
+          const atomName = cols[iAtom]!;
+          const resName = cols[iRes]!;
+          const chain = cols[iChain]!;
+          const resSeq = cols[iSeq]!;
           if (t.startsWith("ATOM ")) {
             chains.add(chain);
             residues.add(`${chain}:${resSeq}`);
             if (atomName === "CA" && backbonePoints.length < 1200) {
-              const x = Number(cols[10]);
-              const y = Number(cols[11]);
-              const z = Number(cols[12]);
+              const x = Number(cols[iX]);
+              const y = Number(cols[iY]);
+              const z = Number(cols[iZ]);
               if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
                 backbonePoints.push({ x, y, z, chain, resName });
               }

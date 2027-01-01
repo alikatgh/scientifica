@@ -59,7 +59,7 @@ const ScientificToolkit = lazy(() =>
 const ScholarlyToolsStudio = lazy(() =>
   import("./components/ScholarlyParityPanels").then(m => ({ default: m.ScholarlyToolsStudio }))
 );
-import { formatCitation, parseBibTeX, parseRIS } from "./engines/parityEngines";
+import { formatCitation, parseBibTeX, parseCSLJSON, parseRIS } from "./engines/parityEngines";
 import {
   ALL_SCIENTIFIC_ACCEPT,
   detectScientificFileKind,
@@ -90,7 +90,13 @@ import {
   STARTER_PUBLICATIONS,
 } from "./services/storage";
 import { loadPersistedAIThreads, savePersistedAIThreads } from "./engines/legacyParity";
-import { mergePublicationReaderStorage, purgePublicationReaderStorage } from "./components/pdf/pdfAnnotations";
+import {
+  importAnnotationsXfdf,
+  loadPageAnnotations,
+  mergePublicationReaderStorage,
+  purgePublicationReaderStorage,
+  savePageAnnotations,
+} from "./components/pdf/pdfAnnotations";
 
 type NavDest =
   | "discover"
@@ -316,10 +322,10 @@ export default function App() {
         if (kind === "pdf") {
           const baseTitle = file.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim() || "Local PDF";
           const newId = crypto.randomUUID();
-          const cite = baseTitle.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 18) || "localpdf";
+          const citeBase = `${baseTitle.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 18) || "localpdf"}${new Date().getFullYear()}`;
           const newPub: Publication = {
             id: newId,
-            citekey: `${cite}${new Date().getFullYear()}`,
+            citekey: citeBase,
             title: baseTitle,
             authors: "Local PDF",
             year: new Date().getFullYear(),
@@ -341,7 +347,15 @@ export default function App() {
             notify(`Could not save PDF '${file.name}' locally: ${err instanceof Error ? err.message : String(err)}`);
             continue;
           }
-          setPublications(prev => [newPub, ...prev]);
+          setPublications(prev => {
+            const used = new Set(prev.map(p => p.citekey.toLowerCase()));
+            let uniqueKey = newPub.citekey;
+            let suffix = 2;
+            while (used.has(uniqueKey.toLowerCase())) {
+              uniqueKey = `${newPub.citekey}_${suffix++}`;
+            }
+            return [{ ...newPub, citekey: uniqueKey }, ...prev];
+          });
           setSelectedPubID(newId);
           setOpenPdfTabIDs(prev => (prev.includes(newId) ? prev : [...prev, newId]));
           setActiveSciFileID(null);
@@ -360,9 +374,21 @@ export default function App() {
           const parsed =
             lower.endsWith(".ris") || lower.endsWith(".enw") || lower.endsWith(".nbib")
               ? parseRIS(text)
-              : parseBibTeX(text);
+              : lower.endsWith(".csljson") || lower.endsWith(".json")
+                ? parseCSLJSON(text)
+                : parseBibTeX(text);
           if (parsed.length > 0) {
-            setPublications(prev => [...parsed, ...prev]);
+            setPublications(prev => {
+              const used = new Set(prev.map(p => p.citekey.toLowerCase()));
+              const deduped = parsed.map(p => {
+                let ck = p.citekey || `ref${p.year || new Date().getFullYear()}`;
+                let n = 2;
+                while (used.has(ck.toLowerCase())) ck = `${p.citekey || "ref"}_${n++}`;
+                used.add(ck.toLowerCase());
+                return ck === p.citekey ? p : { ...p, citekey: ck };
+              });
+              return [...deduped, ...prev];
+            });
             setSelectedPubID(parsed[0].id);
             setActiveSciFileID(null);
             setDest("all");
@@ -371,6 +397,26 @@ export default function App() {
             const parsedDoc = parseScientificFileContent(file.name, text, file.size);
             setOpenSciFiles(prev => [...prev, parsedDoc]);
             setActiveSciFileID(parsedDoc.id);
+          }
+        } else if (file.name.toLowerCase().endsWith(".xfdf")) {
+          const text = await file.text();
+          const imported = importAnnotationsXfdf(text);
+          if (imported.length > 0 && selectedPubID) {
+            const existing = loadPageAnnotations(selectedPubID);
+            savePageAnnotations(selectedPubID, [...existing, ...imported]);
+            setReaderStorageNonce(n => n + 1);
+            setActiveSciFileID(null);
+            setDest("all");
+            notify(`Imported ${imported.length} XFDF annotation(s) onto active paper.`);
+          } else {
+            const parsedDoc = parseScientificFileContent(file.name, text, file.size);
+            setOpenSciFiles(prev => [...prev, parsedDoc]);
+            setActiveSciFileID(parsedDoc.id);
+            notify(
+              imported.length === 0
+                ? `Opened ${file.name} (0 XFDF annotations detected).`
+                : `Opened ${file.name} — select a PDF first to attach ${imported.length} XFDF marks.`
+            );
           }
         } else {
           const text = await file.text();
@@ -409,7 +455,15 @@ export default function App() {
             createdAt: new Date().toISOString(),
           };
           await savePDFBlob(newId, pdfFile);
-          setPublications(prev => [newPub, ...prev]);
+          setPublications(prev => {
+            const used = new Set(prev.map(p => p.citekey.toLowerCase()));
+            let uniqueKey = newPub.citekey;
+            let suffix = 2;
+            while (used.has(uniqueKey.toLowerCase())) {
+              uniqueKey = `${newPub.citekey}_${suffix++}`;
+            }
+            return [{ ...newPub, citekey: uniqueKey }, ...prev];
+          });
           setSelectedPubID(newId);
           setOpenPdfTabIDs(prev => (prev.includes(newId) ? prev : [...prev, newId]));
           setActiveSciFileID(null);
@@ -893,7 +947,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.4.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.5.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -1201,6 +1255,7 @@ export default function App() {
                 }
               >
                 <ScientificFileStudio
+                  key={activeSciFileID}
                   file={openSciFiles.find(f => f.id === activeSciFileID)!}
                   onOpenAnotherFile={() => universalFileInputRef.current?.click()}
                   onClose={() => {

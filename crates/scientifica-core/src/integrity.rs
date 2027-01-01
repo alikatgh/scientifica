@@ -81,10 +81,33 @@ pub fn sha256_hex(data: &[u8]) -> String {
     h.iter().map(|v| format!("{:08x}", v)).collect()
 }
 
+/// Atomically writes `bytes` to `path` via a sibling temp file + `sync_all` + `rename`
+/// so crash/disk-full or in-place transforms never truncate existing PDFs or `.bib` files.
+pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("scientifica.tmp");
+    let tmp = parent.join(format!(".{}.{}.{}.tmp", fname, std::process::id(), seq));
+    let mut f = fs::File::create(&tmp)?;
+    if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    drop(f);
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 // MARK: - GRIM Mean Granularity Test
 
 pub fn grim_test(mean: f64, n: usize, decimals: u32) -> (bool, f64) {
-    if n == 0 || !mean.is_finite() || decimals > 6 {
+    if n == 0 || (n as u64) > (i64::MAX as u64) || !mean.is_finite() || decimals > 6 {
         return (false, 0.0);
     }
     let scale = 10f64.powi(decimals as i32);

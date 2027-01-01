@@ -271,9 +271,11 @@ export function PDFPageTile({
   };
 
   const isRotatedSideways = rotation % 180 !== 0;
-  const estWidth = Math.round((isRotatedSideways ? baseHeightPt : baseWidthPt) * scale);
-  const estHeight = Math.round((isRotatedSideways ? baseWidthPt : baseHeightPt) * scale);
-  const [exactSize, setExactSize] = useState<{ w: number; h: number } | null>(null);
+  const [pageDimsPt, setPageDimsPt] = useState<{ w: number; h: number } | null>(null);
+  const effectiveBaseW = pageDimsPt?.w ?? baseWidthPt;
+  const effectiveBaseH = pageDimsPt?.h ?? baseHeightPt;
+  const width = Math.max(1, Math.floor((isRotatedSideways ? effectiveBaseH : effectiveBaseW) * scale));
+  const height = Math.max(1, Math.floor((isRotatedSideways ? effectiveBaseW : effectiveBaseH) * scale));
 
   useEffect(() => {
     registerPageElement?.(pageNumber, wrapperRef.current);
@@ -290,7 +292,7 @@ export function PDFPageTile({
 
   // Reset cached dimensions/links when PDF document instance changes (e.g. Organize/Crop/Watermark replace)
   useEffect(() => {
-    setExactSize(null);
+    setPageDimsPt(null);
     setLinks([]);
     setRendered(false);
   }, [doc]);
@@ -326,13 +328,13 @@ export function PDFPageTile({
         const intrinsicRotate = page.rotate || 0;
         const baseVp = page.getViewport({ scale: 1, rotation: intrinsicRotate });
         pageDimsPtRef.current = { w: baseVp.width, h: baseVp.height };
+        setPageDimsPt({ w: baseVp.width, h: baseVp.height });
 
         const totalRotation = (intrinsicRotate + rotation) % 360;
         const viewport = page.getViewport({ scale, rotation: totalRotation });
         const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
         const cssW = Math.floor(viewport.width);
         const cssH = Math.floor(viewport.height);
-        setExactSize({ w: cssW, h: cssH });
 
         const canvas = canvasRef.current;
         if (!canvas) return;
@@ -460,10 +462,10 @@ export function PDFPageTile({
     }
 
     const escaped = rawQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-    const pattern = searchWholeWord ? `\\b${escaped}\\b` : escaped;
+    const pattern = searchWholeWord ? `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])` : escaped;
     let regex: RegExp;
     try {
-      regex = new RegExp(pattern, searchCaseSensitive ? "g" : "gi");
+      regex = new RegExp(pattern, searchCaseSensitive ? "gu" : "giu");
     } catch {
       return;
     }
@@ -555,8 +557,9 @@ export function PDFPageTile({
     if (!onTableExtracted) return;
     try {
       const page = await doc.getPage(pageNumber);
-      const totalRot = ((page.rotate || 0) + rotation) % 360;
-      const vp = page.getViewport({ scale: 1, rotation: totalRot });
+      // Extract in canonical page.rotate coordinates so 90/180/270 view rotations work accurately
+      const canonRect = screenToCanonicalRect(screenRect, rotation);
+      const vp = page.getViewport({ scale: 1, rotation: page.rotate || 0 });
       const tc = await page.getTextContent();
       const boxes: RawTextGlyphBox[] = [];
       for (const item of tc.items) {
@@ -574,7 +577,7 @@ export function PDFPageTile({
           h: hPx / vp.height,
         });
       }
-      const table = extractTableFromTextBoxes(boxes, screenRect);
+      const table = extractTableFromTextBoxes(boxes, canonRect);
       onTableExtracted(pageNumber, table);
     } catch {
       // ignore extraction error
@@ -802,11 +805,10 @@ export function PDFPageTile({
     setDraftPlacement(null);
   };
 
-  const width = exactSize?.w ?? estWidth;
-  const height = exactSize?.h ?? estHeight;
   // Exact distinct mark count: on-page annotations + sidebar-only highlights
   const totalMarks = annotations.length + sidebarHighlightCountOnPage;
   const eraserClass = tool === "eraser" ? "pointer-events-auto cursor-pointer" : "";
+  const placedInteractive = tool === "select" || tool === "eraser";
 
   return (
     <div
@@ -1325,7 +1327,7 @@ export function PDFPageTile({
         </div>
 
         {/* 7. Unclipped Overlay Layer: Stamps, Signatures, Shapes Move/Resize, Text Callouts & Sticky Note Popovers */}
-        <div className="pointer-events-none absolute inset-0 z-[6]">
+        <div className={`pointer-events-none absolute inset-0 z-[6] ${placedInteractive ? "" : "[&_*]:pointer-events-none"}`}>
           {annotations.map(ann => {
             if (ann.kind === "rect" || ann.kind === "ellipse" || ann.kind === "areaHighlight" || ann.kind === "redaction") {
               const r = previewScreenRect(canonicalToScreenRect(ann.rect, rotation), ann.id);

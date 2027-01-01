@@ -36,16 +36,35 @@ function lgamma(z: number): number {
   return 0.5 * Math.log(2 * Math.PI) + (zm + 0.5) * Math.log(t) - t + Math.log(x);
 }
 
-function erf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
+function erfc(x: number): number {
   const ax = Math.abs(x);
-  const t = 1 / (1 + 0.3275911 * ax);
-  const y = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
-  return sign * y;
+  const t = 1 / (1 + 0.5 * ax);
+  // Numerical Recipes complementary error function (accurate to ~1.2e-7 across all |x|, zero cancellation in tails!)
+  const ans =
+    t *
+    Math.exp(
+      -ax * ax -
+        1.26551223 +
+        t *
+          (1.00002368 +
+            t *
+              (0.37409196 +
+                t *
+                  (0.09678418 +
+                    t *
+                      (-0.18628806 +
+                        t *
+                          (0.27886807 +
+                            t *
+                              (-1.13520398 +
+                                t * (1.48851587 + t * (-0.82215223 + t * 0.17087277))))))))
+    );
+  return x >= 0 ? ans : 2 - ans;
 }
 
 export function standardNormalCDF(x: number): number {
-  return 0.5 * (1 + erf(x / Math.SQRT2));
+  if (!Number.isFinite(x)) return x > 0 ? 1 : x < 0 ? 0 : Number.NaN;
+  return 0.5 * erfc(-x / Math.SQRT2);
 }
 
 export function inverseStandardNormal(p: number): number {
@@ -101,21 +120,28 @@ function regularizedBeta(x: number, a: number, b: number): number {
 }
 
 export function twoTailedStudentTPValue(tAbs: number, df: number): number {
-  if (df <= 0) return 1;
+  if (!Number.isFinite(tAbs) || !Number.isFinite(df) || df <= 0) return 1;
   const x = df / (df + tAbs * tAbs);
   return Math.min(1, Math.max(0, regularizedBeta(x, df / 2, 0.5)));
 }
 
 export function chiSquareUpperTailP(chi2: number, df: number): number {
   if (!Number.isFinite(chi2) || !Number.isFinite(df) || df <= 0 || chi2 <= 0) return 1;
+  // For very large df (> 1000), Wilson-Hilferty cube-root normal approximation is fast and accurate to ~1e-5
+  if (df > 1000) {
+    const k = 2 / (9 * df);
+    const z = (Math.cbrt(chi2 / df) - (1 - k)) / Math.sqrt(k);
+    return Math.min(1, Math.max(0, 0.5 * erfc(z / Math.SQRT2)));
+  }
   const a = df / 2;
   const x = chi2 / 2;
   const gln = lgamma(a);
+  const maxIter = Math.max(400, Math.ceil(df * 4));
   if (x < a + 1) {
     let ap = a;
     let sum = 1 / a;
     let del = sum;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < maxIter; i++) {
       ap += 1;
       del *= x / ap;
       sum += del;
@@ -716,8 +742,57 @@ export interface AnovaPairwiseComparison {
   groupB: string;
   meanDiff: number;
   tukeyQ: number;
+  tukeyP: number;
   rawP: number;
   holmP: number;
+}
+
+/**
+ * Upper-tail probability P(Q_{k,df} >= q) for Tukey's Studentized Range distribution.
+ * Integrates the exact normal range CDF P(Range(Z_1..Z_k) <= q*s) against the chi(df) density.
+ */
+export function studentizedRangeUpperTailP(q: number, k: number, df: number): number {
+  if (!Number.isFinite(q) || q <= 0 || k < 2 || df <= 0) return 1;
+  if (k === 2) return twoTailedStudentTPValue(q / Math.SQRT2, df);
+
+  // Normal range CDF: F_W(w) = k * integral_{-inf}^{inf} phi(z) * (Phi(z+w) - Phi(z))^{k-1} dz
+  const normalRangeCdf = (w: number): number => {
+    if (w <= 0) return 0;
+    const steps = 48;
+    const lo = -6.5;
+    const hi = 6.5;
+    const h = (hi - lo) / steps;
+    const invSqrt2Pi = 1 / Math.sqrt(2 * Math.PI);
+    let sum = 0;
+    for (let i = 0; i <= steps; i++) {
+      const z = lo + i * h;
+      const weight = i === 0 || i === steps ? 1 : i % 2 === 1 ? 4 : 2;
+      const diff = Math.max(0, standardNormalCDF(z + w) - standardNormalCDF(z));
+      sum += weight * invSqrt2Pi * Math.exp(-0.5 * z * z) * diff ** (k - 1);
+    }
+    return Math.min(1, Math.max(0, k * (h / 3) * sum));
+  };
+
+  if (df > 500) {
+    return Math.min(1, Math.max(0, 1 - normalRangeCdf(q)));
+  }
+
+  // Integrate over s = sqrt(chi2 / df) using Simpson's rule around s = 1
+  const halfDf = df / 2;
+  const logConst = halfDf * Math.log(halfDf) + Math.log(2) - lgamma(halfDf);
+  const sSd = 1 / Math.sqrt(2 * df);
+  const sLo = Math.max(1e-4, 1 - 6 * sSd);
+  const sHi = 1 + 6.5 * sSd;
+  const sSteps = 32;
+  const hs = (sHi - sLo) / sSteps;
+  let cdf = 0;
+  for (let i = 0; i <= sSteps; i++) {
+    const s = sLo + i * hs;
+    const weight = i === 0 || i === sSteps ? 1 : i % 2 === 1 ? 4 : 2;
+    const logPdf = logConst + (df - 1) * Math.log(s) - halfDf * s * s;
+    cdf += weight * Math.exp(logPdf) * normalRangeCdf(q * s);
+  }
+  return Math.min(1, Math.max(0, 1 - (hs / 3) * cdf));
 }
 
 export interface AnovaTukeyResult {
@@ -788,6 +863,7 @@ export function oneWayANOVATukey(groups: Array<{ label: string; values: number[]
       groupB: r.b,
       meanDiff: r.diff,
       tukeyQ: r.q,
+      tukeyP: studentizedRangeUpperTailP(r.q, k, dfW),
       rawP: r.rp,
       holmP: holm[idx]!,
     })),
@@ -968,7 +1044,7 @@ export function pairedTWilcoxonBlandAltman(pre: number[], post: number[]): Paire
       const delta = wPlus - meanW;
       const mag = Math.max(0, Math.abs(delta) - 0.5) / Math.sqrt(varW);
       wZ = delta >= 0 ? mag : -mag;
-      wP = Math.min(1, Math.max(0, 1 - erf(Math.abs(wZ) / Math.SQRT2)));
+      wP = Math.min(1, Math.max(0, erfc(Math.abs(wZ) / Math.SQRT2)));
     }
     // Exact two-tailed Wilcoxon signed-rank p-value for untied small samples (m <= 20)
     if (tieCubicSum === 0 && m <= 20) {
@@ -1653,7 +1729,8 @@ export function generateCitationCFF(title: string, version: string, authorName: 
   const given = parts[0] ?? "Researcher";
   const family = parts.slice(1).join(" ") || given;
   const date = new Date().toISOString().slice(0, 10);
-  return `cff-version: 1.2.0\nmessage: "If you use this software, please cite it as below."\ntitle: "${title}"\nversion: "${version}"\ndate-released: ${date}\nlicense: AGPL-3.0-or-later\nrepository-code: "${repo}"\nauthors:\n  - family-names: "${family}"\n    given-names: "${given}"\n`;
+  const q = (s: string) => JSON.stringify(s.replace(/[\r\n]+/g, " ").trim());
+  return `cff-version: 1.2.0\nmessage: "If you use this software, please cite it as below."\ntitle: ${q(title)}\nversion: ${q(version)}\ndate-released: ${date}\nlicense: Apache-2.0\nrepository-code: ${q(repo)}\nauthors:\n  - family-names: ${q(family)}\n    given-names: ${q(given)}\n`;
 }
 
 // MARK: - Unified ⌘K Omni-Search Evaluator (510+ Offline Capabilities)
@@ -1710,8 +1787,8 @@ export function searchOmniCatalog(rawQuery: string, publications: Publication[] 
     const mTok = parts[0] ?? "";
     const sdTok = parts[1] ?? "";
     const m = Number(mTok), sd = Number(sdTok), n = Number(parts[2]);
-    const dm = mTok.includes(".") ? mTok.split(".")[1]!.length : 2;
-    const ds = sdTok.includes(".") ? sdTok.split(".")[1]!.length : 2;
+    const dm = mTok.includes(".") ? mTok.split(".")[1]!.length : 0;
+    const ds = sdTok.includes(".") ? sdTok.split(".")[1]!.length : 0;
     if (Number.isFinite(m) && Number.isFinite(sd) && Number.isInteger(n) && n >= 2) {
       const gr = grimmerTest(m, sd, n, dm, ds, true);
       out.push({

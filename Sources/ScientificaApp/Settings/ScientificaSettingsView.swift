@@ -37,7 +37,10 @@ struct ScientificaSettingsView: View {
             Toggle("Show Tag Filter Bar", isOn: $state.showTagBar)
             Toggle("Show Research Inspector", isOn: $state.showInspector)
             Section("About Scientifica") {
-                LabeledContent("Version", value: "1.0.0")
+                LabeledContent(
+                    "Version",
+                    value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "6.5.0"
+                )
                 LabeledContent("Publisher", value: "Aulenor LLC")
                 LabeledContent("Privacy", value: "Local-first SQLite · Zero Telemetry")
             }

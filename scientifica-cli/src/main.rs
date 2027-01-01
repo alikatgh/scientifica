@@ -212,7 +212,7 @@ fn main() {
                 encoded, limit
             );
             let out = process::Command::new("curl")
-                .args(["-fsSL", "--proto", "=https", "--max-time", "20", "-A", "Scientifica-CLI/6.4", "--", &url])
+                .args(["-fsSL", "--proto", "=https", "--max-time", "20", "-A", concat!("Scientifica-CLI/", env!("CARGO_PKG_VERSION")), "--", &url])
                 .output()
                 .unwrap_or_else(|e| {
                     eprintln!("Failed to invoke curl for live literature search: {}", e);
@@ -306,7 +306,7 @@ fn main() {
                                 "--max-time",
                                 "45",
                                 "-A",
-                                "Scientifica-CLI/6.4",
+                                concat!("Scientifica-CLI/", env!("CARGO_PKG_VERSION")),
                                 "-o",
                                 &dest_pdf.to_string_lossy(),
                                 "--",
@@ -1391,12 +1391,16 @@ fn main() {
                             eprintln!("Fill form error: {}", e);
                             process::exit(1);
                         });
-                        fs::write(&op, &out).unwrap_or_else(|e| {
+                        scientifica_core::integrity::write_file_atomic(std::path::Path::new(&op), &out).unwrap_or_else(|e| {
                             eprintln!("Write error: {}", e);
                             process::exit(1);
                         });
                         println!("Updated {} AcroForm field(s) (flatten={}) -> {}", vals.len(), flatten, op);
                     } else {
+                        if args.iter().any(|a| a == "--set" || a == "--flatten") {
+                            eprintln!("Error: --set/--flatten requires --out <output.pdf>");
+                            process::exit(1);
+                        }
                         let fields = inspect_acroform_fields(&bytes).unwrap_or_else(|e| {
                             eprintln!("Form inspect error: {}", e);
                             process::exit(1);
@@ -1426,12 +1430,16 @@ fn main() {
                             eprintln!("Embed outlines error: {}", e);
                             process::exit(1);
                         });
-                        fs::write(&op, &out).unwrap_or_else(|e| {
+                        scientifica_core::integrity::write_file_atomic(std::path::Path::new(&op), &out).unwrap_or_else(|e| {
                             eprintln!("Write error: {}", e);
                             process::exit(1);
                         });
                         println!("Embedded {} PDF /Outlines bookmark(s) -> {}", entries.len(), op);
                     } else {
+                        if args.iter().any(|a| a == "--set") {
+                            eprintln!("Error: --set requires --out <output.pdf>");
+                            process::exit(1);
+                        }
                         let toc = read_pdf_outlines(&bytes).unwrap_or_else(|e| {
                             eprintln!("Read outlines error: {}", e);
                             process::exit(1);
@@ -1448,7 +1456,7 @@ fn main() {
                         eprintln!("Auto-TOC error: {}", e);
                         process::exit(1);
                     });
-                    fs::write(&args[3], &out).unwrap_or_else(|e| {
+                    scientifica_core::integrity::write_file_atomic(std::path::Path::new(&args[3]), &out).unwrap_or_else(|e| {
                         eprintln!("Write error: {}", e);
                         process::exit(1);
                     });

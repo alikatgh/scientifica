@@ -149,9 +149,22 @@ class ScientificaCore:
         return self._consume_json(self._lib.scientifica_dna_json(sequence.encode("utf-8")))
 
     def grim(self, mean: float, n: int, decimals: int = 2) -> Dict[str, Any]:
+        if not isinstance(n, int) or n <= 0 or not isinstance(decimals, int) or decimals < 0 or decimals > 6:
+            raise ValueError("grim requires integer n > 0 and 0 <= decimals <= 6")
         return self._consume_json(self._lib.scientifica_grim_json(mean, n, decimals))
 
     def grimmer(self, mean: float, sd: float, n: int, mean_decimals: int = 2, sd_decimals: int = 2) -> Dict[str, Any]:
+        if (
+            not isinstance(n, int)
+            or n < 2
+            or not isinstance(mean_decimals, int)
+            or mean_decimals < 0
+            or mean_decimals > 6
+            or not isinstance(sd_decimals, int)
+            or sd_decimals < 0
+            or sd_decimals > 6
+        ):
+            raise ValueError("grimmer requires integer n >= 2 and 0 <= decimals <= 6")
         return self._consume_json(self._lib.scientifica_grimmer_json(mean, sd, n, mean_decimals, sd_decimals))
 
     def welch(self, a: Sequence[float], b: Sequence[float]) -> Optional[Dict[str, Any]]:

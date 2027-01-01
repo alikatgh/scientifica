@@ -120,42 +120,102 @@ export function PDFDocumentToolsModal({
     try {
       const lowers = clean.map(c => c.toLowerCase());
       const found: PageAnnotation[] = [];
+      const MAX_BULK = 250;
+      let hitCap = false;
       const now = new Date().toISOString();
-      for (let p = 1; p <= doc.numPages; p++) {
+      for (let p = 1; p <= doc.numPages && !hitCap; p++) {
         const page = await doc.getPage(p);
         const vp = page.getViewport({ scale: 1, rotation: page.rotate || 0 });
         const tc = await page.getTextContent();
+        // Reconstruct visual lines so multi-word phrases split across TextItems match reliably
+        type LineGlyph = { str: string; x: number; y: number; w: number; h: number };
+        const glyphs: LineGlyph[] = [];
         for (const item of tc.items) {
           if (!("str" in item) || typeof item.str !== "string" || !item.str.trim()) continue;
-          const lowerStr = item.str.toLowerCase();
-          if (!lowers.some(term => lowerStr.includes(term))) continue;
           const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
           const xPx = tx[4]!;
           const yPx = tx[5]!;
           const hPx = Math.max(8, Math.hypot(tx[2]!, tx[3]!) || item.height || 10);
-          const wPx = Math.max(12, item.width || item.str.length * (hPx * 0.52));
-          const rx = Math.max(0, Math.min(0.98, xPx / vp.width - 0.003));
-          const ry = Math.max(0, Math.min(0.98, (yPx - hPx) / vp.height - 0.002));
-          const rw = Math.min(1 - rx, wPx / vp.width + 0.006);
-          const rh = Math.min(1 - ry, hPx / vp.height + 0.005);
-          found.push({
-            id: `ann-bulk-redact-${p}-${found.length}-${Date.now()}`,
-            kind: "redaction",
-            page: p,
-            color: "red",
-            rect: { x: rx, y: ry, w: rw, h: rh },
-            overlayText: "[REDACTED]",
-            author: "Double-Blind Bulk Redact",
-            createdAt: now,
-          });
-          if (found.length >= 250) break;
+          const wPx = Math.max(4, item.width || item.str.length * (hPx * 0.52));
+          glyphs.push({ str: item.str, x: xPx, y: yPx, w: wPx, h: hPx });
         }
-        if (found.length >= 250) break;
+        glyphs.sort((a, b) => a.y - b.y || a.x - b.x);
+        const lines: LineGlyph[][] = [];
+        for (const g of glyphs) {
+          const lastLine = lines[lines.length - 1];
+          if (lastLine && Math.abs(g.y - lastLine[0]!.y) <= Math.max(4, lastLine[0]!.h * 0.45)) {
+            lastLine.push(g);
+          } else {
+            lines.push([g]);
+          }
+        }
+        for (const line of lines) {
+          line.sort((a, b) => a.x - b.x);
+          let joined = "";
+          const spans: Array<{ start: number; end: number; g: LineGlyph }> = [];
+          for (let i = 0; i < line.length; i++) {
+            const g = line[i]!;
+            if (i > 0) {
+              const prev = line[i - 1]!;
+              const gap = g.x - (prev.x + prev.w);
+              if (gap > Math.max(1.5, g.h * 0.14) && !joined.endsWith(" ") && !g.str.startsWith(" ")) {
+                joined += " ";
+              }
+            }
+            const start = joined.length;
+            joined += g.str;
+            spans.push({ start, end: joined.length, g });
+          }
+          const lowerLine = joined.toLowerCase();
+          for (const term of lowers) {
+            let from = 0;
+            while (from < lowerLine.length) {
+              const idx = lowerLine.indexOf(term, from);
+              if (idx < 0) break;
+              const matchEnd = idx + term.length;
+              from = matchEnd;
+              const covered = spans.filter(s => s.end > idx && s.start < matchEnd);
+              if (covered.length === 0) continue;
+              const firstSpan = covered[0]!;
+              const lastSpan = covered[covered.length - 1]!;
+              const fracStart = Math.max(0, (idx - firstSpan.start) / Math.max(1, firstSpan.end - firstSpan.start));
+              const fracEnd = Math.min(1, (matchEnd - lastSpan.start) / Math.max(1, lastSpan.end - lastSpan.start));
+              const x1 = firstSpan.g.x + firstSpan.g.w * fracStart;
+              const x2 = lastSpan.g.x + lastSpan.g.w * fracEnd;
+              const maxH = Math.max(...covered.map(c => c.g.h));
+              const minTop = Math.min(...covered.map(c => c.g.y - c.g.h));
+              const maxBot = Math.max(...covered.map(c => c.g.y + c.g.h * 0.25));
+              const rx = Math.max(0, Math.min(0.98, x1 / vp.width - 0.003));
+              const ry = Math.max(0, Math.min(0.98, minTop / vp.height - 0.002));
+              const rw = Math.min(1 - rx, Math.max(12, x2 - x1) / vp.width + 0.006);
+              const rh = Math.min(1 - ry, Math.max(maxH * 1.2, maxBot - minTop) / vp.height + 0.004);
+              found.push({
+                id: `ann-bulk-redact-${p}-${found.length}-${Date.now()}`,
+                kind: "redaction",
+                page: p,
+                color: "red",
+                rect: { x: rx, y: ry, w: rw, h: rh },
+                overlayText: "[REDACTED]",
+                author: "Double-Blind Bulk Redact",
+                createdAt: now,
+              });
+              if (found.length >= MAX_BULK) {
+                hitCap = true;
+                break;
+              }
+            }
+            if (hitCap) break;
+          }
+          if (hitCap) break;
+        }
       }
       if (found.length === 0) {
         onToast("No matching text spans found across the PDF.");
       } else {
         onQueueBulkRedactions(found);
+        if (hitCap) {
+          onToast(`Queued first ${MAX_BULK} redaction matches (limit reached — narrow terms to catch remaining occurrences).`);
+        }
         onClose();
       }
     } catch (err) {

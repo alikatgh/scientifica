@@ -97,7 +97,11 @@ function parseAuthors(raw: string): { authors: ParsedAuthor[]; hasEtAl: boolean 
     } else if (
       parts.length >= 2 &&
       parts.length % 2 === 0 &&
-      parts.every((p, idx) => (idx % 2 === 1 ? /^[A-Z]\.?(\s*[A-Z]\.?)*$|^[A-Za-z\-]+(\s+[A-Z]\.?)*$/.test(p) : !p.includes(".")))
+      parts.every((p, idx) =>
+        idx % 2 === 1
+          ? /^[\p{Lu}]\.?(\s*[\p{Lu}]\.?)*$|^[\p{L}\-]+(\s+[\p{Lu}]\.?)*$/u.test(p)
+          : !p.includes(".")
+      )
     ) {
       for (let i = 0; i < parts.length; i += 2) {
         chunks.push(`${parts[i]}, ${parts[i + 1]}`);
@@ -762,24 +766,25 @@ export function exportRIS(pubs: Publication[]): string {
     .map(pub => {
       const lines: string[] = [];
       const isPreprint = Boolean(pub.arxivID && !pub.venue.trim());
+      const cleanLine = (s: string) => s.replace(/[\r\n]+/g, " ").trim();
       lines.push(`TY  - ${isPreprint ? "UNPB" : "JOUR"}`);
-      lines.push(`TI  - ${pub.title.replace(/\r?\n/g, " ")}`);
+      lines.push(`TI  - ${cleanLine(pub.title)}`);
       const { authors } = parseAuthors(pub.authors);
       if (authors.length > 0) {
         for (const a of authors) {
           const formatted = a.isInstitution || !a.given ? a.family : `${a.family}, ${a.given}`;
-          lines.push(`AU  - ${formatted}`);
+          lines.push(`AU  - ${cleanLine(formatted)}`);
         }
       } else if (pub.authors.trim()) {
-        lines.push(`AU  - ${pub.authors.trim()}`);
+        lines.push(`AU  - ${cleanLine(pub.authors)}`);
       }
       if (pub.year !== null) lines.push(`PY  - ${pub.year}`);
-      if (pub.venue.trim()) lines.push(`JO  - ${pub.venue.trim()}`);
-      if (pub.doi?.trim()) lines.push(`DO  - ${normalizeDOI(pub.doi)}`);
-      if (pub.arxivID?.trim()) lines.push(`UR  - https://arxiv.org/abs/${normalizeArxivID(pub.arxivID)}`);
-      if (pub.abstractText.trim()) lines.push(`AB  - ${pub.abstractText.replace(/\r?\n/g, " ")}`);
+      if (pub.venue.trim()) lines.push(`JO  - ${cleanLine(pub.venue)}`);
+      if (pub.doi?.trim()) lines.push(`DO  - ${cleanLine(normalizeDOI(pub.doi) ?? pub.doi)}`);
+      if (pub.arxivID?.trim()) lines.push(`UR  - https://arxiv.org/abs/${cleanLine(normalizeArxivID(pub.arxivID) ?? pub.arxivID)}`);
+      if (pub.abstractText.trim()) lines.push(`AB  - ${cleanLine(pub.abstractText)}`);
       for (const tag of pub.tags) {
-        if (tag.trim()) lines.push(`KW  - ${tag.trim()}`);
+        if (tag.trim()) lines.push(`KW  - ${cleanLine(tag)}`);
       }
       lines.push("ER  - ");
       return lines.join("\n");
@@ -1088,16 +1093,25 @@ export function scanManuscriptCitations(text: string, pubs: Publication[]): Manu
   }
 
   // Match Pandoc / Quarto bracketed citations linearly (O(n), ReDoS-safe): [@key], [@a; @b, p. 42]
+  // Require non-email lookbehind before '@' so [see user@university.edu] isn't misread as a citekey
   const pandocBracketRegex = /\[([^\]\r\n]{1,2000})\]/g;
   while ((m = pandocBracketRegex.exec(text)) !== null) {
     const bracketBody = m[1] ?? "";
     if (!bracketBody.includes("@")) continue;
-    const keyRegex = /@([A-Za-z0-9_.:-]+)/g;
+    const keyRegex = /(?<![A-Za-z0-9._%+-])@([A-Za-z0-9_.:-]+)/g;
     let km: RegExpExecArray | null;
     while ((km = keyRegex.exec(bracketBody)) !== null) {
       const candidate = (km[1] ?? "").replace(/[.,;]+$/, "");
       recordKey(candidate);
     }
+  }
+
+  // Match Typst inline citations (@citekey) outside Pandoc brackets & emails (must contain a digit)
+  const textWithoutBrackets = text.replace(/\[[^\]\r\n]{1,2000}\]/g, " ");
+  const typstCiteRegex = /(?<![A-Za-z0-9._%+-])@([A-Za-z][A-Za-z0-9_:-]*\d[A-Za-z0-9_:-]*)/g;
+  while ((m = typstCiteRegex.exec(textWithoutBrackets)) !== null) {
+    const candidate = (m[1] ?? "").replace(/[.,;]+$/, "");
+    recordKey(candidate);
   }
 
   return order.map(norm => {

@@ -272,7 +272,7 @@ pub fn handle_bridge_request(
             let pubs = store.list_publications().unwrap_or_default();
             let bib = export_bibtex(&pubs);
             if let Some(p) = watch_bib {
-                let _ = std::fs::write(p, &bib);
+                let _ = crate::integrity::write_file_atomic(p, bib.as_bytes());
             }
             BridgeResponse::ok_text("application/x-bibtex; charset=utf-8", bib)
         }
@@ -425,7 +425,7 @@ pub fn run_localhost_bridge(
         if let Ok(store) = ScientificaStore::open_file(db_path) {
             let _ = store.seed_if_empty();
             let bib = export_bibtex(&store.list_publications().unwrap_or_default());
-            let _ = std::fs::write(bib_path, bib);
+            let _ = crate::integrity::write_file_atomic(bib_path, bib.as_bytes());
         }
     }
 

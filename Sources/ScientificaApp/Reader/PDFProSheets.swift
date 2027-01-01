@@ -28,8 +28,9 @@ struct MacPDFOrganizeSheet: View {
     @State private var items: [OrganizePageItem] = []
     @State private var rangeText: String = ""
     @State private var statusText: String? = nil
+    @State private var cachedDoc: PDFDocument? = nil
+    @State private var thumbCache: [Int: NSImage] = [:]
 
-    private var pdfDoc: PDFDocument? { PDFDocument(data: sourceData) }
     private var selectedCount: Int { items.filter(\.selected).count }
 
     var body: some View {
@@ -115,12 +116,13 @@ struct MacPDFOrganizeSheet: View {
 
                             ZStack {
                                 Color.white
-                                if card.sourcePage > 0, let page = pdfDoc?.page(at: card.sourcePage - 1) {
-                                    let img = page.thumbnail(of: NSSize(width: 130, height: 170), for: .cropBox)
+                                if card.sourcePage > 0, let img = thumbCache[card.sourcePage] {
                                     Image(nsImage: img)
                                         .resizable()
                                         .aspectRatio(contentMode: .fit)
                                         .rotationEffect(.degrees(Double(card.rotateDelta)))
+                                } else if card.sourcePage > 0 {
+                                    Text("p.\(card.sourcePage)").font(.caption2).foregroundStyle(.secondary)
                                 } else {
                                     Text("Blank Page").font(.caption2).foregroundStyle(.secondary)
                                 }
@@ -160,8 +162,19 @@ struct MacPDFOrganizeSheet: View {
         }
         .frame(minWidth: 740, minHeight: 540)
         .onAppear {
-            let count = pdfDoc?.pageCount ?? 0
+            let doc = PDFDocument(data: sourceData)
+            cachedDoc = doc
+            let count = doc?.pageCount ?? 0
             items = (1...max(1, count)).map { OrganizePageItem(sourcePage: $0) }
+            if let doc {
+                var thumbs: [Int: NSImage] = [:]
+                for p in 1...min(count, 120) {
+                    if let page = doc.page(at: p - 1) {
+                        thumbs[p] = page.thumbnail(of: NSSize(width: 130, height: 170), for: .cropBox)
+                    }
+                }
+                thumbCache = thumbs
+            }
         }
     }
 

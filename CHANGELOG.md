@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.5.0 — 2027-01-02
+
+Cross-Runtime Golden Vector Parity Suite & Remaining P1/P2 Hardening — unifying numerical & scientific verification across Web, Rust, Apple Swift, and Android Kotlin via a single shared `Tests/golden_vectors.json` contract while closing the remaining P1/P2 PDF, parser, CLI, and native Apple/Android defects (`192 / 192` passing tests across all 6 runtimes).
+
+### Highlights
+- **Shared Cross-Runtime Golden Vectors (`Tests/golden_vectors.json`, `goldenVectors.test.ts`, `stress_torture.rs`, `StressTortureTests.swift`, `SharedGoldenVectorsTest.kt`):**
+  - Established a single canonical JSON golden-vector suite loaded and asserted identically by Vitest (TypeScript), Cargo (Rust), SwiftPM (Swift), and JUnit (Kotlin) covering Welch's *t*, small-$p$ log-space Fisher's Exact 2×2 (`(42, 8, 6, 94)` — eliminating additive `+1e-15` drift across Rust, Swift, and Kotlin simultaneously), short-oligo (`<14 bp`) & long-oligo DNA $T_m$, GRIM/GRIMMER, `statcheck`, and Transformer VRAM.
+- **PDF Studio & Binary PDF P1/P2 Polish (`PDFPageTile.tsx`, `PDFStudioReader.tsx`, `pdfExporter.ts`, `pdfDiffEngine.ts`, `PDFDocumentToolsModal.tsx`, `PDFDiffModal.tsx`, `PDFOrganizeModal.tsx`, `PDFSignatureModal.tsx`):**
+  - Replaced `PDFPageTile` `exactSize` state with synchronous `(pageDimsPt, scale, rotation)` sizing, canonical rotated table extraction, Unicode whole-word search lookarounds (`(?<![\p{L}\p{N}_])`), exact multi-line search `<mark>` slicing, StrictMode-safe Undo/Redo with highlight sidebar sync, and gated Layer-7 `pointer-events` so placed notes/stamps never block drawing tools.
+  - Added `/Rotate 90/180/270` support across `applyWatermarkToPdf`, `applyHeaderFooterAndBates`, and `cropPdfPages`, Patience-style unique-anchor partitioning in `diffPageText` for >450-word pages, visual-line multi-word matching + descender padding in `handleBulkSearchAndRedact`, in-place `/Outlines` & `/AcroForm` preservation in `optimizePdfDocument`, canvas cleanup across Organize/Diff modals, and `PDFSignatureModal` `hasStroke` reset + `maxWidth` text fitting.
+- **Scientific Math, Parsers, App Shell & Network Polish (`scientificMath.ts`, `scientificFiles.ts`, `parityEngines.ts`, `legacyParity.ts`, `network.ts`, `App.tsx`):**
+  - Added exact Studentized Range Tukey HSD p-values (`studentizedRangeUpperTailP` / `tukeyP`), direct `erfc` normal tails (eliminating lower-tail cancellation at $|z| \ge 8.3$), high-`df` Wilson–Hilferty $\chi^2$, RFC-4180 multiline quoted CSV parsing, PDB `ENDMDL`/`altLoc` + dynamic mmCIF `_atom_site` column mapping, wrapped multi-line FASTQ parsing, Typst `@citekey` scanning with email exclusion, YAML-safe `CITATION.cff` quoting, Unicode `parseAuthors`, single-line RIS export, OS `.csljson`/`.xfdf` routing + unique citekeys, bounded AI chat history with quota eviction, 5s SSO fetch timeout, Anthropic image MIME filtering, and truncated JSON error formatting.
+- **Rust CLI/Bridge, Python SDK & Native Apple Polish (`integrity.rs`, `genomics.rs`, `bridge.rs`, `scientifica-cli`, `bindings/python/scientifica.py`, `MobileScreens.swift`, `PDFProSheets.swift`, `ScientificaSettingsView.swift`, `MLAndInformationTheoryEngine.swift`):**
+  - Added atomic temp+`sync_all`+rename `write_file_atomic` across CLI PDF writes and `--watch-bib`, FASTA header stripping in `dna_summary`, CLI `--out` validation & `CARGO_PKG_VERSION` UA, removed stale `scientifica-cli/Cargo.lock`, added Python `ctypes` negative-integer guards for `grim`/`grimmer`, rendered iOS `statusMessage` banners in `MobileRootTabView`, cached macOS `MacPDFOrganizeSheet` thumbnails, read macOS Settings version from `CFBundleShortVersionString`, and aligned Swift `estimateTransformerVRAM`.
+
 ## 6.4.0 — 2027-01-01
 
 Multi-Platform Forensic Security, Correctness & Reliability Hardening — fixing 41 P0 and high-impact P1 defects uncovered in our comprehensive adversarial audit across Browser PWA, PDF Studio, Binary PDF Engines, Scientific Math/Parsers, Rust Core/CLI/Desktop/FFI, Apple macOS/iOS/iPadOS, Android Native, and Cloudflare Workers.
