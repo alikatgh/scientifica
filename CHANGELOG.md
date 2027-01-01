@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.0.0 — 2026-12-31
+
+Scientifica 5.0 Milestone — Native Python `ctypes` C-ABI SDK, Multi-Runtime CI Pipeline, Reproducible Release Packager, Modernized Ecosystem Docs & Complete 6-Runtime + 12-Gate Real Chromium Verification (`157/157` automated tests passing across Rust, Apple, Web, Android, Cloudflare Workers & Python `ctypes` SDK).
+
+### Highlights
+- **Zero-Dependency Native Python `ctypes` SDK (`bindings/python/scientifica.py`, `test_scientifica_sdk.py`):**
+  - Loads the compiled `libscientifica_core.{dylib,so,dll}` shared library directly in-process with leak-free `scientifica_free_string` memory management, exposing `eval_omni`, `molar_mass`, `dna`, `grim`, `grimmer`, `welch`, `meta_analysis`, `egger_bias`, `mann_whitney`, `regression`, `anova_tukey`, `contingency_2x2`, `paired_bland_altman`, `roc_auc`, `kaplan_meier`, `fdr`, `statcheck`, `blind_audit`, `audit_bibtex`, `pdf_extract_text`, `pdf_preflight`, `pdf_refs`, and `pdf_stats` (`3/3` live `dylib` unit tests passing in `0.02s`).
+- **Unified Multi-Runtime CI & Reproducible Release Packaging (`.github/workflows/ci-all-runtimes.yml`, `scripts/build-release-cli.sh`):**
+  - Added GitHub Actions CI covering Browser PWA (`tsc` + `vitest` + `vite build`), Cloudflare Workers (`collab-worker` + `gateway-worker`), Android Kotlin unit tests, compiled native C-ABI Python `ctypes` SDK tests, and Portal HTML link integrity.
+  - Added `scripts/build-release-cli.sh` producing stripped release `scientifica` CLI + `libscientifica_core` + `scientifica_core.h` + `SHA256SUMS.txt`.
+- **Modernized `README.md`, `site/docs.html` Bridge/SDK Guide & 12-Gate Real-Browser E2E QA:**
+  - Updated `README.md` across all 6 runtimes (removing legacy macOS-only statements), added Local Citation Bridge & Python SDK documentation in `site/docs.html`, and passed all 12 real isolated Headless Chrome E2E gates (`0` console/page/network errors, `0px` overflow across desktop `1440×900` & mobile `390×844`).
+
 ## 4.8.0 — 2026-12-31
 
 Smart Library Power Workflows, Keyboard Triage, Full Workspace Backup/Restore Archive, Multi-Paper Synthesis Digest & Live PRISMA 2020 Flow Diagram — faceted Library filtering (`All`, `Has PDF`, `No PDF`, `Annotated`, `Flagged`) + 5-way sorting + `j`/`k`/`Enter`/`f`/`q`/`c` keyboard triage, **Multi-Paper Synthesis Digest Export (`.md`)** grouped by semantic highlight theme across Browser PWA & Rust CLI (`scientifica lib digest`), **Schema v2 Full Workspace Backup & Restore** (preserving collections, highlights, on-page PDF annotations & bookmarks alongside publications, PRISMA, ELN & rebuttals with zero credentials), and a **Live Interactive PRISMA 2020 Flow Diagram Preview + Conflicts Queue Filter + PRISMA CSV Export** (`154/154` automated tests passing).

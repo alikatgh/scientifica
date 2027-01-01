@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v4.8.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v5.0.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v5-0-0">v5.0.0</a> &middot;
         <a href="#v4-8-0">v4.8.0</a> &middot;
         <a href="#v4-7-0">v4.7.0</a> &middot;
         <a href="#v4-6-0">v4.6.0</a> &middot;
@@ -73,6 +74,24 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v5-0-0">
+          <div class="entry-meta">
+            <strong>v5.0.0</strong>
+            <time datetime="2026-12-31">2026-12-31</time>
+            <span>Milestone Release: Native Python <code>ctypes</code> C-ABI SDK, Unified Multi-Runtime CI, Reproducible Packager &amp; 12-Gate Real Chromium Verification</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Zero-Dependency Native Python <code>ctypes</code> SDK (<code>bindings/python/scientifica.py</code>)</dt>
+              <dd>Direct in-process C-ABI bindings over compiled <code>libscientifica_core.{dylib,so,dll}</code> exposing offline biostatistics, <code>statcheck</code>, GRIM/GRIMMER, double-blind audit, chemistry/genomics, and PDF Preflight/Refs/Stats with leak-free memory management (<code>3/3</code> live <code>dylib</code> unit tests passing in <code>0.02s</code>).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Unified Multi-Runtime CI, Packaging &amp; Ecosystem Docs</dt>
+              <dd>Added <code>.github/workflows/ci-all-runtimes.yml</code> (Browser PWA, Cloudflare Workers, Android Kotlin, Python C-ABI SDK, Portal HTML link audit), <code>scripts/build-release-cli.sh</code> with SHA-256 checksums, modernized <code>README.md</code> &amp; <code>docs.html</code> Bridge/SDK reference, and verified <strong>157 / 157 automated tests</strong> + 12-gate isolated Headless Chrome E2E QA (<code>0</code> console/page/network/overflow errors). See <a href="/blog/scientifica-5-0-complete-local-scientific-ecosystem.html">v5.0 technical notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v4-8-0">
           <div class="entry-meta">
             <strong>v4.8.0</strong>
@@ -561,7 +580,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v4.8.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v5.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

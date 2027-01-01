@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 5.0: Complete Local-First Scientific Ecosystem Across 6 Runtimes &amp; Native Python SDK</title>
+  <meta name="description" content="Scientifica 5.0 milestone release notes: native Python ctypes C-ABI SDK, localhost citation bridge for Jupyter/Quarto/RStudio, exact clinical and agreement biostatistics across all 6 runtimes, smart library triage and full backup/restore, unified multi-runtime CI, and 157/157 verified tests plus 12-gate real Chromium E2E QA.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v5.0.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 5.0: Complete Local-First Scientific Ecosystem Across 6 Runtimes &amp; Native Python SDK</h1>
+      <div class="entry-meta">
+        <time datetime="2026-12-31">December 31, 2026</time>
+        <strong>v5.0.0</strong>
+        <span>Milestone Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientifica 5.0 brings together four waves of cross-platform engineering — uniting our Browser Offline PWA, native macOS &amp; iOS/iPadOS apps, native Android Kotlin companion, Linux/Windows GPUI Desktop, air-gapped Rust CLI &amp; Localhost Citation Bridge, Cloudflare Lab Rooms &amp; Gateway DLP, and a brand-new zero-dependency native Python <code>ctypes</code> SDK backed by the compiled Rust C-ABI engine.
+      </p>
+
+      <h2>What Ships in Scientifica 5.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Native Python <code>ctypes</code> C-ABI SDK (<code>bindings/python/scientifica.py</code>)</dt>
+          <dd>Call Scientifica's compiled Rust core directly in-process from Python, Jupyter, or CI pipelines with zero external dependencies and leak-free memory management — covering exact 2&times;2 Fisher/Chi-Square, Paired <em>t</em>/Wilcoxon/Bland&ndash;Altman, DerSimonian&ndash;Laird Meta-Analysis + Egger, Mann&ndash;Whitney U, OLS Regression, ANOVA + Tukey&ndash;Kramer, ROC-AUC, Kaplan&ndash;Meier, <code>statcheck</code>, GRIM/GRIMMER, double-blind audit, chemistry, genomics, and binary PDF Preflight/Refs/Stats.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Localhost Citation Bridge (<code>scientifica serve</code>) &amp; Multi-Format Export</dt>
+          <dd>Strict <code>127.0.0.1:23119</code> bridge over SQLite WAL serving live BibTeX, RIS, CSL-JSON, FTS5 search, 510+ scientific calculators, and live manuscript auditing for Quarto, JupyterLab, RStudio, Pandoc, Typst, and Neovim — paired with 1-click <code>\cite{key}</code>, Quarto <code>[@key]</code>, and Typst <code>@key</code> copy across every UI.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Power Library Workflows, Full Backup/Restore &amp; Live PRISMA 2020</dt>
+          <dd>Faceted Library filter bar (Has PDF / No PDF / Annotated / Flagged), 5-way sorting, keyboard triage (<code>j/k/Enter/f/q/c</code>), semantic Multi-Paper Synthesis Digests (<code>.md</code> + CLI <code>lib digest</code>), Schema <code>v2</code> Full Zero-Credential Workspace Backup/Restore (with on-page PDF annotations &amp; bookmarks), and a live updating PRISMA 2020 SVG diagram with conflict filters &amp; CSV export.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Unified Multi-Runtime CI, Release Packaging &amp; 157/157 Verification</dt>
+          <dd>Added <code>.github/workflows/ci-all-runtimes.yml</code> and <code>scripts/build-release-cli.sh</code>, modernized <code>README.md</code> &amp; <code>docs.html</code>, and verified <strong>157 / 157 automated tests</strong> (<code>36</code> Rust/Bridge/GPUI, <code>33</code> Apple SwiftPM + macOS/iOS <code>swiftc -typecheck</code>, <code>44</code> Web Vitest, <code>21</code> Android Kotlin, <code>11</code> Gateway DLP, <code>9</code> Collab Worker, <code>3</code> Python <code>ctypes</code> SDK) plus 12 isolated Headless Chrome E2E QA gates with <code>0</code> errors and <code>0px</code> overflow across desktop &amp; mobile.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v5.0.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

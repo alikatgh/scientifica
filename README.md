@@ -1,76 +1,86 @@
-# Scientifica
+# Scientifica 5.0
 
-**Quiet and minimal on the surface. 510+ verified scientific tools one `⌘K` away — across macOS, iOS, Android, Linux, and Windows.**
+**Quiet and minimal on the surface. A complete local-first PDF studio, reference library, biostatistics workbench, and pre-submission manuscript verifier — across Browser PWA, macOS, iOS/iPadOS, Android, Linux/Windows GPUI Desktop, CLI, and Python.**
 
 Scientifica is a clean-room, local-first, open-source scientific research ecosystem by Aulenor LLC:
-- **Browser Workbench ([https://app.scientifica.aulenor.com](https://app.scientifica.aulenor.com), `web-app/`):** Zero-install, offline-capable React/Vite/Tailwind PWA with local IndexedDB + PDF viewer, `⌘K` 510+ offline tools, PRISMA 2020, Web Crypto SHA-256 ELN, SVG Forest Plots, Rebuttals, Live Lab Rooms & optional `auth.aulenor.com` SSO/2FA.
-- **macOS (`Sources/ScientificaApp/` — The Research Brain):** Native SwiftUI + AppKit + PDFKit + SQLite3 WAL/FTS5 + macOS Keychain, with the calm **`⌘K` Scientific Command Palette** revealing 510+ offline tools, PRISMA 2020, SHA-256 ELN, Biostatistics & Forest Plots, Rebuttals, Evidence Matrix, and BYOK AI.
-- **iOS & iPadOS (`Sources/ScientificaMobile/`):** Native SwiftUI field & bench companion sharing 100% of `ScientificaCore` (PDFKit reader, DOI lookup, PRISMA screening, SHA-256 bench notes, 510+ tools, Lab Rooms).
-- **Android (`android/`):** Native Kotlin + Jetpack Compose Material 3 companion with matching scientific numerics, SHA-256 bench notes, PRISMA screening, and Lab Rooms.
-- **Linux & Windows Native Desktop (`crates/scientifica-desktop/` — Zed GPUI 0.3 + PDFium):** Clean-room, commercially-safe **Apache-2.0** GPU-accelerated native desktop workbench (Wayland/X11 + Vulkan on Linux, Win32 + DirectX on Windows) with Aulenor Archival Reading Room Light/Dark UI, `Ctrl+K` 510+ offline tools, PDFium GPU page tiles, SQLite WAL+FTS5, PRISMA 2020, SHA-256 ELN, and Forest Plots.
-- **Shared Rust Scientific Brain (`crates/scientifica-core/`) & CLI (`scientifica-cli/`):** Unified clean-room Apache-2.0 Rust engine powering the GPUI desktop app, the HPC/Slurm CLI (`scientifica eval`, `stats`, `chem`, `dna`, `grim`, `bib`, `pack`, `sha256`), and C-ABI/UniFFI bindings (`include/scientifica_core.h`, `src/scientifica_core.udl`) for Swift & Kotlin.
-- **Cloudflare Edge Infrastructure (`collab-worker/` + `gateway-worker/`):** Live per-room SQLite Durable Objects for blind PRISMA Lab Rooms (`https://collab.scientifica.aulenor.com`) plus optional Zero Trust AI DLP Gateway (`GatewayMiddleware`).
+- **Browser Workbench ([https://app.scientifica.aulenor.com](https://app.scientifica.aulenor.com), `web-app/`):** Zero-install, offline-capable React/Vite/Tailwind PWA with local IndexedDB PDF storage, continuous virtualized PDF.js 6.5 Studio, 13 rotation-invariant markup tools, 200-DPI forensic redaction, Organize/Split/Merge/Preflight/Optimizer/Diff/Table Extractor, faceted Library + keyboard triage (`j`/`k`), `⌘K` 510+ offline tools, live PRISMA 2020 SVG, SHA-256 ELN, full Biostatistics & SVG plots, Rebuttals, Schema v2 Full Workspace Backup/Restore & Live Lab Rooms.
+- **macOS (`Sources/ScientificaApp/`):** Native SwiftUI + AppKit + PDFKit + SQLite3 WAL/FTS5 + macOS Keychain — full native PDF Pro Studio, interactive Canvas Biostatistics (Forest, Funnel + Egger, Paired/Bland–Altman, 2×2 Fisher, Regression, ANOVA, ROC-AUC, Kaplan–Meier), LaTeX/Quarto/Typst quick-cite, SHA-256 Witnessed ELN & Rebuttal PDF export, and explicit-ask BYOK AI.
+- **iOS & iPadOS (`Sources/ScientificaMobile/`):** Native SwiftUI field & bench companion sharing 100% of `ScientificaCore` (PDF Pro, In-PDF Ref Extraction, DOI lookup, PRISMA screening, SHA-256 Witnessed ELN PDF export, 510+ tools, Lab Rooms).
+- **Android (`android/`):** Native Kotlin + Jetpack Compose Material 3 companion with pure-Kotlin PDF 1.4–1.7 text/preflight/optimizer/form/ref extraction, on-page markup canvas, Witnessed ELN PDF export, Compose Biostatistics plots, PRISMA screening, and Lab Rooms.
+- **Linux & Windows Native Desktop (`crates/scientifica-desktop/`):** Clean-room Apache-2.0 GPU-accelerated native desktop workbench (Zed GPUI 0.3 + PDFium) with Aulenor Archival Reading Room Light/Dark UI, `Ctrl+K` 510+ offline tools, PDFium GPU page tiles, SQLite WAL+FTS5, PRISMA 2020, SHA-256 ELN, and full Biostatistics.
+- **Shared Rust Scientific Core (`crates/scientifica-core/`), HPC CLI (`scientifica-cli/`), Local Citation Bridge (`scientifica serve`) & Native Python `ctypes` SDK (`bindings/python/scientifica.py`):** Unified Apache-2.0 Rust engine powering air-gapped CLI workflows (`eval`, `search`, `lib`, `bib`, `serve`, `pack`, `pdf`, `stats`, `statcheck`, `manuscript`, `eln`, `rebuttal`, `chem`, `units`, `dna`, `grim`, `grimmer`, `sha256`), C-ABI/UniFFI bindings (`include/scientifica_core.h`, `src/scientifica_core.udl`), and direct in-process Python calls.
+- **Cloudflare Edge Infrastructure (`collab-worker/` + `gateway-worker/`):** Live per-room SQLite Durable Objects for blind PRISMA Lab Rooms & legal OA PDF relay (`https://collab.scientifica.aulenor.com`) plus optional Zero Trust AI DLP Gateway (`GatewayMiddleware`).
 
-See the full 5-platform roadmap at [https://scientifica.aulenor.com/roadmap.html](https://scientifica.aulenor.com/roadmap.html).
+Portal, docs, changelog, and roadmap: [https://scientifica.aulenor.com](https://scientifica.aulenor.com)
 
-## Get Scientifica
+## Complete Research Lifecycle in One Uncluttered Ecosystem
 
-- **Mac App Store ($99 one-time):** Signed, sandboxed, Universal (Apple Silicon + Intel), ready to open immediately — directly funds independent scientific software development.
-- **Compile from Source (Free on GitHub):** Complete auditable source under AGPL-3.0-or-later. Prebuilt DMGs and binaries are intentionally not distributed on GitHub.
+1. **Acrobat-Class Local PDF Studio & In-PDF Intelligence (Zero Cloud Uploads):**
+   - Full PDF 1.4–1.7 support (`/ObjStm`, PNG Predictors 10–15, `/ASCII85Decode`, `/ToUnicode` CMap, Form XObjects) across every platform.
+   - Virtualized continuous/spread/horizontal/wrapped reading, 13 rotation-invariant markup tools, calibrated micrograph scale-bar ruler, bidirectional Adobe `.xfdf`, **Marks Search**, **Reading Progress `%`**, and **300-DPI Figure Snip**.
+   - **In-PDF Bibliography Reference Extractor & Telemetry:** Parse a paper's References section offline → 1-click **+ Library**, **Import All**, or **Export `.bib`**, plus offline word/read-time/heading/figure/table/DOI counts.
+   - **Document Engineering:** Journal Submission **PDF Preflight** (IEEE PDF eXpress, NIH eRA, Nature, Double-Blind), **PDF Stream Optimizer**, **Bulk Search & 200-DPI Forensic Redaction**, **Double-Blind Metadata Sanitizer**, **AcroForm Fill & Flatten**, **1-Click Auto-Detect Headings → `/Outlines` TOC**, **Batch Split by Ranges or Headings**, **Bookmarked Multi-Paper Reading Packets**, **Fill & Sign**, **Manuscript v1 vs v2 Visual & Semantic Diff**, and **Table Extractor** (CSV/Markdown/LaTeX `booktabs`).
+2. **Smart Library, Live Local Citation Bridge & Multi-Format Export:**
+   - OpenAlex (250M+ works), arXiv, and PubMed / Europe PMC search + legal open-access PDF fetch; Crossref/OpenAlex retraction & preprint-to-published checks; side-by-side **Lossless Duplicate Resolver**; faceted filters (`Has PDF`, `No PDF`, `Annotated`, `Flagged`), 5-way sorting, keyboard triage (`j`/`k`/`Enter`/`f`/`q`/`c`), and **Multi-Paper Synthesis Digest (`.md`)**.
+   - **Localhost Citation & Computation Bridge (`scientifica serve --port 23119 --watch-bib references.bib`):** Bound strictly to `127.0.0.1` for Quarto, JupyterLab, RStudio, Pandoc, Typst, and Neovim (`/api/search`, `/api/library.bib`, `/api/library.ris`, `/api/library.json`, `/api/cite/<key>`, `POST /api/eval`, `POST /api/audit`), paired with `scripts/scientifica_bridge.py` and 1-click `\cite{key}`, Quarto `[@key]`, and Typst `@key` quick-copy across all UIs.
+3. **Pre-Submission Audit, PRISMA 2020 & Witnessed ELN:**
+   - Offline `statcheck` ($t, F, r, \chi^2, z$), `GRIM` / `GRIMMER`, Double-Blind anonymization leak scanner, `\label`/`\ref` & 10-journal budget audit, ANSI/NISO CRediT 14-role export.
+   - Live updating **PRISMA 2020** SVG flow diagram, dual-reviewer Cohen's $\kappa$, conflict queue filter, CSV/SVG export, and blind Durable Object Lab Rooms.
+   - **SHA-256 Witnessed Electronic Lab Notebook** & **Point-by-Point Referee Rebuttal Studio** with camera-ready offline PDF & LaTeX export across all 6 runtimes.
+4. **Verified Offline Biostatistics Workbench (Identical Cross-Runtime Numerics):**
+   - Descriptive stats (exact Student-$t$ 95% CI), Welch's $t$-test & Tie-Corrected Mann–Whitney U (rank-biserial $r$), **Paired $t$-Test + Tie-Corrected Wilcoxon Signed-Rank + Bland–Altman Method Agreement (95% LoA & proportional bias)**, **Exact 2×2 Fisher's Exact + Pearson/Yates $\chi^2$ (Woolf 95% OR CI with Haldane +0.5, Katz 95% RR CI, ARR/NNT, Sens/Spec/PPV/NPV/MCC)**, **OLS Linear Regression (exact Student-$t$ 95% slope CI, Pearson $r$, Spearman $\rho$)**, **One-Way ANOVA + Tukey–Kramer $q$ & Holm post-hoc**, **DerSimonian–Laird Random-Effects Meta-Analysis + Forest & Funnel Plots + Egger's Test**, **Tie-Aware ROC-AUC (Hanley–McNeil SE & Youden $J$)**, **Kaplan–Meier Survival + Mantel–Cox Log-Rank**, Benjamini–Hochberg FDR, and Sample-Size Power — all with 1-click publication-grade SVG downloads.
+5. **Local Ownership & Zero-Credential Portability:**
+   - Plain SQLite WAL/FTS5 (or browser IndexedDB), plain BibTeX / RIS / CSL-JSON, Git-native `.scientifica-pack`, and Schema v2 **Full Workspace Backup & Restore** (preserving collections, highlights, on-page PDF annotations & bookmarks with zero credentials).
 
-## Complete Research Lifecycle in One Uncluttered App
+## Quick Start
 
-1. **Literature Library & Automatic Reference PDF Retrieval:**
-   - Resolve DOI (including SICI), arXiv ID, PMID, PMCID, and ISBN; trace deposited bibliographies (with PDF reference fallback) and retrieve **legal open-access PDFs** (arXiv, OpenAlex OA, Unpaywall, Europe PMC) into per-paper collections.
-   - Live Crossref/OpenAlex **Retraction & Preprint→Published Upgrade** checks, forward **Cited By** lineage, interactive **Citation Graph**, **Evidence Synthesis Matrix** (LaTeX `\begin{tabular}` / Markdown / CSV / Journal Club Brief), and auto-extracted reproducibility artifacts (GitHub, GitLab, Hugging Face, Zenodo, OSF, Dryad, `NCT` trials).
-2. **Native PDFKit Reader & Explicit-Ask BYOK AI:**
-   - Vertical, horizontal, and two-page flows; side-by-side paper comparison; **Pin Page Peek** for figures/equations; 5-color highlights; annotation-to-note export; figure crops for Vision models; offline macOS Read Aloud; and script-disabled HTML/EPUB reading.
-   - Direct streaming for Anthropic Claude, OpenAI, Google Gemini, DeepSeek, OpenRouter, and local Ollama / LM Studio. API keys stay strictly in **macOS Keychain**. Zero auto-send on selection—requests fire only on explicit **Ask (`⌘↩`)** with clickable `[p. N]` citations.
-3. **PRISMA 2020 Systematic Review Studio:**
-   - Title/Abstract and Full-Text eligibility screening queue, standardized exclusion taxonomy, independent dual-reviewer voting, conflict detection & adjudication, exact **Cohen's κ** (Landis & Koch interpretation), and 1-click **PRISMA 2020 SVG** flow diagram export.
-4. **Reproducible Electronic Lab Notebook (ELN):**
-   - Structured hypotheses & status tracking, protocols, typed experimental parameters (key/value/unit), observations, linked supporting & contradicting papers from your library, and tamper-evident **SHA-256 content witness seals** that immediately flag post-seal edits.
-5. **Pure-Swift Biostatistics & Meta-Analysis Workbench (100% Offline):**
-   - Descriptive statistics (Mean, SD, SEM, Median, IQR, 95% CI), **Welch's two-sample *t*-test** (exact regularized incomplete beta *p*-value), **Cohen's *d*** & **Hedges' *g***, **Bonferroni / Holm / Benjamini-Hochberg FDR**, **Sample Size & Power** (Acklam inverse normal), **DerSimonian-Laird Random-Effects Meta-Analysis** ($I^2$, $\tau^2$, Cochran's $Q$, native SwiftUI **Forest Plot**), and bench dilution ($C_1V_1 = C_2V_2$) / molarity helpers.
-6. **Peer Review & Point-by-Point Rebuttal Studio:**
-   - Track referee comments by reviewer, code (`R1.1`), severity, status, and assignee; link supporting library `\cite{citekey}` references; export formatted **LaTeX** and **Markdown** response-to-reviewers documents.
-7. **Dual-Mode Scientific Collaboration:**
-   - **Live Lab Rooms ([collab-worker/](collab-worker/)):** Cloudflare Workers + SQLite-backed Durable Objects (`https://collab.scientifica.aulenor.com`, or self-hosted institutional Worker) with invite-code auth, shared bibliographic metadata, PDF-page anchored discussions, and **server-enforced blind PRISMA screening** (other reviewers' votes remain masked until you submit your own vote on that paper).
-   - **Git-Native Research Packs (`.scientifica-pack`):** Deterministic, merge-friendly folder of per-paper JSON, `references.bib`, `evidence-matrix.csv`, `prisma-screening.json`, Markdown lab notes, and rebuttals for GitHub, GitLab, and air-gapped/HIPAA labs (zero credentials exported).
-8. **Institutional Zero Trust Governance ([gateway-worker/](gateway-worker/README.md)):**
-   - Optional Cloudflare One Gateway Forward Worker (`GatewayMiddleware`) for institutional AI DLP redaction (PHI/MRN/SSN/API keys), device posture coaching, and compliance audit logging.
+### Browser PWA (Zero Install)
+Open [https://app.scientifica.aulenor.com](https://app.scientifica.aulenor.com) — works 100% offline via Service Worker `v5` and local IndexedDB.
 
-## Brutal Honesty: What Scientifica Does Not Do
+### Rust CLI, Local Citation Bridge & Linux/Windows GPUI Desktop
+```sh
+cargo test --workspace
+cargo build --release -p scientifica-cli -p scientifica-core
+./target/release/scientifica eval "532 nm to eV"
+./target/release/scientifica stats fisher 18 7 6 19
+./target/release/scientifica serve --port 23119 --watch-bib references.bib
+
+# Linux / Windows GPUI Desktop
+cargo build --release -p scientifica-desktop
+```
+
+### Native Python `ctypes` SDK (In-Process Rust C-ABI)
+```python
+from bindings.python.scientifica import ScientificaCore
+
+core = ScientificaCore()
+print(core.contingency_2x2(18, 7, 6, 19))
+print(core.paired_bland_altman([100, 110, 120, 130], [104, 115, 126, 134]))
+print(core.pdf_stats("paper.pdf"))
+```
+
+### macOS / iOS / Android
+```sh
+# Apple SwiftPM core + macOS/iOS Xcode project
+cd Packages/ScientificaCore && swift test
+xcodegen generate
+
+# Android Kotlin unit tests & APK
+cd android && gradle testDebugUnitTest
+```
+
+## Explicit Non-Goals (Brutal Honesty)
 
 | Question | Honest Answer |
 | --- | --- |
-| Does it replace R, Python, or Stan? | **No.** The Biostatistics Workbench is for fast, verified quantitative checks while reading, reviewing, or synthesizing. Complex mixed models, Bayesian MCMC, and omics pipelines belong in R/Python/Stan. |
-| Does it bypass publisher paywalls? | **No.** Reference retrieval fetches strictly legal open-access copies (arXiv, Europe PMC, OpenAlex OA, Unpaywall). Paywalled papers open the publisher DOI or accept your institutional PDF. |
-| Are ELN SHA-256 seals FDA 21 CFR Part 11 certified? | **No.** Local SHA-256 witness seals verify content integrity and detect post-seal tampering, but regulated GLP/GMP trials still require validated institutional e-signature infrastructure. |
-| Does it trust LLM outputs automatically? | **No.** LLMs hallucinate. Scientifica never sends text silently and attaches clickable `[p. N]` jumps so you verify every claim against the primary PDF. |
-| Does it ship a Microsoft Word plugin? | **No.** Instead of brittle Word plugins, Scientifica provides Live Auto-Sync `.bib` for LaTeX/Typst/Quarto, `⌘⌥C` Quick Cite, 8 RTF/HTML citation styles, and a Manuscript Citation Scanner with retraction checks. |
-| Is it cross-platform? | **macOS 14+ native only today.** Built in Swift/AppKit/PDFKit instead of Electron for speed and longevity. |
-
-## Build from Source
-
-Requires **macOS 14.0+**, **Xcode 16+ / 26+**, and **[XcodeGen](https://github.com/yonaskolb/XcodeGen)**:
-
-```sh
-brew install xcodegen
-./scripts/build-local.sh
-```
-
-Run SwiftPM core tests:
-
-```sh
-cd Packages/ScientificaCore
-swift test
-```
+| Does it replace R, Python, or Stan? | **No.** Scientifica handles fast, cross-verified statistical checks while reading, reviewing, or synthesizing, and bridges directly into Jupyter, Quarto, RStudio, and Python via `scientifica serve` and `bindings/python/scientifica.py`. |
+| Does it bypass publisher paywalls? | **No.** Retrieval fetches strictly legal open-access copies (arXiv, Europe PMC, OpenAlex OA, Unpaywall). |
+| Are ELN SHA-256 seals FDA 21 CFR Part 11 certified? | **No.** Local SHA-256 witness seals detect post-seal tampering, while regulated GLP/GMP trials require validated institutional e-signature infrastructure. |
+| Does it trust LLM outputs automatically? | **No.** BYOK AI fires only on explicit Ask with clickable `[p. N]` verification links. |
+| Does it ship a Microsoft Word plugin? | **No.** Scientifica integrates cleanly with LaTeX, Quarto, Typst, Pandoc, Jupyter, RStudio, and Neovim via `scientifica serve`, Live `.bib`, CSL-JSON, RIS, and 8 formatted citation styles. |
 
 ## License
 
-Dual-licensed by **Aulenor LLC**:
-- Open-source self-builds from GitHub: **AGPL-3.0-or-later**
-- Official Apple Mac App Store binary ($99): **Aulenor LLC Commercial / Apple Standard EULA**
-
-See [LICENSE](LICENSE) and [PRIVACY.md](PRIVACY.md).
+Dual-licensed by **Aulenor LLC** (see [LICENSE](LICENSE) and [PRIVACY.md](PRIVACY.md)):
+- Shared Rust core (`crates/scientifica-core`) & GPUI desktop (`crates/scientifica-desktop`): clean-room **Apache-2.0**.
+- Full repository source distribution: **AGPL-3.0-or-later**; official signed Apple App Store builds distributed under Aulenor LLC's commercial / Apple Standard EULA.

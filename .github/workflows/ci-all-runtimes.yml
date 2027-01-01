@@ -1,0 +1,95 @@
+# Copyright (c) 2026 Aulenor LLC. All rights reserved.
+# Unified Multi-Runtime CI across Browser PWA, Cloudflare Workers, Android Kotlin, Python C-ABI SDK & Portal Link Integrity.
+
+name: Scientifica Multi-Runtime CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  web-app:
+    name: Browser PWA (TypeScript + Vitest + Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web-app/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx vitest run
+      - run: npm run build
+
+  workers:
+    name: Cloudflare Workers (Collab + Gateway DLP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test collab-worker
+        working-directory: collab-worker
+        run: npm ci && npx tsc --noEmit && npx vitest run
+      - name: Test gateway-worker
+        working-directory: gateway-worker
+        run: npm ci && npx tsc --noEmit && npx vitest run
+
+  python-cabi-and-bridge:
+    name: Native C-ABI Python SDK & Bridge Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build libscientifica_core.so and run Python ctypes SDK tests
+        run: |
+          cargo build -p scientifica-core --locked
+          python3 -m unittest discover -s bindings/python -v
+          python3 -m py_compile scripts/scientifica_bridge.py
+
+  android-unit-tests:
+    name: Android Kotlin Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Run Kotlin unit tests
+        working-directory: android
+        run: gradle testDebugUnitTest --no-daemon
+
+  site-link-audit:
+    name: Scientist Portal HTML Link Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          import glob, os, re
+          root = "site"
+          files = sorted(glob.glob(f"{root}/**/*.html", recursive=True))
+          broken = []
+          for f in files:
+              txt = open(f, encoding="utf-8").read()
+              for m in re.finditer(r'href="(/[^"#?]*)"', txt):
+                  p = m.group(1)
+                  if p == "/": continue
+                  target = os.path.join(root, p.lstrip("/"))
+                  if not os.path.exists(target) and not os.path.exists(target + ".html"):
+                      broken.append((f, p))
+          print(f"Checked {len(files)} HTML files, {len(broken)} broken internal links")
+          assert len(broken) == 0, broken
+          PY
