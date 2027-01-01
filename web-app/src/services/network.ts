@@ -579,13 +579,23 @@ function defaultBaseURLForProvider(provider: AIProviderConfig["provider"]): stri
  * Explicit-ask-only BYOK scientific AI client supporting OpenAI, DeepSeek, OpenRouter, Custom OpenAI-compatible,
  * Google Gemini, and Anthropic Messages (browser direct access). Instructs exact `[p. N]` page citations.
  */
+export interface AIStagedContextItem {
+  id: string;
+  kind: "passage" | "image";
+  label: string;
+  page?: number;
+  text?: string;
+  imageDataUrl?: string;
+}
+
 export async function askBYOKScientificAI(
   config: AIProviderConfig,
   question: string,
   stagedPaper: Publication,
   pageTexts: Array<{ page: number; text: string }>,
   history: Array<{ role: "user" | "assistant"; content: string }> = [],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  attachedContexts: AIStagedContextItem[] = []
 ): Promise<string> {
   const trimmedQuestion = question.trim();
   if (!trimmedQuestion) {
@@ -632,6 +642,23 @@ export async function askBYOKScientificAI(
     contextParts.push(`\n[p. ${pt.page}]\n${slice}`);
   }
   contextParts.push("</staged_paper>");
+
+  const passages = attachedContexts.filter(c => c.kind === "passage" && c.text?.trim());
+  if (passages.length > 0) {
+    contextParts.push("\n<selected_passages>");
+    for (const p of passages) {
+      contextParts.push(`[${p.label}${p.page ? ` · p. ${p.page}` : ""}]\n${p.text!.trim().slice(0, 12000)}`);
+    }
+    contextParts.push("</selected_passages>");
+  }
+
+  const images = attachedContexts.filter(c => c.kind === "image" && c.imageDataUrl);
+  if (images.length > 0) {
+    contextParts.push(
+      `\nAttached figure image(s): ${images.map(i => `${i.label}${i.page ? ` (p. ${i.page})` : ""}`).join(", ")}.`
+    );
+  }
+
   contextParts.push(`\nResearch question:\n${trimmedQuestion}`);
   const userPrompt = contextParts.join("\n");
 
@@ -642,6 +669,16 @@ export async function askBYOKScientificAI(
 
   if (config.provider === "anthropic") {
     const endpoint = base.endsWith("/messages") ? base : `${base}/messages`;
+    const anthropicUserContent: Array<Record<string, unknown>> = [{ type: "text", text: userPrompt }];
+    for (const img of images) {
+      const m = img.imageDataUrl!.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (m) {
+        anthropicUserContent.push({
+          type: "image",
+          source: { type: "base64", media_type: m[1], data: m[2] },
+        });
+      }
+    }
     const res = await fetch(endpoint, {
       method: "POST",
       signal,
@@ -655,7 +692,10 @@ export async function askBYOKScientificAI(
         model,
         max_tokens: 4096,
         system: SCIENTIFIC_AI_SYSTEM_PROMPT,
-        messages: [...priorTurns, { role: "user", content: userPrompt }],
+        messages: [
+          ...priorTurns,
+          { role: "user", content: images.length > 0 ? anthropicUserContent : userPrompt },
+        ],
       }),
     });
     if (!res.ok) {
@@ -675,9 +715,16 @@ export async function askBYOKScientificAI(
 
   if (config.provider === "gemini") {
     const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const geminiParts: Array<Record<string, unknown>> = [{ text: userPrompt }];
+    for (const img of images) {
+      const m = img.imageDataUrl!.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (m) {
+        geminiParts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+      }
+    }
     const geminiContents = [
       ...priorTurns.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
-      { role: "user", parts: [{ text: userPrompt }] },
+      { role: "user", parts: geminiParts },
     ];
     const res = await fetch(endpoint, {
       method: "POST",
@@ -708,6 +755,13 @@ export async function askBYOKScientificAI(
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
+  const openAiUserContent =
+    images.length > 0
+      ? [
+          { type: "text", text: userPrompt },
+          ...images.map(img => ({ type: "image_url", image_url: { url: img.imageDataUrl! } })),
+        ]
+      : userPrompt;
   const res = await fetch(endpoint, {
     method: "POST",
     signal,
@@ -717,7 +771,7 @@ export async function askBYOKScientificAI(
       messages: [
         { role: "system", content: SCIENTIFIC_AI_SYSTEM_PROMPT },
         ...priorTurns,
-        { role: "user", content: userPrompt },
+        { role: "user", content: openAiUserContent },
       ],
     }),
   });

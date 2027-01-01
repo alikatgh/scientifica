@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 6.1: Talk to Selection, Talk to Figure &amp; Paper-Native Dialogue</title>
+  <meta name="description" content="Scientifica 6.1 brings back and expands the signature passage-dialogue workflow directly inside the PDF text selection popover, 300-DPI figure snips with multimodal vision, and select-answer-quote follow-ups.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.1.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 6.1: Talk to Selection, Talk to Figure &amp; Paper-Native Dialogue</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-01">January 1, 2027</time>
+        <strong>v6.1.0</strong>
+        <span>Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Reading a dense manuscript shouldn't require copying passages by hand across tabs to interrogate a derivation, table, or figure. Scientifica 6.1 wires our original passage-dialogue workflow straight into PDF Studio's floating text selection bar and 300-DPI figure snips while preserving strict explicit-ask privacy.
+      </p>
+
+      <h2>What Ships in Scientifica 6.1</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Floating Selection Popover &rarr; <code>Ask AI</code> &amp; <code>Find Papers</code></dt>
+          <dd>Highlight any sentence, formula, or claim in a PDF to immediately click <strong>Ask AI</strong> (opens the Scientific AI panel with <code>Selected text &middot; p. N</code> attached locally as a removable chip plus <code>Explain</code>, <code>Critique</code>, and <code>Verify math/stats</code> quick starters) or click the search icon to run a live OpenAlex, arXiv &amp; PubMed search for that passage.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Talk to 300-DPI Captured Figures (Multimodal Vision)</dt>
+          <dd>Snip any chart, micrograph, or equation block with the 300-DPI Figure Snip tool and click <strong>Ask AI</strong> to attach the PNG directly into chat &mdash; sending native vision payloads to OpenAI, Anthropic, Google Gemini, or OpenRouter alongside multi-turn conversation history.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Select AI Answer Text &rarr; <code>Ask about this</code></dt>
+          <dd>Highlight any phrase inside an assistant response to pop up a floating <strong>Ask about this</strong> chip that quotes that exact claim into your follow-up question, with clickable <code>p. N</code> jump pills back to the primary PDF page.</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v6.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

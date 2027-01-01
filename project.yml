@@ -233,7 +233,7 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica
       PRODUCT_NAME: Scientifica
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "6.0.0"
+      MARKETING_VERSION: "6.1.0"
       CURRENT_PROJECT_VERSION: "4"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic
@@ -286,7 +286,7 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica.ios
       PRODUCT_NAME: ScientificaMobile
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "6.0.0"
+      MARKETING_VERSION: "6.1.0"
       CURRENT_PROJECT_VERSION: "4"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic

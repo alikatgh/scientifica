@@ -39,6 +39,7 @@ import {
   parseRIS,
 } from "../engines/parityEngines";
 import { mergeReadingPacketPdf } from "./pdf/pdfExporter";
+import type { AIStagedContextItem } from "../services/network";
 import { downloadTextFile, loadPDFBlob, savePDFBlob } from "../services/storage";
 import { PDFStudioReader } from "./PDFStudioReader";
 
@@ -67,6 +68,7 @@ interface Props {
   onDeleteHighlight: (id: string) => void;
   openPdfNonce?: number;
   onReadingPdfChange?: (readingPdf: boolean) => void;
+  onFindPapersForSelection?: (query: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -90,6 +92,7 @@ export function LibraryWorkspace({
   onDeleteHighlight,
   openPdfNonce,
   onReadingPdfChange,
+  onFindPapersForSelection,
   onToast,
 }: Props) {
   const [search, setSearch] = useState("");
@@ -98,6 +101,7 @@ export function LibraryWorkspace({
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("info");
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [pageTexts, setPageTexts] = useState<Array<{ page: number; text: string }>>([]);
+  const [pendingAIContext, setPendingAIContext] = useState<AIStagedContextItem | null>(null);
   const [jumpToPage, setJumpToPage] = useState<number | null>(null);
   const [citeStyle, setCiteStyle] = useState<CitationStyle>("APA 7th");
   const [showBibTeX, setShowBibTeX] = useState(false);
@@ -642,6 +646,8 @@ export function LibraryWorkspace({
               <BYOKScientificAIPanel
                 publication={selected}
                 pageTexts={pageTexts}
+                incomingContext={pendingAIContext}
+                onConsumeIncomingContext={() => setPendingAIContext(null)}
                 onJumpToPage={handleJumpToPage}
                 onToast={onToast}
               />
@@ -1207,6 +1213,11 @@ export function LibraryWorkspace({
                   onBackToLibrary={() => setMode("list")}
                   onSelectPublication={onSelect}
                   onImportPublication={pub => onAddPub(pub, false)}
+                  onTalkToContext={ctx => {
+                    setPendingAIContext(ctx);
+                    setInspectorTab("ai");
+                  }}
+                  onFindPapersForSelection={onFindPapersForSelection}
                   paperInspectorNode={inspectorBody}
                   onToast={onToast}
                 />

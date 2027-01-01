@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.0.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.1.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v6-1-0">v6.1.0</a> &middot;
         <a href="#v6-0-0">v6.0.0</a> &middot;
         <a href="#v5-1-0">v5.1.0</a> &middot;
         <a href="#v5-0-0">v5.0.0</a> &middot;
@@ -76,6 +77,24 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v6-1-0">
+          <div class="entry-meta">
+            <strong>v6.1.0</strong>
+            <time datetime="2027-01-01">2027-01-01</time>
+            <span>Talk to Selection, Talk to Figure (Multimodal Vision) &amp; Ask-About-Answer Follow-Up</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>1-Click <code>Ask AI</code> &amp; <code>Find Papers</code> in PDF Selection Popover</dt>
+              <dd>Selecting any text in PDF Studio now surfaces <strong>Ask AI</strong> (opens Scientific AI immediately with the exact de-hyphenated <code>Selected text &middot; p. N</code> passage attached locally + <code>Explain</code> / <code>Critique</code> / <code>Verify math/stats</code> starters, sending nothing until you press Ask) and <strong>Find Papers</strong> (auto-searches OpenAlex, arXiv &amp; PubMed for the highlighted claim or citation).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Talk to 300-DPI Captured Figures &amp; Answer-Quote Follow-Ups</dt>
+              <dd>Added <strong>Ask AI</strong> inside the 300-DPI Figure Snip modal with native multimodal vision payloads across OpenAI, Anthropic, Gemini &amp; OpenRouter plus multi-turn history, and added floating <strong>Ask about this</strong> quoting when selecting text inside any AI answer. See <a href="/blog/scientifica-6-1-talk-to-selection-figure-ai.html">v6.1 release notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v6-0-0">
           <div class="entry-meta">
             <strong>v6.0.0</strong>
@@ -626,7 +645,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v6.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v6.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

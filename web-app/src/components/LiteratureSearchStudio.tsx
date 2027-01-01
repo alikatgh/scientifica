@@ -70,6 +70,15 @@ export function LiteratureSearchStudio({
     return () => abortRef.current?.abort();
   }, []);
 
+  useEffect(() => {
+    const trimmed = initialQuery.trim();
+    if (trimmed) {
+      setQuery(trimmed);
+      void runSearch(trimmed);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery]);
+
   const findExistingMatch = (hit: LiteratureSearchResult): Publication | undefined => {
     const hitDoi = hit.doi?.toLowerCase();
     const hitArxiv = hit.arxivID?.toLowerCase();

@@ -1,5 +1,17 @@
 # Changelog
 
+## 6.1.0 — 2027-01-01
+
+Talk to Selection, Talk to Figure (Multimodal Vision) & Ask-About-Answer Follow-Up — restoring and expanding the signature Zotero-Scientifica passage-dialogue workflow directly inside PDF Studio (`Ask AI` & `Find Papers` right in the floating PDF text-selection popover, `Ask AI` directly from 300-DPI Figure Snips with OpenAI/Anthropic/Gemini/OpenRouter vision support, multi-turn conversation history, and highlight-to-quote `Ask about this` inside AI answers).
+
+### Highlights
+- **Floating PDF Selection Popover → `Ask AI` & `Find Papers` (`PDFStudioReader.tsx`, `LibraryWorkspace.tsx`, `App.tsx`, `LiteratureSearchStudio.tsx`):**
+  - Highlighting any text on a PDF page now offers 1-click **`Ask AI`** (opens `Paper → AI Chat` immediately with the exact de-hyphenated `Selected text · p. N` attached locally as a removable context chip and contextual `Explain`, `Critique`, `Verify math/stats` starters — nothing transmitted until you press `Ask`) and **`Find Papers`** (jumps straight to OpenAlex/arXiv/PubMed search pre-filled with the selection).
+- **Talk to 300-DPI Captured Figures (`PDFStudioReader.tsx`, `network.ts`, `ScholarlyParityPanels.tsx`):**
+  - Added **`Ask AI`** directly inside the 300-DPI Figure Snip modal, attaching the captured PNG thumbnail to `BYOKScientificAIPanel` and sending native multimodal image blocks across Anthropic (`image/base64`), Google Gemini (`inline_data`), and OpenAI/OpenRouter/Custom (`image_url`) alongside multi-turn conversation history.
+- **Select Answer Text → `Ask about this` Follow-Up (`ScholarlyParityPanels.tsx`):**
+  - Highlighting any sentence inside an assistant response pops up a floating **`Ask about this`** button that quotes the passage into your next follow-up turn.
+
 ## 6.0.0 — 2027-01-01
 
 Super-Native Cross-Platform Scientific File Handling + Adobe Acrobat Pro Studio Milestone — OS-level file associations & direct openers for PDFs and 20+ scientific file extensions (`.pdf`, `.xfdf`, `.bib`, `.ris`, `.enw`, `.nbib`, `.tex`, `.qmd`, `.rmd`, `.typ`, `.ipynb`, `.csv`, `.tsv`, `.fasta`/`.fa`, `.fastq`, `.pdb`, `.cif`/`.mmcif`, `.sdf`/`.mol`, `.scientifica-pack`, `.png`/`.jpg` → PDF) across **all 6 platforms** (Browser PWA `file_handlers`/`launchQueue`, macOS `CFBundleDocumentTypes` + UTIs + `.onOpenURL`, iOS/iPadOS Files/Share `.onOpenURL`, Android `ACTION_VIEW`/`ACTION_SEND` intents, Linux XDG `.desktop` + `shared-mime-info`, Windows MSIX + HKCU registry + GPUI CLI args), paired with a dedicated **Adobe Acrobat Pro Tools Ribbon**, **Multi-Document Tab Strip**, **PDF → Clean Markdown / Word RTF Converters**, and native offline **Scientific File Studio** viewers (`163+` automated tests verified across Rust, Apple SwiftPM, Web Vitest, Android Kotlin, Workers & Python C-ABI SDK).

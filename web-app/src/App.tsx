@@ -264,6 +264,7 @@ export default function App() {
   const [openSciFiles, setOpenSciFiles] = useState<ParsedScientificFile[]>([]);
   const [activeSciFileID, setActiveSciFileID] = useState<string | null>(null);
   const [openPdfTabIDs, setOpenPdfTabIDs] = useState<string[]>([]);
+  const [discoverQuery, setDiscoverQuery] = useState("");
   const [globalFileDrag, setGlobalFileDrag] = useState(false);
   const universalFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -785,7 +786,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.0.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.1.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -1143,6 +1144,11 @@ export default function App() {
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               openPdfNonce={openPdfNonce}
               onReadingPdfChange={handleReadingPdfChange}
+              onFindPapersForSelection={q => {
+                setDiscoverQuery(q);
+                setActiveSciFileID(null);
+                setDest("discover");
+              }}
               onToast={notify}
             />
           </div>
@@ -1157,6 +1163,7 @@ export default function App() {
           {dest === "discover" && (
             <LiteratureSearchStudio
               publications={publications}
+              initialQuery={discoverQuery}
               onAddAndAttachPDF={async (pub, pdfFile, openInReader) => {
                 let targetPub = pub;
                 if (pdfFile) {

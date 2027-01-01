@@ -34,6 +34,7 @@ import {
   Unlink,
   Upload,
   Users,
+  X,
 } from "lucide-react";
 import type {
   AIChatMessage,
@@ -75,6 +76,7 @@ import {
 } from "../engines/manuscriptEngine";
 import {
   askBYOKScientificAI,
+  type AIStagedContextItem,
   fetchCitationLineage,
   reverifyPublicationIntegrity,
 } from "../services/network";
@@ -840,6 +842,8 @@ function IntegrityBadge({ status }: { status: Publication["integrityStatus"] }) 
 export interface BYOKScientificAIPanelProps {
   publication: Publication;
   pageTexts: Array<{ page: number; text: string }>;
+  incomingContext?: AIStagedContextItem | null;
+  onConsumeIncomingContext?: () => void;
   onJumpToPage: (page: number) => void;
   onToast: (msg: string) => void;
 }
@@ -978,6 +982,8 @@ const QUICK_PROMPTS = [
 export function BYOKScientificAIPanel({
   publication,
   pageTexts,
+  incomingContext,
+  onConsumeIncomingContext,
   onJumpToPage,
   onToast,
 }: BYOKScientificAIPanelProps) {
@@ -1005,7 +1011,21 @@ export function BYOKScientificAIPanel({
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [threadsByPub, setThreadsByPub] = useState<Record<string, AIChatMessage[]>>({});
+  const [attachedContexts, setAttachedContexts] = useState<AIStagedContextItem[]>([]);
+  const [answerQuotePopup, setAnswerQuotePopup] = useState<{ text: string; x: number; y: number } | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  // Absorb incoming PDF text selection or snipped figure from "Ask AI / Talk to"
+  useEffect(() => {
+    if (!incomingContext) return;
+    setAttachedContexts(prev => {
+      const next = [...prev.filter(c => c.id !== incomingContext.id), incomingContext];
+      return next.slice(-6);
+    });
+    onConsumeIncomingContext?.();
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, [incomingContext, onConsumeIncomingContext]);
 
   const messages = threadsByPub[publication.id] ?? [];
 
@@ -1077,7 +1097,19 @@ export function BYOKScientificAIPanel({
     };
 
     try {
-      const reply = await askBYOKScientificAI(config, question, publication, pageTexts);
+      const priorHistory = (threadsByPub[publication.id] ?? []).map(m => ({
+        role: m.role,
+        content: m.content,
+      }));
+      const reply = await askBYOKScientificAI(
+        config,
+        question,
+        publication,
+        pageTexts,
+        priorHistory,
+        undefined,
+        attachedContexts
+      );
       const assistantMsg: AIChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
@@ -1089,6 +1121,8 @@ export function BYOKScientificAIPanel({
         ...prev,
         [publication.id]: [...(prev[publication.id] ?? []), assistantMsg],
       }));
+      // Clear single-use figure images after asking (matches Zotero assistant.mjs behavior)
+      setAttachedContexts(prev => prev.filter(c => c.kind !== "image"));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
@@ -1250,8 +1284,56 @@ export function BYOKScientificAIPanel({
         </div>
       )}
 
-      {/* Transcript Area */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--bg)] p-3">
+      {/* Transcript Area (with Zotero-style select-answer-text "Ask about this" follow-up) */}
+      <div
+        className="relative min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--bg)] p-3"
+        onMouseUp={() => {
+          const sel = window.getSelection();
+          if (!sel || sel.isCollapsed || sel.rangeCount !== 1) {
+            setAnswerQuotePopup(null);
+            return;
+          }
+          const text = sel.toString().trim();
+          const anchorEl =
+            sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+          if (!text || text.length > 6000 || !anchorEl?.closest("[data-ai-answer]")) {
+            setAnswerQuotePopup(null);
+            return;
+          }
+          const rect = sel.getRangeAt(0).getBoundingClientRect();
+          setAnswerQuotePopup({ text, x: rect.left + rect.width / 2, y: Math.max(48, rect.top - 8) });
+        }}
+      >
+        {answerQuotePopup && (
+          <button
+            type="button"
+            style={{
+              position: "fixed",
+              left: `${answerQuotePopup.x}px`,
+              top: `${answerQuotePopup.y}px`,
+              transform: "translate(-50%, -100%)",
+            }}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {
+              setAttachedContexts(prev => [
+                ...prev.filter(c => c.id !== "answer-quote"),
+                {
+                  id: "answer-quote",
+                  kind: "passage",
+                  label: "From assistant answer",
+                  text: answerQuotePopup.text,
+                },
+              ]);
+              setAnswerQuotePopup(null);
+              window.getSelection()?.removeAllRanges();
+              composerRef.current?.focus();
+              onToast("Quoted assistant passage into follow-up context.");
+            }}
+            className="z-50 rounded border border-[var(--accent)] bg-[var(--bg)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--accent)] shadow-lg hover:bg-[var(--accent)] hover:text-white"
+          >
+            Ask about this
+          </button>
+        )}
         {messages.length === 0 ? (
           <div className="space-y-3 py-2">
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs leading-relaxed text-[var(--muted)]">
@@ -1304,7 +1386,10 @@ export function BYOKScientificAIPanel({
                     <span className="truncate font-mono text-[10px] text-[var(--muted)]">{msg.provider}</span>
                   )}
                 </div>
-                <div className="whitespace-pre-wrap leading-relaxed text-[var(--ink)]">
+                <div
+                  data-ai-answer={msg.role === "assistant" ? "true" : undefined}
+                  className="whitespace-pre-wrap leading-relaxed text-[var(--ink)]"
+                >
                   {msg.role === "assistant"
                     ? renderMessageWithPagePills(msg.content, onJumpToPage)
                     : msg.content}
@@ -1344,9 +1429,67 @@ export function BYOKScientificAIPanel({
         <div ref={transcriptEndRef} />
       </div>
 
-      {/* Explicit Ask Composer */}
+      {/* Explicit Ask Composer + Attached Selection / Figure Context Chips */}
       <div className="border-t border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
+        {attachedContexts.length > 0 && (
+          <div className="space-y-1.5">
+            {attachedContexts.map(ctx => (
+              <div
+                key={ctx.id}
+                className="flex items-start justify-between gap-2 rounded border border-[var(--accent)]/35 bg-[var(--accent-subtle)]/65 px-2 py-1.5 text-[11px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono text-[10px] font-semibold text-[var(--accent)]">
+                    {ctx.label}
+                    {ctx.page ? ` · p. ${ctx.page}` : ""}
+                  </div>
+                  {ctx.kind === "image" && ctx.imageDataUrl ? (
+                    <img
+                      src={ctx.imageDataUrl}
+                      alt={ctx.label}
+                      className="mt-1 max-h-20 rounded border border-[var(--border)] bg-white object-contain"
+                    />
+                  ) : (
+                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[var(--ink-2)]">
+                      “{ctx.text}”
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Remove ${ctx.label}`}
+                  onClick={() => setAttachedContexts(prev => prev.filter(c => c.id !== ctx.id))}
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  ["Explain", "Explain this selected passage clearly in the context of the paper, citing relevant pages."],
+                  ["Critique", "Critique the assumptions, controls, and strength of evidence in this selected passage."],
+                  ["Verify math/stats", "Check the numbers, equations, and statistical claims in this selected passage against the rest of the paper."],
+                ] as const
+              ).map(([label, prompt]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setDraft(prompt);
+                    composerRef.current?.focus();
+                  }}
+                  className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <textarea
+          ref={composerRef}
           value={draft}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
@@ -1356,7 +1499,11 @@ export function BYOKScientificAIPanel({
             }
           }}
           rows={3}
-          placeholder="Ask about methods, equations, datasets, or limitations… (⌘Enter to ask)"
+          placeholder={
+            attachedContexts.length > 0
+              ? "Ask about the attached selection or figure… (⌘Enter to ask)"
+              : "Ask about methods, equations, datasets, or limitations… (⌘Enter to ask)"
+          }
           className="w-full resize-none rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
         />
         <div className="flex items-center justify-between gap-2">

@@ -60,6 +60,7 @@ import {
   Search,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Stamp,
   Strikethrough,
@@ -77,7 +78,12 @@ import {
 } from "lucide-react";
 import type { Publication } from "../engines/types";
 import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
-import { downloadOpenAccessPDF, formatByteSize, type PDFDownloadProgress } from "../services/network";
+import {
+  downloadOpenAccessPDF,
+  formatByteSize,
+  type AIStagedContextItem,
+  type PDFDownloadProgress,
+} from "../services/network";
 import { downloadTextFile, loadPDFBlob } from "../services/storage";
 import {
   MARKUP_COLORS,
@@ -188,6 +194,8 @@ export interface PDFStudioReaderProps {
   onBackToLibrary?: () => void;
   onSelectPublication?: (id: string) => void;
   onImportPublication?: (pub: Publication) => void;
+  onTalkToContext?: (ctx: AIStagedContextItem) => void;
+  onFindPapersForSelection?: (query: string) => void;
   paperInspectorNode?: ReactNode;
   onToast: (msg: string) => void;
 }
@@ -415,6 +423,8 @@ export function PDFStudioReader({
   onBackToLibrary,
   onSelectPublication,
   onImportPublication,
+  onTalkToContext,
+  onFindPapersForSelection,
   paperInspectorNode,
   onToast,
 }: PDFStudioReaderProps) {
@@ -4275,7 +4285,7 @@ export function PDFStudioReader({
             top: `${selectionPopover.y}px`,
             transform: "translate(-50%, -100%)",
           }}
-          className="z-50 flex max-w-md flex-col gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 shadow-xl"
+          className="z-50 flex max-w-xl flex-col gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 shadow-xl"
         >
           <div className="flex items-center gap-1.5">
           <span className="font-mono text-[10px] text-[var(--muted)]">p.{selectionPopover.page}</span>
@@ -4363,6 +4373,50 @@ export function PDFStudioReader({
             <MessageSquare className="h-3 w-3" />
           </button>
           <span className="h-3.5 w-px bg-[var(--border)]" />
+          {onTalkToContext && (
+            <button
+              type="button"
+              title="Talk to selected passage with Scientific AI (attaches locally, nothing sent until you press Ask)"
+              aria-label="Talk to selection with AI"
+              onClick={() => {
+                if (!selectionPopover) return;
+                const cleaned = normalizePdfText(selectionPopover.text);
+                onTalkToContext({
+                  id: `selection-${Date.now()}`,
+                  kind: "passage",
+                  label: "Selected text",
+                  page: selectionPopover.page,
+                  text: cleaned,
+                });
+                setDrawerTab("paper");
+                setDrawerOpen(true);
+                setSelectionPopover(null);
+                window.getSelection()?.removeAllRanges();
+                onToast(`Attached p. ${selectionPopover.page} passage to Scientific AI.`);
+              }}
+              className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--accent-subtle)] px-2 font-mono text-[10.5px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Ask AI</span>
+            </button>
+          )}
+          {onFindPapersForSelection && (
+            <button
+              type="button"
+              title="Find papers and links for selected text"
+              aria-label="Find papers for selection"
+              onClick={() => {
+                if (!selectionPopover) return;
+                const q = normalizePdfText(selectionPopover.text).slice(0, 260);
+                setSelectionPopover(null);
+                window.getSelection()?.removeAllRanges();
+                onFindPapersForSelection(q);
+              }}
+              className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink)] hover:bg-[var(--surface-alt)] hover:text-[var(--accent)]"
+            >
+              <Search className="h-3 w-3" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -4596,6 +4650,28 @@ export function PDFStudioReader({
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
+                {onTalkToContext && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTalkToContext({
+                        id: `figure-p${snippedFigure.page}-${Date.now()}`,
+                        kind: "image",
+                        label: "Captured figure",
+                        page: snippedFigure.page,
+                        imageDataUrl: snippedFigure.dataUrl,
+                      });
+                      setSnippedFigure(null);
+                      setDrawerTab("paper");
+                      setDrawerOpen(true);
+                      onToast(`Attached p. ${snippedFigure.page} figure to Scientific AI.`);
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-subtle)] px-2.5 font-mono text-[10.5px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>Ask AI</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
