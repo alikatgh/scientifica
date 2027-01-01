@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v5.1.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.0.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v6-0-0">v6.0.0</a> &middot;
         <a href="#v5-1-0">v5.1.0</a> &middot;
         <a href="#v5-0-0">v5.0.0</a> &middot;
         <a href="#v4-8-0">v4.8.0</a> &middot;
@@ -75,6 +76,28 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v6-0-0">
+          <div class="entry-meta">
+            <strong>v6.0.0</strong>
+            <time datetime="2027-01-01">2027-01-01</time>
+            <span>Super-Native Cross-Platform Scientific File Engine + Adobe Acrobat Pro Tools Ribbon &amp; Multi-Document Tabs</span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Adobe Acrobat Pro Tools Ribbon &amp; Multi-Document Tabs</dt>
+              <dd>Surfaced every Acrobat Pro PDF workflow into a 1-click collapsible <strong>Acrobat Tools</strong> ribbon (<code>Organize</code>, <code>Watermark</code>, <code>Bates</code>, <code>Crop</code>, <code>Fill &amp; Sign</code>, <code>Forms</code>, <code>Redact</code>, <code>Blind Clean</code>, <code>Preflight</code>, <code>Images&rarr;PDF</code>, <code>Compare</code>, <code>Burn .pdf</code>, <code>&rarr; .md</code>, <code>&rarr; .rtf</code>) alongside a persistent <strong>Multi-Document Tab Strip</strong> holding multiple PDFs and scientific files open simultaneously (<code>&#8984;O</code>, global drag-and-drop, and OS double-click).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Super-Native OS File Associations Across All 6 Platforms</dt>
+              <dd>Registered native OS open-with &amp; launch handlers for <code>.pdf</code>, <code>.xfdf</code>, <code>.bib</code>, <code>.ris</code>, <code>.tex</code>, <code>.qmd</code>, <code>.typ</code>, <code>.ipynb</code>, <code>.csv</code>, <code>.tsv</code>, <code>.fasta</code>/<code>.fastq</code>, <code>.pdb</code>/<code>.cif</code>, <code>.sdf</code>/<code>.mol</code>, and <code>.scientifica-pack</code> across Browser PWA (<code>file_handlers</code> + <code>window.launchQueue</code>), macOS (<code>CFBundleDocumentTypes</code> + UTIs + <code>.onOpenURL</code>), iOS/iPadOS (Files/Share <code>.onOpenURL</code>), Android (<code>ACTION_VIEW</code>/<code>ACTION_SEND</code> intents), Linux (XDG <code>.desktop</code> + <code>shared-mime-info</code>), and Windows (MSIX + HKCU registry + GPUI startup args).</dd>
+            </div>
+            <div class="def-row">
+              <dt>Offline Scientific File Studio Viewers &amp; Unified Core Parsers</dt>
+              <dd>Shipped clean-room parsers in Rust (<code>sci_files.rs</code> + C-ABI + CLI <code>scientifica inspect</code> + Python SDK), TypeScript (<code>ScientificFileStudio.tsx</code>), Swift (<code>ScientificFileInspector.swift</code>), and Kotlin (<code>ScientificFileInspector.kt</code>) with interactive rotatable 3D <code>.pdb</code> C&alpha; backbone SVG, 2D <code>.sdf</code>/<code>.mol</code> chemical structure SVG, sortable <code>.csv</code>/<code>.tsv</code> tables with live descriptive stats, Jupyter <code>.ipynb</code> cell/plot rendering, color-coded <code>.fasta</code>/<code>.fastq</code> sequence &amp; Phred inspection, and live <code>.tex</code> <code>statcheck</code> + double-blind audit. See <a href="/blog/scientifica-6-0-super-native-scientific-files-acrobat-studio.html">v6.0 release notes</a>.</dd>
+            </div>
+          </dl>
+        </li>
+
         <li class="entry-item" id="v5-1-0">
           <div class="entry-meta">
             <strong>v5.1.0</strong>
@@ -603,7 +626,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v5.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v6.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

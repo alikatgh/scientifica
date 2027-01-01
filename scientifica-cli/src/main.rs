@@ -35,6 +35,7 @@ use scientifica_core::pdf_pro::{
 };
 use std::collections::BTreeMap;
 use scientifica_core::physics::convert_units;
+use scientifica_core::sci_files::inspect_scientific_bytes;
 use scientifica_core::storage::ScientificaStore;
 use std::env;
 use std::fs;
@@ -68,6 +69,7 @@ fn print_usage() {
          \n\
          USAGE:\n\
            scientifica --version                           Print version\n\
+           scientifica inspect <FILE> [--json]             Inspect any scientific file (.pdf, .csv, .tsv, .ipynb, .fasta, .fastq, .pdb, .cif, .sdf, .mol, .tex, .qmd, .typ, .bib, .ris, .xfdf)\n\
            scientifica eval <QUERY...>                     Instant ⌘K/Ctrl+K evaluator ('532nm to eV', 'MW CuSO4·5H2O', 'NaCl', 'buffer PBS')\n\
            scientifica search <QUERY...> [--download] [--limit N] Search OpenAlex/arXiv literature & optionally download legal OA PDF into local library\n\
            scientifica lib list                            List publications in local SQLite WAL store\n\
@@ -1601,6 +1603,68 @@ fn main() {
                 _ => {
                     print_usage();
                     process::exit(1);
+                }
+            }
+        }
+        "inspect" if args.len() >= 2 => {
+            let file_path = &args[1];
+            let as_json = args.iter().any(|a| a == "--json");
+            let bytes = fs::read(file_path).unwrap_or_else(|e| {
+                eprintln!("Read error {}: {}", file_path, e);
+                process::exit(1);
+            });
+            let fname = Path::new(file_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(file_path);
+            let report = inspect_scientific_bytes(fname, &bytes);
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
+            } else {
+                println!("{} ({} bytes)\n{}", report.filename, report.byte_size, report.summary);
+                if let Some(tab) = &report.tabular {
+                    for ns in &tab.numeric_summaries {
+                        println!(
+                            "  • {}: n={}, mean={:.4}, SD={:.4}, median={:.4}, IQR={:.4}, range=[{:.4}, {:.4}]",
+                            ns.column, ns.n, ns.mean, ns.sd, ns.median, ns.iqr, ns.min, ns.max
+                        );
+                    }
+                }
+                if let Some(seq) = &report.sequences {
+                    for r in seq.records.iter().take(10) {
+                        println!(
+                            "  • {} [{} · {} {}]{}{}",
+                            r.id,
+                            r.alphabet,
+                            r.length,
+                            if r.alphabet == "Protein" { "aa" } else { "bp" },
+                            r.gc_percent.map(|g| format!(" · GC {:.1}%", g)).unwrap_or_default(),
+                            r.mean_phred.map(|q| format!(" · Q̄ {:.1}", q)).unwrap_or_default()
+                        );
+                    }
+                }
+                if let Some(st) = &report.structure {
+                    println!(
+                        "  • {} | {} | Res: {} | Helices: {} | Sheets: {} | Ligands: {}",
+                        st.title,
+                        st.method,
+                        st.resolution_angstrom.map(|r| format!("{:.2} Å", r)).unwrap_or_else(|| "n/a".into()),
+                        st.helix_count,
+                        st.sheet_count,
+                        if st.ligands.is_empty() { "none".into() } else { st.ligands.join(", ") }
+                    );
+                }
+                if let Some(ch) = &report.chemistry {
+                    for m in ch.molecules.iter().take(10) {
+                        println!(
+                            "  • {}: {} ({} atoms, {} bonds){}",
+                            m.name,
+                            m.formula,
+                            m.atom_count,
+                            m.bond_count,
+                            m.molar_mass_g_mol.map(|w| format!(" · MW {:.3} g/mol", w)).unwrap_or_default()
+                        );
+                    }
                 }
             }
         }

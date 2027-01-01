@@ -99,6 +99,7 @@ class ScientificaCore:
             "scientifica_pdf_extract_text_json",
             "scientifica_pdf_refs_json",
             "scientifica_pdf_stats_json",
+            "scientifica_inspect_file_path_json",
         ]
         for sym in one_str:
             fn = getattr(self._lib, sym)
@@ -212,3 +213,7 @@ class ScientificaCore:
 
     def pdf_stats(self, pdf_path: str | Path) -> Optional[Dict[str, Any]]:
         return self._consume_json(self._lib.scientifica_pdf_stats_json(str(pdf_path).encode("utf-8")))
+
+    def inspect_file(self, file_path: str | Path) -> Optional[Dict[str, Any]]:
+        """Inspect any scientific file (.pdf, .csv, .tsv, .ipynb, .fasta, .fastq, .pdb, .cif, .sdf, .mol, .tex, .bib, .ris, .xfdf)."""
+        return self._consume_json(self._lib.scientifica_inspect_file_path_json(str(file_path).encode("utf-8")))

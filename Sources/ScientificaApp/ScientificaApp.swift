@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
+import AppKit
 import ScientificaCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct ScientificaApp: App {
@@ -12,6 +14,9 @@ struct ScientificaApp: App {
             MainWorkbenchView(state: appState)
                 .frame(minWidth: 1020, minHeight: 640)
                 .tint(ScientificaTheme.accent)
+                .onOpenURL { url in
+                    appState.handleIncomingFileURL(url)
+                }
         }
         .defaultSize(width: 1360, height: 860)
         .commands {
@@ -32,6 +37,20 @@ struct ScientificaApp: App {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
 
                 Divider()
+
+                Button("Open PDF or Scientific File…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = false
+                    panel.allowsMultipleSelection = true
+                    panel.message = "Open PDFs (.pdf) or scientific files (.ipynb, .csv, .tsv, .fasta, .fastq, .pdb, .cif, .sdf, .tex, .bib, .ris, .xfdf)"
+                    if panel.runModal() == .OK {
+                        for url in panel.urls {
+                            appState.handleIncomingFileURL(url)
+                        }
+                    }
+                }
+                .keyboardShortcut("o", modifiers: [.command])
 
                 Button("Import Library or PDFs…") {
                     appState.activeSheet = .importWizard

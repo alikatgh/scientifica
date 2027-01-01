@@ -19,6 +19,7 @@ use crate::pdf_pro::{
     preflight_pdf, read_pdf_outlines, strip_pdf_metadata_double_blind, NormRect, PdfOutlineEntry,
     PdfProAnnotation, RawTextGlyphBox,
 };
+use crate::sci_files::inspect_scientific_bytes;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
@@ -793,6 +794,32 @@ pub unsafe extern "C" fn scientifica_biostats_paired_json(
         serde_json::to_string(&res).unwrap_or_else(|_| "null".into())
     })
     .unwrap_or_else(|_| "null".into());
+    to_c_string(json)
+}
+
+/// Inspect any scientific file on disk (.pdf, .csv, .tsv, .ipynb, .fasta, .fastq, .pdb, .cif,
+/// .sdf, .mol, .tex, .qmd, .typ, .bib, .ris, .xfdf) and return `ScientificFileReport` JSON.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn scientifica_inspect_file_path_json(path_utf8: *const c_char) -> *mut c_char {
+    if path_utf8.is_null() {
+        return to_c_string(r#"{"error":"null path"}"#.into());
+    }
+    let path_str = CStr::from_ptr(path_utf8).to_string_lossy().into_owned();
+    let json = std::panic::catch_unwind(|| match std::fs::read(&path_str) {
+        Ok(bytes) => {
+            let fname = std::path::Path::new(&path_str)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&path_str);
+            let report = inspect_scientific_bytes(fname, &bytes);
+            serde_json::to_string(&report).unwrap_or_else(|_| "null".into())
+        }
+        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+    })
+    .unwrap_or_else(|_| r#"{"error":"panic during file inspection"}"#.into());
     to_c_string(json)
 }
 

@@ -55,6 +55,41 @@ struct MainWorkbenchView: View {
         .sheet(item: $state.activeSheet) { sheet in
             sheetView(for: sheet)
         }
+        .sheet(item: $state.inspectedScientificFile) { summary in
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(summary.filename).font(.headline)
+                        Text(summary.headline).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Done") { state.inspectedScientificFile = nil }
+                        .buttonStyle(.borderedProminent)
+                }
+                Divider()
+                HStack(spacing: 8) {
+                    ForEach(summary.metrics, id: \.self) { m in
+                        Text(m)
+                            .font(.caption.monospaced())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(ScientificaTheme.secondarySurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+                ScrollView {
+                    Text(summary.previewText)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(ScientificaTheme.secondarySurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            .padding(18)
+            .frame(minWidth: 560, minHeight: 420)
+        }
         .overlay {
             if state.showCommandPalette {
                 CommandPaletteOverlay(state: state)

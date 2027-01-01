@@ -22,11 +22,17 @@ import {
   HardDrive,
   X,
   Folder,
+  FolderOpen,
   FileSearch,
+  FileText,
   Trash2,
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { LibraryWorkspace } from "./components/LibraryWorkspace";
+
+const ScientificFileStudio = lazy(() =>
+  import("./components/ScientificFileStudio").then(m => ({ default: m.ScientificFileStudio }))
+);
 
 const LiteratureSearchStudio = lazy(() =>
   import("./components/LiteratureSearchStudio").then(m => ({ default: m.LiteratureSearchStudio }))
@@ -52,7 +58,13 @@ const ScientificToolkit = lazy(() =>
 const ScholarlyToolsStudio = lazy(() =>
   import("./components/ScholarlyParityPanels").then(m => ({ default: m.ScholarlyToolsStudio }))
 );
-import { formatCitation } from "./engines/parityEngines";
+import { formatCitation, parseBibTeX, parseRIS } from "./engines/parityEngines";
+import {
+  ALL_SCIENTIFIC_ACCEPT,
+  detectScientificFileKind,
+  parseScientificFileContent,
+  type ParsedScientificFile,
+} from "./engines/scientificFiles";
 import type {
   AuthSession,
   LabEntry,
@@ -219,6 +231,9 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen(o => !o);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        universalFileInputRef.current?.click();
       } else if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.toLowerCase() === "c") {
         const pub = publications.find(p => p.id === selectedPubID) ?? publications[0];
         if (pub) {
@@ -246,7 +261,155 @@ export default function App() {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [authMenuOpen]);
 
+  const [openSciFiles, setOpenSciFiles] = useState<ParsedScientificFile[]>([]);
+  const [activeSciFileID, setActiveSciFileID] = useState<string | null>(null);
+  const [openPdfTabIDs, setOpenPdfTabIDs] = useState<string[]>([]);
+  const [globalFileDrag, setGlobalFileDrag] = useState(false);
+  const universalFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openFilesFromOS = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      const imageQueue: Array<{ name: string; bytes: Uint8Array; mime: string }> = [];
+
+      for (const file of files) {
+        const { kind } = detectScientificFileKind(file.name);
+        if (kind === "pdf") {
+          const baseTitle = file.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim() || "Local PDF";
+          const newId = crypto.randomUUID();
+          const cite = baseTitle.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 18) || "localpdf";
+          const newPub: Publication = {
+            id: newId,
+            citekey: `${cite}${new Date().getFullYear()}`,
+            title: baseTitle,
+            authors: "Local PDF",
+            year: new Date().getFullYear(),
+            venue: "Local Document",
+            abstractText: "",
+            tags: ["local-pdf"],
+            isFavorite: false,
+            inReadingQueue: false,
+            integrityStatus: "unchecked",
+            hasLocalPDF: true,
+            localPDFName: file.name,
+            evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+            notes: "",
+            createdAt: new Date().toISOString(),
+          };
+          await savePDFBlob(newId, file);
+          setPublications(prev => [newPub, ...prev]);
+          setSelectedPubID(newId);
+          setOpenPdfTabIDs(prev => (prev.includes(newId) ? prev : [...prev, newId]));
+          setActiveSciFileID(null);
+          setDest("all");
+          setOpenPdfNonce(n => n + 1);
+          notify(`Opened PDF '${file.name}' natively in PDF Studio.`);
+        } else if (kind === "image") {
+          imageQueue.push({
+            name: file.name,
+            bytes: new Uint8Array(await file.arrayBuffer()),
+            mime: file.type,
+          });
+        } else if (kind === "bibliography") {
+          const text = await file.text();
+          const lower = file.name.toLowerCase();
+          const parsed =
+            lower.endsWith(".ris") || lower.endsWith(".enw") || lower.endsWith(".nbib")
+              ? parseRIS(text)
+              : parseBibTeX(text);
+          if (parsed.length > 0) {
+            setPublications(prev => [...parsed, ...prev]);
+            setSelectedPubID(parsed[0].id);
+            setActiveSciFileID(null);
+            setDest("all");
+            notify(`Imported ${parsed.length} reference(s) from ${file.name}.`);
+          } else {
+            const parsedDoc = parseScientificFileContent(file.name, text, file.size);
+            setOpenSciFiles(prev => [...prev, parsedDoc]);
+            setActiveSciFileID(parsedDoc.id);
+          }
+        } else {
+          const text = await file.text();
+          const parsedDoc = parseScientificFileContent(file.name, text, file.size);
+          setOpenSciFiles(prev => [...prev, parsedDoc]);
+          setActiveSciFileID(parsedDoc.id);
+          notify(`Opened ${file.name} (${parsedDoc.summary}).`);
+        }
+      }
+
+      if (imageQueue.length > 0) {
+        try {
+          const { createPdfFromImages } = await import("./components/pdf/pdfExporter");
+          const pdfBytes = await createPdfFromImages(imageQueue);
+          const copy = new Uint8Array(pdfBytes.byteLength);
+          copy.set(pdfBytes);
+          const pdfName = `${imageQueue[0].name.replace(/\.[^.]+$/, "")}.pdf`;
+          const pdfFile = new File([copy.buffer], pdfName, { type: "application/pdf" });
+          const newId = crypto.randomUUID();
+          const newPub: Publication = {
+            id: newId,
+            citekey: `img${new Date().getFullYear()}`,
+            title: imageQueue.length === 1 ? imageQueue[0].name : `${imageQueue.length} Combined Figures`,
+            authors: "Converted from Image",
+            year: new Date().getFullYear(),
+            venue: "Image → PDF",
+            abstractText: "",
+            tags: ["image-pdf"],
+            isFavorite: false,
+            inReadingQueue: false,
+            integrityStatus: "unchecked",
+            hasLocalPDF: true,
+            localPDFName: pdfName,
+            evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+            notes: "",
+            createdAt: new Date().toISOString(),
+          };
+          await savePDFBlob(newId, pdfFile);
+          setPublications(prev => [newPub, ...prev]);
+          setSelectedPubID(newId);
+          setOpenPdfTabIDs(prev => (prev.includes(newId) ? prev : [...prev, newId]));
+          setActiveSciFileID(null);
+          setDest("all");
+          setOpenPdfNonce(n => n + 1);
+          notify(`Converted ${imageQueue.length} image(s) to PDF '${pdfName}' locally.`);
+        } catch (err) {
+          notify(`Image → PDF failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    },
+    []
+  );
+
+  // Native OS PWA File Handling API (window.launchQueue — macOS / Windows / ChromeOS / Linux)
+  useEffect(() => {
+    const w = window as unknown as {
+      launchQueue?: { setConsumer: (fn: (params: { files?: Array<{ getFile: () => Promise<File> }> }) => void) => void };
+    };
+    if (w.launchQueue?.setConsumer) {
+      w.launchQueue.setConsumer(async launchParams => {
+        if (!launchParams?.files || launchParams.files.length === 0) return;
+        const files: File[] = [];
+        for (const handle of launchParams.files) {
+          try {
+            files.push(await handle.getFile());
+          } catch {
+            // ignore unreadable handle
+          }
+        }
+        if (files.length > 0) void openFilesFromOS(files);
+      });
+    }
+  }, [openFilesFromOS]);
+
+  // Keep active PDF publications pinned in the multi-document tab bar automatically
+  useEffect(() => {
+    if (readingPdf && selectedPubID) {
+      setOpenPdfTabIDs(prev => (prev.includes(selectedPubID) ? prev : [...prev, selectedPubID]));
+    }
+  }, [readingPdf, selectedPubID]);
+
   const selectDestination = (next: NavDest) => {
+    setActiveSciFileID(null);
     setDest(next);
     if (typeof window !== "undefined" && window.innerWidth < 768) {
       setSidebarOpen(false);
@@ -549,7 +712,61 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+    <div
+      className="relative flex h-dvh flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]"
+      onDragOver={e => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          setGlobalFileDrag(true);
+        }
+      }}
+      onDragLeave={e => {
+        if (e.currentTarget === e.target) setGlobalFileDrag(false);
+      }}
+      onDrop={e => {
+        if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          setGlobalFileDrag(false);
+          void openFilesFromOS(Array.from(e.dataTransfer.files));
+        }
+      }}
+    >
+      <input
+        ref={universalFileInputRef}
+        type="file"
+        multiple
+        accept={ALL_SCIENTIFIC_ACCEPT}
+        className="hidden"
+        aria-label="Open PDF or scientific file"
+        onChange={e => {
+          const picked = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = "";
+          if (picked.length > 0) void openFilesFromOS(picked);
+        }}
+      />
+
+      {globalFileDrag && (
+        <div
+          onDragOver={e => e.preventDefault()}
+          onDragLeave={() => setGlobalFileDrag(false)}
+          onDrop={e => {
+            e.preventDefault();
+            setGlobalFileDrag(false);
+            if (e.dataTransfer?.files?.length) void openFilesFromOS(Array.from(e.dataTransfer.files));
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg)]/90 backdrop-blur-[2px]"
+        >
+          <div className="max-w-md rounded border-2 border-dashed border-[var(--accent)] bg-[var(--surface)] px-8 py-7 text-center shadow-xl">
+            <FolderOpen className="mx-auto h-7 w-7 text-[var(--accent)]" />
+            <p className="mt-2 font-serif text-base font-semibold text-[var(--ink)]">
+              Drop any PDF or Scientific File
+            </p>
+            <p className="mt-1 font-mono text-[11px] text-[var(--muted)]">
+              .pdf · .ipynb · .csv/.tsv · .fasta/.fastq · .pdb/.cif · .sdf/.mol · .tex/.qmd/.typ · .bib/.ris · .png/.jpg → PDF
+            </p>
+          </div>
+        </div>
+      )}
       {/* Calm Technical Index Topbar (matching scientifica.aulenor.com) */}
       <header className="flex h-11 shrink-0 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--bg)] px-3">
         <div className="flex shrink-0 items-center gap-1.5">
@@ -568,7 +785,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v5.1.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.0.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -612,6 +829,15 @@ export default function App() {
           >
             <Search className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Find Papers</span>
+          </button>
+          <button
+            onClick={() => universalFileInputRef.current?.click()}
+            className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            title="Open any local PDF or scientific file (.pdf, .ipynb, .csv, .fasta, .pdb, .sdf, .tex, .bib, .ris, .png/.jpg) — ⌘O"
+            aria-label="Open scientific file"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Open</span>
           </button>
           <button
             onClick={() => setShowAddDOI(true)}
@@ -729,6 +955,101 @@ export default function App() {
         </div>
       </header>
 
+      {/* Acrobat-Style Multi-Document Tab Strip (active PDFs + open scientific files) */}
+      {(openSciFiles.length > 0 || openPdfTabIDs.length > 1) && (
+        <div
+          role="tablist"
+          aria-label="Open scientific documents"
+          className="flex h-8 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)]/65 px-2 text-[11.5px]"
+        >
+          {openPdfTabIDs.map(pid => {
+            const pub = publications.find(p => p.id === pid);
+            if (!pub) return null;
+            const active = activeSciFileID === null && isLibraryView && selectedPubID === pid;
+            return (
+              <div
+                key={`pdf-tab-${pid}`}
+                className={`group inline-flex max-w-[220px] shrink-0 items-center gap-1.5 border-b-2 px-2 transition-colors ${
+                  active
+                    ? "border-[var(--accent)] bg-[var(--bg)] font-medium text-[var(--ink)]"
+                    : "border-transparent text-[var(--muted)] hover:bg-[var(--bg)]/60 hover:text-[var(--ink)]"
+                }`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setActiveSciFileID(null);
+                    setSelectedPubID(pid);
+                    setDest("all");
+                    setOpenPdfNonce(n => n + 1);
+                  }}
+                  className="inline-flex min-w-0 items-center gap-1.5 truncate"
+                >
+                  <FileText className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                  <span className="truncate">{pub.localPDFName || pub.title}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Close ${pub.title}`}
+                  onClick={() => setOpenPdfTabIDs(prev => prev.filter(id => id !== pid))}
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--surface-alt)] hover:opacity-100"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            );
+          })}
+          {openSciFiles.map(sf => {
+            const active = activeSciFileID === sf.id;
+            return (
+              <div
+                key={sf.id}
+                className={`group inline-flex max-w-[220px] shrink-0 items-center gap-1.5 border-b-2 px-2 transition-colors ${
+                  active
+                    ? "border-[var(--accent)] bg-[var(--bg)] font-medium text-[var(--ink)]"
+                    : "border-transparent text-[var(--muted)] hover:bg-[var(--bg)]/60 hover:text-[var(--ink)]"
+                }`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveSciFileID(sf.id)}
+                  className="inline-flex min-w-0 items-center gap-1.5 truncate"
+                >
+                  <span className="rounded bg-[var(--accent-subtle)] px-1 font-mono text-[9.5px] uppercase text-[var(--accent)]">
+                    .{sf.extension || "dat"}
+                  </span>
+                  <span className="truncate">{sf.filename}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Close ${sf.filename}`}
+                  onClick={() => {
+                    setOpenSciFiles(prev => prev.filter(f => f.id !== sf.id));
+                    if (activeSciFileID === sf.id) setActiveSciFileID(null);
+                  }}
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--surface-alt)] hover:opacity-100"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => universalFileInputRef.current?.click()}
+            title="Open another PDF or scientific file (⌘O)"
+            className="inline-flex shrink-0 items-center gap-1 px-2 text-[11px] text-[var(--muted)] hover:text-[var(--accent)]"
+          >
+            <Plus className="h-3 w-3" />
+            <span>Open</span>
+          </button>
+        </div>
+      )}
+
       {/* Main Workspace Body */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
@@ -753,7 +1074,29 @@ export default function App() {
         )}
 
         <main className="min-w-0 flex-1 overflow-hidden">
-          <div className={isLibraryView ? "h-full" : "hidden"}>
+          {activeSciFileID && openSciFiles.find(f => f.id === activeSciFileID) && (
+            <div className="h-full">
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center font-mono text-xs text-[var(--muted)]">
+                    Opening scientific file…
+                  </div>
+                }
+              >
+                <ScientificFileStudio
+                  file={openSciFiles.find(f => f.id === activeSciFileID)!}
+                  onOpenAnotherFile={() => universalFileInputRef.current?.click()}
+                  onClose={() => {
+                    const closing = activeSciFileID;
+                    setOpenSciFiles(prev => prev.filter(f => f.id !== closing));
+                    setActiveSciFileID(null);
+                  }}
+                  onToast={notify}
+                />
+              </Suspense>
+            </div>
+          )}
+          <div className={isLibraryView && !activeSciFileID ? "h-full" : "hidden"}>
             <LibraryWorkspace
               publications={publications}
               collections={collections}
@@ -803,7 +1146,7 @@ export default function App() {
               onToast={notify}
             />
           </div>
-          {dest !== "all" && dest !== "favorites" && dest !== "queue" && !dest.startsWith("col:") && (
+          {!activeSciFileID && dest !== "all" && dest !== "favorites" && dest !== "queue" && !dest.startsWith("col:") && (
           <Suspense
             fallback={
               <div className="flex h-full items-center justify-center font-mono text-xs text-[var(--muted)]">

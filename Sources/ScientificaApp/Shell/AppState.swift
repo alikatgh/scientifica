@@ -1679,6 +1679,62 @@ public final class AppState {
         }
     }
 
+    public var inspectedScientificFile: ScientificFileSummary? = nil
+
+    public func handleIncomingFileURL(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let (ext, kind) = ScientificFileInspector.detectKind(for: url.lastPathComponent)
+        switch kind {
+        case .pdf:
+            do {
+                let data = try Data(contentsOf: url)
+                let baseTitle = url.deletingPathExtension().lastPathComponent
+                    .replacingOccurrences(of: "_", with: " ")
+                    .replacingOccurrences(of: "-", with: " ")
+                let pub = Publication(
+                    title: baseTitle.isEmpty ? "Local PDF" : baseTitle,
+                    creators: [Creator(firstName: "Local", lastName: "Document")],
+                    year: Calendar.current.component(.year, from: Date()),
+                    venue: "Local PDF",
+                    tags: ["local-pdf"]
+                )
+                try store.savePublication(pub)
+                let (att, inspection) = try vault.storePDF(data: data, suggestedFilename: url.lastPathComponent, publicationID: pub.id)
+                try store.saveAttachment(att)
+                try store.indexPDFPages(attachmentID: att.id, publicationID: pub.id, pages: inspection.pages)
+                reload()
+                selectedPublicationIDs = [pub.id]
+                openAttachmentInTab(att)
+                statusBanner = "Opened PDF '\(url.lastPathComponent)' natively in PDF Studio (\(inspection.pageCount) pages)."
+            } catch {
+                statusBanner = "Failed to open PDF '\(url.lastPathComponent)': \(error.localizedDescription)"
+            }
+        case .bibliography:
+            do {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                let imported = ext == "ris" ? RISCodec.parse(text) : BibTeXCodec.parse(text)
+                for pub in imported { savePublication(pub) }
+                statusBanner = "Imported \(imported.count) reference(s) from \(url.lastPathComponent)."
+            } catch {
+                statusBanner = "Bibliography import failed: \(error.localizedDescription)"
+            }
+        case .pack:
+            do {
+                _ = try importGitResearchPack(from: url)
+            } catch {
+                statusBanner = "Research pack import failed: \(error.localizedDescription)"
+            }
+        default:
+            if let summary = try? ScientificFileInspector.inspect(url: url) {
+                inspectedScientificFile = summary
+                statusBanner = summary.headline
+            } else {
+                statusBanner = "Opened \(url.lastPathComponent)."
+            }
+        }
+    }
+
     @discardableResult
     public func exportGitResearchPack(projectName: String, to parentFolderURL: URL) throws -> GitResearchPackSummary {
         let summary = try collaborationService.exportGitResearchPack(

@@ -9,10 +9,70 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Native Android Open-With Handler for PDFs -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="application/pdf" />
+                <data android:scheme="file" android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <!-- Native Android Open-With Handler for Scientific Data, Bibliographies, Notebooks & Sequences -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/x-bibtex" />
+                <data android:scheme="content" android:mimeType="application/x-research-info-systems" />
+                <data android:scheme="content" android:mimeType="application/vnd.adobe.xfdf" />
+                <data android:scheme="content" android:mimeType="text/x-tex" />
+                <data android:scheme="content" android:mimeType="text/csv" />
+                <data android:scheme="content" android:mimeType="text/tab-separated-values" />
+                <data android:scheme="content" android:mimeType="text/comma-separated-values" />
+                <data android:scheme="content" android:mimeType="application/json" />
+                <data android:scheme="content" android:mimeType="chemical/x-pdb" />
+                <data android:scheme="content" android:mimeType="chemical/x-cif" />
+                <data android:scheme="content" android:mimeType="chemical/x-mdl-sdfile" />
+                <data android:scheme="content" android:mimeType="text/markdown" />
+            </intent-filter>
+
+            <!-- Extension-based Open-With fallback for scientific extensions on Android file managers -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.pdf" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.bib" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.ris" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.xfdf" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.tex" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.ipynb" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.csv" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.tsv" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.fasta" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.fa" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.fastq" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.pdb" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.cif" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.sdf" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.mol" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.scientifica-pack" />
+            </intent-filter>
+
+            <!-- Android Share Sheet receiver (Share PDF or scientific file directly into Scientifica) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/json" />
             </intent-filter>
         </activity>
     </application>

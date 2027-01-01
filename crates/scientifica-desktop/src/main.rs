@@ -14,7 +14,13 @@ use gpui::{
 use gpui_platform::application;
 
 fn main() {
-    application().run(|cx: &mut App| {
+    let initial_files: Vec<std::path::PathBuf> = std::env::args_os()
+        .skip(1)
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+        .collect();
+
+    application().run(move |cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("cmd-k", TogglePalette, None),
             KeyBinding::new("ctrl-k", TogglePalette, None),
@@ -34,6 +40,7 @@ fn main() {
         .detach();
 
         let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+        let startup_paths = initial_files.clone();
 
         cx.open_window(
             WindowOptions {
@@ -47,7 +54,7 @@ fn main() {
             |window, cx| {
                 cx.activate(true);
                 cx.new(|cx| {
-                    let view = ScientificaWorkbench::new(cx);
+                    let view = ScientificaWorkbench::new_with_files(cx, startup_paths, Some(window));
                     view.focus_handle().focus(window, cx);
                     view
                 })

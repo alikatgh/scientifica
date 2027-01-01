@@ -42,27 +42,198 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         CFBundleDocumentTypes:
           - CFBundleTypeName: PDF Document
-            CFBundleTypeRole: Viewer
-            LSHandlerRank: Alternate
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Default
             LSItemContentTypes:
               - com.adobe.pdf
             CFBundleTypeExtensions:
               - pdf
-          - CFBundleTypeName: BibTeX Bibliography
-            CFBundleTypeRole: Viewer
+          - CFBundleTypeName: Adobe XFDF Annotations
+            CFBundleTypeRole: Editor
             LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.xfdf
+            CFBundleTypeExtensions:
+              - xfdf
+          - CFBundleTypeName: BibTeX Bibliography
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.tug.bibtex
             CFBundleTypeExtensions:
               - bib
-          - CFBundleTypeName: RIS Bibliography
-            CFBundleTypeRole: Viewer
+              - bibtex
+          - CFBundleTypeName: RIS / EndNote / PubMed Bibliography
+            CFBundleTypeRole: Editor
             LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.aulenor.scientifica.ris
             CFBundleTypeExtensions:
               - ris
+              - enw
+              - nbib
+          - CFBundleTypeName: Scientific Manuscript (LaTeX / Quarto / Typst / Markdown)
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.tug.tex
+              - net.daringfireball.markdown
+              - com.aulenor.scientifica.manuscript
+            CFBundleTypeExtensions:
+              - tex
+              - ltx
+              - qmd
+              - rmd
+              - typ
+              - md
+          - CFBundleTypeName: Jupyter Notebook
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.jupyter.notebook
+            CFBundleTypeExtensions:
+              - ipynb
+          - CFBundleTypeName: Scientific Tabular Data (CSV / TSV)
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.comma-separated-values-text
+              - public.tab-separated-values-text
+            CFBundleTypeExtensions:
+              - csv
+              - tsv
+          - CFBundleTypeName: Bioinformatics Sequence (FASTA / FASTQ)
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.aulenor.scientifica.sequence
+            CFBundleTypeExtensions:
+              - fasta
+              - fa
+              - fna
+              - faa
+              - fastq
+              - fq
+          - CFBundleTypeName: Macromolecular Structure (PDB / mmCIF)
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.aulenor.scientifica.structure
+            CFBundleTypeExtensions:
+              - pdb
+              - ent
+              - cif
+              - mmcif
+          - CFBundleTypeName: Chemical Structure (SDF / MOL)
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.aulenor.scientifica.chemistry
+            CFBundleTypeExtensions:
+              - sdf
+              - mol
+          - CFBundleTypeName: Scientifica Research Pack
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.aulenor.scientifica.pack
+            CFBundleTypeExtensions:
+              - scientifica-pack
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.aulenor.scientifica.pack
+            UTTypeDescription: Scientifica Research Pack
+            UTTypeConformsTo:
+              - public.json
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - scientifica-pack
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.adobe.xfdf
+            UTTypeDescription: Adobe Acrobat XFDF Annotation Exchange
+            UTTypeConformsTo:
+              - public.xml
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - xfdf
+              public.mime-type:
+                - application/vnd.adobe.xfdf
+          - UTTypeIdentifier: org.tug.bibtex
+            UTTypeDescription: BibTeX Bibliography
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - bib
+                - bibtex
+          - UTTypeIdentifier: com.aulenor.scientifica.ris
+            UTTypeDescription: RIS / EndNote / NBIB Reference File
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ris
+                - enw
+                - nbib
+          - UTTypeIdentifier: org.tug.tex
+            UTTypeDescription: LaTeX Manuscript
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - tex
+                - ltx
+          - UTTypeIdentifier: com.aulenor.scientifica.manuscript
+            UTTypeDescription: Scientific Manuscript (Quarto / Typst)
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - qmd
+                - rmd
+                - typ
+          - UTTypeIdentifier: org.jupyter.notebook
+            UTTypeDescription: Jupyter Notebook
+            UTTypeConformsTo:
+              - public.json
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ipynb
+          - UTTypeIdentifier: com.aulenor.scientifica.sequence
+            UTTypeDescription: Bioinformatics FASTA / FASTQ Sequence
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - fasta
+                - fa
+                - fna
+                - faa
+                - fastq
+                - fq
+          - UTTypeIdentifier: com.aulenor.scientifica.structure
+            UTTypeDescription: Protein Data Bank / mmCIF Structure
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - pdb
+                - ent
+                - cif
+                - mmcif
+          - UTTypeIdentifier: com.aulenor.scientifica.chemistry
+            UTTypeDescription: MDL SDF / MOL Chemical Structure
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - sdf
+                - mol
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica
       PRODUCT_NAME: Scientifica
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "5.1.0"
+      MARKETING_VERSION: "6.0.0"
       CURRENT_PROJECT_VERSION: "4"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic
@@ -88,6 +259,24 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UILaunchScreen: {}
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportsDocumentBrowser: true
+        UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
+          - CFBundleTypeName: Scientific Files & Research Packs
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.plain-text
+              - public.comma-separated-values-text
+              - public.tab-separated-values-text
+              - public.json
+              - public.xml
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -97,7 +286,7 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica.ios
       PRODUCT_NAME: ScientificaMobile
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "5.1.0"
+      MARKETING_VERSION: "6.0.0"
       CURRENT_PROJECT_VERSION: "4"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica 6.0: Super-Native Scientific File Handling &amp; Adobe Acrobat Pro Studio Across All 6 Platforms</title>
+  <meta name="description" content="Scientifica 6.0 release notes: OS-level file associations for PDFs and 20+ scientific file formats across macOS, iOS/iPadOS, Android, Linux, Windows, and Browser PWA, paired with a 1-click Adobe Acrobat Pro Tools Ribbon, Multi-Document Tab Strip, and native offline scientific viewers.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.0.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica 6.0: Super-Native Scientific File Handling &amp; Adobe Acrobat Pro Studio Across All 6 Platforms</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-01">January 1, 2027</time>
+        <strong>v6.0.0</strong>
+        <span>Major Release Notes</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Scientists do not live in isolated browser tabs &mdash; they double-click <code>.pdf</code> preprints, <code>.ipynb</code> notebooks, <code>.csv</code>/<code>.tsv</code> assay tables, <code>.fasta</code>/<code>.fastq</code> sequencing reads, <code>.pdb</code>/<code>.cif</code> protein structures, <code>.sdf</code>/<code>.mol</code> chemical structures, <code>.tex</code>/<code>.qmd</code>/<code>.typ</code> manuscripts, and <code>.bib</code>/<code>.ris</code>/<code>.xfdf</code> files directly from Finder, Windows Explorer, Linux file managers, Apple Files, and Android Share Sheets. Scientifica 6.0 wires true OS-level file handling across all six platforms and puts every Adobe Acrobat Pro workflow one click away.
+      </p>
+
+      <h2>What Ships in Scientifica 6.0</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>1-Click Adobe Acrobat Pro Tools Ribbon &amp; Multi-Document Tabs</dt>
+          <dd>Every Acrobat Pro capability is now surfaced directly in a clean collapsible <strong>Acrobat Tools</strong> ribbon (<code>Organize</code>, <code>Watermark</code>, <code>Bates</code>, <code>Crop</code>, <code>Fill &amp; Sign</code>, <code>Forms</code>, <code>Redact</code>, <code>Blind Clean</code>, <code>Preflight</code>, <code>Images&rarr;PDF</code>, <code>Compare</code>, <code>Burn .pdf</code>, <code>&rarr; .md</code>, <code>&rarr; .rtf</code>) paired with a persistent <strong>Multi-Document Tab Strip</strong> holding multiple PDFs and scientific datasets open side by side (<code>&#8984;O</code>, global window drag-and-drop, and automatic local PNG/JPEG &rarr; PDF conversion).</dd>
+        </div>
+        <div class="def-row">
+          <dt>Native Offline Scientific File Studio Viewers</dt>
+          <dd>Open <code>.csv</code>/<code>.tsv</code> tables (interactive sorting, filtering &amp; automatic Mean/SD/Median/IQR summary cards), Jupyter <code>.ipynb</code> notebooks (Markdown, code, stdout &amp; embedded plots), <code>.fasta</code>/<code>.fastq</code> sequences (color-coded bases, GC%, <em>T</em><sub>m</sub>, Phred Q30 &amp; reverse complement), <code>.pdb</code>/<code>.cif</code> structures (drag-to-rotate 3D C&alpha; backbone SVG + helices/sheets/ligands), <code>.sdf</code>/<code>.mol</code> molecules (2D vector structure SVG + Hill formula + IUPAC molar mass), and <code>.tex</code>/<code>.qmd</code>/<code>.typ</code> manuscripts (outline + live <code>statcheck</code> &amp; double-blind audit) completely offline.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Super-Native OS File Associations Across All 6 Platforms</dt>
+          <dd>Wired native document registration and incoming file routing on <strong>Browser PWA</strong> (<code>manifest.webmanifest</code> <code>file_handlers</code> + <code>window.launchQueue</code>), <strong>macOS</strong> (complete <code>CFBundleDocumentTypes</code>, UTIs &amp; <code>.onOpenURL</code>), <strong>iOS/iPadOS</strong> (<code>LSSupportsOpeningDocumentsInPlace</code>, <code>UISupportsDocumentBrowser</code> &amp; security-scoped <code>.onOpenURL</code>), <strong>Android</strong> (<code>ACTION_VIEW</code>/<code>ACTION_SEND</code> intents + Material 3 inspector + direct <code>NativePdfReaderScreen</code> launch), <strong>Linux</strong> (XDG <code>.desktop</code> + <code>shared-mime-info</code> + GPUI startup args), <strong>Windows</strong> (MSIX <code>AppxManifest.xml</code> + HKCU <code>.reg</code> + GPUI startup args), and <strong>CLI / Python SDK</strong> (<code>scientifica inspect &lt;FILE&gt;</code> &amp; <code>sci.inspect_file(path)</code>).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v6.0.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1325,3 +1325,45 @@ export async function splitPdfByRanges(
   if (outputs.length === 0) throw new Error("No valid page ranges matched the PDF.");
   return outputs;
 }
+
+/**
+ * Converts extracted PDF page text into clean de-hyphenated Markdown (.md).
+ */
+export function exportPdfAsCleanMarkdown(
+  pages: Array<{ pageNumber: number; text: string }>,
+  title: string
+): string {
+  const lines: string[] = [`# ${title}`, ""];
+  for (const p of pages) {
+    const cleaned = p.text
+      .replace(/([a-zA-Z])-\s*\n\s*([a-zA-Z])/g, "$1$2")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    lines.push(`## Page ${p.pageNumber}`, "", cleaned || "_(No selectable text on this page)_", "");
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Converts extracted PDF page text into a Word / Pages / LibreOffice-compatible Rich Text (.rtf) file.
+ */
+export function exportPdfAsWordRtf(
+  pages: Array<{ pageNumber: number; text: string }>,
+  title: string
+): string {
+  const esc = (s: string) =>
+    s
+      .replace(/\\/g, "\\\\")
+      .replace(/\{/g, "\\{")
+      .replace(/\}/g, "\\}")
+      .replace(/[^\x20-\x7E\n]/g, ch => `\\u${ch.charCodeAt(0)}?`)
+      .replace(/\n/g, "\\par\n");
+  const body = pages
+    .map(p => {
+      const cleaned = p.text.replace(/([a-zA-Z])-\s*\n\s*([a-zA-Z])/g, "$1$2").trim();
+      return `{\\b\\fs22 Page ${p.pageNumber}}\\par\n${esc(cleaned)}\\par\\par\n`;
+    })
+    .join("");
+  return `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Georgia;}}\\f0\\fs21\n{\\b\\fs28 ${esc(title)}}\\par\\par\n${body}}`;
+}

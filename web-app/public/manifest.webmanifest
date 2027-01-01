@@ -2,7 +2,7 @@
   "id": "com.aulenor.scientifica.pwa",
   "name": "Scientifica — Local-First PDF Reader & Scientific Workbench",
   "short_name": "Scientifica",
-  "description": "Local-first, offline-capable PDF Studio, reference manager, OpenAlex/arXiv/PubMed search, PRISMA 2020, SHA-256 ELN, Biostatistics (Forest/Funnel/ROC/KM/OLS/ANOVA), Rebuttals, and Lab Rooms.",
+  "description": "Local-first Adobe Acrobat Pro-level PDF Studio & native scientific file workbench (.pdf, .ipynb, .csv, .tsv, .fasta, .fastq, .pdb, .cif, .sdf, .mol, .tex, .qmd, .typ, .bib, .ris, .xfdf, .scientifica-pack).",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -15,6 +15,28 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "/?source=file-handler",
+      "accept": {
+        "application/pdf": [".pdf"],
+        "application/vnd.adobe.xfdf": [".xfdf"],
+        "application/x-bibtex": [".bib", ".bibtex"],
+        "application/x-research-info-systems": [".ris", ".enw", ".nbib"],
+        "application/x-ipynb+json": [".ipynb"],
+        "text/csv": [".csv"],
+        "text/tab-separated-values": [".tsv"],
+        "text/x-tex": [".tex", ".ltx", ".qmd", ".rmd", ".typ"],
+        "text/markdown": [".md", ".markdown"],
+        "chemical/x-pdb": [".pdb", ".ent"],
+        "chemical/x-cif": [".cif", ".mmcif"],
+        "chemical/x-mdl-sdfile": [".sdf", ".mol"],
+        "text/x-fasta": [".fasta", ".fa", ".fna", ".faa", ".fastq", ".fq"],
+        "application/json": [".scientifica-pack", ".csljson"]
+      },
+      "launch_type": "single-client"
     }
   ]
 }

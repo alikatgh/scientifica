@@ -135,6 +135,32 @@ public final class MobileAppState {
         }
     }
 
+    public func handleIncomingURL(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let (ext, kind) = ScientificFileInspector.detectKind(for: url.lastPathComponent)
+        if kind == .pdf {
+            if let data = try? Data(contentsOf: url) {
+                let title = url.deletingPathExtension().lastPathComponent
+                let pub = Publication(title: title.isEmpty ? "Local PDF" : title, venue: "Local PDF")
+                try? store.savePublication(pub)
+                if let (att, inspection) = try? vault.storePDF(data: data, suggestedFilename: url.lastPathComponent, publicationID: pub.id) {
+                    try? store.saveAttachment(att)
+                    try? store.indexPDFPages(attachmentID: att.id, publicationID: pub.id, pages: inspection.pages)
+                }
+                reload()
+                statusMessage = "Opened PDF '\(url.lastPathComponent)' locally."
+            }
+        } else if kind == .bibliography, let text = try? String(contentsOf: url, encoding: .utf8) {
+            let pubs = ext == "ris" ? RISCodec.parse(text) : BibTeXCodec.parse(text)
+            for p in pubs { try? store.savePublication(p) }
+            reload()
+            statusMessage = "Imported \(pubs.count) reference(s) from \(url.lastPathComponent)."
+        } else if let summary = try? ScientificFileInspector.inspect(url: url) {
+            statusMessage = summary.headline
+        }
+    }
+
     public func refreshRoom(_ room: LabRoom) async {
         isBusy = true
         defer { isBusy = false }
@@ -155,6 +181,9 @@ struct ScientificaMobileApp: App {
         WindowGroup {
             MobileRootTabView(state: state)
                 .tint(Color(red: 0.06, green: 0.46, blue: 0.43))
+                .onOpenURL { url in
+                    state.handleIncomingURL(url)
+                }
         }
     }
 }

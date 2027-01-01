@@ -30,6 +30,7 @@ use scientifica_core::pdf_pro::{
     split_pdf_pages, strip_pdf_metadata_double_blind, AnnotationKind, MarkupColor, PageRemapOp,
     PdfOutlineEntry, PdfProAnnotation,
 };
+use scientifica_core::sci_files::{inspect_scientific_bytes, ScientificFileKind};
 use scientifica_core::storage::{PdfHighlight, ScientificaStore};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -142,6 +143,89 @@ impl ScientificaWorkbench {
             palette_open: false,
             palette_query: String::new(),
             toast: None,
+        }
+    }
+
+    /// Launch GPUI Desktop with OS-passed file paths (Linux .desktop / Windows Explorer double-click / CLI args).
+    pub fn new_with_files(
+        cx: &mut Context<Self>,
+        initial_files: Vec<PathBuf>,
+        mut window: Option<&mut Window>,
+    ) -> Self {
+        let mut wb = Self::new(cx);
+        for path in initial_files {
+            wb.open_external_file(&path, window.as_deref_mut());
+        }
+        wb
+    }
+
+    pub fn open_external_file(&mut self, path: &Path, window: Option<&mut Window>) {
+        let Ok(bytes) = std::fs::read(path) else {
+            self.toast = Some(format!("Could not read {}", path.display()));
+            return;
+        };
+        let fname = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("document");
+        let report = inspect_scientific_bytes(fname, &bytes);
+        match report.kind {
+            ScientificFileKind::Pdf => {
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Local PDF")
+                    .replace(['_', '-'], " ");
+                let pub_id = format!("local-pdf-{}", chrono::Utc::now().timestamp_millis());
+                let pub_item = Publication {
+                    id: pub_id.clone(),
+                    citekey: stem
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric())
+                        .take(18)
+                        .collect::<String>()
+                        .to_lowercase(),
+                    title: stem,
+                    authors: vec!["Local PDF".into()],
+                    year: 2027,
+                    venue: "Local Document".into(),
+                    volume: String::new(),
+                    pages: String::new(),
+                    doi: String::new(),
+                    arxiv_id: String::new(),
+                    abstract_text: report.summary.clone(),
+                    notes: String::new(),
+                    tags: vec!["local-pdf".into()],
+                    pdf_path: Some(path.display().to_string()),
+                    is_favorite: false,
+                    in_reading_queue: false,
+                    is_retracted: false,
+                    added_at: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = self.store.upsert_publication(&pub_item);
+                self.reload_publications();
+                self.selected_pub_id = Some(pub_id);
+                self.section = WorkspaceSection::Library;
+                self.refresh_pdf_tile(window);
+                self.toast = Some(format!("Opened PDF natively: {}", report.summary));
+            }
+            ScientificFileKind::Bibliography => {
+                let txt = String::from_utf8_lossy(&bytes);
+                let parsed = if report.extension == "ris" {
+                    scientifica_core::citations::parse_ris(&txt)
+                } else {
+                    parse_bibtex(&txt)
+                };
+                let count = parsed.len();
+                for p in parsed {
+                    let _ = self.store.upsert_publication(&p);
+                }
+                self.reload_publications();
+                self.toast = Some(format!("Imported {} reference(s) from {}", count, fname));
+            }
+            _ => {
+                self.toast = Some(format!("Inspected {}: {}", fname, report.summary));
+            }
         }
     }
 

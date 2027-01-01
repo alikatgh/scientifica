@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 package com.aulenor.scientifica
 
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,6 +39,9 @@ import com.aulenor.scientifica.core.PdfBinaryProEngine
 import com.aulenor.scientifica.core.PersistedAndroidState
 import com.aulenor.scientifica.core.ScientificaEngine
 import com.aulenor.scientifica.core.ScientificaVault
+import com.aulenor.scientifica.core.ScientificFileInspector
+import com.aulenor.scientifica.core.ScientificFileKind
+import com.aulenor.scientifica.core.ScientificFileReport
 import com.aulenor.scientifica.ui.NativePdfReaderScreen
 import com.aulenor.scientifica.ui.PdfReaderStateHolder
 import kotlinx.coroutines.Dispatchers
@@ -70,8 +76,27 @@ private val ArchivalDarkColors = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private val incomingIntentUri = mutableStateOf<Uri?>(null)
+
+    private fun extractUriFromIntent(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        incomingIntentUri.value = extractUriFromIntent(intent)
         enableEdgeToEdge()
         setContent {
             val systemDark = isSystemInDarkTheme()
@@ -79,10 +104,18 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = if (darkTheme) ArchivalDarkColors else ArchivalLightColors) {
                 ScientificaAndroidApp(
                     darkTheme = darkTheme,
-                    onToggleTheme = { darkTheme = !darkTheme }
+                    onToggleTheme = { darkTheme = !darkTheme },
+                    incomingUri = incomingIntentUri.value,
+                    onConsumeIncomingUri = { incomingIntentUri.value = null }
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractUriFromIntent(intent)?.let { incomingIntentUri.value = it }
     }
 }
 
@@ -107,13 +140,16 @@ private data class LibraryPaper(
 @Composable
 fun ScientificaAndroidApp(
     darkTheme: Boolean,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    incomingUri: Uri? = null,
+    onConsumeIncomingUri: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val initialVault = remember(context) { ScientificaVault.load(context) }
 
     var selectedTab by remember { mutableStateOf(AndroidTab.PDF_READER) }
     val pdfReaderState = remember { PdfReaderStateHolder() }
+    var inspectedSciReport by remember { mutableStateOf<ScientificFileReport?>(null) }
     DisposableEffect(pdfReaderState) {
         onDispose { pdfReaderState.closeSession() }
     }
@@ -158,6 +194,64 @@ fun ScientificaAndroidApp(
     var pendingElnPdfBytes by remember { mutableStateOf<ByteArray?>(null) }
     var elnExportNotice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    // Native Android ACTION_VIEW / ACTION_SEND handler: open PDFs directly in NativePdfReaderScreen
+    // and inspect scientific extensions (.ipynb, .csv, .tsv, .fasta, .pdb, .sdf, .tex, .bib, .ris, .xfdf)
+    LaunchedEffect(incomingUri) {
+        val uri = incomingUri ?: return@LaunchedEffect
+        onConsumeIncomingUri()
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "document"
+
+        val (_, kind) = ScientificFileInspector.detectKind(displayName)
+        if (mime == "application/pdf" || kind == ScientificFileKind.PDF) {
+            selectedTab = AndroidTab.PDF_READER
+            pdfReaderState.openDocument(context, uri, scope)
+        } else {
+            val report = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                    ScientificFileInspector.inspect(displayName, bytes.toString(Charsets.UTF_8), bytes.size)
+                }.getOrNull()
+            }
+            if (report != null) {
+                inspectedSciReport = report
+            }
+        }
+    }
+
+    inspectedSciReport?.let { rep ->
+        AlertDialog(
+            onDismissRequest = { inspectedSciReport = null },
+            title = { Text(rep.filename, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(rep.headline, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    rep.metrics.forEach { m ->
+                        Text("• $m", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Text(
+                            rep.preview.take(700),
+                            modifier = Modifier.padding(8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { inspectedSciReport = null }) { Text("Close") }
+            }
+        )
+    }
 
     val saveElnPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")

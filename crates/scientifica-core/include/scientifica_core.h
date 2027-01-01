@@ -48,6 +48,7 @@ char *scientifica_biostats_contingency_json(uint64_t a, uint64_t b, uint64_t c, 
 char *scientifica_biostats_paired_json(const char *payload_utf8);
 char *scientifica_pdf_refs_json(const char *path_utf8);
 char *scientifica_pdf_stats_json(const char *path_utf8);
+char *scientifica_inspect_file_path_json(const char *path_utf8);
 
 #ifdef __cplusplus
 }

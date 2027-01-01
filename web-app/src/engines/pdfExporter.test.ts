@@ -14,6 +14,8 @@ import {
   cropPdfPages,
   embedOutlinesIntoPdf,
   exportAnnotatedPdf,
+  exportPdfAsCleanMarkdown,
+  exportPdfAsWordRtf,
   fillAcroFormPdf,
   inspectAcroFormFields,
   mergePdfDocuments,
@@ -579,5 +581,17 @@ describe("Acrobat Pro binary PDF exporter, forms, redaction, Bates & sanitizer",
     ]);
     expect(inlineRefs).toHaveLength(2);
     expect(inlineRefs[1]!.doi).toBe("10.3758/s13428-015-0664-2");
+  });
+
+  it("exports de-hyphenated Markdown and Word-compatible RTF from extracted PDF pages", () => {
+    const md = exportPdfAsCleanMarkdown([{ pageNumber: 1, text: "self-\nattention across multi-\nhead layers." }], "Transformer");
+    expect(md).toContain("# Transformer");
+    expect(md).toContain("selfattention");
+    expect(md).toContain("multihead");
+
+    const rtf = exportPdfAsWordRtf([{ pageNumber: 1, text: "Results (p < 0.001)" }], "Transformer");
+    expect(rtf.startsWith("{\\rtf1")).toBe(true);
+    expect(rtf).toContain("Transformer");
+    expect(rtf).toContain("Page 1");
   });
 });

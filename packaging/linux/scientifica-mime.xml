@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.adobe.xfdf">
+    <comment>Adobe Acrobat XFDF Annotations</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.xfdf"/>
+  </mime-type>
+  <mime-type type="application/x-research-info-systems">
+    <comment>RIS / EndNote / PubMed Reference File</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.ris"/>
+    <glob pattern="*.enw"/>
+    <glob pattern="*.nbib"/>
+  </mime-type>
+  <mime-type type="application/x-ipynb+json">
+    <comment>Jupyter Notebook</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.ipynb"/>
+  </mime-type>
+  <mime-type type="text/x-fasta">
+    <comment>FASTA Biological Sequence</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.fasta"/>
+    <glob pattern="*.fa"/>
+    <glob pattern="*.fna"/>
+    <glob pattern="*.faa"/>
+  </mime-type>
+  <mime-type type="text/x-fastq">
+    <comment>FASTQ Sequencing Reads</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.fastq"/>
+    <glob pattern="*.fq"/>
+  </mime-type>
+  <mime-type type="chemical/x-pdb">
+    <comment>Protein Data Bank Structure</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.pdb"/>
+    <glob pattern="*.ent"/>
+  </mime-type>
+  <mime-type type="chemical/x-cif">
+    <comment>Crystallographic Information File (mmCIF)</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.cif"/>
+    <glob pattern="*.mmcif"/>
+  </mime-type>
+  <mime-type type="chemical/x-mdl-sdfile">
+    <comment>MDL Chemical Structure (SDF / MOL)</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.sdf"/>
+    <glob pattern="*.mol"/>
+  </mime-type>
+  <mime-type type="application/x-scientifica-pack">
+    <comment>Scientifica Research Pack</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.scientifica-pack"/>
+  </mime-type>
+</mime-info>

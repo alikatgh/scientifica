@@ -1,5 +1,21 @@
 # Changelog
 
+## 6.0.0 — 2027-01-01
+
+Super-Native Cross-Platform Scientific File Handling + Adobe Acrobat Pro Studio Milestone — OS-level file associations & direct openers for PDFs and 20+ scientific file extensions (`.pdf`, `.xfdf`, `.bib`, `.ris`, `.enw`, `.nbib`, `.tex`, `.qmd`, `.rmd`, `.typ`, `.ipynb`, `.csv`, `.tsv`, `.fasta`/`.fa`, `.fastq`, `.pdb`, `.cif`/`.mmcif`, `.sdf`/`.mol`, `.scientifica-pack`, `.png`/`.jpg` → PDF) across **all 6 platforms** (Browser PWA `file_handlers`/`launchQueue`, macOS `CFBundleDocumentTypes` + UTIs + `.onOpenURL`, iOS/iPadOS Files/Share `.onOpenURL`, Android `ACTION_VIEW`/`ACTION_SEND` intents, Linux XDG `.desktop` + `shared-mime-info`, Windows MSIX + HKCU registry + GPUI CLI args), paired with a dedicated **Adobe Acrobat Pro Tools Ribbon**, **Multi-Document Tab Strip**, **PDF → Clean Markdown / Word RTF Converters**, and native offline **Scientific File Studio** viewers (`163+` automated tests verified across Rust, Apple SwiftPM, Web Vitest, Android Kotlin, Workers & Python C-ABI SDK).
+
+### Highlights
+- **Adobe Acrobat Pro Tools Ribbon & Multi-Document Tab Strip (`PDFStudioReader.tsx`, `App.tsx`, `pdfExporter.ts`):**
+  - Surfaced every Adobe Acrobat Pro workflow into a 1-click collapsible **Acrobat Tools** ribbon (`Organize`, `Watermark`, `Bates`, `Crop`, `Fill & Sign`, `Forms`, `Redact`, `Blind Clean`, `Preflight`, `Images→PDF`, `Compare`, `Burn .pdf`, `→ .md`, `→ .rtf`) alongside a persistent **Multi-Document Tab Strip** holding multiple open PDFs and scientific files simultaneously (`⌘O` / global drag-and-drop / OS double-click).
+  - Added `exportPdfAsCleanMarkdown` (de-hyphenated `.md`) and `exportPdfAsWordRtf` (Word/Pages/LibreOffice `.rtf`) plus automatic local `.png`/`.jpg` → multi-page PDF conversion.
+- **Native Scientific File Engine & Viewers Across All 6 Runtimes (`sci_files.rs`, `scientificFiles.ts`, `ScientificFileStudio.tsx`, `ScientificFileInspector.swift`, `ScientificFileInspector.kt`):**
+  - Built clean-room parsers across Rust Core (exposed via C-ABI `scientifica_inspect_file_path_json`, CLI `scientifica inspect <FILE> [--json]`, and Python SDK `sci.inspect_file(path)`), TypeScript/React, Swift, and Kotlin covering `.csv`/`.tsv` (sortable grid + automatic Mean/SD/Median/IQR stats), `.ipynb` (Jupyter markdown/code/stdout/inline plots), `.fasta`/`.fastq` (color-coded bases, GC%, Tm, Phred Q30, reverse complement), `.pdb`/`.cif` (interactive drag-to-rotate 3D Cα backbone SVG + resolution/helices/sheets/ligands), `.sdf`/`.mol` (2D vector chemical structure SVG + Hill formula + IUPAC MW), and `.tex`/`.qmd`/`.typ`/`.md` (outline + live `statcheck` + double-blind audit).
+- **OS-Level Native File Associations on Every Operating System (`manifest.webmanifest`, `project.yml`, `ScientificaApp.swift`, `ScientificaMobileApp.swift`, `AndroidManifest.xml`, `MainActivity.kt`, `crates/scientifica-desktop/`, `packaging/linux/`, `packaging/windows/`):**
+  - **Web PWA**: Full Web App Manifest `file_handlers` + `window.launchQueue.setConsumer` + global drag-and-drop + `⌘O`.
+  - **macOS & iOS/iPadOS**: Complete `CFBundleDocumentTypes`, `UTExportedTypeDeclarations` (`com.aulenor.scientifica.pack`), `UTImportedTypeDeclarations`, `LSSupportsOpeningDocumentsInPlace`, `UISupportsDocumentBrowser`, `.onOpenURL` routing, and native SwiftUI Scientific File Inspector sheet.
+  - **Android**: Full `ACTION_VIEW` & `ACTION_SEND` `<intent-filter>`s with `singleTop` `onCreate`/`onNewIntent` routing PDFs directly into `NativePdfReaderScreen` and scientific extensions into a Material 3 inspector dialog.
+  - **Linux & Windows Desktop**: GPUI `new_with_files` startup argument handler + production XDG `.desktop`/`scientifica-mime.xml`/`install-mime.sh` and Windows MSIX `AppxManifest.xml` + HKCU `.reg` file associations.
+
 ## 5.1.0 — 2027-01-01
 
 Archival Reading Room UI & UX Refinement — calm, borderless two-row top chrome & PDF Studio toolbar, zero-clipping right inspector tabs & single-active TOC navigation, zoomed PDF left-edge scroll fix, cohesive 4-way citation strip, multi-line wrapping Evidence Matrix fields, WCAG AAA dark-mode primary button contrast, and clean responsive mobile (`390×844`) PDF Studio chrome.

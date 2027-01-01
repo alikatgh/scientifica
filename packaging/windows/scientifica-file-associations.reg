@@ -1,0 +1,55 @@
+Windows Registry Editor Version 5.00
+
+; Register Scientifica in Windows Explorer "Open With" for PDFs and scientific file extensions (per-user HKCU, zero admin required).
+; Replace C:\\Program Files\\Scientifica\\scientifica-desktop.exe if installed elsewhere.
+
+[HKEY_CURRENT_USER\Software\Classes\Scientifica.Document]
+@="Scientifica PDF & Scientific Document"
+
+[HKEY_CURRENT_USER\Software\Classes\Scientifica.Document\shell\open\command]
+@="\"C:\\Program Files\\Scientifica\\scientifica-desktop.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\.pdf\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.xfdf\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.bib\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.ris\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.tex\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.ipynb\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.csv\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.tsv\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.fasta\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.fastq\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.pdb\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.cif\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.sdf\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.mol\OpenWithProgids]
+"Scientifica.Document"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.scientifica-pack\OpenWithProgids]
+"Scientifica.Document"=""

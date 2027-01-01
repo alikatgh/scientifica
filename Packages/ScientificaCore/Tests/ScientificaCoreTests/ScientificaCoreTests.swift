@@ -49,6 +49,35 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertNil(IdentifierNormalizer.normalizeISBN("978-0-262-03384-9"))
     }
 
+    // MARK: - Native Scientific File Inspector (.csv, .ipynb, .fasta, .pdb, .sdf, .tex)
+
+    func testScientificFileInspectorCoversCoreExtensions() {
+        let csv = Data("sample,conc\nA,10\nB,20\n".utf8)
+        let rCsv = ScientificFileInspector.inspect(filename: "assay.csv", data: csv)
+        XCTAssertEqual(rCsv.kind, .tabular)
+        XCTAssertTrue(rCsv.headline.contains("2 rows"))
+
+        let nb = Data(##"{"cells":[{"cell_type":"markdown","source":["# Test"]},{"cell_type":"code","source":["1+1"]}]}"##.utf8)
+        let rNb = ScientificFileInspector.inspect(filename: "exp.ipynb", data: nb)
+        XCTAssertEqual(rNb.kind, .notebook)
+        XCTAssertTrue(rNb.headline.contains("2 cells"))
+
+        let fasta = Data(">BRCA1\nACGTACGTGCGC\n".utf8)
+        let rFa = ScientificFileInspector.inspect(filename: "gene.fasta", data: fasta)
+        XCTAssertEqual(rFa.kind, .fasta)
+        XCTAssertTrue(rFa.headline.contains("12 bp/aa"))
+
+        let pdb = Data("HELIX    1   1 GLY A 1\nATOM      1  CA  GLY A   1      10.0  10.0  10.0\n".utf8)
+        let rPdb = ScientificFileInspector.inspect(filename: "1ins.pdb", data: pdb)
+        XCTAssertEqual(rPdb.kind, .pdb)
+        XCTAssertTrue(rPdb.headline.contains("1 atoms"))
+
+        let tex = Data("\\section{Results}\nt(28) = 2.45, p = 0.021\n".utf8)
+        let rTex = ScientificFileInspector.inspect(filename: "draft.tex", data: tex)
+        XCTAssertEqual(rTex.kind, .manuscript)
+        XCTAssertTrue(rTex.headline.contains("1 statcheck"))
+    }
+
     // MARK: - SQLite WAL + FTS5 Full-Text Search & Backup
 
     func testSQLiteStoreCRUDAndFTS5PDFSearch() throws {

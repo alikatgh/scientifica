@@ -37,4 +37,5 @@ namespace scientifica_core {
   string scientifica_biostats_paired_json(string payload_utf8);
   string scientifica_pdf_refs_json(string path_utf8);
   string scientifica_pdf_stats_json(string path_utf8);
+  string scientifica_inspect_file_path_json(string path_utf8);
 };

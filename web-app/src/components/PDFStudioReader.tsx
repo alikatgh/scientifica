@@ -78,7 +78,7 @@ import {
 import type { Publication } from "../engines/types";
 import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
 import { downloadOpenAccessPDF, formatByteSize, type PDFDownloadProgress } from "../services/network";
-import { loadPDFBlob } from "../services/storage";
+import { downloadTextFile, loadPDFBlob } from "../services/storage";
 import {
   MARKUP_COLORS,
   MARKUP_COLOR_LIST,
@@ -119,6 +119,8 @@ import {
   applyForensicRedactionsToPdf,
   embedOutlinesIntoPdf,
   exportAnnotatedPdf,
+  exportPdfAsCleanMarkdown,
+  exportPdfAsWordRtf,
   type PageOperation,
 } from "./pdf/pdfExporter";
 import {
@@ -448,6 +450,7 @@ export function PDFStudioReader({
 
   // Adobe Acrobat Pro + Scientific PDF Pro State
   const [markupBarOpen, setMarkupBarOpen] = useState(false);
+  const [acrobatToolsOpen, setAcrobatToolsOpen] = useState(false);
   const [markupColor, setMarkupColor] = useState<MarkupColor>("amber");
   const [strokeWidth, setStrokeWidth] = useState<number>(2);
   const [stampPreset, setStampPreset] = useState<StampPreset>("DRAFT");
@@ -2280,13 +2283,13 @@ export function PDFStudioReader({
         </div>
 
         {/* Center: Quiet Paper Switcher / Manuscript Title */}
-        <div className="hidden min-w-0 flex-1 items-center justify-center gap-2 px-3 lg:flex">
+        <div className="hidden min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden px-2 lg:flex">
           {onSelectPublication && allPublications.length > 1 ? (
             <select
               value={publication.id}
               onChange={e => onSelectPublication(e.target.value)}
               aria-label="Switch paper"
-              className="h-7 max-w-[440px] truncate rounded border border-transparent bg-transparent px-2 pr-6 font-serif text-[13.5px] font-medium text-[var(--ink)] outline-none hover:bg-[var(--surface-alt)] focus:border-[var(--accent)]"
+              className="h-7 min-w-0 max-w-[260px] truncate rounded border border-transparent bg-transparent px-2 pr-6 font-serif text-[13.5px] font-medium text-[var(--ink)] outline-none hover:bg-[var(--surface-alt)] focus:border-[var(--accent)] xl:max-w-[340px]"
             >
               {allPublications.map(p => (
                 <option key={p.id} value={p.id}>
@@ -2329,6 +2332,22 @@ export function PDFStudioReader({
             {annotations.length > 0 && (
               <span className="font-mono text-[10px] tabular-nums opacity-75">{annotations.length}</span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAcrobatToolsOpen(v => !v)}
+            disabled={!pdfDoc}
+            title="Acrobat Pro PDF Tools Ribbon (Organize, Split, Watermark, Bates, Crop, Forms, Sign, Redact, Preflight, Compare, Export)"
+            aria-label="Toggle Acrobat Pro PDF Tools"
+            className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors disabled:opacity-40 ${
+              acrobatToolsOpen
+                ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Acrobat Tools</span>
           </button>
 
           <button
@@ -2478,6 +2497,18 @@ export function PDFStudioReader({
                   <MenuRow icon={<GitCompare className="h-3.5 w-3.5" />} label="Compare Revisions (v1 vs v2 Diff)…" onClick={() => { setDiffModalOpen(true); setViewMenuOpen(false); }} />
                   <MenuRow icon={<PenLine className="h-3.5 w-3.5" />} label="Fill & Sign Signature…" onClick={() => { setSignatureModalOpen(true); setViewMenuOpen(false); }} />
                   <MenuRow icon={<FileDown className="h-3.5 w-3.5" />} label="Export Annotated PDF…" onClick={() => { handleExportAnnotatedPdf(); setViewMenuOpen(false); }} />
+                  <MenuRow icon={<FileText className="h-3.5 w-3.5" />} label="Convert PDF → Clean Markdown (.md)" onClick={() => {
+                    const md = exportPdfAsCleanMarkdown(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
+                    downloadTextFile(`${publication.citekey || "paper"}.md`, md, "text/markdown");
+                    onToast("Converted PDF to de-hyphenated Markdown (.md).");
+                    setViewMenuOpen(false);
+                  }} />
+                  <MenuRow icon={<FileText className="h-3.5 w-3.5" />} label="Convert PDF → Word Rich Text (.rtf)" onClick={() => {
+                    const rtf = exportPdfAsWordRtf(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
+                    downloadTextFile(`${publication.citekey || "paper"}.rtf`, rtf, "application/rtf");
+                    onToast("Converted PDF to Word-compatible Rich Text (.rtf).");
+                    setViewMenuOpen(false);
+                  }} />
                   <MenuRow icon={<Download className="h-3.5 w-3.5" />} label="Download Original PDF" onClick={() => { handleDownloadLocalCopy(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Printer className="h-3.5 w-3.5" />} label="Print PDF…" onClick={() => { handlePrintPdf(); setViewMenuOpen(false); }} />
                   <MenuRow icon={<Upload className="h-3.5 w-3.5" />} label="Replace Local PDF…" onClick={() => { fileInputRef.current?.click(); setViewMenuOpen(false); }} />
@@ -2520,6 +2551,73 @@ export function PDFStudioReader({
           </div>
         )}
       </div>
+
+      {/* ================================================================= */}
+      {/* Collapsible Adobe Acrobat Pro Tools Ribbon (1-click workflows)    */}
+      {/* ================================================================= */}
+      {acrobatToolsOpen && pdfDoc && (
+        <div
+          aria-label="Acrobat Pro Tools Ribbon"
+          className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-[var(--border)] bg-[var(--surface-alt)]/65 px-2.5 py-1 text-[11px]"
+        >
+          {(
+            [
+              { label: "Organize", icon: <Layers className="h-3 w-3" />, onClick: () => setOrganizeOpen(true) },
+              { label: "Watermark", icon: <Stamp className="h-3 w-3" />, onClick: () => setDocToolsTab("watermark") },
+              { label: "Bates", icon: <FileText className="h-3 w-3" />, onClick: () => setDocToolsTab("bates") },
+              { label: "Crop", icon: <Maximize2 className="h-3 w-3" />, onClick: () => setDocToolsTab("crop") },
+              { label: "Fill & Sign", icon: <PenLine className="h-3 w-3" />, onClick: () => setSignatureModalOpen(true) },
+              { label: "Forms", icon: <SlidersHorizontal className="h-3 w-3" />, onClick: () => setDocToolsTab("forms") },
+              { label: "Redact", icon: <EyeOff className="h-3 w-3" />, onClick: () => { setTool("redact"); setMarkupBarOpen(true); } },
+              { label: "Blind Clean", icon: <ShieldAlert className="h-3 w-3" />, onClick: () => setDocToolsTab("metadata") },
+              { label: "Preflight", icon: <Check className="h-3 w-3" />, onClick: () => setDocToolsTab("preflight") },
+              { label: "Images→PDF", icon: <FileDown className="h-3 w-3" />, onClick: () => setDocToolsTab("export") },
+              { label: "Compare", icon: <GitCompare className="h-3 w-3" />, onClick: () => setDiffModalOpen(true) },
+            ] as Array<{ label: string; icon: ReactNode; onClick: () => void }>
+          ).map(item => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <span className="mx-1 h-3.5 w-px bg-[var(--border)]" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={handleExportAnnotatedPdf}
+            className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent-subtle)] px-2 font-mono text-[10.5px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
+          >
+            <FileDown className="h-3 w-3" />
+            <span>Burn .pdf</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const md = exportPdfAsCleanMarkdown(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
+              downloadTextFile(`${publication.citekey || "paper"}.md`, md, "text/markdown");
+              onToast("Converted PDF to clean Markdown (.md).");
+            }}
+            className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-mono text-[10.5px] text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+          >
+            <span>→ .md</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const rtf = exportPdfAsWordRtf(extractedPages.map(p => ({ pageNumber: p.page, text: p.text })), publication.title);
+              downloadTextFile(`${publication.citekey || "paper"}.rtf`, rtf, "application/rtf");
+              onToast("Converted PDF to Word Rich Text (.rtf).");
+            }}
+            className="inline-flex h-6 items-center gap-1 rounded px-1.5 font-mono text-[10.5px] text-[var(--ink-2)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+          >
+            <span>→ .rtf</span>
+          </button>
+        </div>
+      )}
 
       {/* ================================================================= */}
       {/* Collapsible Acrobat Pro + Scientific Markup Strip                 */}
