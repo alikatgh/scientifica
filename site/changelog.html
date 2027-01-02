@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.5.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.6.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-6-0">v7.6.0</a> &middot;
         <a href="#v7-5-0">v7.5.0</a> &middot;
         <a href="#v7-4-0">v7.4.0</a> &middot;
         <a href="#v7-3-0">v7.3.0</a> &middot;
@@ -87,6 +88,19 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-6-0">
+          <div class="entry-meta">
+            <strong>v7.6.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Full-Height Left-Sidebar Shell, Real Desktop Tabs &amp; Clean Right Inspector &middot; <a href="/blog/scientifica-7-6-left-sidebar-real-tabs-and-inspector-redesign.html">Release Post &rarr;</a></span>
+          </div>
+          <ul>
+            <li><strong>Left-Sidebar App Chrome (+44px PDF Space):</strong> Moved global search, brand, Find Papers, Knowledge Graph, Open, Add DOI, Sync, theme toggle, Docs, and account controls into a collapsible left sidebar with a slim 44px icon rail so PDFs fill the full viewport height.</li>
+            <li><strong>Real Elevated Desktop Document Tabs:</strong> Added a recessed tab well with a pinned <code>Library</code> tab, rounded-top elevated PDF tabs with a 2px Acrobat Red cap merging cleanly into the toolbar, and hover-reveal close controls.</li>
+            <li><strong>Redesigned Right Inspector Sidebar:</strong> Replaced duplicated citation chips and overflowing boxes with crisp underline tabs, a clean editorial hero + 2-button action row, and collapsible Zotero-style accordion sections.</li>
+            <li><strong>Universal ICML/ACL/NeurIPS/APA Bibliography Parser (Web &amp; Rust Core):</strong> Fixed unnumbered Author-Year splitting, stripped repeating page headers, stopped at Appendices, fixed first-name-first author lists showing in Titles, enriched DOI/arXiv metadata automatically, and auto-repaired legacy imported rows offline.</li>
+          </ul>
+        </li>
         <li class="entry-item" id="v7-5-0">
           <div class="entry-meta">
             <strong>v7.5.0</strong>

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.6.0: Left-Sidebar Shell, Real Desktop Tabs, Clean Inspector &amp; Universal Bibliography Parser — Scientifica</title>
+  <meta name="description" content="Scientifica v7.6.0 moves top-bar chrome into a sleek left sidebar for +44px more vertical PDF space, introduces true elevated desktop tabs, redesigns the right inspector, and upgrades bibliography parsing across Web and Rust Core.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.6.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/testers.html">Android Beta</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--muted);margin-bottom:8px;">
+        RELEASE NOTE &middot; 2027-01-02 &middot; v7.6.0
+      </p>
+      <h1>Left-Sidebar Shell (+44px PDF Space), Real Desktop Tabs, Clean Inspector &amp; Universal Bibliography Parser</h1>
+      <p class="doc-abstract">
+        Every pixel of vertical height belongs to the paper you are reading. Scientifica v7.6.0 removes the top horizontal header bar entirely, upgrades document switching to true elevated desktop tabs, redesigns the right inspector from scratch, and fixes NeurIPS and ICML bibliography extraction across Web and Rust Core.
+      </p>
+
+      <h2>1. Zero Top Header Bar: Everything Moves Into a Calm Left Sidebar</h2>
+      <p>
+        Brand identity, <code>&#8984;K</code> search, Open, Add DOI, Find Papers, Knowledge Graph, Sync, theme toggle, Docs, and account controls now live inside a collapsible left sidebar. When reading a PDF, the sidebar collapses into an ultra-slim 44px vertical icon rail&mdash;reclaiming 44px of vertical PDF reading room across every screen size.
+      </p>
+
+      <h2>2. Real Elevated Desktop Document Tabs</h2>
+      <p>
+        The document strip now uses a recessed neutral tab well with a pinned <strong>Library</strong> tab, elevated rounded-top active tabs that merge seamlessly into the toolbar below, a crisp 2px Acrobat Red indicator on active PDF tabs, and hover-reveal close buttons.
+      </p>
+
+      <h2>3. Redesigned Right Inspector Sidebar</h2>
+      <p>
+        Duplicate <code>\cite</code> buttons, cluttered 4-column strips, and overflowing bottom form boxes are gone. The new inspector uses crisp underline tabs (<code>Info | Lineage | AI Chat | Cite</code>), a compact metadata eyebrow, a calm 2-button primary bar, and collapsible Zotero-style accordion sections for Abstract, Tags, Evidence Matrix, Notes &amp; Links, and Identifiers.
+      </p>
+
+      <h2>4. Universal ICML, ACL, NeurIPS &amp; APA Bibliography Parser</h2>
+      <p>
+        Papers without bracketed numbers (like ICML and ACL Author-Year bibliographies) and papers with first-name-first author lists (like NeurIPS) now parse cleanly with real paper titles and true first-author surnames, automatic running-header stripping, Appendix cutoff, authoritative Crossref/arXiv metadata enrichment, and automatic offline repair of previously imported author-titled rows.
+      </p>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Open Scientifica Web PWA v7.6.0 &rarr;</a> &middot;
+        <a href="/changelog.html#v7-6-0">View Full Changelog</a>
+      </p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>Scientifica &mdash; Aulenor LLC &middot; Apache-2.0</span>
+      <span><a href="/privacy.html">Privacy</a> &middot; <a href="/docs.html">Docs</a> &middot; <a href="https://github.com/alikatgh/scientifica">GitHub</a></span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("themeToggle");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var dark = document.documentElement.getAttribute("data-theme") === "dark";
+        if (dark) {
+          document.documentElement.removeAttribute("data-theme");
+          try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+        } else {
+          document.documentElement.setAttribute("data-theme", "dark");
+          try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

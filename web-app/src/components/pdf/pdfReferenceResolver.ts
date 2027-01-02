@@ -9,6 +9,7 @@ export interface ParsedPdfReference {
   id: string;
   index?: number;
   firstAuthorSurname?: string;
+  authorsGuess?: string;
   year?: string;
   titleGuess: string;
   rawText: string;
@@ -28,43 +29,83 @@ export interface PdfDocumentStats {
   doiCount: number;
 }
 
-function isLikelyAuthorSegment(seg: string): boolean {
-  const s = seg.replace(/[¨´`ˆ˜¸]/g, "").trim();
-  if (!s) return false;
+const TITLE_NON_AUTHOR_WORDS = new Set([
+  "neural", "machine", "translation", "attention", "sequence", "deep", "learning",
+  "networks", "network", "model", "models", "modeling", "modelling", "language",
+  "representations", "representation", "training", "using", "with", "for", "from",
+  "towards", "toward", "generating", "generation", "structured", "effective",
+  "approaches", "simple", "fast", "factorization", "tricks", "layer", "batch",
+  "normalization", "convolutional", "recurrent", "memory", "speech", "recognition",
+  "image", "images", "classification", "parsing", "corpus", "english", "statistical",
+  "proceedings", "conference", "journal", "workshop", "transactions", "arxiv", "preprint",
+  "finding", "structure", "time", "linear", "long", "short", "term", "reinforcement",
+]);
+
+export function isLikelyAuthorSegment(seg: string): boolean {
+  const s = seg
+    .replace(/([A-Za-z])-\s+(?=[a-z])/g, "$1")
+    .replace(/[¨´`ˆ˜¸]/g, "")
+    .trim();
+  if (!s || s.length < 4 || s.length > 320) return false;
+  if (/[:?!\d()[\]/]/.test(s)) return false;
   // APA / Harvard initials: "Vaswani, A., Shazeer, N."
   if (/^[\p{Lu}][\p{L}'’\-]+,\s+[\p{Lu}]\./u.test(s)) return true;
-  // ICML / ACL / plainnat full-name list: "Bradbury, James, Merity, Stephen, and Socher, Richard"
-  // or "Hochreiter, Sepp and Schmidhuber, Jürgen" or "Cho, Kyunghyun, Van Merrienboer, Bart, ..."
-  if (/^[\p{Lu}][\p{L}'’\-]+,\s+[\p{Lu}][\p{L}'’\-]+/u.test(s)) {
-    const words = s.split(/\s+/);
-    const nonNameWords = words.filter(
-      w =>
-        !/^(?:and|&|et|al\.?|van|von|den|der|de|del|da|di|la|le|du|des)$/i.test(w) &&
-        !/^[\p{Lu}][\p{L}'’\-.,]*$/u.test(w) &&
-        !/^[a-z]{1,8},$/i.test(w) // LaTeX split accent tail like "enboer,"
-    );
-    if (nonNameWords.length === 0) return true;
+
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  if (words.some(w => TITLE_NON_AUTHOR_WORDS.has(w.replace(/[.,;]+$/, "").toLowerCase()))) {
+    return false;
   }
-  return false;
+
+  const isConnector = (w: string) =>
+    /^(?:and|&|et|al\.?|van|von|den|der|de|del|dos|das|da|di|la|le|du|des|st\.?)$/i.test(w);
+
+  const nonNameWords = words.filter(
+    w =>
+      !isConnector(w) &&
+      !/^[\p{Lu}][\p{L}'’\-.,]*$/u.test(w) &&
+      !/^[a-z]{1,8},$/i.test(w) // LaTeX split accent tail like "enboer,"
+  );
+  if (nonNameWords.length > 0) return false;
+
+  // Reject single-clause title-case phrases without commas/and when > 4 words
+  const hasAuthorSeparator = /,|\band\b|&|\bet\s+al\b/i.test(s);
+  if (hasAuthorSeparator) return true;
+  // Single author "Francois Chollet" or "Jeffrey L. Elman" (2-3 capitalized name words)
+  return words.length <= 3;
 }
 
-function guessRefTitle(raw: string): string {
+function splitCitationSegments(raw: string): string[] {
+  const cleaned = raw
+    .replace(/([\p{L}])-\s+(?=[\p{Ll}])/gu, "$1")
+    .replace(/\b(?:URL\s+https?:\/\/\S+|doi:\s*\S+|arXiv:\s*\S+|https?:\/\/\S+|10\.\d{4,9}\/\S+)/gi, "")
+    .trim();
+  // Protect venue abbreviations & middle initials followed by comma, "and", or a single Surname before a comma ("Quoc V. Le,")
+  const protectedText = cleaned
+    .replace(/\b(In\s+Proc|Proc|Conf|Trans|Int|Symp|Workshop|Adv|Comput|Sci|Rev|Res|J|Vol|No|pp|ed|eds|et\s+al)\./gi, "$1§")
+    .replace(/\b([\p{Lu}])\.(?=,|\s+(?:and|&)\b|\s+[\p{Lu}][\p{L}'’\-]{1,22},)/gu, "$1§");
+  return protectedText
+    .split(/\.\s+/)
+    .map(s => s.replace(/§/g, ".").trim())
+    .filter(s => s.length >= 4 && !/^(?:doi|arxiv|http|url)/i.test(s));
+}
+
+function extractAuthorsGuess(raw: string): string | undefined {
+  const segs = splitCitationSegments(raw);
+  if (segs.length >= 2 && isLikelyAuthorSegment(segs[0]!)) {
+    return segs[0]!.replace(/[.,\s]+$/, "").trim();
+  }
+  return undefined;
+}
+
+export function guessRefTitle(raw: string): string {
   const quoted = raw.match(/["“]([^"”]{10,180})["”]/);
   if (quoted?.[1]) return quoted[1].replace(/\.$/, "").trim();
   const afterYear = raw.match(/\(\s*(?:18|19|20)\d{2}[a-z]?\s*\)\.?\s+([^.]{10,180})/);
   if (afterYear?.[1]) return afterYear[1].trim();
-  const cleaned = raw
-    .replace(/\b(?:URL\s+https?:\/\/\S+|doi:\s*\S+|arXiv:\s*\S+|https?:\/\/\S+|10\.\d{4,9}\/\S+)/gi, "")
-    .trim();
-  // Protect venue abbreviations and middle initials BEFORE commas/and (NOT final initial ending the author list like "Hinton, Geoffrey E. Layer Normalization")
-  const protectedText = cleaned
-    .replace(/\b(In\s+Proc|Proc|Conf|Trans|Int|Symp|Workshop|Adv|Comput|Sci|Rev|Res|J|Vol|No|pp|ed|eds|et\s+al)\./gi, "$1§")
-    .replace(/\b([\p{Lu}])\.(?=,|\s+(?:and|&)\b)/gu, "$1§");
-  const segs = protectedText
-    .split(/\.\s+/)
-    .map(s => s.replace(/§/g, ".").trim())
-    .filter(s => s.length >= 8 && !/^(?:doi|arxiv|http|url)/i.test(s));
-  const best = segs.find(s => !isLikelyAuthorSegment(s)) ?? segs[1] ?? segs[0];
+  const segs = splitCitationSegments(raw).filter(s => s.length >= 8);
+  const nonAuthor = segs.find(s => !isLikelyAuthorSegment(s));
+  const best = nonAuthor ?? (segs.length > 1 ? segs[1] : segs[0]);
   return (best ?? raw).replace(/\.$/, "").slice(0, 160);
 }
 
@@ -90,16 +131,32 @@ const YEAR_END_RE =
 const AUTHOR_LINE_START_RE =
   /^(?:(?:van|von|de|del|da|di|la|le)\s+(?:den\s+|der\s+)?)?[\p{Lu}][\p{L}'’\-]{1,28}(?:\s+[\p{Lu}][\p{L}'’\-]{1,20})?,\s+[\p{Lu}](?:\.|[\p{L}'’\-]{1,24})/u;
 
-function extractFirstAuthorSurname(raw: string): string | undefined {
-  // Handle "van den Oord, Aaron" or "L'Hostis, Gurvan" or "Bradbury, James" or "Vaswani, A."
-  const commaForm = raw.match(
-    /^(?:(?:van|von|de|del|da|di|la|le)\s+(?:den\s+|der\s+)?)?([\p{Lu}][\p{L}'’\-]{1,28})(?:\s+[\p{Lu}][\p{L}'’\-]{1,18})?,/u
-  );
-  if (commaForm?.[1]) return commaForm[1].toLowerCase();
-  // Handle "Mitchell P Marcus, ..." or "A. Vaswani, ..."
-  const firstAuthor = raw.split(/,|\band\b|&/i)[0]?.replace(/\bet\s+al\.?/gi, "").trim() ?? "";
-  const tokens = firstAuthor.match(/[\p{Lu}][\p{L}'’\-]{1,28}/gu);
-  if (tokens && tokens.length > 0) return tokens[tokens.length - 1]!.toLowerCase();
+export function extractFirstAuthorSurname(raw: string): string | undefined {
+  const normalized = raw.replace(/([\p{L}])-\s+(?=[\p{Ll}])/gu, "$1").trim();
+  const firstClause = normalized.split(/\.|\band\b|&/i)[0]?.trim() ?? normalized;
+  const beforeComma = firstClause.split(",")[0]?.replace(/\bet\s+al\.?/gi, "").trim() ?? "";
+  const wordsBeforeComma = beforeComma.split(/\s+/).filter(Boolean);
+
+  // Distinguish "Bradbury, James" (1 surname token before comma, or particle + surname like "van den Oord")
+  // vs "Romain Paulus, Caiming Xiong" (2+ given+surname tokens before comma -> take LAST token as surname!)
+  if (firstClause.includes(",") && wordsBeforeComma.length === 1) {
+    return wordsBeforeComma[0]!.replace(/[^A-Za-z\u00C0-\u024F'’-]/g, "").toLowerCase() || undefined;
+  }
+  if (
+    firstClause.includes(",") &&
+    wordsBeforeComma.length >= 2 &&
+    /^(?:van|von|de|del|da|di|la|le)$/i.test(wordsBeforeComma[0]!)
+  ) {
+    return wordsBeforeComma[wordsBeforeComma.length - 1]!.replace(/[^A-Za-z\u00C0-\u024F'’-]/g, "").toLowerCase() || undefined;
+  }
+  // First-name-first ("Romain Paulus", "Minh-Thang Luong", "Jimmy Lei Ba", "Francois Chollet"): take last non-initial token
+  const tokens = (beforeComma || firstClause)
+    .split(/\s+/)
+    .map(w => w.replace(/[.,;:]+$/, ""))
+    .filter(w => w.length >= 2 && !/^(?:et|al|jr|sr|ii|iii)$/i.test(w));
+  if (tokens.length > 0) {
+    return tokens[tokens.length - 1]!.toLowerCase();
+  }
   return undefined;
 }
 
@@ -210,6 +267,7 @@ export function parseBibliographyFromPages(
       id: key,
       index,
       firstAuthorSurname: surname,
+      authorsGuess: extractAuthorsGuess(raw),
       year: yearPure,
       titleGuess,
       rawText: raw,
@@ -508,7 +566,7 @@ export function parsedRefToPublication(ref: ParsedPdfReference, sourceCitekey?: 
   return {
     id: crypto.randomUUID(),
     title: ref.titleGuess || ref.rawText.slice(0, 110),
-    authors: `${surname} et al.`,
+    authors: ref.authorsGuess || `${surname} et al.`,
     year: Number.isFinite(yrNum) ? yrNum : null,
     venue: "",
     doi: ref.doi,
@@ -530,6 +588,37 @@ export function parsedRefToPublication(ref: ParsedPdfReference, sourceCitekey?: 
     notes: `Extracted from ${sourceCitekey ? `${sourceCitekey} ` : ""}p. ${ref.page}:\n${ref.rawText}`,
     createdAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Repairs any legacy imported publications whose title was accidentally parsed as an author list
+ * (e.g., "Romain Paulus, Caiming Xiong, and Richard Socher") by re-extracting the real title & surname
+ * from the preserved raw citation in `notes` (100% offline, zero data loss).
+ */
+export function repairAuthorTitledPublications(pubs: Publication[]): { updated: Publication[]; repairedCount: number } {
+  let repairedCount = 0;
+  const updated = pubs.map(p => {
+    if (!isLikelyAuthorSegment(p.title)) return p;
+    const noteMatch = p.notes.match(/Extracted from [^\n]+:\n(.+)/s);
+    if (!noteMatch?.[1]) return p;
+    const raw = noteMatch[1].trim();
+    const fixedTitle = guessRefTitle(raw);
+    if (!fixedTitle || isLikelyAuthorSegment(fixedTitle) || fixedTitle === p.title) return p;
+    const fixedAuthors = extractAuthorsGuess(raw) || p.title;
+    const surname = extractFirstAuthorSurname(raw);
+    const fixedCitekey =
+      surname && p.year
+        ? `${surname.replace(/[^a-z0-9]/gi, "")}${p.year}`
+        : p.citekey;
+    repairedCount++;
+    return {
+      ...p,
+      title: fixedTitle,
+      authors: fixedAuthors,
+      citekey: fixedCitekey,
+    };
+  });
+  return { updated, repairedCount };
 }
 
 /**

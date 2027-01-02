@@ -81,6 +81,7 @@ interface Props {
   onAddHighlight: (h: PDFHighlight) => void;
   onDeleteHighlight: (id: string) => void;
   openPdfNonce?: number;
+  closePdfNonce?: number;
   readerStorageNonce?: number;
   jumpToPageRequest?: { pubID: string; page: number; nonce: number } | null;
   onJumpToPageConsumed?: () => void;
@@ -115,6 +116,7 @@ export function LibraryWorkspace({
   onAddHighlight,
   onDeleteHighlight,
   openPdfNonce,
+  closePdfNonce,
   readerStorageNonce,
   jumpToPageRequest,
   onJumpToPageConsumed,
@@ -345,6 +347,12 @@ export function LibraryWorkspace({
   }, [openPdfNonce]);
 
   useEffect(() => {
+    if (closePdfNonce && closePdfNonce > 0) {
+      setMode("list");
+    }
+  }, [closePdfNonce]);
+
+  useEffect(() => {
     if (!jumpToPageRequest) return;
     if (selected && jumpToPageRequest.pubID !== selected.id) return;
     setMode("pdf");
@@ -467,10 +475,10 @@ export function LibraryWorkspace({
           : "No publications in your local library yet. Click Add DOI to resolve a paper.";
 
   const inspectorBody = selected ? (
-    <div className="flex h-full flex-col">
-      {/* Inspector Sub-Tab Switcher (subordinate recessed pill bar inside PDF drawer) */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)]/80 bg-[var(--bg)] px-3">
-        <div className="flex w-full items-center gap-0.5 rounded bg-[var(--surface-alt)] p-0.5 text-[11px]">
+    <div className="flex h-full flex-col bg-[var(--panel-bg)]">
+      {/* Crisp Underline Inspector Tabs (Zotero 7 / Adobe Acrobat Pro style — zero boxy pill chrome) */}
+      <div className="flex h-9 shrink-0 items-stretch justify-between border-b border-[var(--border)] bg-[var(--surface)] px-3">
+        <div className="flex items-stretch gap-4 text-[11.5px]">
           {(
             [
               ["info", "Info"],
@@ -478,23 +486,26 @@ export function LibraryWorkspace({
               ["ai", "AI Chat"],
               ["cite", "Cite"],
             ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setInspectorTab(id)}
-              className={`h-6 flex-1 rounded px-2 font-medium transition-colors ${
-                inspectorTab === id
-                  ? "bg-[var(--bg)] text-[var(--ink)]"
-                  : "text-[var(--muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          ).map(([id, label]) => {
+            const active = inspectorTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setInspectorTab(id)}
+                className={`relative inline-flex items-center border-b-2 font-medium transition-colors ${
+                  active
+                    ? "border-[var(--accent)] text-[var(--ink)]"
+                    : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
         <button
           onClick={() => setMobileInspectorOpen(false)}
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] lg:hidden"
+          className="my-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] lg:hidden"
           aria-label="Close inspector"
         >
           <X className="h-3.5 w-3.5" />
@@ -503,52 +514,9 @@ export function LibraryWorkspace({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {inspectorTab === "info" && (
-          <div className="space-y-4 p-4">
-            {/* Header Row: clickable 1-click citekey chip + quiet status actions */}
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => copyText(`\\cite{${selected.citekey}}`, "\\cite command")}
-                title="Click to copy LaTeX \\cite{citekey}"
-                className="inline-flex min-w-0 items-center gap-1.5 rounded bg-[var(--accent-subtle)] px-2 py-1 font-mono text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/15"
-              >
-                <span className="truncate">
-                  \cite{"{"}
-                  {selected.citekey}
-                  {"}"}
-                </span>
-                <Copy className="h-3 w-3 shrink-0 opacity-70" />
-              </button>
-              <div className="flex shrink-0 items-center gap-0.5">
-                <button
-                  onClick={() => onUpdatePub({ ...selected, isFavorite: !selected.isFavorite })}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-                  title={selected.isFavorite ? "Remove from Favorites" : "Add to Favorites"}
-                  aria-label="Toggle Favorite"
-                >
-                  <Star className={`h-3.5 w-3.5 ${selected.isFavorite ? "fill-amber-400 text-amber-500" : ""}`} />
-                </button>
-                <button
-                  onClick={() => onUpdatePub({ ...selected, inReadingQueue: !selected.inReadingQueue })}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-                  title={selected.inReadingQueue ? "Remove from Reading Queue" : "Add to Reading Queue"}
-                  aria-label="Toggle Reading Queue"
-                >
-                  <Bookmark className={`h-3.5 w-3.5 ${selected.inReadingQueue ? "fill-[var(--accent)] text-[var(--accent)]" : ""}`} />
-                </button>
-                <button
-                  onClick={() => onDeletePub(selected.id)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
-                  title="Delete Paper"
-                  aria-label="Delete Paper"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Title & Bibliographic Metadata (with inline editor) */}
-            <div>
+          <div className="divide-y divide-[var(--border)]">
+            {/* Editorial Paper Hero Block (Zero Duplicate Buttons!) */}
+            <div className="space-y-3 bg-[var(--surface)] p-4">
               {editingMeta && metaDraft ? (
                 <div className="space-y-2 rounded border border-[var(--accent)]/40 bg-[var(--bg)] p-2.5 text-xs">
                   <div className="flex items-center justify-between">
@@ -587,230 +555,156 @@ export function LibraryWorkspace({
                       </button>
                     </div>
                   </div>
-                  <input
-                    aria-label="Edit title"
-                    value={metaDraft.title}
-                    onChange={e => setMetaDraft({ ...metaDraft, title: e.target.value })}
-                    placeholder="Title"
-                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)]"
-                  />
-                  <input
-                    aria-label="Edit authors"
-                    value={metaDraft.authors}
-                    onChange={e => setMetaDraft({ ...metaDraft, authors: e.target.value })}
-                    placeholder="Authors"
-                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
-                  />
+                  <input aria-label="Edit title" value={metaDraft.title} onChange={e => setMetaDraft({ ...metaDraft, title: e.target.value })} placeholder="Title" className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)]" />
+                  <input aria-label="Edit authors" value={metaDraft.authors} onChange={e => setMetaDraft({ ...metaDraft, authors: e.target.value })} placeholder="Authors" className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]" />
                   <div className="grid grid-cols-3 gap-1.5">
-                    <input
-                      aria-label="Edit venue"
-                      value={metaDraft.venue}
-                      onChange={e => setMetaDraft({ ...metaDraft, venue: e.target.value })}
-                      placeholder="Venue"
-                      className="col-span-2 h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
-                    />
-                    <input
-                      aria-label="Edit year"
-                      value={metaDraft.year}
-                      onChange={e => setMetaDraft({ ...metaDraft, year: e.target.value.replace(/[^\d]/g, "").slice(0, 4) })}
-                      placeholder="Year"
-                      className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-xs text-[var(--ink)]"
-                    />
+                    <input aria-label="Edit venue" value={metaDraft.venue} onChange={e => setMetaDraft({ ...metaDraft, venue: e.target.value })} placeholder="Venue" className="col-span-2 h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]" />
+                    <input aria-label="Edit year" value={metaDraft.year} onChange={e => setMetaDraft({ ...metaDraft, year: e.target.value.replace(/[^\d]/g, "").slice(0, 4) })} placeholder="Year" className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-xs text-[var(--ink)]" />
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    <input
-                      aria-label="Edit citekey"
-                      value={metaDraft.citekey}
-                      onChange={e => setMetaDraft({ ...metaDraft, citekey: e.target.value })}
-                      placeholder="Citekey"
-                      className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]"
-                    />
-                    <input
-                      aria-label="Edit DOI"
-                      value={metaDraft.doi}
-                      onChange={e => setMetaDraft({ ...metaDraft, doi: e.target.value })}
-                      placeholder="DOI (10....)"
-                      className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]"
-                    />
+                    <input aria-label="Edit citekey" value={metaDraft.citekey} onChange={e => setMetaDraft({ ...metaDraft, citekey: e.target.value })} placeholder="Citekey" className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]" />
+                    <input aria-label="Edit DOI" value={metaDraft.doi} onChange={e => setMetaDraft({ ...metaDraft, doi: e.target.value })} placeholder="DOI (10....)" className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]" />
                   </div>
-                  <input
-                    aria-label="Edit arXiv ID"
-                    value={metaDraft.arxivID}
-                    onChange={e => setMetaDraft({ ...metaDraft, arxivID: e.target.value })}
-                    placeholder="arXiv ID (optional, e.g. 1706.03762)"
-                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]"
-                  />
-                  <textarea
-                    aria-label="Edit abstract"
-                    rows={3}
-                    value={metaDraft.abstractText}
-                    onChange={e => setMetaDraft({ ...metaDraft, abstractText: e.target.value })}
-                    placeholder="Abstract"
-                    className="w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 text-xs text-[var(--ink)]"
-                  />
+                  <input aria-label="Edit arXiv ID" value={metaDraft.arxivID} onChange={e => setMetaDraft({ ...metaDraft, arxivID: e.target.value })} placeholder="arXiv ID (e.g. 1706.03762)" className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]" />
+                  <textarea aria-label="Edit abstract" rows={3} value={metaDraft.abstractText} onChange={e => setMetaDraft({ ...metaDraft, abstractText: e.target.value })} placeholder="Abstract" className="w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 text-xs text-[var(--ink)]" />
                 </div>
               ) : (
                 <>
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-[15.5px] font-semibold leading-snug text-[var(--ink)]">{selected.title}</h2>
+                  {/* Clean Metadata Eyebrow + Quiet Icon Strip */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
+                      <span className="truncate font-medium text-[var(--ink-2)]">
+                        {selected.venue || "Preprint / Article"}
+                      </span>
+                      <span className="text-[var(--border-strong)]">·</span>
+                      <span className="shrink-0 font-mono tabular-nums text-[var(--muted)]">{selected.year ?? "n.d."}</span>
+                      <StatusPill status={selected.integrityStatus} />
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        title="Edit metadata"
+                        aria-label="Edit paper metadata"
+                        onClick={() => {
+                          setMetaDraft({
+                            title: selected.title,
+                            authors: selected.authors,
+                            year: selected.year ? String(selected.year) : "",
+                            venue: selected.venue,
+                            citekey: selected.citekey,
+                            doi: selected.doi ?? "",
+                            arxivID: selected.arxivID ?? "",
+                            abstractText: selected.abstractText,
+                          });
+                          setEditingMeta(true);
+                        }}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => onUpdatePub({ ...selected, isFavorite: !selected.isFavorite })}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                        title={selected.isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+                        aria-label="Toggle Favorite"
+                      >
+                        <Star className={`h-3.5 w-3.5 ${selected.isFavorite ? "fill-amber-400 text-amber-500" : ""}`} />
+                      </button>
+                      <button
+                        onClick={() => onUpdatePub({ ...selected, inReadingQueue: !selected.inReadingQueue })}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                        title={selected.inReadingQueue ? "Remove from Reading Queue" : "Add to Reading Queue"}
+                        aria-label="Toggle Reading Queue"
+                      >
+                        <Bookmark className={`h-3.5 w-3.5 ${selected.inReadingQueue ? "fill-[var(--accent)] text-[var(--accent)]" : ""}`} />
+                      </button>
+                      <button
+                        onClick={() => onDeletePub(selected.id)}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
+                        title="Delete Paper"
+                        aria-label="Delete Paper"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Editorial Title + Authors */}
+                  <div>
+                    <h2 className="font-serif text-[16px] font-semibold leading-[1.3] tracking-[-0.01em] text-[var(--ink)]">
+                      {selected.title}
+                    </h2>
+                    <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--muted)]">{selected.authors}</p>
+                  </div>
+
+                  {/* Calm 2-Button Primary Action Row (Full citation formats live in Cite tab!) */}
+                  <div className="flex items-center gap-2 pt-0.5">
+                    {mode !== "pdf" && (
+                      <button
+                        type="button"
+                        onClick={() => setMode("pdf")}
+                        className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        <span>{selected.hasLocalPDF ? "Read PDF" : "Open Studio"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      title="Edit title, authors, venue, DOI, citekey & abstract"
-                      aria-label="Edit paper metadata"
-                      onClick={() => {
-                        setMetaDraft({
-                          title: selected.title,
-                          authors: selected.authors,
-                          year: selected.year ? String(selected.year) : "",
-                          venue: selected.venue,
-                          citekey: selected.citekey,
-                          doi: selected.doi ?? "",
-                          arxivID: selected.arxivID ?? "",
-                          abstractText: selected.abstractText,
-                        });
-                        setEditingMeta(true);
-                      }}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--accent)]"
+                      onClick={() => copyText(`\\cite{${selected.citekey}}`, `\\cite{${selected.citekey}}`)}
+                      title={`Copy \\cite{${selected.citekey}} (more formats in Cite tab)`}
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      <Copy className="h-3 w-3 text-[var(--muted)]" />
+                      <span>\cite</span>
                     </button>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{selected.authors}</p>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 font-medium text-[var(--ink-2)]">
-                      {selected.venue || "Unspecified venue"}
-                    </span>
-                    <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 font-mono tabular-nums text-[var(--muted)]">
-                      {selected.year ?? "n.d."}
-                    </span>
-                    <StatusPill status={selected.integrityStatus} />
+                    <label
+                      title={selected.hasLocalPDF ? "Replace attached PDF" : "Attach local PDF"}
+                      className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-2)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        onChange={e => {
+                          const f = e.target.files?.[0];
+                          if (f) attachLocalPDF(selected, f);
+                        }}
+                      />
+                    </label>
                   </div>
                 </>
               )}
             </div>
 
-            {/* Structured Quick Actions: Primary CTA (only outside PDF mode), Unified Citation Strip, Secondary Row */}
-            <div className="space-y-2">
-              {mode !== "pdf" && (
-                <button
-                  type="button"
-                  onClick={() => setMode("pdf")}
-                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>{selected.hasLocalPDF ? "Open in PDF Studio" : "Open PDF Studio"}</span>
-                </button>
-              )}
-
-              {/* Cohesive 4-way citation format bar */}
-              <div className="grid grid-cols-4 divide-x divide-[var(--border)] overflow-hidden rounded border border-[var(--border)] bg-[var(--surface-alt)]/55">
-                <button
-                  type="button"
-                  onClick={() => copyText(`\\cite{${selected.citekey}}`, "\\cite command")}
-                  title="Copy LaTeX \\cite{citekey}"
-                  className="inline-flex h-7 items-center justify-center font-mono text-[10.5px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--bg)]"
-                >
-                  \cite
-                </button>
-                <button
-                  type="button"
-                  onClick={() => copyText(`[@${selected.citekey}]`, "Quarto / Pandoc citation")}
-                  title="Copy Quarto / Pandoc [@citekey]"
-                  className="inline-flex h-7 items-center justify-center font-mono text-[10.5px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--bg)]"
-                >
-                  [@key]
-                </button>
-                <button
-                  type="button"
-                  onClick={() => copyText(`@${selected.citekey}`, "Typst citation")}
-                  title="Copy Typst @citekey"
-                  className="inline-flex h-7 items-center justify-center font-mono text-[10.5px] font-medium text-[var(--ink)] transition-colors hover:bg-[var(--bg)]"
-                >
-                  @typst
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowBibTeX(v => !v)}
-                  title="Toggle BibTeX Entry"
-                  className={`inline-flex h-7 items-center justify-center gap-1 font-mono text-[10.5px] font-medium transition-colors ${
-                    showBibTeX
-                      ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-                      : "text-[var(--ink)] hover:bg-[var(--bg)]"
-                  }`}
-                >
-                  <Code2 className="h-3 w-3" />
-                  <span>Bib</span>
-                </button>
-              </div>
-
-              {/* Quiet single secondary action row */}
-              <div className="flex flex-wrap items-center gap-1 text-[11.5px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadTextFile(`${selected.citekey}-journal-club.md`, exportJournalClubBrief(selected), "text/markdown");
-                    onToast("Exported Journal Club Brief (.md).");
-                  }}
-                  className="inline-flex h-7 items-center gap-1 rounded px-2 font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-                >
-                  <Download className="h-3 w-3 text-[var(--muted)]" />
-                  <span>Brief</span>
-                </button>
-                {selected.doi && (
-                  <a
-                    href={`https://doi.org/${selected.doi}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-7 items-center gap-1 rounded px-2 font-medium text-[var(--accent)] no-underline transition-colors hover:bg-[var(--accent-subtle)]"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    <span>DOI</span>
-                  </a>
-                )}
-                <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded px-2 font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]">
-                  <Upload className="h-3 w-3 text-[var(--muted)]" />
-                  <span>{selected.hasLocalPDF ? "Replace PDF" : "Attach PDF"}</span>
-                  <input
-                    type="file"
-                    accept="application/pdf"
-                    className="hidden"
-                    onChange={e => {
-                      const f = e.target.files?.[0];
-                      if (f) attachLocalPDF(selected, f);
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-
-            {showBibTeX && (
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[var(--muted)]">BibTeX Entry</span>
-                  <button
-                    onClick={() => copyText(exportBibTeX([selected]), "BibTeX")}
-                    className="text-[11px] font-medium text-[var(--accent)] hover:underline"
-                  >
-                    Copy
-                  </button>
-                </div>
-                <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--ink)]">
-                  {exportBibTeX([selected])}
-                </pre>
-              </div>
+            {/* Abstract Section (Open by default when present) */}
+            {selected.abstractText && (
+              <details open className="group px-4 py-3">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)] hover:text-[var(--ink)]">
+                  <span>Abstract</span>
+                  <span className="font-mono text-[10px] opacity-60 group-open:hidden">+</span>
+                  <span className="hidden font-mono text-[10px] opacity-60 group-open:inline">−</span>
+                </summary>
+                <p className="mt-2 text-[12px] leading-[1.6] text-[var(--ink-2)]">{selected.abstractText}</p>
+              </details>
             )}
 
-            {/* Interactive Tags (click tag to filter, × to remove, inline + tag with autocomplete) */}
-            <div className="border-t border-[var(--border)] pt-4">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
-                <Tag className="h-3.5 w-3.5 text-[var(--muted)]" />
-                <span>Tags</span>
-              </h3>
+            {/* Tags & Collections (Clean Inline Chips) */}
+            <details open className="group px-4 py-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)] hover:text-[var(--ink)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Tag className="h-3 w-3" />
+                  <span>Tags {selected.tags.length > 0 ? `(${selected.tags.length})` : ""}</span>
+                </span>
+                <span className="font-mono text-[10px] opacity-60 group-open:hidden">+</span>
+                <span className="hidden font-mono text-[10px] opacity-60 group-open:inline">−</span>
+              </summary>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {selected.tags.map(tag => (
                   <span
                     key={tag}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ink-2)]"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ink-2)]"
                   >
                     <button
                       type="button"
@@ -854,9 +748,9 @@ export function LibraryWorkspace({
                     list="scientifica-tag-suggestions"
                     value={newTagInput}
                     onChange={e => setNewTagInput(e.target.value)}
-                    placeholder="+ add tag"
+                    placeholder="+ tag"
                     aria-label="Add tag to paper"
-                    className="h-6 w-24 rounded border border-dashed border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:w-32 focus:border-[var(--accent)]"
+                    className="h-6 w-16 rounded-full border border-transparent bg-transparent px-2 font-mono text-[10.5px] text-[var(--muted)] outline-none transition-all hover:border-[var(--border)] focus:w-28 focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:text-[var(--ink)]"
                   />
                   <datalist id="scientifica-tag-suggestions">
                     {allLibraryTags.map(t => (
@@ -865,26 +759,18 @@ export function LibraryWorkspace({
                   </datalist>
                 </form>
               </div>
-            </div>
-
-            {/* Collections Membership */}
-            {collections.length > 0 && (
-              <div className="border-t border-[var(--border)] pt-4">
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
-                  <FolderPlus className="h-3.5 w-3.5 text-[var(--muted)]" />
-                  <span>Collections</span>
-                </h3>
-                <div className="mt-2 flex flex-wrap gap-1.5">
+              {collections.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[var(--border)]/60 pt-2.5">
                   {collections.map(c => {
                     const member = c.publicationIDs.includes(selected.id);
                     return (
                       <button
                         key={c.id}
                         onClick={() => onToggleCollectionMember(c.id, selected.id)}
-                        className={`h-7 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                        className={`h-6 rounded border px-2 text-[10.5px] font-medium transition-colors ${
                           member
                             ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
-                            : "border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
                         }`}
                       >
                         {member ? "✓ " : "+ "}
@@ -893,160 +779,211 @@ export function LibraryWorkspace({
                     );
                   })}
                 </div>
-              </div>
-            )}
+              )}
+            </details>
 
-            {/* Abstract */}
-            {selected.abstractText && (
-              <div className="border-t border-[var(--border)] pt-4">
-                <h3 className="text-xs font-semibold text-[var(--ink)]">Abstract</h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{selected.abstractText}</p>
-              </div>
-            )}
-
-            {/* Evidence Matrix Fields (wrapping textareas so full claims never truncate) */}
-            <div className="space-y-3 border-t border-[var(--border)] pt-4">
-              <h3 className="text-xs font-semibold text-[var(--ink)]">Evidence Matrix</h3>
-              {(
-                [
-                  ["researchQuestion", "Research question"],
-                  ["method", "Method"],
-                  ["datasetOrCohort", "Dataset or cohort"],
-                  ["keyResult", "Key result"],
-                  ["limitations", "Limitations"],
-                ] as const
-              ).map(([field, label]) => (
-                <div key={field}>
-                  <label className="text-[11px] font-medium text-[var(--muted)]">{label}</label>
-                  <textarea
-                    rows={2}
-                    value={selected.evidence[field]}
-                    onChange={e =>
-                      onUpdatePub({
-                        ...selected,
-                        evidence: { ...selected.evidence, [field]: e.target.value },
-                      })
-                    }
-                    className="mt-1 block w-full resize-y rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Research Notes */}
-            <div className="border-t border-[var(--border)] pt-4">
-              <h3 className="text-xs font-semibold text-[var(--ink)]">Research Notes</h3>
-              <textarea
-                value={selected.notes}
-                onChange={e => onUpdatePub({ ...selected, notes: e.target.value })}
-                rows={4}
-                placeholder="Markdown observations, critiques, replication checks…"
-                className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs leading-relaxed text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
-              />
-            </div>
-
-            {/* Reciprocal Related Papers (OS-09-01) */}
-            {publications.length > 1 && (
-              <div className="border-t border-[var(--border)] pt-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-[var(--ink)]">Related Papers</h3>
-                  <select
-                    aria-label="Link related paper"
-                    value=""
-                    onChange={e => {
-                      const targetID = e.target.value;
-                      if (!targetID) return;
-                      const other = publications.find(p => p.id === targetID);
-                      if (!other) return;
-                      const nextMine = Array.from(new Set([...(selected.relatedIDs ?? []), targetID]));
-                      const nextOther = Array.from(new Set([...(other.relatedIDs ?? []), selected.id]));
-                      onUpdatePub({ ...selected, relatedIDs: nextMine });
-                      onUpdatePub({ ...other, relatedIDs: nextOther });
-                      onToast(`Linked related paper: ${other.citekey}`);
-                    }}
-                    className="h-6 max-w-[170px] rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] text-[var(--ink)]"
-                  >
-                    <option value="">+ Link paper…</option>
-                    {publications
-                      .filter(p => p.id !== selected.id && !(selected.relatedIDs ?? []).includes(p.id))
-                      .slice(0, 30)
-                      .map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.citekey} — {p.title.slice(0, 32)}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                {(selected.relatedIDs ?? []).length > 0 ? (
-                  <div className="mt-2 space-y-1">
-                    {(selected.relatedIDs ?? [])
-                      .map(rid => publications.find(p => p.id === rid))
-                      .filter((p): p is Publication => Boolean(p))
-                      .map(rel => (
-                        <div
-                          key={rel.id}
-                          className="flex items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px]"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onSelect(rel.id)}
-                            className="min-w-0 flex-1 truncate text-left font-medium text-[var(--accent)] hover:underline"
-                          >
-                            {rel.citekey} · {rel.title}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Unlink ${rel.citekey}`}
-                            onClick={() => {
-                              onUpdatePub({
-                                ...selected,
-                                relatedIDs: (selected.relatedIDs ?? []).filter(id => id !== rel.id),
-                              });
-                              onUpdatePub({
-                                ...rel,
-                                relatedIDs: (rel.relatedIDs ?? []).filter(id => id !== selected.id),
-                              });
-                            }}
-                            className="text-[var(--muted)] hover:text-[var(--danger)]"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ))}
+            {/* Collapsible Evidence Matrix (Clean — never jams bottom edge!) */}
+            {(() => {
+              const filled = Object.values(selected.evidence).filter(v => v.trim().length > 0).length;
+              return (
+                <details open={filled > 0 && !selected.abstractText} className="group px-4 py-3">
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)] hover:text-[var(--ink)]">
+                    <span>Evidence Matrix ({filled}/5)</span>
+                    <span className="font-mono text-[10px] opacity-60 group-open:hidden">+</span>
+                    <span className="hidden font-mono text-[10px] opacity-60 group-open:inline">−</span>
+                  </summary>
+                  <div className="mt-2.5 space-y-2.5">
+                    {(
+                      [
+                        ["researchQuestion", "Research question"],
+                        ["method", "Method"],
+                        ["datasetOrCohort", "Dataset or cohort"],
+                        ["keyResult", "Key result"],
+                        ["limitations", "Limitations"],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <div key={field}>
+                        <label className="text-[10.5px] font-medium text-[var(--muted)]">{label}</label>
+                        <textarea
+                          rows={2}
+                          value={selected.evidence[field]}
+                          onChange={e =>
+                            onUpdatePub({
+                              ...selected,
+                              evidence: { ...selected.evidence, [field]: e.target.value },
+                            })
+                          }
+                          className="mt-1 block w-full resize-y rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                        />
+                      </div>
+                    ))}
                   </div>
-                ) : (
-                  <p className="mt-1 text-[11px] text-[var(--muted)]">
-                    Link replications, preprints, or companion studies reciprocally.
-                  </p>
+                </details>
+              );
+            })()}
+
+            {/* Collapsible Notes & Related Papers */}
+            <details className="group px-4 py-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)] hover:text-[var(--ink)]">
+                <span>
+                  Notes &amp; Links
+                  {(selected.relatedIDs?.length ?? 0) > 0 ? ` (${selected.relatedIDs!.length})` : ""}
+                </span>
+                <span className="font-mono text-[10px] opacity-60 group-open:hidden">+</span>
+                <span className="hidden font-mono text-[10px] opacity-60 group-open:inline">−</span>
+              </summary>
+              <div className="mt-2.5 space-y-3">
+                <textarea
+                  value={selected.notes}
+                  onChange={e => onUpdatePub({ ...selected, notes: e.target.value })}
+                  rows={3}
+                  placeholder="Markdown observations, critiques, replication checks…"
+                  className="w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 text-xs leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                {publications.length > 1 && (
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[var(--muted)]">Related Papers</span>
+                      <select
+                        aria-label="Link related paper"
+                        value=""
+                        onChange={e => {
+                          const targetID = e.target.value;
+                          if (!targetID) return;
+                          const other = publications.find(p => p.id === targetID);
+                          if (!other) return;
+                          onUpdatePub({ ...selected, relatedIDs: Array.from(new Set([...(selected.relatedIDs ?? []), targetID])) });
+                          onUpdatePub({ ...other, relatedIDs: Array.from(new Set([...(other.relatedIDs ?? []), selected.id])) });
+                          onToast(`Linked related paper: ${other.citekey}`);
+                        }}
+                        className="h-6 max-w-[155px] rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 font-mono text-[10px] text-[var(--ink)]"
+                      >
+                        <option value="">+ Link paper…</option>
+                        {publications
+                          .filter(p => p.id !== selected.id && !(selected.relatedIDs ?? []).includes(p.id))
+                          .slice(0, 30)
+                          .map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.citekey} — {p.title.slice(0, 28)}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    {(selected.relatedIDs ?? []).length > 0 && (
+                      <div className="mt-1.5 space-y-1">
+                        {(selected.relatedIDs ?? [])
+                          .map(rid => publications.find(p => p.id === rid))
+                          .filter((p): p is Publication => Boolean(p))
+                          .map(rel => (
+                            <div
+                              key={rel.id}
+                              className="flex items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px]"
+                            >
+                              <button type="button" onClick={() => onSelect(rel.id)} className="min-w-0 flex-1 truncate text-left font-medium text-[var(--accent)] hover:underline">
+                                {rel.citekey} · {rel.title}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Unlink ${rel.citekey}`}
+                                onClick={() => {
+                                  onUpdatePub({ ...selected, relatedIDs: (selected.relatedIDs ?? []).filter(id => id !== rel.id) });
+                                  onUpdatePub({ ...rel, relatedIDs: (rel.relatedIDs ?? []).filter(id => id !== selected.id) });
+                                }}
+                                className="text-[var(--muted)] hover:text-[var(--danger)]"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
+            </details>
 
-            {/* Source Provenance Card (Day-1 Scientifica provenance links & acquisition audit) */}
+            {/* Identifiers, BibTeX & Provenance Table */}
             {(() => {
               const prov = buildSourceProvenance(selected);
               return (
-                <div className="border-t border-[var(--border)] pt-4">
-                  <h3 className="text-xs font-semibold text-[var(--ink)]">Source Provenance</h3>
-                  <p className="mt-1 text-[11px] leading-snug text-[var(--muted)]">{prov.method}</p>
-                  <p className="mt-0.5 font-mono text-[10px] text-[var(--muted)]">Origin: {prov.origin}</p>
-                  {prov.links.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
+                <details className="group px-4 py-3">
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)] hover:text-[var(--ink)]">
+                    <span>Identifiers &amp; Export</span>
+                    <span className="font-mono text-[10px] opacity-60 group-open:hidden">+</span>
+                    <span className="hidden font-mono text-[10px] opacity-60 group-open:inline">−</span>
+                  </summary>
+                  <div className="mt-2.5 space-y-2 text-[11px]">
+                    <dl className="grid grid-cols-[64px_1fr] gap-y-1.5 font-mono text-[10.5px]">
+                      <dt className="text-[var(--muted)]">Citekey</dt>
+                      <dd className="truncate text-[var(--ink)]">{selected.citekey}</dd>
+                      {selected.doi && (
+                        <>
+                          <dt className="text-[var(--muted)]">DOI</dt>
+                          <dd className="truncate">
+                            <a href={`https://doi.org/${selected.doi}`} target="_blank" rel="noreferrer" className="text-[var(--accent)] hover:underline">
+                              {selected.doi}
+                            </a>
+                          </dd>
+                        </>
+                      )}
+                      {selected.arxivID && (
+                        <>
+                          <dt className="text-[var(--muted)]">arXiv</dt>
+                          <dd className="truncate text-[var(--ink)]">{selected.arxivID}</dd>
+                        </>
+                      )}
+                      <dt className="text-[var(--muted)]">Origin</dt>
+                      <dd className="truncate text-[var(--ink-2)]">{prov.origin}</dd>
+                    </dl>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => copyText(exportBibTeX([selected]), "BibTeX")}
+                        className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Code2 className="h-3 w-3" />
+                        <span>Copy BibTeX</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyText(`[@${selected.citekey}]`, "Quarto citation")}
+                        className="inline-flex h-6 items-center rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        [@key]
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyText(`@${selected.citekey}`, "Typst citation")}
+                        className="inline-flex h-6 items-center rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        @typst
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          downloadTextFile(`${selected.citekey}-journal-club.md`, exportJournalClubBrief(selected), "text/markdown");
+                          onToast("Exported Journal Club Brief (.md).");
+                        }}
+                        className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Brief .md</span>
+                      </button>
                       {prov.links.map(l => (
                         <a
                           key={l.url}
                           href={l.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10px] text-[var(--accent)] hover:border-[var(--accent)]"
+                          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[10px] text-[var(--accent)] no-underline hover:border-[var(--accent)]"
                         >
                           <span>{l.label}</span>
                           <ExternalLink className="h-2.5 w-2.5" />
                         </a>
                       ))}
                     </div>
-                  )}
-                </div>
+                  </div>
+                </details>
               );
             })()}
           </div>

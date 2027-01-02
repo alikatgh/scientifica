@@ -84,6 +84,7 @@ import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngi
 import {
   downloadOpenAccessPDF,
   formatByteSize,
+  resolveDOIorArxiv,
   searchResultToPublication,
   searchScientificLiterature,
   type AIStagedContextItem,
@@ -1976,6 +1977,22 @@ export function PDFStudioReader({
       let resolvedArxiv = r.arxiv;
       let resolvedOpenAccessUrl: string | undefined;
       let resolvedPub: Publication = existing ?? parsedRefToPublication(r, publication.citekey);
+
+      // Enrich authoritative Title, Authors, Venue & Abstract via Crossref/arXiv whenever DOI/arXiv is present!
+      if (!existing && (resolvedDoi || resolvedArxiv)) {
+        try {
+          const official = await resolveDOIorArxiv(resolvedDoi || `arXiv:${resolvedArxiv}`);
+          resolvedPub = {
+            ...official,
+            id: resolvedPub.id,
+            doi: official.doi || resolvedDoi,
+            arxivID: official.arxivID || resolvedArxiv,
+            notes: resolvedPub.notes,
+          };
+        } catch {
+          // Non-fatal: keep cleanly parsed local reference metadata
+        }
+      }
 
       // Day-1 Zotero parity: when a PDF citation lacks a printed DOI/arXiv ID, resolve it via OpenAlex title+author+year search
       if (!resolvedDoi && !resolvedArxiv) {

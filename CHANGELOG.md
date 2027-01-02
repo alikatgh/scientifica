@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.6.0 — 2027-01-02
+
+Full-Height Left-Sidebar Shell, True Elevated Desktop Tabs, Redesigned Right Inspector & Universal ICML/NeurIPS/APA Bibliography Parser — reclaiming +44px of vertical PDF reading height, eliminating author-in-title import bugs across Web and Rust Core, and decluttering the right inspector.
+
+### Highlights
+- **Left-Sidebar Chrome & +44px More PDF Reading Height (`web-app/src/App.tsx`):**
+  - Moved the entire 44px top header bar (`Scientifica`, `⌘K Search`, `Find Papers`, `Graph`, `Open`, `+ Add DOI`, `Sync`, `Theme`, `Docs`, `Account/2FA`) into a collapsible Left Sidebar paired with an ultra-slim **44px collapsed icon rail** on desktop, giving PDFs full vertical viewport height.
+- **True Elevated Desktop Document Tabs (`web-app/src/App.tsx`, `LibraryWorkspace.tsx`):**
+  - Replaced the flat bottom-lined strip with tactile browser/Zotero/Acrobat elevated rounded-top tabs (`rounded-t-[7px]` merging seamlessly into the toolbar below with a crisp 2px Acrobat Red cap on active PDF tabs, a pinned `Library` home tab, hover-reveal close buttons, and a circular `+` new-tab trigger).
+- **Redesigned Right Inspector Sidebar (`web-app/src/components/LibraryWorkspace.tsx`):**
+  - Replaced duplicate `\cite` chips, the 4-box button bar, and overflowing bottom textareas with crisp underline tabs (`Info | Lineage | AI Chat | Cite`), a clean metadata eyebrow + editorial hero + 2-button primary bar, and collapsible Zotero 7-style accordion sections (`Abstract`, `Tags`, `Evidence Matrix`, `Notes & Links`, `Identifiers & Export`).
+- **Universal ICML/ACL/NeurIPS/APA Bibliography Parser & Auto-Repair (`pdfReferenceResolver.ts`, `PDFStudioReader.tsx`, `crates/scientifica-core/src/pdf_pro.rs`):**
+  - Fixed unnumbered ICML/ACL Author-Year splitting (empirically jumping from `8` to `49 / 49` references on Gehring et al. 2017), stripped repeating page headers, stopped cleanly at Appendices, fixed NeurIPS first-name-first author lists appearing in the `Title` column (and `"al. 2017"` focal labels), added authoritative `resolveDOIorArxiv` metadata enrichment on traced references, and wired automatic offline repair (`repairAuthorTitledPublications`) on workspace boot.
+
 ## 7.5.0 — 2027-01-02
 
 Interactive Obsidian-Style Citation Knowledge Graph, 1-Click "Get All Mentioned Articles" (Full Day-1 Zotero Parity) & Color-Coded Calm PDF Toolbar — putting reference discovery and graph synthesis front and center while removing visual toolbar clutter.

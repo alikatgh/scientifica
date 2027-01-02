@@ -4689,6 +4689,56 @@ fn extract_year_token(text: &str) -> Option<u32> {
     None
 }
 
+fn is_likely_author_segment_rust(seg: &str) -> bool {
+    let s = seg.trim();
+    if s.len() < 4 || s.len() > 320 || s.chars().any(|c| matches!(c, ':' | '?' | '!' | '(' | ')' | '[' | ']' | '/') || c.is_ascii_digit()) {
+        return false;
+    }
+    let words: Vec<&str> = s.split_whitespace().collect();
+    if words.len() < 2 {
+        return false;
+    }
+    const STOP: &[&str] = &[
+        "neural", "machine", "translation", "attention", "sequence", "deep", "learning",
+        "networks", "network", "model", "models", "modeling", "language", "representations",
+        "training", "using", "with", "for", "from", "generating", "structured", "effective",
+        "approaches", "simple", "fast", "factorization", "tricks", "layer", "batch",
+        "normalization", "convolutional", "recurrent", "memory", "speech", "recognition",
+        "proceedings", "conference", "journal", "workshop", "arxiv", "preprint", "finding",
+    ];
+    for w in &words {
+        let low = w.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';')).to_ascii_lowercase();
+        if STOP.contains(&low.as_str()) {
+            return false;
+        }
+        let is_conn = matches!(
+            low.as_str(),
+            "and" | "&" | "et" | "al" | "van" | "von" | "den" | "der" | "de" | "del" | "dos" | "das" | "da" | "di" | "la" | "le"
+        );
+        let starts_upper = w.chars().next().map(|c| c.is_uppercase()).unwrap_or(false);
+        if !is_conn && !starts_upper {
+            return false;
+        }
+    }
+    s.contains(',') || s.contains(" and ") || s.contains('&') || words.len() <= 3
+}
+
+fn line_ends_with_citation_year(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.len() < 5 {
+        return false;
+    }
+    let stripped = trimmed.trim_end_matches('.');
+    let without_suffix = stripped.strip_suffix(|c: char| c.is_ascii_lowercase()).unwrap_or(stripped);
+    let last4: String = without_suffix.chars().rev().take(4).collect::<String>().chars().rev().collect();
+    if last4.len() == 4 && last4.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(y) = last4.parse::<u32>() {
+            return (1800..=2099).contains(&y);
+        }
+    }
+    false
+}
+
 fn guess_ref_title(raw: &str) -> String {
     if let Some(q1) = raw.find('"') {
         if let Some(q2) = raw[q1 + 1..].find('"') {
@@ -4698,7 +4748,6 @@ fn guess_ref_title(raw: &str) -> String {
             }
         }
     }
-    // Check `(YYYY). Title.` pattern
     if let Some(pos) = raw.find("). ") {
         let after = raw[pos + 3..].trim();
         let seg = after.split(". ").next().unwrap_or(after).trim().trim_end_matches('.');
@@ -4711,11 +4760,14 @@ fn guess_ref_title(raw: &str) -> String {
         .map(str::trim)
         .filter(|s| {
             let low = s.to_ascii_lowercase();
-            s.len() >= 12 && !low.starts_with("doi") && !low.starts_with("arxiv") && !low.starts_with("http") && !low.starts_with("10.")
+            s.len() >= 8 && !low.starts_with("doi") && !low.starts_with("arxiv") && !low.starts_with("http") && !low.starts_with("10.")
         })
         .collect();
-    if let Some(best) = parts.iter().find(|s| !s.contains(", ")) {
+    if let Some(best) = parts.iter().find(|s| !is_likely_author_segment_rust(s)) {
         return best.trim_end_matches('.').chars().take(160).collect();
+    }
+    if let Some(second) = parts.get(1) {
+        return second.trim_end_matches('.').chars().take(160).collect();
     }
     if let Some(first) = parts.first() {
         return first.trim_end_matches('.').chars().take(160).collect();
@@ -4724,105 +4776,167 @@ fn guess_ref_title(raw: &str) -> String {
 }
 
 fn first_surname(raw: &str) -> Option<String> {
-    let cleaned = raw.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
-    let word: String = cleaned
+    let first_clause = raw.split(". ").next().unwrap_or(raw);
+    let before_comma = first_clause.split(',').next().unwrap_or(first_clause).trim();
+    let words: Vec<&str> = before_comma.split_whitespace().collect();
+    let candidate = if first_clause.contains(',') && words.len() == 1 {
+        words[0]
+    } else if !words.is_empty() {
+        words[words.len() - 1]
+    } else {
+        return None;
+    };
+    let clean: String = candidate
         .chars()
-        .take_while(|c| c.is_ascii_alphabetic() || *c == '-' || *c == '\'')
+        .filter(|c| c.is_alphabetic() || *c == '-' || *c == '\'')
         .collect();
-    if word.len() >= 2 && word.len() <= 24 && word.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) {
-        Some(word)
+    if clean.len() >= 2 && clean.len() <= 28 && !clean.eq_ignore_ascii_case("al") {
+        Some(clean)
     } else {
         None
     }
 }
 
-/// Deterministically parses structured bibliography entries (`[1] ...`, `1. ...`, or Author-Year)
-/// from extracted PDF pages (`(1-indexed page, text)`).
+/// Deterministically parses structured bibliography entries (`[1] ...`, `1. ...`, or unnumbered ICML/ACL/APA Author-Year)
+/// from extracted PDF pages (`(1-indexed page, text)`), stripping repeating running headers and stopping at Appendices.
 pub fn extract_pdf_references_from_pages(pages: &[(usize, String)]) -> Vec<ExtractedPdfReference> {
     if pages.is_empty() {
         return Vec::new();
     }
+    let is_ref_hdr = |l: &str| {
+        let t = l.trim().trim_end_matches(':').to_ascii_lowercase();
+        let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ');
+        matches!(stripped, "references" | "bibliography" | "works cited" | "literature cited")
+    };
+    let min_scan = if pages.len() > 3 { 1 } else { 0 };
     let mut ref_start_idx: Option<usize> = None;
-    for (idx, (_, txt)) in pages.iter().enumerate().rev() {
+    for (idx, (_, txt)) in pages.iter().enumerate().skip(min_scan) {
         let norm = normalize_pdf_text(txt);
-        let has_hdr = norm.lines().any(|l| {
-            let t = l.trim().trim_end_matches(':').to_ascii_lowercase();
-            let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ');
-            matches!(stripped, "references" | "bibliography" | "works cited" | "literature cited")
-        });
-        if has_hdr {
+        if norm.lines().any(is_ref_hdr) {
             ref_start_idx = Some(idx);
             break;
         }
+    }
+    if ref_start_idx.is_none() && normalize_pdf_text(&pages[0].1).lines().any(is_ref_hdr) {
+        ref_start_idx = Some(0);
     }
     let Some(start_i) = ref_start_idx else {
         return Vec::new();
     };
 
+    // Detect repeating running headers / footers across >= 2 pages
+    let mut edge_counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (_, txt) in pages {
+        let norm = normalize_pdf_text(txt);
+        let lines: Vec<&str> = norm.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let mut uniq = BTreeSet::new();
+        for l in lines.iter().take(2).chain(lines.iter().rev().take(2)) {
+            let k = l.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            if k.len() >= 4 && k.len() <= 120 && !is_ref_hdr(&k) {
+                uniq.insert(k);
+            }
+        }
+        for k in uniq {
+            *edge_counts.entry(k).or_insert(0) += 1;
+        }
+    }
+    let running_headers: BTreeSet<String> = edge_counts
+        .into_iter()
+        .filter(|(_, c)| *c >= 2)
+        .map(|(k, _)| k)
+        .collect();
+
     let mut refs: Vec<ExtractedPdfReference> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut cur_idx: Option<usize> = None;
+    let mut buf: Vec<String> = Vec::new();
+    let mut buf_page = pages[start_i].0;
+    let mut last_ended_year = false;
+    let mut stopped_at_appendix = false;
+    let mut bib_line_count: usize = 0;
+
+    let mut flush = |cur_idx: &mut Option<usize>, buf: &mut Vec<String>, page_num: usize| {
+        let joined = buf.join(" ");
+        let raw: String = joined.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(520).collect();
+        buf.clear();
+        let idx_val = cur_idx.take();
+        if raw.len() < 16 {
+            return;
+        }
+        let year = extract_year_token(&raw);
+        let surname = first_surname(&raw);
+        let title_guess = guess_ref_title(&raw);
+        let title_key: String = title_guess
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(28)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let key = match idx_val {
+            Some(n) => format!("n-{n}"),
+            None => format!(
+                "ay-{}-{}-{}",
+                surname.as_deref().unwrap_or("ref").to_ascii_lowercase(),
+                year.unwrap_or(refs.len() as u32),
+                title_key
+            ),
+        };
+        if !seen.insert(key) {
+            return;
+        }
+        refs.push(ExtractedPdfReference {
+            index: idx_val,
+            first_author_surname: surname,
+            year,
+            title_guess,
+            doi: extract_doi_token(&raw),
+            arxiv: extract_arxiv_token(&raw),
+            raw_text: raw,
+            page: page_num,
+        });
+    };
 
     for (pi, (page_num, raw_text)) in pages.iter().enumerate().skip(start_i) {
+        if stopped_at_appendix {
+            break;
+        }
         let norm = normalize_pdf_text(raw_text);
         let lines: Vec<&str> = norm.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let mut iter_start = 0usize;
         if pi == start_i {
-            if let Some(pos) = lines.iter().position(|l| {
-                let t = l.trim_end_matches(':').to_ascii_lowercase();
-                let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ');
-                matches!(stripped, "references" | "bibliography" | "works cited" | "literature cited")
-            }) {
+            if let Some(pos) = lines.iter().position(|l| is_ref_hdr(l)) {
                 iter_start = pos + 1;
             }
         }
-        let body_lines = &lines[iter_start..];
-        let mut cur_idx: Option<usize> = None;
-        let mut buf: Vec<String> = Vec::new();
-
-        let mut flush = |cur_idx: &mut Option<usize>, buf: &mut Vec<String>| {
-            let joined = buf.join(" ");
-            let raw: String = joined.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(420).collect();
-            buf.clear();
-            let idx_val = cur_idx.take();
-            if raw.len() < 16 {
-                return;
+        for &line in &lines[iter_start..] {
+            if line.len() <= 3 && line.chars().all(|c| c.is_ascii_digit()) {
+                continue;
             }
-            let year = extract_year_token(&raw);
-            let surname = first_surname(&raw);
-            let key = match idx_val {
-                Some(n) => format!("n-{n}"),
-                None => format!(
-                    "ay-{}-{}",
-                    surname.as_deref().unwrap_or("ref").to_ascii_lowercase(),
-                    year.unwrap_or(refs.len() as u32)
-                ),
-            };
-            if !seen.insert(key) {
-                return;
+            let norm_line = line.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            if running_headers.contains(&norm_line) {
+                continue;
             }
-            refs.push(ExtractedPdfReference {
-                index: idx_val,
-                first_author_surname: surname,
-                year,
-                title_guess: guess_ref_title(&raw),
-                doi: extract_doi_token(&raw),
-                arxiv: extract_arxiv_token(&raw),
-                raw_text: raw,
-                page: *page_num,
-            });
-        };
-
-        for &line in body_lines {
+            if bib_line_count >= 3
+                && (norm_line.starts_with("appendix")
+                    || norm_line.starts_with("supplementary material")
+                    || norm_line.starts_with("supporting information"))
+            {
+                stopped_at_appendix = true;
+                break;
+            }
+            bib_line_count += 1;
             if let Some(rest) = line.strip_prefix('[') {
                 if let Some(close) = rest.find(']') {
                     let num_s = &rest[..close];
                     if !num_s.is_empty() && num_s.len() <= 3 && num_s.chars().all(|c| c.is_ascii_digit()) {
-                        flush(&mut cur_idx, &mut buf);
+                        flush(&mut cur_idx, &mut buf, buf_page);
                         cur_idx = num_s.parse().ok();
+                        buf_page = *page_num;
                         let after = rest[close + 1..].trim();
                         if !after.is_empty() {
                             buf.push(after.to_string());
                         }
+                        last_ended_year = line_ends_with_citation_year(line);
                         continue;
                     }
                 }
@@ -4830,23 +4944,33 @@ pub fn extract_pdf_references_from_pages(pages: &[(usize, String)]) -> Vec<Extra
             if let Some(dot) = line.find(". ") {
                 let num_s = &line[..dot];
                 if !num_s.is_empty() && num_s.len() <= 3 && num_s.chars().all(|c| c.is_ascii_digit()) {
-                    flush(&mut cur_idx, &mut buf);
+                    flush(&mut cur_idx, &mut buf, buf_page);
                     cur_idx = num_s.parse().ok();
+                    buf_page = *page_num;
                     buf.push(line[dot + 2..].trim().to_string());
+                    last_ended_year = line_ends_with_citation_year(line);
                     continue;
                 }
             }
-            let looks_ay = !buf.is_empty()
-                && line.contains(", ")
-                && line.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false)
-                && extract_year_token(line).is_some();
-            if looks_ay && cur_idx.is_none() {
-                flush(&mut cur_idx, &mut buf);
+            let looks_ay_start = line.contains(", ")
+                && line.chars().next().map(|c| c.is_uppercase()).unwrap_or(false);
+            let buf_has_year = extract_year_token(&buf.join(" ")).is_some();
+            if cur_idx.is_none()
+                && !buf.is_empty()
+                && !norm_line.starts_with("url http")
+                && (last_ended_year || (looks_ay_start && buf_has_year))
+            {
+                flush(&mut cur_idx, &mut buf, buf_page);
+                buf_page = *page_num;
+            }
+            if buf.is_empty() {
+                buf_page = *page_num;
             }
             buf.push(line.to_string());
+            last_ended_year = line_ends_with_citation_year(line);
         }
-        flush(&mut cur_idx, &mut buf);
     }
+    flush(&mut cur_idx, &mut buf, buf_page);
 
     refs
 }

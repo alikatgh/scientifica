@@ -120,6 +120,7 @@ import {
   STARTER_PUBLICATIONS,
 } from "./services/storage";
 import { loadPersistedAIThreads, savePersistedAIThreads } from "./engines/legacyParity";
+import { repairAuthorTitledPublications } from "./components/pdf/pdfReferenceResolver";
 import {
   importAnnotationsXfdf,
   loadPageAnnotations,
@@ -162,6 +163,7 @@ export default function App() {
 
   const [dest, setDest] = useState<NavDest>("all");
   const [openPdfNonce, setOpenPdfNonce] = useState(0);
+  const [closePdfNonce, setClosePdfNonce] = useState(0);
   const [readingPdf, setReadingPdf] = useState(true);
   const [toolkitTab, setToolkitTab] = useState("chemistry");
   const [selectedPubID, setSelectedPubID] = useState<string | null>(STARTER_PUBLICATIONS[0]?.id ?? null);
@@ -220,12 +222,16 @@ export default function App() {
         return;
       }
       const starterIds = new Set(STARTER_PUBLICATIONS.map(p => p.id));
+      const { updated: repairedSnapPubs, repairedCount } = repairAuthorTitledPublications(snap.publications);
       setPublications(prev => {
         const preHydrationAdded = prev.filter(p => !starterIds.has(p.id));
-        const byId = new Map(snap.publications.map(p => [p.id, p]));
+        const byId = new Map(repairedSnapPubs.map(p => [p.id, p]));
         for (const added of preHydrationAdded) byId.set(added.id, added);
-        return [...preHydrationAdded, ...snap.publications.filter(p => !preHydrationAdded.some(a => a.id === p.id))];
+        return [...preHydrationAdded, ...repairedSnapPubs.filter(p => !preHydrationAdded.some(a => a.id === p.id))];
       });
+      if (repairedCount > 0) {
+        notify(`Auto-repaired ${repairedCount} reference title(s) & author name(s) in your library.`);
+      }
       setCollections(snap.collections ?? []);
       setHighlights(snap.highlights ?? []);
       setSavedSearches(snap.savedSearches ?? []);
@@ -999,20 +1005,86 @@ export default function App() {
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between overflow-y-auto p-2.5 text-xs">
       <div>
-        <div className="mb-1.5 flex items-center justify-between px-2 pt-1">
-          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)]">
-            Library
-          </span>
+        {/* Brand Header + Collapse inside Left Sidebar (frees +44px vertical PDF reading height!) */}
+        <div className="mb-2.5 flex items-center justify-between gap-1 px-1">
+          <a
+            href="https://scientifica.aulenor.com"
+            className="inline-flex min-w-0 items-center gap-1.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]"
+            title="Scientifica Manual & Index"
+          >
+            <span
+              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-[#eb1000] font-sans text-[11px] font-bold tracking-tight text-white"
+              aria-hidden="true"
+            >
+              S
+            </span>
+            <span className="truncate text-[14px] font-bold tracking-[-0.015em]">Scientifica</span>
+            <span className="font-mono text-[10px] font-medium text-[var(--muted)]">v7.6</span>
+          </a>
           <button
             onClick={() => setSidebarOpen(false)}
-            className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] md:hidden"
-            aria-label="Close navigation"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar to slim icon rail"
           >
-            <X className="h-3.5 w-3.5" />
+            <PanelLeft className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        {/* ⌘K Omni Search + Quick Capture Buttons */}
+        <button
+          type="button"
+          onClick={() => {
+            setPaletteOpen(true);
+            if (typeof window !== "undefined" && window.innerWidth < 768) setSidebarOpen(false);
+          }}
+          className="mb-2 flex h-7 w-full items-center justify-between gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-[11.5px] text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+          title="Search papers, units, formulas, GRIM / GRIMMER (⌘K)"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Search &amp; Calc…</span>
+          </span>
+          <kbd className="rounded border border-[var(--border)] bg-[var(--surface-alt)] px-1 py-px font-mono text-[9.5px] text-[var(--muted)]">
+            ⌘K
+          </kbd>
+        </button>
+
+        <div className="mb-3 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => universalFileInputRef.current?.click()}
+            className="inline-flex h-7 items-center justify-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            title="Open any local PDF or scientific file (⌘O)"
+          >
+            <FolderOpen className="h-3 w-3 text-[var(--pdf-red)]" />
+            <span>Open</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddDOI(true)}
+            className="inline-flex h-7 items-center justify-center gap-1 rounded bg-[var(--accent)] px-2 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            title="Import publication by DOI, arXiv ID, or PMID"
+          >
+            <Plus className="h-3 w-3" />
+            <span>Add DOI</span>
+          </button>
+        </div>
+
+        {!isOnline && (
+          <div className="mb-2 flex items-center gap-1.5 rounded bg-[var(--warn-subtle)] px-2 py-1 font-mono text-[10px] font-medium text-[var(--warn)]">
+            <WifiOff className="h-3 w-3 shrink-0" />
+            <span>Offline · Local IndexedDB</span>
+          </div>
+        )}
+
+        <div className="mb-1 flex items-center justify-between px-2 pt-1">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--muted)]">
+            Library
+          </span>
+        </div>
         <SideItem
-          icon={<Search className="h-3.5 w-3.5" />}
+          icon={<Globe className="h-3.5 w-3.5 text-[var(--accent)]" />}
           label="Find Papers"
           active={dest === "discover"}
           onClick={() => selectDestination("discover")}
@@ -1021,8 +1093,11 @@ export default function App() {
           icon={<BookOpen className="h-3.5 w-3.5" />}
           label="All Papers"
           count={publications.length}
-          active={dest === "all"}
-          onClick={() => selectDestination("all")}
+          active={dest === "all" && !readingPdf && !activeSciFileID}
+          onClick={() => {
+            selectDestination("all");
+            setClosePdfNonce(n => n + 1);
+          }}
         />
         <SideItem
           icon={<Star className="h-3.5 w-3.5" />}
@@ -1157,7 +1232,7 @@ export default function App() {
         />
       </div>
 
-      <div className="mt-6 space-y-2 border-t border-[var(--border)] pt-3">
+      <div className="mt-4 space-y-1.5 border-t border-[var(--border)] pt-2.5">
         {installPromptEvent && (
           <button
             type="button"
@@ -1174,42 +1249,117 @@ export default function App() {
                 setInstallPromptEvent(null);
               }
             }}
-            className="flex h-8 w-full items-center justify-between rounded-md border border-[var(--accent)]/40 bg-[var(--accent-subtle)] px-2.5 text-left text-[11.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
+            className="flex h-7 w-full items-center justify-between rounded border border-[var(--accent)]/40 bg-[var(--accent-subtle)] px-2 text-left text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
           >
             <span>Install Desktop App</span>
-            <Download className="h-3.5 w-3.5 shrink-0" />
+            <Download className="h-3 w-3 shrink-0" />
           </button>
         )}
+
         <button
-          onClick={() => {
-            setPaletteOpen(true);
-            if (typeof window !== "undefined" && window.innerWidth < 768) setSidebarOpen(false);
-          }}
-          className="flex h-8 w-full items-center justify-between rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-left text-[11.5px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+          type="button"
+          onClick={() => setSyncModalOpen(true)}
+          className="flex h-7 w-full items-center justify-between rounded px-2 text-[11.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+          title={syncConfig ? `Cross-Device Sync (${syncConfig.vaultName} · rev ${syncConfig.lastRevision})` : "Set up Cross-Device Sync"}
         >
-          <span>Quick Calculate</span>
-          <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink)]">
-            ⌘K
-          </kbd>
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <Cloud className={`h-3.5 w-3.5 shrink-0 ${syncConfig ? "text-[var(--ok)]" : "text-[var(--muted)]"} ${syncingNow ? "animate-pulse" : ""}`} />
+            <span className="truncate">{syncConfig ? `Sync · r${syncConfig.lastRevision}` : "Cross-Device Sync"}</span>
+          </span>
+          {syncConfig && <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />}
         </button>
-        <div className="space-y-0.5 px-1 pt-0.5 text-[11.5px] text-[var(--muted)]">
+
+        <div className="flex items-center justify-between gap-1 pt-0.5">
+          <div className="relative flex-1" ref={authMenuRef}>
+            <button
+              type="button"
+              onClick={() => setAuthMenuOpen(o => !o)}
+              aria-expanded={authMenuOpen}
+              aria-haspopup="menu"
+              className="flex h-7 w-full items-center gap-1.5 rounded px-2 text-left text-[11.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            >
+              {auth.authenticated ? (
+                <>
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ok)]" />
+                  <span className="truncate">{auth.user?.name?.split(" ")[0] ?? "Account"}</span>
+                </>
+              ) : (
+                <span className="truncate">Sign In / 2FA</span>
+              )}
+            </button>
+            {authMenuOpen && (
+              <div
+                role="menu"
+                className="absolute bottom-[calc(100%+6px)] left-0 z-50 w-60 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-xs shadow-xl"
+              >
+                {auth.authenticated ? (
+                  <div className="space-y-1">
+                    <div className="border-b border-[var(--border)] px-2.5 py-2">
+                      <div className="font-semibold text-[var(--ink)]">{auth.user?.name}</div>
+                      <div className="truncate font-mono text-[11px] text-[var(--muted)]">{auth.user?.email}</div>
+                      <div className="mt-1.5 flex items-center justify-between rounded bg-[var(--surface-alt)] px-2 py-1 text-[10.5px]">
+                        <span className="text-[var(--muted)]">Two-factor auth</span>
+                        <span className={`font-mono font-medium ${auth.user?.totpEnabled ? "text-[var(--ok)]" : "text-[var(--muted)]"}`}>
+                          {auth.user?.totpEnabled ? "Enabled" : "Off"}
+                        </span>
+                      </div>
+                    </div>
+                    <a
+                      href={securityHubURL()}
+                      className="flex h-8 items-center gap-2 rounded px-2.5 font-medium text-[var(--ink)] no-underline hover:bg-[var(--surface-alt)]"
+                    >
+                      <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>Set up / Manage 2FA</span>
+                    </a>
+                    <button
+                      onClick={async () => {
+                        await logoutAulenor();
+                        setAuth({ authenticated: false });
+                        setAuthMenuOpen(false);
+                        notify("Signed out of Aulenor SSO.");
+                      }}
+                      className="flex h-8 w-full items-center gap-2 rounded px-2.5 text-left font-medium text-[var(--danger)] hover:bg-[var(--danger-subtle)]"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                      Optional Aulenor SSO for cross-device sync &amp; 2FA. Local mode needs no account.
+                    </div>
+                    <button onClick={() => startAulenorOAuth("google")} className="flex h-8 w-full items-center rounded px-2.5 text-left font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]">Continue with Google</button>
+                    <button onClick={() => startAulenorOAuth("github")} className="flex h-8 w-full items-center rounded px-2.5 text-left font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]">Continue with GitHub</button>
+                    <button onClick={() => startAulenorOAuth("apple")} className="flex h-8 w-full items-center rounded px-2.5 text-left font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]">Continue with Apple</button>
+                    <div className="border-t border-[var(--border)] pt-1">
+                      <a href={securityHubURL()} className="flex h-7 items-center gap-1.5 rounded px-2.5 text-[11px] text-[var(--muted)] no-underline hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]">
+                        <Shield className="h-3 w-3 text-[var(--accent)]" />
+                        <span>Aulenor Security Hub</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setDark(d => !d)}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            aria-label="Toggle color theme"
+            title={dark ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
           <a
-            href="https://scientifica.aulenor.com/roadmap.html"
+            href="https://scientifica.aulenor.com/docs.html"
             target="_blank"
             rel="noreferrer"
-            className="flex h-7 items-center justify-between rounded-md px-1.5 transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            className="inline-flex h-7 items-center rounded px-1.5 font-mono text-[10.5px] text-[var(--muted)] no-underline hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            title="Scientifica Documentation"
           >
-            <span>macOS &amp; Linux CLI</span>
-            <ExternalLink className="h-3 w-3 shrink-0" />
-          </a>
-          <a
-            href="https://retypeset.aulenor.com/app"
-            target="_blank"
-            rel="noreferrer"
-            className="flex h-7 items-center justify-between rounded-md px-1.5 transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-          >
-            <span>Retypeset PDF Restorer</span>
-            <ExternalLink className="h-3 w-3 shrink-0" />
+            Docs
           </a>
         </div>
       </div>
@@ -1278,358 +1428,324 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* Calm Technical Index Topbar (matching scientifica.aulenor.com) */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--bg)] px-3">
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            onClick={() => setSidebarOpen(s => !s)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            aria-label="Toggle navigation rail"
-            aria-expanded={sidebarOpen}
-            title="Toggle navigation rail"
-          >
-            <PanelLeft className="h-4 w-4" />
-          </button>
-          <a
-            href="https://scientifica.aulenor.com"
-            className="inline-flex items-center gap-1.5 px-1 py-0.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]"
-            title="Scientifica Manual & Index"
-          >
-            <span
-              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-[#eb1000] font-sans text-[11px] font-bold tracking-tight text-white"
-              aria-hidden="true"
-            >
-              S
-            </span>
-            <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.5.0</span>
-          </a>
-          {!isOnline && (
-            <span
-              title="Offline mode: IndexedDB library, PDFs & 500+ scientific calculators remain 100% functional."
-              className="inline-flex items-center gap-1 rounded bg-[var(--warn-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--warn)]"
-            >
-              <WifiOff className="h-2.5 w-2.5" />
-              <span className="hidden sm:inline">Offline</span>
-            </span>
-          )}
-          <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
-          <a
-            href="https://scientifica.aulenor.com/docs.html"
-            className="hidden rounded px-1.5 py-0.5 font-mono text-[11px] text-[var(--muted)] no-underline transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] lg:inline"
-          >
-            Docs
-          </a>
-          {!loaded && (
-            <span className="hidden font-mono text-[10.5px] text-[var(--muted)] lg:inline">syncing…</span>
-          )}
-        </div>
-
-        {/* Hairline ⌘K Omni-Trigger (collapses cleanly to icon on <640px mobile) */}
-        <button
-          onClick={() => setPaletteOpen(true)}
-          aria-label="Open command palette"
-          title="Search papers, units, formulas, GRIM / GRIMMER (⌘K)"
-          className="group flex h-7 w-7 shrink-0 items-center justify-center rounded text-xs text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)] sm:w-auto sm:min-w-0 sm:max-w-md sm:flex-1 sm:justify-between sm:gap-2 sm:border sm:border-[var(--border)] sm:bg-[var(--surface-alt)]/75 sm:px-2.5 sm:hover:border-[var(--border-strong)]"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)] group-hover:text-[var(--accent)]" />
-            <span className="hidden truncate sm:inline">Search papers, units, formulas, GRIM / GRIMMER…</span>
-          </span>
-          <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
-            <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--muted)]">
-              ⌘K
-            </kbd>
-          </span>
-        </button>
-
-        <div className="flex h-full shrink-0 items-center gap-0.5">
-          <button
-            onClick={() => selectDestination("discover")}
-            aria-current={dest === "discover" ? "page" : undefined}
-            className={`relative hidden h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors sm:inline-flex ${
-              dest === "discover"
-                ? "bg-[var(--surface-alt)] text-[var(--ink)] after:absolute after:-bottom-[8px] after:inset-x-1.5 after:h-[2px] after:rounded-full after:bg-[var(--accent)]"
-                : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            }`}
-            title="Search OpenAlex, Crossref, arXiv & PubMed"
-          >
-            <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Find Papers</span>
-          </button>
-          <button
-            onClick={() => selectDestination("graph")}
-            aria-current={dest === "graph" ? "page" : undefined}
-            className={`relative hidden h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors md:inline-flex ${
-              dest === "graph"
-                ? "bg-[#7a3ff2]/12 text-[#682bd7] dark:bg-[#a580ff]/18 dark:text-[#c7b0ff] after:absolute after:-bottom-[8px] after:inset-x-1.5 after:h-[2px] after:rounded-full after:bg-[#7a3ff2]"
-                : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            }`}
-            title="Interactive Obsidian-style Knowledge & Citation Graph across your entire library"
-          >
-            <Network className="h-3.5 w-3.5 text-[#7a3ff2] dark:text-[#a580ff]" />
-            <span>Graph</span>
-          </button>
-          <button
-            onClick={() => universalFileInputRef.current?.click()}
-            className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            title="Open any local PDF or scientific file (.pdf, .ipynb, .csv, .fasta, .pdb, .sdf, .tex, .bib, .ris, .png/.jpg) — ⌘O"
-            aria-label="Open scientific file"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Open</span>
-          </button>
-          <button
-            onClick={() => setShowAddDOI(true)}
-            className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            title="Import publication by DOI, arXiv ID, or PMID"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Add DOI</span>
-          </button>
-          <button
-            onClick={() => setSyncModalOpen(true)}
-            className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            title={syncConfig ? `Cross-Device Sync (${syncConfig.vaultName} · rev ${syncConfig.lastRevision})` : "Set up Cross-Device Sync across macOS, iOS, Android, Windows, Linux & Web"}
-          >
-            <Cloud className={`h-3.5 w-3.5 ${syncConfig ? "text-[var(--ok)]" : "text-[var(--muted)]"} ${syncingNow ? "animate-pulse" : ""}`} />
-            <span className="hidden md:inline">{syncConfig ? `Sync · r${syncConfig.lastRevision}` : "Sync"}</span>
-          </button>
-          <span className="mx-1 hidden h-3.5 w-px bg-[var(--border)] sm:block" aria-hidden="true" />
-          <button
-            onClick={() => setDark(d => !d)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            aria-label="Toggle color theme"
-            title={dark ? "Switch to light mode" : "Switch to dark mode"}
-          >
-            {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
-
-          {/* Optional Aulenor Unified SSO & Opt-In 2FA Hub */}
-          <div className="relative" ref={authMenuRef}>
-            <button
-              onClick={() => setAuthMenuOpen(o => !o)}
-              aria-expanded={authMenuOpen}
-              aria-haspopup="menu"
-              className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-            >
-              {auth.authenticated ? (
-                <>
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
-                  <span className="max-w-[96px] truncate">{auth.user?.name?.split(" ")[0] ?? "Account"}</span>
-                </>
-              ) : (
-                "Sign In"
-              )}
-            </button>
-            {authMenuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 top-[calc(100%+6px)] z-40 w-64 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-xs shadow-md"
-              >
-                {auth.authenticated ? (
-                  <div className="space-y-1">
-                    <div className="border-b border-[var(--border)] px-2.5 py-2">
-                      <div className="font-semibold text-[var(--ink)]">{auth.user?.name}</div>
-                      <div className="truncate font-mono text-[11px] text-[var(--muted)]">{auth.user?.email}</div>
-                      <div className="mt-2 flex items-center justify-between rounded-md bg-[var(--surface-alt)] px-2 py-1 text-[11px]">
-                        <span className="text-[var(--muted)]">Two-factor auth</span>
-                        <span
-                          className={`font-mono font-medium ${
-                            auth.user?.totpEnabled ? "text-[var(--ok)]" : "text-[var(--muted)]"
-                          }`}
-                        >
-                          {auth.user?.totpEnabled ? "Enabled" : "Off"}
-                        </span>
-                      </div>
-                    </div>
-                    <a
-                      href={securityHubURL()}
-                      className="flex h-8 items-center gap-2 rounded-md px-2.5 font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-                    >
-                      <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      <span>Set up / Manage 2FA</span>
-                    </a>
-                    <button
-                      onClick={async () => {
-                        await logoutAulenor();
-                        setAuth({ authenticated: false });
-                        setAuthMenuOpen(false);
-                        notify("Signed out of Aulenor SSO.");
-                      }}
-                      className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-subtle)]"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      <span>Sign Out</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    <div className="px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--muted)]">
-                      Optional Aulenor SSO for cross-device sync and 2FA security. Local mode requires no account.
-                    </div>
-                    <button
-                      onClick={() => startAulenorOAuth("google")}
-                      className="flex h-8 w-full items-center rounded-md px-2.5 text-left font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-                    >
-                      Continue with Google
-                    </button>
-                    <button
-                      onClick={() => startAulenorOAuth("github")}
-                      className="flex h-8 w-full items-center rounded-md px-2.5 text-left font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-                    >
-                      Continue with GitHub
-                    </button>
-                    <button
-                      onClick={() => startAulenorOAuth("apple")}
-                      className="flex h-8 w-full items-center rounded-md px-2.5 text-left font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-                    >
-                      Continue with Apple
-                    </button>
-                    <div className="border-t border-[var(--border)] pt-1">
-                      <a
-                        href={securityHubURL()}
-                        className="flex h-8 items-center gap-2 rounded-md px-2.5 text-[11.5px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-                      >
-                        <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
-                        <span>Aulenor Security &amp; 2FA Hub</span>
-                      </a>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* Acrobat-Style Multi-Document Tab Strip (active PDFs + open scientific files) */}
-      {(openSciFiles.length > 0 || openPdfTabIDs.length > 1) && (
-        <div
-          role="tablist"
-          aria-label="Open scientific documents"
-          className="no-scrollbar flex h-8 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)]/65 px-2 text-[11.5px]"
-        >
-          {openPdfTabIDs.map(pid => {
-            const pub = publications.find(p => p.id === pid);
-            if (!pub) return null;
-            const active = activeSciFileID === null && isLibraryView && selectedPubID === pid;
-            return (
-              <div
-                key={`pdf-tab-${pid}`}
-                className={`group inline-flex max-w-[220px] shrink-0 items-center gap-1.5 border-b-2 px-2 transition-colors ${
-                  active
-                    ? "border-[var(--accent)] bg-[var(--bg)] font-medium text-[var(--ink)]"
-                    : "border-transparent text-[var(--muted)] hover:bg-[var(--bg)]/60 hover:text-[var(--ink)]"
-                }`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setActiveSciFileID(null);
-                    setSelectedPubID(pid);
-                    setDest("all");
-                    setOpenPdfNonce(n => n + 1);
-                  }}
-                  className="inline-flex min-w-0 items-center gap-1.5 truncate"
-                >
-                  <FileText className="h-3 w-3 shrink-0 text-[var(--pdf-red)]" />
-                  <span className="truncate">{pub.localPDFName || pub.title}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close ${pub.title}`}
-                  onClick={() => {
-                    setOpenPdfTabIDs(prev => {
-                      const next = prev.filter(id => id !== pid);
-                      if (selectedPubID === pid) {
-                        setSelectedPubID(next[next.length - 1] ?? null);
-                      }
-                      return next;
-                    });
-                  }}
-                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--surface-alt)] hover:opacity-100"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-            );
-          })}
-          {openSciFiles.map(sf => {
-            const active = activeSciFileID === sf.id;
-            return (
-              <div
-                key={sf.id}
-                className={`group inline-flex max-w-[220px] shrink-0 items-center gap-1.5 border-b-2 px-2 transition-colors ${
-                  active
-                    ? "border-[var(--accent)] bg-[var(--bg)] font-medium text-[var(--ink)]"
-                    : "border-transparent text-[var(--muted)] hover:bg-[var(--bg)]/60 hover:text-[var(--ink)]"
-                }`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveSciFileID(sf.id)}
-                  className="inline-flex min-w-0 items-center gap-1.5 truncate"
-                >
-                  <span className="rounded bg-[var(--accent-subtle)] px-1 font-mono text-[9.5px] uppercase text-[var(--accent)]">
-                    .{sf.extension || "dat"}
-                  </span>
-                  <span className="truncate">{sf.filename}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close ${sf.filename}`}
-                  onClick={() => {
-                    setOpenSciFiles(prev => prev.filter(f => f.id !== sf.id));
-                    if (activeSciFileID === sf.id) setActiveSciFileID(null);
-                  }}
-                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--surface-alt)] hover:opacity-100"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => universalFileInputRef.current?.click()}
-            title="Open another PDF or scientific file (⌘O)"
-            className="inline-flex shrink-0 items-center gap-1 px-2 text-[11px] text-[var(--muted)] hover:text-[var(--accent)]"
-          >
-            <Plus className="h-3 w-3" />
-            <span>Open</span>
-          </button>
-        </div>
-      )}
-
-      {/* Main Workspace Body */}
+      {/* Main Workspace Shell: Left Sidebar / Slim 44px Icon Rail + Full-Height Right Workspace (ZERO top app header bar!) */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {sidebarOpen && (
+        {/* Expanded Desktop Left Sidebar */}
+        {sidebarOpen ? (
           <nav
             aria-label="Primary navigation"
-            className="hidden w-56 shrink-0 border-r border-[var(--border)] bg-[var(--surface)] md:block"
+            className="hidden w-56 shrink-0 border-r border-[var(--border)] bg-[var(--panel-bg)] md:block"
           >
             {sidebarContent}
           </nav>
+        ) : (
+          /* Collapsed Slim 44px Desktop Icon Rail (Adobe / Zotero / VS Code style — maximizes PDF space!) */
+          <nav
+            aria-label="Collapsed navigation rail"
+            className="hidden w-11 shrink-0 flex-col items-center justify-between border-r border-[var(--border)] bg-[var(--panel-bg)] py-2 md:flex"
+          >
+            <div className="flex flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                title="Expand Scientifica Sidebar"
+                aria-label="Toggle navigation rail"
+                aria-expanded={false}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] bg-[#eb1000] font-sans text-[12px] font-bold text-white shadow-xs transition-transform hover:scale-[1.03]"
+              >
+                S
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                title="Search papers, units, formulas, GRIM / GRIMMER (⌘K)"
+                aria-label="Open command palette"
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              >
+                <Search className="h-4 w-4" />
+              </button>
+              <span className="my-0.5 h-px w-5 bg-[var(--border)]" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => {
+                  selectDestination("all");
+                  setClosePdfNonce(n => n + 1);
+                }}
+                title="Library (All Papers)"
+                className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                  isLibraryView && !readingPdf && !activeSciFileID
+                    ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                    : "text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <BookOpen className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => selectDestination("discover")}
+                title="Find Papers (OpenAlex, Crossref, arXiv & PubMed)"
+                className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                  dest === "discover"
+                    ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                    : "text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Globe className="h-4 w-4 text-[var(--accent)]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => selectDestination("graph")}
+                title="Obsidian-Style Knowledge Graph"
+                className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                  dest === "graph"
+                    ? "bg-[#7a3ff2]/15 text-[#7a3ff2] dark:text-[#a580ff]"
+                    : "text-[#7a3ff2]/80 hover:bg-[var(--surface-alt)] hover:text-[#7a3ff2] dark:text-[#a580ff]"
+                }`}
+              >
+                <Network className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => universalFileInputRef.current?.click()}
+                title="Open PDF or Scientific File (⌘O)"
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              >
+                <FolderOpen className="h-4 w-4 text-[var(--pdf-red)]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddDOI(true)}
+                title="Import by DOI / arXiv ID"
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--accent)]"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSyncModalOpen(true)}
+                title={syncConfig ? `Sync · rev ${syncConfig.lastRevision}` : "Cross-Device Sync"}
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              >
+                <Cloud className={`h-4 w-4 ${syncConfig ? "text-[var(--ok)]" : ""} ${syncingNow ? "animate-pulse" : ""}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDark(d => !d)}
+                aria-label="Toggle color theme"
+                title={dark ? "Switch to light mode" : "Switch to dark mode"}
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              >
+                {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                title={auth.authenticated ? `${auth.user?.name} (click to open sidebar)` : "Sign In / Settings"}
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              >
+                {auth.authenticated ? (
+                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--ok-subtle)] font-mono text-[10px] font-bold text-[var(--ok)]">
+                    {(auth.user?.name?.[0] ?? "A").toUpperCase()}
+                  </span>
+                ) : (
+                  <PanelLeft className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </nav>
         )}
 
+        {/* Mobile Drawer Sidebar */}
         {sidebarOpen && (
           <div className="fixed inset-0 z-40 flex md:hidden">
             <div className="fixed inset-0 bg-black/40" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
             <nav
               aria-label="Mobile navigation"
-              className="relative z-10 flex w-64 max-w-[82vw] flex-col border-r border-[var(--border)] bg-[var(--surface)] shadow-xl"
+              className="relative z-10 flex w-64 max-w-[82vw] flex-col border-r border-[var(--border)] bg-[var(--panel-bg)] shadow-xl"
             >
               {sidebarContent}
             </nav>
           </div>
         )}
 
-        <main className="min-w-0 flex-1 overflow-hidden">
+        {/* Right Full-Height Column: Real Native Browser/Zotero Document Tabs + Content */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* True Elevated Desktop Document Tab Strip (Zotero 7 / Chrome / Adobe Acrobat style) */}
+          <div
+            role="tablist"
+            aria-label="Open documents and views"
+            className="no-scrollbar flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b border-[var(--border)] bg-[#e6e6e6] px-2 pt-1.5 text-[11.5px] dark:bg-[#141414]"
+          >
+            {/* Mobile Sidebar Trigger */}
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(s => !s)}
+              aria-label="Toggle navigation rail"
+              className="mb-1 mr-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--ink-2)] hover:bg-[var(--bg)]/70 md:hidden"
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+            </button>
+
+            {/* Pinned Library / Home Tab */}
+            {(() => {
+              const libraryTabActive = activeSciFileID === null && (!isLibraryView || !readingPdf);
+              return (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={libraryTabActive}
+                  onClick={() => {
+                    setActiveSciFileID(null);
+                    if (!isLibraryView) setDest("all");
+                    setClosePdfNonce(n => n + 1);
+                  }}
+                  className={`relative inline-flex h-[29px] shrink-0 items-center gap-1.5 rounded-t-[7px] px-3 transition-all ${
+                    libraryTabActive
+                      ? "-mb-px z-10 border border-b-0 border-[var(--border)] bg-[var(--bg)] pb-px font-semibold text-[var(--ink)] shadow-[0_-1px_3px_rgba(0,0,0,0.04)]"
+                      : "mb-0.5 rounded-[5px] text-[var(--ink-2)] hover:bg-[var(--bg)]/55 hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {libraryTabActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 top-0 h-[2px] rounded-t-[7px] bg-[var(--accent)]"
+                    />
+                  )}
+                  <BookOpen className={`h-3.5 w-3.5 shrink-0 ${libraryTabActive ? "text-[var(--accent)]" : "text-[var(--muted)]"}`} />
+                  <span>{dest === "graph" ? "Knowledge Graph" : dest === "discover" ? "Find Papers" : "Library"}</span>
+                  <span className="rounded bg-[var(--surface-alt)] px-1 py-px font-mono text-[9.5px] tabular-nums text-[var(--muted)]">
+                    {publications.length}
+                  </span>
+                </button>
+              );
+            })()}
+
+            {/* Open PDF Document Tabs */}
+            {openPdfTabIDs.map(pid => {
+              const pub = publications.find(p => p.id === pid);
+              if (!pub) return null;
+              const active = activeSciFileID === null && isLibraryView && readingPdf && selectedPubID === pid;
+              return (
+                <div
+                  key={`pdf-tab-${pid}`}
+                  className={`group relative inline-flex h-[29px] max-w-[230px] shrink-0 items-center gap-1.5 rounded-t-[7px] pl-2.5 pr-1.5 transition-all ${
+                    active
+                      ? "-mb-px z-10 border border-b-0 border-[var(--border)] bg-[var(--bg)] pb-px font-semibold text-[var(--ink)] shadow-[0_-1px_3px_rgba(0,0,0,0.04)]"
+                      : "mb-0.5 rounded-[5px] text-[var(--ink-2)] hover:bg-[var(--bg)]/55 hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 top-0 h-[2px] rounded-t-[7px] bg-[#eb1000] dark:bg-[#ff4b42]"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setActiveSciFileID(null);
+                      setSelectedPubID(pid);
+                      setDest("all");
+                      setOpenPdfNonce(n => n + 1);
+                    }}
+                    className="inline-flex min-w-0 items-center gap-1.5 truncate"
+                    title={pub.title}
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pdf-red)]" />
+                    <span className="truncate">{pub.title || pub.localPDFName}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Close ${pub.title}`}
+                    onClick={() => {
+                      setOpenPdfTabIDs(prev => {
+                        const next = prev.filter(id => id !== pid);
+                        if (selectedPubID === pid) {
+                          const fallback = next[next.length - 1] ?? null;
+                          if (fallback) {
+                            setSelectedPubID(fallback);
+                          } else {
+                            setClosePdfNonce(n => n + 1);
+                          }
+                        }
+                        return next;
+                      });
+                    }}
+                    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-opacity hover:bg-[var(--surface-alt)] ${
+                      active ? "opacity-75 hover:opacity-100" : "opacity-0 group-hover:opacity-80 hover:!opacity-100"
+                    }`}
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* Open Native Scientific File Tabs (.ipynb, .csv, .pdb, .tex, etc.) */}
+            {openSciFiles.map(sf => {
+              const active = activeSciFileID === sf.id;
+              return (
+                <div
+                  key={sf.id}
+                  className={`group relative inline-flex h-[29px] max-w-[220px] shrink-0 items-center gap-1.5 rounded-t-[7px] pl-2.5 pr-1.5 transition-all ${
+                    active
+                      ? "-mb-px z-10 border border-b-0 border-[var(--border)] bg-[var(--bg)] pb-px font-semibold text-[var(--ink)] shadow-[0_-1px_3px_rgba(0,0,0,0.04)]"
+                      : "mb-0.5 rounded-[5px] text-[var(--ink-2)] hover:bg-[var(--bg)]/55 hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 top-0 h-[2px] rounded-t-[7px] bg-[var(--accent)]"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveSciFileID(sf.id)}
+                    className="inline-flex min-w-0 items-center gap-1.5 truncate"
+                  >
+                    <span className="rounded bg-[var(--accent-subtle)] px-1 font-mono text-[9.5px] font-semibold uppercase text-[var(--accent)]">
+                      .{sf.extension || "dat"}
+                    </span>
+                    <span className="truncate">{sf.filename}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Close ${sf.filename}`}
+                    onClick={() => {
+                      setOpenSciFiles(prev => prev.filter(f => f.id !== sf.id));
+                      if (activeSciFileID === sf.id) setActiveSciFileID(null);
+                    }}
+                    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-opacity hover:bg-[var(--surface-alt)] ${
+                      active ? "opacity-75 hover:opacity-100" : "opacity-0 group-hover:opacity-80 hover:!opacity-100"
+                    }`}
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* New Tab / Open File Button */}
+            <button
+              type="button"
+              onClick={() => universalFileInputRef.current?.click()}
+              title="Open another PDF or scientific file (⌘O)"
+              aria-label="Open PDF or scientific file"
+              className="mb-1 ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)]/80 hover:text-[var(--ink)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <main className="min-w-0 flex-1 overflow-hidden">
           {activeSciFileID && openSciFiles.find(f => f.id === activeSciFileID) && (
             <div className="h-full">
               <Suspense
@@ -1716,6 +1832,7 @@ export default function App() {
               }}
               onDeleteHighlight={id => setHighlights(prev => prev.filter(h => h.id !== id))}
               openPdfNonce={openPdfNonce}
+              closePdfNonce={closePdfNonce}
               readerStorageNonce={readerStorageNonce}
               jumpToPageRequest={jumpToPageRequest}
               onJumpToPageConsumed={() => setJumpToPageRequest(null)}
@@ -2033,7 +2150,8 @@ export default function App() {
           )}
           </Suspense>
           )}
-        </main>
+          </main>
+        </div>
       </div>
 
       {/* Compact Status Bar (hidden during full-screen PDF reading) */}

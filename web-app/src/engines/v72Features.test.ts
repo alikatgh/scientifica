@@ -14,7 +14,7 @@ import {
 import { detectScannedPages } from "../components/pdf/pdfOcrEngine";
 import { parseWebShareTargetParams } from "../services/platformApis";
 import { buildObsidianMarkdownExport } from "../components/CitationKnowledgeGraph";
-import { parseBibliographyFromPages } from "../components/pdf/pdfReferenceResolver";
+import { parseBibliographyFromPages, repairAuthorTitledPublications } from "../components/pdf/pdfReferenceResolver";
 
 function makeSnap(pubs: Array<{ id: string; title: string; doi?: string; tags?: string[]; updatedAt?: string }>, deletedPubs: Record<string, string> = {}): SyncWorkspaceSnapshotV1 {
   return {
@@ -239,5 +239,59 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
     expect(refs[1]!.titleGuess).toContain("Learning Phrase Representations");
     expect(refs.some(r => r.titleGuess.includes("Convolutional Sequence to Sequence Learning"))).toBe(false);
     expect(refs.some(r => r.rawText.includes("Hyperparameter Details"))).toBe(false);
+  });
+
+  it("extracts real paper titles & surnames from NeurIPS first-name-first references and repairs legacy author-titled rows", () => {
+    const refs = parseBibliographyFromPages([
+      {
+        page: 11,
+        text: [
+          "References",
+          "[28] Romain Paulus, Caiming Xiong, and Richard Socher. A deep reinforced model for abstractive summarization. arXiv preprint arXiv:1705.04304, 2017.",
+          "[29] Zhouhan Lin, Minwei Feng, Cicero Nogueira dos Santos, Mo Yu, Bing Xiang, Bowen Zhou, and Yoshua Bengio. A structured self-attentive sentence embedding. arXiv preprint arXiv:1703.03130, 2017.",
+          "[30] Minh-Thang Luong, Quoc V. Le, Ilya Sutskever, Oriol Vinyals, and Lukasz Kaiser. Multi-task sequence to sequence learning. arXiv preprint arXiv:1511.06114, 2015.",
+          "[31] Oleksii Kuchaiev and Boris Ginsburg. Factorization tricks for LSTM networks. arXiv preprint arXiv:1703.10722, 2017.",
+          "[32] Nal Kalchbrenner, Lasse Espeholt, Karen Simonyan, Aaron van den Oord, Alex Graves, and Ko- ray Kavukcuoglu. Neural machine translation in linear time. arXiv preprint arXiv:1610.10099, 2017.",
+          "[33] Francois Chollet. Xception: Deep learning with depthwise separable convolutions. arXiv preprint arXiv:1610.02357, 2016.",
+        ].join("\n"),
+      },
+    ]);
+    expect(refs.length).toBe(6);
+    expect(refs[0]!.titleGuess).toBe("A deep reinforced model for abstractive summarization");
+    expect(refs[0]!.firstAuthorSurname).toBe("paulus");
+    expect(refs[1]!.titleGuess).toBe("A structured self-attentive sentence embedding");
+    expect(refs[1]!.firstAuthorSurname).toBe("lin");
+    expect(refs[2]!.titleGuess).toBe("Multi-task sequence to sequence learning");
+    expect(refs[2]!.firstAuthorSurname).toBe("luong");
+    expect(refs[3]!.titleGuess).toBe("Factorization tricks for LSTM networks");
+    expect(refs[3]!.firstAuthorSurname).toBe("kuchaiev");
+    expect(refs[4]!.titleGuess).toBe("Neural machine translation in linear time");
+    expect(refs[4]!.firstAuthorSurname).toBe("kalchbrenner");
+    expect(refs[5]!.titleGuess).toBe("Xception: Deep learning with depthwise separable convolutions");
+    expect(refs[5]!.firstAuthorSurname).toBe("chollet");
+
+    // Verify automatic legacy repair for already-imported author-in-title rows
+    const { updated, repairedCount } = repairAuthorTitledPublications([
+      {
+        id: "old-1",
+        title: "Romain Paulus, Caiming Xiong, and Richard Socher",
+        authors: "Romain et al.",
+        year: 2017,
+        venue: "",
+        citekey: "romain2017",
+        abstractText: "",
+        tags: ["traced-reference"],
+        isFavorite: false,
+        inReadingQueue: true,
+        integrityStatus: "unchecked",
+        evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+        notes: "Extracted from vaswani2017 p. 11:\nRomain Paulus, Caiming Xiong, and Richard Socher. A deep reinforced model for abstractive summarization. arXiv preprint arXiv:1705.04304, 2017.",
+        createdAt: "2027-01-02T00:00:00Z",
+      },
+    ]);
+    expect(repairedCount).toBe(1);
+    expect(updated[0]!.title).toBe("A deep reinforced model for abstractive summarization");
+    expect(updated[0]!.authors).toContain("Romain Paulus");
+    expect(updated[0]!.citekey).toBe("paulus2017");
   });
 });
