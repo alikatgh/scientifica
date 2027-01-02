@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
+import CoreSpotlight
 import Foundation
 import Observation
 import PDFKit
@@ -59,6 +60,7 @@ public final class MobileAppState {
         if let saved = try? store.loadSetting(String.self, forKey: "mobile_reviewer_name"), !saved.isEmpty {
             reviewerName = saved
         }
+        ApplePlatformServices.indexPublicationsInSpotlight(publications)
     }
 
     public func resolveAndAdd(identifier: String) async {
@@ -246,6 +248,18 @@ struct ScientificaMobileApp: App {
                 .tint(Color(red: 0.06, green: 0.46, blue: 0.43))
                 .onOpenURL { url in
                     state.handleIncomingURL(url)
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    if let pubID = ApplePlatformServices.extractPublicationID(from: activity),
+                       let pub = state.publications.first(where: { $0.id == pubID }) {
+                        state.statusMessage = "Spotlight: opened '\(pub.title.prefix(48))'"
+                    }
+                }
+                .onContinueUserActivity(ApplePlatformServices.handoffActivityType) { activity in
+                    if let pubID = ApplePlatformServices.extractPublicationID(from: activity),
+                       let pub = state.publications.first(where: { $0.id == pubID }) {
+                        state.statusMessage = "Handoff from Mac: '\(pub.title.prefix(48))'"
+                    }
                 }
         }
     }

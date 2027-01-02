@@ -30,7 +30,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,38 +87,70 @@ private val ArchivalDarkColors = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private val incomingIntentUri = mutableStateOf<Uri?>(null)
+    private val incomingProcessText = mutableStateOf<String?>(null)
+    private val incomingSharedText = mutableStateOf<String?>(null)
 
-    private fun extractUriFromIntent(intent: Intent?): Uri? {
-        if (intent == null) return null
-        return when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data
+    private fun handleIntentExtras(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                intent.data?.let { incomingIntentUri.value = it }
+            }
+            Intent.ACTION_PROCESS_TEXT -> {
+                val selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
+                if (!selected.isNullOrEmpty()) {
+                    incomingProcessText.value = selected
+                }
+            }
             Intent.ACTION_SEND -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
+                if (streamUri != null) {
+                    incomingIntentUri.value = streamUri
+                } else {
+                    val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                    if (!shared.isNullOrEmpty()) {
+                        incomingSharedText.value = shared
+                    }
+                }
             }
-            else -> null
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            incomingIntentUri.value = extractUriFromIntent(intent)
+            handleIntentExtras(intent)
         }
         enableEdgeToEdge()
         setContent {
             val systemDark = isSystemInDarkTheme()
             var darkTheme by remember { mutableStateOf(systemDark) }
-            MaterialTheme(colorScheme = if (darkTheme) ArchivalDarkColors else ArchivalLightColors) {
+            var dynamicColor by remember { mutableStateOf(false) }
+            val ctx = LocalContext.current
+            val colorScheme = when {
+                dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                    if (darkTheme) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+                }
+                darkTheme -> ArchivalDarkColors
+                else -> ArchivalLightColors
+            }
+            MaterialTheme(colorScheme = colorScheme) {
                 ScientificaAndroidApp(
                     darkTheme = darkTheme,
                     onToggleTheme = { darkTheme = !darkTheme },
+                    dynamicColor = dynamicColor,
+                    onToggleDynamicColor = { dynamicColor = !dynamicColor },
                     incomingUri = incomingIntentUri.value,
-                    onConsumeIncomingUri = { incomingIntentUri.value = null }
+                    onConsumeIncomingUri = { incomingIntentUri.value = null },
+                    incomingProcessText = incomingProcessText.value,
+                    onConsumeProcessText = { incomingProcessText.value = null },
+                    incomingSharedText = incomingSharedText.value,
+                    onConsumeSharedText = { incomingSharedText.value = null }
                 )
             }
         }
@@ -124,7 +159,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractUriFromIntent(intent)?.let { incomingIntentUri.value = it }
+        handleIntentExtras(intent)
     }
 }
 
@@ -150,10 +185,18 @@ private data class LibraryPaper(
 fun ScientificaAndroidApp(
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    dynamicColor: Boolean = false,
+    onToggleDynamicColor: () -> Unit = {},
     incomingUri: Uri? = null,
-    onConsumeIncomingUri: () -> Unit = {}
+    onConsumeIncomingUri: () -> Unit = {},
+    incomingProcessText: String? = null,
+    onConsumeProcessText: () -> Unit = {},
+    incomingSharedText: String? = null,
+    onConsumeSharedText: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val isExpandedWidth = LocalConfiguration.current.screenWidthDp >= 600
     val initialVault = remember(context) { ScientificaVault.load(context) }
 
     var selectedTab by remember { mutableStateOf(AndroidTab.PDF_READER) }
@@ -240,11 +283,50 @@ fun ScientificaAndroidApp(
         }
     }
 
+    // Handle Android system text-selection toolbar (ACTION_PROCESS_TEXT): evaluate formula/unit/stats immediately
+    LaunchedEffect(incomingProcessText) {
+        val text = incomingProcessText ?: return@LaunchedEffect
+        onConsumeProcessText()
+        omniQuery = text
+        selectedTab = AndroidTab.TOOLKIT
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    // Handle Android Share Sheet text/plain URLs/DOIs (ACTION_SEND EXTRA_TEXT)
+    LaunchedEffect(incomingSharedText) {
+        val shared = incomingSharedText ?: return@LaunchedEffect
+        onConsumeSharedText()
+        val key = "clip-${UUID.randomUUID().toString().take(8)}"
+        val firstLine = shared.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(120) ?: "Shared Reference"
+        papers.add(
+            0,
+            LibraryPaper(
+                key = key,
+                title = firstLine,
+                authors = "Shared via Android",
+                year = 2027,
+                decision = "Pending"
+            )
+        )
+        selectedTab = AndroidTab.LIBRARY
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
     // Native Android ACTION_VIEW / ACTION_SEND handler: open PDFs directly in NativePdfReaderScreen
     // and inspect scientific extensions (.ipynb, .csv, .tsv, .fasta, .pdb, .sdf, .tex, .bib, .ris, .xfdf)
     LaunchedEffect(incomingUri) {
         val uri = incomingUri ?: return@LaunchedEffect
         onConsumeIncomingUri()
+        if (uri.scheme?.equals("scientifica", ignoreCase = true) == true &&
+            uri.host?.equals("shortcut", ignoreCase = true) == true) {
+            selectedTab = when (uri.path?.trim('/')) {
+                "prisma" -> AndroidTab.PRISMA
+                "toolkit" -> AndroidTab.TOOLKIT
+                "sync" -> AndroidTab.COLLAB
+                else -> AndroidTab.PDF_READER
+            }
+            return@LaunchedEffect
+        }
         if (uri.scheme?.equals("scientifica", ignoreCase = true) == true) {
             selectedTab = AndroidTab.COLLAB
             syncBusy = true
@@ -397,6 +479,15 @@ fun ScientificaAndroidApp(
                     )
                 },
                 actions = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        IconButton(onClick = onToggleDynamicColor) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = if (dynamicColor) "Switch to Archival Palette" else "Enable Material You Dynamic Color",
+                                tint = if (dynamicColor) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                            )
+                        }
+                    }
                     IconButton(onClick = onToggleTheme) {
                         Icon(
                             imageVector = if (darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -421,50 +512,78 @@ fun ScientificaAndroidApp(
             )
         },
         bottomBar = {
-            NavigationBar {
-                AndroidTab.entries.filter { it.inBottomNav }.forEach { tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        icon = {
-                            Icon(
-                                when (tab) {
-                                    AndroidTab.PDF_READER -> Icons.Default.PictureAsPdf
-                                    AndroidTab.PRISMA -> Icons.Default.Checklist
-                                    AndroidTab.NOTEBOOK -> Icons.Default.Science
-                                    AndroidTab.TOOLKIT -> Icons.Default.Build
-                                    AndroidTab.COLLAB -> Icons.Default.Groups
-                                    AndroidTab.LIBRARY -> Icons.AutoMirrored.Filled.MenuBook
-                                },
-                                contentDescription = tab.label
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
+            if (!isExpandedWidth) {
+                NavigationBar {
+                    AndroidTab.entries.filter { it.inBottomNav }.forEach { tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == tab,
+                            onClick = { selectedTab = tab },
+                            icon = {
+                                Icon(
+                                    when (tab) {
+                                        AndroidTab.PDF_READER -> Icons.Default.PictureAsPdf
+                                        AndroidTab.PRISMA -> Icons.Default.Checklist
+                                        AndroidTab.NOTEBOOK -> Icons.Default.Science
+                                        AndroidTab.TOOLKIT -> Icons.Default.Build
+                                        AndroidTab.COLLAB -> Icons.Default.Groups
+                                        AndroidTab.LIBRARY -> Icons.AutoMirrored.Filled.MenuBook
+                                    },
+                                    contentDescription = tab.label
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
     ) { padding ->
-        if (selectedTab == AndroidTab.PDF_READER) {
-            NativePdfReaderScreen(
-                state = pdfReaderState,
-                manageLifecycle = false,
-                modifier = Modifier.padding(padding).fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .padding(padding)
-                    .imePadding()
-                    .fillMaxSize()
-                    .padding(16.dp)
-            ) {
+        Row(modifier = Modifier.padding(padding).fillMaxSize()) {
+            if (isExpandedWidth) {
+                // Native Android Tablet / Foldable / ChromeOS NavigationRail
+                NavigationRail {
+                    AndroidTab.entries.filter { it.inBottomNav }.forEach { tab ->
+                        NavigationRailItem(
+                            selected = selectedTab == tab,
+                            onClick = { selectedTab = tab },
+                            icon = {
+                                Icon(
+                                    when (tab) {
+                                        AndroidTab.PDF_READER -> Icons.Default.PictureAsPdf
+                                        AndroidTab.PRISMA -> Icons.Default.Checklist
+                                        AndroidTab.NOTEBOOK -> Icons.Default.Science
+                                        AndroidTab.TOOLKIT -> Icons.Default.Build
+                                        AndroidTab.COLLAB -> Icons.Default.Groups
+                                        AndroidTab.LIBRARY -> Icons.AutoMirrored.Filled.MenuBook
+                                    },
+                                    contentDescription = tab.label
+                                )
+                            },
+                            label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        )
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                if (selectedTab == AndroidTab.PDF_READER) {
+                    NativePdfReaderScreen(
+                        state = pdfReaderState,
+                        manageLifecycle = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .imePadding()
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    ) {
                 when (selectedTab) {
                     AndroidTab.PDF_READER -> Unit
                     AndroidTab.LIBRARY -> {
@@ -1129,6 +1248,8 @@ fun ScientificaAndroidApp(
                     }
                 }
             }
+        }
+        }
         }
     }
 }

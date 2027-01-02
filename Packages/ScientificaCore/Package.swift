@@ -20,7 +20,9 @@ let package = Package(
                 .linkedLibrary("sqlite3"),
                 .linkedFramework("PDFKit"),
                 .linkedFramework("Security"),
-                .linkedFramework("Vision")
+                .linkedFramework("Vision"),
+                .linkedFramework("CoreSpotlight"),
+                .linkedFramework("AppIntents")
             ]
         ),
         .testTarget(

@@ -87,6 +87,11 @@ import type {
 } from "./engines/types";
 import { fetchAulenorSession, logoutAulenor, securityHubURL, startAulenorOAuth } from "./services/network";
 import {
+  parseWebShareTargetParams,
+  requestPersistentStorage,
+  updateAppBadge,
+} from "./services/platformApis";
+import {
   applySyncedReaderStorage,
   buildLocalSyncSnapshot,
   createPersonalSyncVaultAPI,
@@ -490,6 +495,80 @@ export default function App() {
       // ignore malformed #import hash
     }
   }, [loaded]);
+
+  // Native Web Platform APIs: Persistent IndexedDB storage, PWA App Shortcuts (?action=), Web Share Target (?share_*) & protocol_handlers
+  useEffect(() => {
+    if (!loaded || typeof window === "undefined") return;
+    void requestPersistentStorage();
+
+    const params = new URLSearchParams(window.location.search);
+    const action = (params.get("action") || "").trim().toLowerCase();
+    const shared = parseWebShareTargetParams(window.location.search);
+    const proto = (params.get("protocol") || "").trim();
+
+    if (action || shared || proto) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    if (action === "search") setDest("discover");
+    else if (action === "sync") setSyncModalOpen(true);
+    else if (action === "prisma") setDest("prisma");
+    else if (action === "eln") setDest("eln");
+
+    if (proto) {
+      const parsed = parseSyncPairingInput(proto.replace(/^web\+scientifica:/i, "scientifica:"));
+      if (parsed) {
+        const cfg: SyncVaultConfig = {
+          vaultId: parsed.vaultId,
+          vaultName: "Personal Research Vault",
+          syncSecret: parsed.syncSecret,
+          serverUrl: parsed.serverUrl,
+          deviceId: getOrCreateWebDeviceId(),
+          deviceName: detectWebDeviceName(),
+          lastRevision: 0,
+          autoSyncEnabled: true,
+          e2eeEnabled: parsed.e2eeEnabled,
+        };
+        setSyncConfig(cfg);
+        saveSyncVaultConfig(cfg);
+        void performWorkspaceSync(cfg, false);
+      }
+    }
+
+    if (shared) {
+      const year = new Date().getFullYear();
+      const slug = shared.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "shared";
+      const newPub: Publication = {
+        id: crypto.randomUUID(),
+        citekey: `share${year}${slug}`,
+        title: shared.title,
+        authors: "Shared via OS Share Sheet",
+        year,
+        venue: shared.arxivID ? "arXiv" : "Web Share",
+        doi: shared.doi,
+        arxivID: shared.arxivID,
+        abstractText: "",
+        tags: ["shared"],
+        isFavorite: false,
+        inReadingQueue: true,
+        integrityStatus: "unchecked",
+        evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+        notes: shared.notes,
+        hasLocalPDF: false,
+        createdAt: new Date().toISOString(),
+      };
+      setPublications(prev => [newPub, ...prev]);
+      setSelectedPubID(newPub.id);
+      setDest("all");
+      notify(`Saved shared paper "${shared.title.slice(0, 54)}" to Reading Queue.`);
+    }
+  }, [loaded]);
+
+  // Keep OS PWA App Icon Badge synced with Reading Queue count
+  useEffect(() => {
+    if (!loaded) return;
+    const queueCount = publications.filter(p => p.inReadingQueue).length;
+    void updateAppBadge(queueCount);
+  }, [loaded, publications]);
 
   // Track online/offline state + PWA install prompt + automatic reconnect/focus sync
   useEffect(() => {
@@ -1204,7 +1283,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.2.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.3.0</span>
           </a>
           {!isOnline && (
             <span

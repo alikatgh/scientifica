@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
 import AppKit
+import CoreSpotlight
 import ScientificaCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -16,6 +17,25 @@ struct ScientificaApp: App {
                 .tint(ScientificaTheme.accent)
                 .onOpenURL { url in
                     appState.handleIncomingFileURL(url)
+                }
+                .onAppear {
+                    ApplePlatformServices.indexPublicationsInSpotlight(appState.publications)
+                }
+                .onChange(of: appState.publications.count) { _, _ in
+                    ApplePlatformServices.indexPublicationsInSpotlight(appState.publications)
+                }
+                .userActivity(ApplePlatformServices.handoffActivityType, element: appState.primaryPublication) { pub, activity in
+                    ApplePlatformServices.configureHandoffActivity(activity, for: pub)
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    if let pubID = ApplePlatformServices.extractPublicationID(from: activity) {
+                        appState.selectedPublicationIDs = [pubID]
+                    }
+                }
+                .onContinueUserActivity(ApplePlatformServices.handoffActivityType) { activity in
+                    if let pubID = ApplePlatformServices.extractPublicationID(from: activity) {
+                        appState.selectedPublicationIDs = [pubID]
+                    }
                 }
         }
         .defaultSize(width: 1360, height: 860)
@@ -167,6 +187,12 @@ struct ScientificaApp: App {
         Settings {
             ScientificaSettingsView(state: appState)
         }
+
+        // Native macOS Menu Bar Quick-Capture & Offline Scientific Companion
+        MenuBarExtra("Scientifica", systemImage: "books.vertical") {
+            ScientificaMenuBarCompanion(state: appState)
+        }
+        .menuBarExtraStyle(.window)
     }
 
     private func selectedPublications() -> [Publication] {
@@ -175,5 +201,104 @@ struct ScientificaApp: App {
         if !selected.isEmpty { return selected }
         if let primary = appState.primaryPublication { return [primary] }
         return []
+    }
+}
+
+private struct ScientificaMenuBarCompanion: View {
+    @Bindable var state: AppState
+    @State private var quickInput: String = ""
+    @State private var quickResult: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Scientifica Quick Capture", systemImage: "books.vertical")
+                    .font(.headline)
+                Spacer()
+                Text("\(state.publications.count) papers")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 6) {
+                TextField("DOI, arXiv ID, or formula (e.g. 532nm to eV)…", text: $quickInput)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { runQuickAction() }
+                Button("Go") { runQuickAction() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(quickInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if !quickResult.isEmpty {
+                Text(quickResult)
+                    .font(.caption.monospaced())
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                    .textSelection(.enabled)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
+                        let checks = ResearchIntegrityEngine.runStatCheck(on: clip)
+                        if checks.isEmpty {
+                            quickResult = "Clipboard statcheck: no APA test statistics detected."
+                        } else {
+                            let errs = checks.filter { $0.status != .consistent }.count
+                            quickResult = "Clipboard statcheck: \(checks.count) test(s), \(errs) inconsistency(s)."
+                        }
+                    } else {
+                        quickResult = "Clipboard is empty."
+                    }
+                } label: {
+                    Label("statcheck Clipboard", systemImage: "checkmark.shield")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    NSApp.activate(ignoringOtherApps: true)
+                    state.showCommandPalette = true
+                } label: {
+                    Label("⌘K Palette", systemImage: "magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button("Open Window") {
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(width: 360)
+    }
+
+    private func runQuickAction() {
+        let q = quickInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        if let ans = OmniCommandCatalog.search(query: q, publications: [], limit: 1).first,
+           ans.kind == .copyValue {
+            quickResult = "\(ans.title): \(ans.copyValue ?? ans.subtitle)\n\(ans.subtitle)"
+            return
+        }
+        quickResult = "Resolving scholarly identifier '\(q)'…"
+        Task {
+            do {
+                let hit = try await state.metadataService.resolve(identifier: q)
+                state.savePublication(hit.publication)
+                state.selectedPublicationIDs = [hit.publication.id]
+                quickResult = "Added: \(hit.publication.title)"
+            } catch {
+                quickResult = "Lookup failed: \(error.localizedDescription)"
+            }
+        }
     }
 }

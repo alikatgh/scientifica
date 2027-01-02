@@ -13,18 +13,30 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop"
+            android:resizeableActivity="true">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Native Cross-Device Sync Deep Link (scientifica://sync?vault=...&secret=...) -->
+            <!-- Native Cross-Device Sync & Launcher Shortcut Deep Links -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="scientifica" android:host="sync" />
+                <data android:scheme="scientifica" android:host="shortcut" />
+            </intent-filter>
+
+            <!-- Native Android System Text-Selection Toolbar Action (highlight any formula, DOI, or stat in any app -> Scientifica) -->
+            <intent-filter android:label="Scientifica">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
 
             <!-- Native Android Open-With Handler for PDFs -->

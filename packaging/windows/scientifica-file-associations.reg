@@ -9,6 +9,12 @@ Windows Registry Editor Version 5.00
 [HKEY_CURRENT_USER\Software\Classes\Scientifica.Document\shell\open\command]
 @="\"C:\\Program Files\\Scientifica\\scientifica-desktop.exe\" \"%1\""
 
+[HKEY_CURRENT_USER\Software\Classes\Scientifica.Document\shell\ScientificaAudit]
+@="Inspect & Audit in Scientifica CLI"
+
+[HKEY_CURRENT_USER\Software\Classes\Scientifica.Document\shell\ScientificaAudit\command]
+@="cmd.exe /k \"\"C:\\Program Files\\Scientifica\\scientifica.exe\" inspect \"%1\"\""
+
 [HKEY_CURRENT_USER\Software\Classes\.pdf\OpenWithProgids]
 "Scientifica.Document"=""
 

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_pdf"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_pdf_short"
+        android:shortcutLongLabel="@string/shortcut_pdf_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="scientifica://shortcut/pdf"
+            android:targetPackage="com.aulenor.scientifica"
+            android:targetClass="com.aulenor.scientifica.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_prisma"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_prisma_short"
+        android:shortcutLongLabel="@string/shortcut_prisma_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="scientifica://shortcut/prisma"
+            android:targetPackage="com.aulenor.scientifica"
+            android:targetClass="com.aulenor.scientifica.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_toolkit"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_toolkit_short"
+        android:shortcutLongLabel="@string/shortcut_toolkit_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="scientifica://shortcut/toolkit"
+            android:targetPackage="com.aulenor.scientifica"
+            android:targetClass="com.aulenor.scientifica.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_sync"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_sync_short"
+        android:shortcutLongLabel="@string/shortcut_sync_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="scientifica://shortcut/sync"
+            android:targetPackage="com.aulenor.scientifica"
+            android:targetClass="com.aulenor.scientifica.MainActivity" />
+    </shortcut>
+</shortcuts>

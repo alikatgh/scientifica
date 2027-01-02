@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Scientifica</string>
+    <string name="shortcut_pdf_short">PDF Studio</string>
+    <string name="shortcut_pdf_long">Open Native PDF Studio</string>
+    <string name="shortcut_prisma_short">PRISMA</string>
+    <string name="shortcut_prisma_long">Screen PRISMA 2020 Queue</string>
+    <string name="shortcut_toolkit_short">Calculator</string>
+    <string name="shortcut_toolkit_long">Open Scientific Omni Toolkit</string>
+    <string name="shortcut_sync_short">E2EE Sync</string>
+    <string name="shortcut_sync_long">Sync Cross-Device Vault</string>
+</resources>

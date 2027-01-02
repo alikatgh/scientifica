@@ -64,4 +64,20 @@ final class V72E2EEAndOCRTests: XCTestCase {
         let scanned = NativeOCREngine.detectScannedPages(in: data as Data, minChars: 20)
         XCTAssertEqual(scanned, [1])
     }
+
+    func testApplePlatformSpotlightAndHandoffActivityRoundTrip() {
+        let pub = Publication(
+            title: "Attention Is All You Need",
+            creators: [Creator(firstName: "Ashish", lastName: "Vaswani")],
+            year: 2017,
+            venue: "NeurIPS",
+            doi: "10.48550/arXiv.1706.03762",
+            citekey: "vaswani2017"
+        )
+        let activity = NSUserActivity(activityType: ApplePlatformServices.handoffActivityType)
+        ApplePlatformServices.configureHandoffActivity(activity, for: pub)
+        XCTAssertTrue(activity.isEligibleForHandoff)
+        XCTAssertEqual(activity.title, pub.title)
+        XCTAssertEqual(ApplePlatformServices.extractPublicationID(from: activity), pub.id)
+    }
 }

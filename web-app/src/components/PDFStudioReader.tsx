@@ -3,6 +3,7 @@
 // Scientifica PDF Studio Reader — High-DPI PDF.js canvas reader with macOS PDFReaderView parity.
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { acquireScreenWakeLock } from "../services/platformApis";
 import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -508,6 +509,31 @@ export function PDFStudioReader({
   // Left Thumbnails / Outline / Bookmarks Sidebar, View Menu & Document Properties Modal
   const [leftRailOpen, setLeftRailOpen] = useState(false);
   const [zenFocus, setZenFocus] = useState(false);
+
+  // Keep device display awake via Web Screen Wake Lock API while reading in Zen Focus Mode
+  useEffect(() => {
+    if (!zenFocus) return;
+    let releaseLock: () => void = () => {};
+    let cancelled = false;
+    void acquireScreenWakeLock().then(rel => {
+      if (cancelled) rel();
+      else releaseLock = rel;
+    });
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && !cancelled) {
+        void acquireScreenWakeLock().then(rel => {
+          if (cancelled) rel();
+          else releaseLock = rel;
+        });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      releaseLock();
+    };
+  }, [zenFocus]);
   const [outline, setOutline] = useState<OutlineNode[]>([]);
   const [docProps, setDocProps] = useState<PdfDocProperties | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);

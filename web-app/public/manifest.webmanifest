@@ -17,6 +17,43 @@
       "purpose": "any maskable"
     }
   ],
+  "shortcuts": [
+    {
+      "name": "Find Papers (OpenAlex / arXiv / PubMed)",
+      "short_name": "Find Papers",
+      "url": "/?action=search"
+    },
+    {
+      "name": "Cross-Device E2EE Sync",
+      "short_name": "Sync Vault",
+      "url": "/?action=sync"
+    },
+    {
+      "name": "PRISMA 2020 Screening",
+      "short_name": "PRISMA",
+      "url": "/?action=prisma"
+    },
+    {
+      "name": "SHA-256 Lab Notebook (ELN)",
+      "short_name": "Lab Notebook",
+      "url": "/?action=eln"
+    }
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  },
+  "protocol_handlers": [
+    {
+      "protocol": "web+scientifica",
+      "url": "/?protocol=%s"
+    }
+  ],
   "file_handlers": [
     {
       "action": "/?source=file-handler",

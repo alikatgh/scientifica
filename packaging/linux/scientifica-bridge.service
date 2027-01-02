@@ -1,0 +1,18 @@
+# Scientifica Local Citation & Web Clipper Bridge — systemd user service
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp scientifica-bridge.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now scientifica-bridge.service
+
+[Unit]
+Description=Scientifica Local Citation & Web Clipper Bridge (127.0.0.1:23119)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/scientifica serve --port 23119
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

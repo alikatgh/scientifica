@@ -68,6 +68,45 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Scientifica uses the camera solely to scan offline Sync Vault QR codes when pairing your devices.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.aulenor.scientifica.reading</string>
+	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>qrcode.viewfinder</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Scan Sync QR</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.aulenor.scientifica.shortcut.scanqr</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>function</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Omni Calculator</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.aulenor.scientifica.shortcut.toolkit</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>checklist</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>PRISMA Screening</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.aulenor.scientifica.shortcut.prisma</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>flask</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New Lab Note</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.aulenor.scientifica.shortcut.eln</string>
+		</dict>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UILaunchScreen</key>

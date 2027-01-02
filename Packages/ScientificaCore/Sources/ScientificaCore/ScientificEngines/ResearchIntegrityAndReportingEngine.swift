@@ -422,7 +422,9 @@ public enum ResearchIntegrityEngine {
     private static func regularizedBeta(_ x: Double, _ a: Double, _ b: Double) -> Double {
         if x <= 0 { return 0 }
         if x >= 1 { return 1 }
-        let bt = exp(logGamma(a + b) - logGamma(a) - logGamma(b) + a * log(x) + b * log(1.0 - x))
+        let logGammaTerm: Double = logGamma(a + b) - logGamma(a) - logGamma(b)
+        let logXTerm: Double = a * log(x) + b * log(1.0 - x)
+        let bt: Double = exp(logGammaTerm + logXTerm)
         func cf(_ xv: Double, _ av: Double, _ bv: Double) -> Double {
             let eps = 3e-12, fpMin = 1e-30
             let qab = av + bv, qap = av + 1.0, qam = av - 1.0

@@ -8,13 +8,16 @@
 
 /* Begin PBXBuildFile section */
 		01107791C13565AD1B08C765 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = F4BC6911FEDAC38FF885CC71 /* libsqlite3.tbd */; };
+		014C283C5E08E72BDAFCB4A5 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1C7542DCB2519A2B18FBC319 /* AppIntents.framework */; };
 		0970B926B7404AC6A2BAF59F /* CollaborationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A2505409765F348A57D81B /* CollaborationView.swift */; };
 		138CEB4DBBF32EBBB02D0D52 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 989D8A6E770864D1C534C1DF /* AVFoundation.framework */; };
 		15B7B288FA11A04EDA4257B3 /* ReferencesInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13208DD21756EC1676742707 /* ReferencesInspectorView.swift */; };
 		18BFF77163EF73C98DA5A567 /* EvidenceMatrixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4964DE408C580D5ABCA6290 /* EvidenceMatrixView.swift */; };
 		19ED4A2629644491863C420A /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 88E310D549141D2BFCF7B641 /* Vision.framework */; };
 		1BC5E1E5EEFDCFED9D047DBE /* ResearchDiscoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3F6C295F0465A178B56F49 /* ResearchDiscoveryView.swift */; };
+		207E54005195E1BBF234B4D3 /* CoreSpotlight.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2EFECAC2C62B9BF55F189018 /* CoreSpotlight.framework */; };
 		2B4DB9DEEBF1A67851C88EBB /* SnapshotWebReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D097108AAE3C2356C818770 /* SnapshotWebReaderView.swift */; };
+		2B78E28ADB4CBC64E1A7BFD4 /* CoreSpotlight.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2EFECAC2C62B9BF55F189018 /* CoreSpotlight.framework */; };
 		2E89F667F7A389BDB47BD878 /* ScientificaCore in Frameworks */ = {isa = PBXBuildFile; productRef = DAFDF3AB444DE3E816BFDFDC /* ScientificaCore */; };
 		317C421A9D325AB8989A9231 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1CE5012A4E6B34D4A521FA2E /* Assets.xcassets */; };
 		3C26364088FDCCB1A21E3088 /* CitationGraphView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E9D61EACE7B305CA384F895 /* CitationGraphView.swift */; };
@@ -31,11 +34,13 @@
 		779C638D33DD17B9A2EE5409 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A4E73C98A44F5CB928C8CB8 /* AppState.swift */; };
 		784C3FA9C2698D2772D295BF /* InspectorSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0404A641FEDC76DC90E48B0A /* InspectorSidebarView.swift */; };
 		7A5871FC0BD51A4412FBDDE6 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 989D8A6E770864D1C534C1DF /* AVFoundation.framework */; };
+		84BA3AD8E1C8E82CC11D4EB2 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1C7542DCB2519A2B18FBC319 /* AppIntents.framework */; };
 		8C3D8E281F023E9D5EABA92D /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C41EFDDC09114BF9B157D34F /* WebKit.framework */; };
 		8D6D1BD97BA764B4E91AC3DB /* PDFReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B0AD92123443F857397CB1A /* PDFReaderView.swift */; };
 		8DC39664652A1CF09F5E8B13 /* CommandPaletteOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09A243610179E15A8B28DCEB /* CommandPaletteOverlay.swift */; };
 		9610BE0BCAD81A85584675FF /* ScientificaCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5F6DB8BDD3F63ED2106E423F /* ScientificaCore */; };
 		977B05337EB6CF12E71BCDF6 /* ScientificToolkitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB73067BA00E189B48B1397E /* ScientificToolkitView.swift */; };
+		98E188786C8F429D42C4FBB5 /* PencilKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3F11F08EB9C21201BBDFFE39 /* PencilKit.framework */; };
 		AB2610E2920C523593CD19EA /* LabNotebookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033972A4E060D74C4FC1E2F0 /* LabNotebookView.swift */; };
 		AEE0B1D353B020EA9E80B442 /* PDFKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A4A4A6CC50A6231CF705C6FF /* PDFKit.framework */; };
 		B165BC2040AE99080A9FF893 /* ScientificaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1583D5A463D137DAD1E47AA0 /* ScientificaApp.swift */; };
@@ -72,10 +77,13 @@
 		09A243610179E15A8B28DCEB /* CommandPaletteOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteOverlay.swift; sourceTree = "<group>"; };
 		13208DD21756EC1676742707 /* ReferencesInspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReferencesInspectorView.swift; sourceTree = "<group>"; };
 		1583D5A463D137DAD1E47AA0 /* ScientificaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScientificaApp.swift; sourceTree = "<group>"; };
+		1C7542DCB2519A2B18FBC319 /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
 		1CE5012A4E6B34D4A521FA2E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		20581B47D60C92352188B8EF /* ScientificaSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScientificaSettingsView.swift; sourceTree = "<group>"; };
 		2E9D61EACE7B305CA384F895 /* CitationGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CitationGraphView.swift; sourceTree = "<group>"; };
+		2EFECAC2C62B9BF55F189018 /* CoreSpotlight.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreSpotlight.framework; path = System/Library/Frameworks/CoreSpotlight.framework; sourceTree = SDKROOT; };
 		390333123D81F9ED063909FB /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		3F11F08EB9C21201BBDFFE39 /* PencilKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PencilKit.framework; path = System/Library/Frameworks/PencilKit.framework; sourceTree = SDKROOT; };
 		5560203B68957E07A483D211 /* LibrarySidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySidebarView.swift; sourceTree = "<group>"; };
 		609866BE350E0EECBC591081 /* ScientificaAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ScientificaAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		67C2CC28AC9F22877A419BD4 /* ScientificaMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ScientificaMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -119,6 +127,9 @@
 				AEE0B1D353B020EA9E80B442 /* PDFKit.framework in Frameworks */,
 				7A5871FC0BD51A4412FBDDE6 /* AVFoundation.framework in Frameworks */,
 				FA071B40303A3ADA3775583D /* Vision.framework in Frameworks */,
+				2B78E28ADB4CBC64E1A7BFD4 /* CoreSpotlight.framework in Frameworks */,
+				014C283C5E08E72BDAFCB4A5 /* AppIntents.framework in Frameworks */,
+				98E188786C8F429D42C4FBB5 /* PencilKit.framework in Frameworks */,
 				BC9454D9F345E6DA3BE81EBD /* Security.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -133,6 +144,8 @@
 				8C3D8E281F023E9D5EABA92D /* WebKit.framework in Frameworks */,
 				138CEB4DBBF32EBBB02D0D52 /* AVFoundation.framework in Frameworks */,
 				19ED4A2629644491863C420A /* Vision.framework in Frameworks */,
+				207E54005195E1BBF234B4D3 /* CoreSpotlight.framework in Frameworks */,
+				84BA3AD8E1C8E82CC11D4EB2 /* AppIntents.framework in Frameworks */,
 				FD323450163AF5C7F2DD5421 /* Security.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -232,9 +245,12 @@
 		8E47C58482053F375B1D7A35 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				1C7542DCB2519A2B18FBC319 /* AppIntents.framework */,
 				989D8A6E770864D1C534C1DF /* AVFoundation.framework */,
+				2EFECAC2C62B9BF55F189018 /* CoreSpotlight.framework */,
 				F4BC6911FEDAC38FF885CC71 /* libsqlite3.tbd */,
 				A4A4A6CC50A6231CF705C6FF /* PDFKit.framework */,
+				3F11F08EB9C21201BBDFFE39 /* PencilKit.framework */,
 				390333123D81F9ED063909FB /* Security.framework */,
 				88E310D549141D2BFCF7B641 /* Vision.framework */,
 				C41EFDDC09114BF9B157D34F /* WebKit.framework */,
@@ -560,7 +576,7 @@
 				CODE_SIGN_ENTITLEMENTS = Scientifica.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = 9M2B2P4KSA;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -570,7 +586,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 7.2.0;
+				MARKETING_VERSION = 7.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aulenor.scientifica;
 				PRODUCT_NAME = Scientifica;
 				SDKROOT = macosx;
@@ -703,14 +719,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = 9M2B2P4KSA;
 				INFOPLIST_FILE = "Resources/iOS-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.2.0;
+				MARKETING_VERSION = 7.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aulenor.scientifica.ios;
 				PRODUCT_NAME = ScientificaMobile;
 				SDKROOT = iphoneos;
@@ -726,7 +742,7 @@
 				CODE_SIGN_ENTITLEMENTS = Scientifica.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = 9M2B2P4KSA;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -736,7 +752,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 7.2.0;
+				MARKETING_VERSION = 7.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aulenor.scientifica;
 				PRODUCT_NAME = Scientifica;
 				SDKROOT = macosx;
@@ -750,14 +766,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = 9M2B2P4KSA;
 				INFOPLIST_FILE = "Resources/iOS-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.2.0;
+				MARKETING_VERSION = 7.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aulenor.scientifica.ios;
 				PRODUCT_NAME = ScientificaMobile;
 				SDKROOT = iphoneos;

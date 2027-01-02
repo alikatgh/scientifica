@@ -12,6 +12,7 @@ import {
   type SyncWorkspaceSnapshotV1,
 } from "../services/sync";
 import { detectScannedPages } from "../components/pdf/pdfOcrEngine";
+import { parseWebShareTargetParams } from "../services/platformApis";
 
 function makeSnap(pubs: Array<{ id: string; title: string; doi?: string; tags?: string[]; updatedAt?: string }>, deletedPubs: Record<string, string> = {}): SyncWorkspaceSnapshotV1 {
   return {
@@ -122,5 +123,16 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
     expect(audit.totalPages).toBe(4);
     expect(audit.scannedPages).toEqual([2, 3]);
     expect(audit.textPages).toBe(2);
+  });
+
+  it("parses OS Web Share Target URLs, DOIs, and arXiv IDs cleanly", () => {
+    const shared = parseWebShareTargetParams(
+      "?share_title=Attention+Is+All+You+Need&share_text=Check+doi:10.48550/arXiv.1706.03762&share_url=https://arxiv.org/abs/1706.03762"
+    );
+    expect(shared?.title).toBe("Attention Is All You Need");
+    expect(shared?.doi).toBe("10.48550/arXiv.1706.03762");
+    expect(shared?.arxivID).toBe("1706.03762");
+    expect(shared?.url).toBe("https://arxiv.org/abs/1706.03762");
+    expect(parseWebShareTargetParams("")).toBeNull();
   });
 });

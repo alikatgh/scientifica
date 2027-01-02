@@ -12,3 +12,12 @@ Keywords=PDF;Acrobat;Science;BibTeX;RIS;LaTeX;Jupyter;FASTA;PDB;Chemistry;Statis
 MimeType=application/pdf;application/vnd.adobe.xfdf;text/x-bibtex;application/x-bibtex;application/x-research-info-systems;text/x-tex;text/markdown;application/x-ipynb+json;text/csv;text/tab-separated-values;text/x-fasta;text/x-fastq;chemical/x-pdb;chemical/x-cif;chemical/x-mdl-sdfile;application/x-scientifica-pack;x-scheme-handler/scientifica;
 StartupNotify=true
 StartupWMClass=scientifica-desktop
+Actions=StartBridge;SyncNow;
+
+[Desktop Action StartBridge]
+Name=Start Local Citation Bridge (127.0.0.1:23119)
+Exec=scientifica serve
+
+[Desktop Action SyncNow]
+Name=Sync Cross-Device Vault Now
+Exec=scientifica sync now

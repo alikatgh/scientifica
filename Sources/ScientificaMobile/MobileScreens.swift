@@ -2,30 +2,72 @@
 
 import AVFoundation
 import PDFKit
+import PencilKit
 import ScientificaCore
 import SwiftUI
 import UIKit
 
+enum MobileSection: String, CaseIterable, Identifiable {
+    case library = "Library"
+    case prisma = "PRISMA"
+    case notebook = "Notebook"
+    case toolkit = "Toolkit"
+    case collab = "Lab Rooms"
+
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .library: return "books.vertical"
+        case .prisma: return "checklist"
+        case .notebook: return "flask"
+        case .toolkit: return "wrench.and.screwdriver"
+        case .collab: return "person.2.wave.2"
+        }
+    }
+}
+
 struct MobileRootTabView: View {
     @Bindable var state: MobileAppState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var selectedSection: MobileSection? = .library
 
     var body: some View {
         ZStack(alignment: .top) {
-            TabView {
-                MobileLibraryTab(state: state)
-                    .tabItem { Label("Library", systemImage: "books.vertical") }
+            if horizontalSizeClass == .regular {
+                // Native iPadOS 2-column NavigationSplitView workstation layout
+                NavigationSplitView {
+                    List(MobileSection.allCases, selection: $selectedSection) { section in
+                        Label(section.rawValue, systemImage: section.symbol)
+                            .tag(section)
+                    }
+                    .navigationTitle("Scientifica")
+                } detail: {
+                    switch selectedSection ?? .library {
+                    case .library: MobileLibraryTab(state: state)
+                    case .prisma: MobilePrismaTab(state: state)
+                    case .notebook: MobileNotebookTab(state: state)
+                    case .toolkit: MobileToolkitTab(state: state)
+                    case .collab: MobileCollabTab(state: state)
+                    }
+                }
+            } else {
+                // Native iPhone reachable TabView layout
+                TabView {
+                    MobileLibraryTab(state: state)
+                        .tabItem { Label("Library", systemImage: "books.vertical") }
 
-                MobilePrismaTab(state: state)
-                    .tabItem { Label("PRISMA", systemImage: "checklist") }
+                    MobilePrismaTab(state: state)
+                        .tabItem { Label("PRISMA", systemImage: "checklist") }
 
-                MobileNotebookTab(state: state)
-                    .tabItem { Label("Notebook", systemImage: "flask") }
+                    MobileNotebookTab(state: state)
+                        .tabItem { Label("Notebook", systemImage: "flask") }
 
-                MobileToolkitTab(state: state)
-                    .tabItem { Label("Toolkit", systemImage: "wrench.and.screwdriver") }
+                    MobileToolkitTab(state: state)
+                        .tabItem { Label("Toolkit", systemImage: "wrench.and.screwdriver") }
 
-                MobileCollabTab(state: state)
-                    .tabItem { Label("Lab Rooms", systemImage: "person.2.wave.2") }
+                    MobileCollabTab(state: state)
+                        .tabItem { Label("Lab Rooms", systemImage: "person.2.wave.2") }
+                }
             }
 
             if let msg = state.statusMessage, !msg.isEmpty {
@@ -110,6 +152,9 @@ struct MobileLibraryTab: View {
 struct MobilePublicationDetailView: View {
     @Bindable var state: MobileAppState
     let publication: Publication
+    @State private var showingPencilSheet = false
+    @State private var ocrSummary: String? = nil
+    @State private var ocrRunning = false
 
     var body: some View {
         ScrollView {
@@ -131,6 +176,46 @@ struct MobilePublicationDetailView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            showingPencilSheet = true
+                        } label: {
+                            Label("Apple Pencil Notes", systemImage: "pencil.tip.crop.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            ocrRunning = true
+                            ocrSummary = nil
+                            Task {
+                                defer { ocrRunning = false }
+                                if let data = try? Data(contentsOf: url) {
+                                    let scanned = NativeOCREngine.detectScannedPages(in: data)
+                                    if scanned.isEmpty {
+                                        ocrSummary = "All pages already have searchable text."
+                                    } else if let res = try? NativeOCREngine.ocrScannedPDF(pdfData: data, pages: Array(scanned.prefix(10))) {
+                                        let chars = res.reduce(0) { $0 + $1.extractedText.count }
+                                        ocrSummary = "Vision OCR indexed \(chars) chars across \(res.count) scanned page(s)."
+                                    } else {
+                                        ocrSummary = "Vision OCR could not process scanned pages."
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(ocrRunning ? "Running OCR…" : "Vision OCR", systemImage: "text.viewfinder")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(ocrRunning)
+                    }
+
+                    if let ocrMsg = ocrSummary {
+                        Text(ocrMsg)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Button {
@@ -182,6 +267,14 @@ struct MobilePublicationDetailView: View {
                 }
             }
             .padding()
+        }
+        .userActivity(ApplePlatformServices.handoffActivityType) { activity in
+            ApplePlatformServices.configureHandoffActivity(activity, for: publication)
+        }
+        .sheet(isPresented: $showingPencilSheet) {
+            MobilePencilScratchpadSheet(title: publication.citekey) {
+                showingPencilSheet = false
+            }
         }
         .navigationTitle(publication.citekey)
         .navigationBarTitleDisplayMode(.inline)
@@ -973,6 +1066,52 @@ private struct AVFoundationQRCameraView: UIViewControllerRepresentable {
             didEmit = true
             session.stopRunning()
             onCodeDetected?(payload)
+        }
+    }
+}
+
+/// Native iOS/iPadOS PencilKit canvas supporting Apple Pencil pressure, tilt & PKToolPicker.
+private struct MobilePencilScratchpadSheet: View {
+    let title: String
+    let onDone: () -> Void
+    @State private var drawing = PKDrawing()
+
+    var body: some View {
+        NavigationStack {
+            PencilKitCanvasRepresentable(drawing: $drawing)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .navigationTitle("Pencil Notes · \(title)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Clear") { drawing = PKDrawing() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", action: onDone)
+                    }
+                }
+        }
+    }
+}
+
+private struct PencilKitCanvasRepresentable: UIViewRepresentable {
+    @Binding var drawing: PKDrawing
+
+    func makeUIView(context: Context) -> PKCanvasView {
+        let canvas = PKCanvasView()
+        canvas.drawingPolicy = .anyInput
+        canvas.backgroundColor = .systemBackground
+        canvas.drawing = drawing
+        let picker = PKToolPicker()
+        picker.setVisible(true, forFirstResponder: canvas)
+        picker.addObserver(canvas)
+        canvas.becomeFirstResponder()
+        return canvas
+    }
+
+    func updateUIView(_ uiView: PKCanvasView, context: Context) {
+        if uiView.drawing.bounds != drawing.bounds && drawing.strokes.isEmpty {
+            uiView.drawing = drawing
         }
     }
 }

@@ -25,6 +25,8 @@ targets:
       - sdk: WebKit.framework
       - sdk: AVFoundation.framework
       - sdk: Vision.framework
+      - sdk: CoreSpotlight.framework
+      - sdk: AppIntents.framework
       - sdk: Security.framework
     postBuildScripts:
       - name: Clean generated bundle metadata
@@ -41,6 +43,8 @@ targets:
         NSPrincipalClass: NSApplication
         NSHighResolutionCapable: true
         ITSAppUsesNonExemptEncryption: false
+        NSUserActivityTypes:
+          - com.aulenor.scientifica.reading
         CFBundleURLTypes:
           - CFBundleURLName: com.aulenor.scientifica.sync
             CFBundleURLSchemes:
@@ -238,8 +242,8 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica
       PRODUCT_NAME: Scientifica
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "7.2.0"
-      CURRENT_PROJECT_VERSION: "9"
+      MARKETING_VERSION: "7.3.0"
+      CURRENT_PROJECT_VERSION: "10"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic
       ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -258,6 +262,9 @@ targets:
       - sdk: PDFKit.framework
       - sdk: AVFoundation.framework
       - sdk: Vision.framework
+      - sdk: CoreSpotlight.framework
+      - sdk: AppIntents.framework
+      - sdk: PencilKit.framework
       - sdk: Security.framework
     info:
       path: Resources/iOS-Info.plist
@@ -270,6 +277,21 @@ targets:
         UISupportsDocumentBrowser: true
         UIFileSharingEnabled: true
         NSCameraUsageDescription: "Scientifica uses the camera solely to scan offline Sync Vault QR codes when pairing your devices."
+        NSUserActivityTypes:
+          - com.aulenor.scientifica.reading
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: com.aulenor.scientifica.shortcut.scanqr
+            UIApplicationShortcutItemTitle: Scan Sync QR
+            UIApplicationShortcutItemIconSymbolName: qrcode.viewfinder
+          - UIApplicationShortcutItemType: com.aulenor.scientifica.shortcut.toolkit
+            UIApplicationShortcutItemTitle: Omni Calculator
+            UIApplicationShortcutItemIconSymbolName: function
+          - UIApplicationShortcutItemType: com.aulenor.scientifica.shortcut.prisma
+            UIApplicationShortcutItemTitle: PRISMA Screening
+            UIApplicationShortcutItemIconSymbolName: checklist
+          - UIApplicationShortcutItemType: com.aulenor.scientifica.shortcut.eln
+            UIApplicationShortcutItemTitle: New Lab Note
+            UIApplicationShortcutItemIconSymbolName: flask
         CFBundleURLTypes:
           - CFBundleURLName: com.aulenor.scientifica.ios.sync
             CFBundleURLSchemes:
@@ -303,8 +325,8 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica.ios
       PRODUCT_NAME: ScientificaMobile
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "7.2.0"
-      CURRENT_PROJECT_VERSION: "9"
+      MARKETING_VERSION: "7.3.0"
+      CURRENT_PROJECT_VERSION: "10"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic
       TARGETED_DEVICE_FAMILY: "1,2"

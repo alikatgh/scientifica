@@ -1,5 +1,24 @@
 # Changelog
 
+## 7.3.0 — 2027-01-02
+
+Deep Platform-Native OS Superpowers Across All 6 Platforms — tapping first-class system capabilities unique to macOS, iOS/iPadOS, Android, Windows, Linux, and the modern Web Platform (`74/74` Web tests, `41/41` Apple SwiftPM tests, `12/12` Collab, `12/12` Gateway, `44/44` Rust Core/CLI tests).
+
+### Highlights
+- **macOS Native Superpowers (`ScientificaApp.swift`, `ApplePlatformServices.swift`, `project.yml`):**
+  - Added a persistent **macOS Menu Bar Companion** (`MenuBarExtra`) for instant DOI/arXiv capture, 500+ offline Omni scientific evaluations, and 1-click clipboard `statcheck` without leaving Safari/Word/Overleaf.
+  - Wired **CoreSpotlight (`CSSearchableIndex`)** system-wide `⌘Space` paper search, **Apple Continuity Handoff (`NSUserActivity`)** between Mac and iPad/iPhone, and native **AppIntents** (`EvaluateScientificQueryIntent`, `AuditManuscriptStatisticsIntent`) for macOS Shortcuts & Siri.
+- **iOS & iPadOS Native Superpowers (`MobileScreens.swift`, `ScientificaMobileApp.swift`, `project.yml`):**
+  - Added adaptive **iPadOS 2-column `NavigationSplitView`** workstation layout (`horizontalSizeClass == .regular`) alongside reachable iPhone `TabView`.
+  - Added native **Apple Pencil / `PencilKit` (`PKCanvasView` + `PKToolPicker`)** pressure- and tilt-sensitive scratchpad notes, 1-tap **Apple Vision OCR** inside paper detail, CoreSpotlight & Handoff continuation, and 4 **Home Screen Quick Actions** (`UIApplicationShortcutItems`: Scan Sync QR, Omni Calculator, PRISMA Screening, New Lab Note).
+- **Android Native Superpowers (`MainActivity.kt`, `AndroidManifest.xml`, `res/xml/shortcuts.xml`):**
+  - Registered Android system-wide **`ACTION_PROCESS_TEXT`** so highlighting any formula, unit conversion, or statistical result in Chrome, Gmail, Slack, or another PDF reader shows **"Scientifica"** directly in Android's floating text-selection toolbar.
+  - Added **`ACTION_SEND` `text/plain`** URL/DOI sharing from Chrome, **adaptive Tablet/Foldable `NavigationRail`** (`screenWidthDp >= 600`), **Material You Dynamic Color** toggle (`Android 12+`), 4 **Launcher App Shortcuts** (`shortcuts.xml`), `resizeableActivity="true"`, and tactile `LocalHapticFeedback`.
+- **Web PWA Platform APIs (`manifest.webmanifest`, `platformApis.ts`, `App.tsx`, `PDFStudioReader.tsx`, `sw.js`):**
+  - Added **Web Share Target** (`share_target`), **PWA App Shortcuts** (`shortcuts`), **`web+scientifica://` protocol handler**, **Screen Wake Lock API** (keeps screen awake in PDF Zen Focus Mode), **Persistent IndexedDB Storage** (`navigator.storage.persist()`), and **OS App Badging API** (`navigator.setAppBadge`) for Reading Queue counts; upgraded Service Worker to `v8`.
+- **Windows & Linux Native Desktop (`packaging/windows/`, `packaging/linux/`):**
+  - Added zero-admin per-user **`install-windows.ps1`** installer + Explorer **"Inspect & Audit in Scientifica CLI"** context menu; added Linux XDG `[Desktop Action]` right-click launcher entries (`StartBridge`, `SyncNow`) + **`systemd --user` `scientifica-bridge.service`** unit for automatic local bridge startup.
+
 ## 7.2.0 — 2027-01-02
 
 Zero-Knowledge E2EE Sync v2, iOS Camera QR Pairing, Local On-Device OCR, Browser Web Clipper (MV3), Cite-While-You-Write (VS Code, Neovim, Overleaf/Google Docs) & Automated GitHub Releases (`181 / 181` verified unit & torture tests across Web, Cloudflare Workers, Apple SwiftPM, and Rust Core/CLI + `4 / 4` extension JS checks).

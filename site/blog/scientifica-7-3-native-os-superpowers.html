@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.3.0: Deep Platform-Native OS Superpowers Across All 6 Platforms — Scientifica</title>
+  <meta name="description" content="Scientifica v7.3.0 unlocks native OS superpowers on every platform: macOS Menu Bar Extra, CoreSpotlight, Continuity Handoff & AppIntents; iPadOS SplitView & PencilKit; Android ACTION_PROCESS_TEXT, Material You, NavigationRail & App Shortcuts; Web Wake Lock, Share Target & App Badging; plus Windows & Linux shell integrations.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.3.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/testers.html">Android Beta</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--muted);margin-bottom:8px;">
+        RELEASE NOTE &middot; 2027-01-02 &middot; v7.3.0
+      </p>
+      <h1>Deep Platform-Native OS Superpowers Across All 6 Platforms</h1>
+      <p class="doc-abstract">
+        Cross-platform parity is only half the story. Scientifica v7.3.0 goes deep into the unique native capabilities of macOS, iOS/iPadOS, Android, Windows, Linux, and the modern Web Platform so every edition feels genuinely built for its operating system.
+      </p>
+
+      <h2>macOS: Menu Bar Quick-Capture, Spotlight, Continuity Handoff &amp; Shortcuts</h2>
+      <ul>
+        <li><strong>Menu Bar Companion (<code>MenuBarExtra</code>):</strong> Paste any DOI/arXiv ID, evaluate 500+ scientific formulas (<code>532nm to eV</code>, <code>MW CuSO4·5H2O</code>), or run <code>statcheck</code> on your clipboard directly from the macOS menu bar without switching windows.</li>
+        <li><strong>CoreSpotlight (<code>&#8984;Space</code>):</strong> Search your papers by title, author, venue, citekey, or DOI straight from macOS Spotlight and jump directly to that paper.</li>
+        <li><strong>Continuity Handoff &amp; AppIntents:</strong> Start reading on Mac and pick up seamlessly on iPad/iPhone via Handoff, or call Scientifica's offline scientific evaluator and <code>statcheck</code> directly from Apple Shortcuts and Siri.</li>
+      </ul>
+
+      <h2>iOS &amp; iPadOS: Adaptive SplitView, Apple Pencil (PencilKit) &amp; Home Screen Quick Actions</h2>
+      <ul>
+        <li><strong>iPadOS 2-Column <code>NavigationSplitView</code>:</strong> Automatically adapts from reachable iPhone bottom tabs to a full 2-column iPad workstation sidebar.</li>
+        <li><strong>Native <code>PencilKit</code> + Apple Vision OCR:</strong> Sketch equations and margin notes with Apple Pencil pressure/tilt via <code>PKToolPicker</code>, and run 1-tap on-device Apple Vision OCR on scanned PDFs.</li>
+        <li><strong>Home Screen Quick Actions:</strong> Long-press the app icon to jump straight to <em>Scan Sync QR</em>, <em>Omni Calculator</em>, <em>PRISMA Screening</em>, or <em>New Lab Note</em>.</li>
+      </ul>
+
+      <h2>Android: System Text-Selection Toolbar, Material You, Tablet NavigationRail &amp; Shortcuts</h2>
+      <ul>
+        <li><strong>System-Wide <code>ACTION_PROCESS_TEXT</code>:</strong> Highlight any formula, unit conversion, or statistical claim inside Chrome, Gmail, Slack, or another PDF viewer and tap <strong>Scientifica</strong> in Android's native text-selection toolbar to evaluate it instantly.</li>
+        <li><strong>Share Sheet URL/DOI Capture:</strong> Tap <em>Share &rarr; Scientifica</em> from Chrome, arXiv, or PubMed to clip directly into your Android library.</li>
+        <li><strong>Adaptive Tablet/Foldable <code>NavigationRail</code> &amp; Material You:</strong> Automatically switches to a Material 3 <code>NavigationRail</code> on wide screens, adds opt-in Material You wallpaper color harmony (Android 12+), tactile haptics, and 4 Launcher App Shortcuts.</li>
+      </ul>
+
+      <h2>Web PWA, Windows &amp; Linux Native Shell Integrations</h2>
+      <ul>
+        <li><strong>Web Platform APIs:</strong> Screen <strong>Wake Lock</strong> keeps your display awake during PDF Zen Focus Mode (<code>Shift+F</code>); <strong>Persistent Storage</strong> protects local IndexedDB PDFs from eviction; <strong>App Badging</strong> shows your Reading Queue count on installed PWA icons; plus <strong>Web Share Target</strong>, <strong>PWA App Shortcuts</strong>, and <code>web+scientifica://</code> protocol handling.</li>
+        <li><strong>Windows:</strong> Zero-admin per-user <code>install-windows.ps1</code> installer + Windows Explorer right-click <em>Inspect &amp; Audit in Scientifica CLI</em> context menu.</li>
+        <li><strong>Linux:</strong> XDG <code>[Desktop Action]</code> right-click dock actions (<em>Start Local Citation Bridge</em>, <em>Sync Cross-Device Vault</em>) + ready-to-enable <code>systemd --user</code> <code>scientifica-bridge.service</code>.</li>
+      </ul>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Open Scientifica v7.3.0 Web Workbench &rarr;</a> &middot;
+        <a href="/testers.html">Join Android Closed Beta</a> &middot;
+        <a href="https://github.com/alikatgh/scientifica/releases">Download Native Desktop Releases</a>
+      </p>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v7.3.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+      <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+      <a href="/changelog.html">Changelog</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var t = document.getElementById("themeToggle");
+      if (t) t.addEventListener("click", function () {
+        var d = document.documentElement.getAttribute("data-theme") === "dark";
+        if (d) { document.documentElement.removeAttribute("data-theme"); try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {} }
+        else { document.documentElement.setAttribute("data-theme", "dark"); try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {} }
+      });
+    })();
+  </script>
+</body>
+</html>
