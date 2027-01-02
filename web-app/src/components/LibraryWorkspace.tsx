@@ -2021,7 +2021,7 @@ export function LibraryWorkspace({
                       </th>
                     )}
                     {visibleCols.pdf && (
-                      <th className="w-[82px] px-2 py-2 font-semibold">
+                      <th className="w-[88px] px-2 py-2 font-semibold">
                         <SortableHeader label="PDF" active={sortCol === "pdf"} dir={sortDir} onClick={() => toggleColumnSort("pdf")} />
                       </th>
                     )}
@@ -2241,10 +2241,10 @@ export function LibraryWorkspace({
                               <button
                                 type="button"
                                 onClick={() => void fetchSingleMissingPdfForPub(p, true)}
-                                className="inline-flex h-5 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                                className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
                                 title="Auto-fetch Open-Access PDF or open Built-in Browser (f)"
                               >
-                                <Download className="h-2.5 w-2.5" />
+                                <Download className="h-2.5 w-2.5 shrink-0" />
                                 <span>Get PDF</span>
                               </button>
                             )}
