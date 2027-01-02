@@ -30,6 +30,7 @@ import {
   Cloud,
   Download,
   Keyboard,
+  Network,
   WifiOff,
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
@@ -65,6 +66,9 @@ const ScientificToolkit = lazy(() =>
 );
 const ScholarlyToolsStudio = lazy(() =>
   import("./components/ScholarlyParityPanels").then(m => ({ default: m.ScholarlyToolsStudio }))
+);
+const CitationKnowledgeGraph = lazy(() =>
+  import("./components/CitationKnowledgeGraph").then(m => ({ default: m.CitationKnowledgeGraph }))
 );
 import { formatCitation, parseBibTeX, parseCSLJSON, parseRIS } from "./engines/parityEngines";
 import {
@@ -129,6 +133,7 @@ type NavDest =
   | "all"
   | "favorites"
   | "queue"
+  | "graph"
   | "prisma"
   | "eln"
   | "stats"
@@ -977,6 +982,7 @@ export default function App() {
       all: "Library / All Papers",
       favorites: "Library / Favorites",
       queue: "Library / Reading Queue",
+      graph: "Library / Obsidian Knowledge Graph",
       prisma: "Studio / PRISMA 2020 Review",
       eln: "Studio / Lab Notebook (SHA-256)",
       stats: "Studio / Biostatistics & Forest Plots",
@@ -1031,6 +1037,13 @@ export default function App() {
           count={publications.filter(p => p.inReadingQueue).length}
           active={dest === "queue"}
           onClick={() => selectDestination("queue")}
+        />
+        <SideItem
+          icon={<Network className="h-3.5 w-3.5 text-[#7a3ff2] dark:text-[#a580ff]" />}
+          label="Knowledge Graph"
+          count={publications.length}
+          active={dest === "graph"}
+          onClick={() => selectDestination("graph")}
         />
 
         {/* Collections */}
@@ -1289,7 +1302,7 @@ export default function App() {
               S
             </span>
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.4.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.5.0</span>
           </a>
           {!isOnline && (
             <span
@@ -1341,8 +1354,21 @@ export default function App() {
             }`}
             title="Search OpenAlex, Crossref, arXiv & PubMed"
           >
-            <Globe className="h-3.5 w-3.5 text-[var(--muted)]" />
+            <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span>Find Papers</span>
+          </button>
+          <button
+            onClick={() => selectDestination("graph")}
+            aria-current={dest === "graph" ? "page" : undefined}
+            className={`relative hidden h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors md:inline-flex ${
+              dest === "graph"
+                ? "bg-[#7a3ff2]/12 text-[#682bd7] dark:bg-[#a580ff]/18 dark:text-[#c7b0ff] after:absolute after:-bottom-[8px] after:inset-x-1.5 after:h-[2px] after:rounded-full after:bg-[#7a3ff2]"
+                : "text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            }`}
+            title="Interactive Obsidian-style Knowledge & Citation Graph across your entire library"
+          >
+            <Network className="h-3.5 w-3.5 text-[#7a3ff2] dark:text-[#a580ff]" />
+            <span>Graph</span>
           </button>
           <button
             onClick={() => universalFileInputRef.current?.click()}
@@ -1984,6 +2010,20 @@ export default function App() {
                   });
                 }
                 notify("Merged validated .scientifica-pack into local workspace.");
+              }}
+              onToast={notify}
+            />
+          )}
+          {dest === "graph" && (
+            <CitationKnowledgeGraph
+              mode="library"
+              focalPublication={publications.find(p => p.id === selectedPubID)}
+              allPublications={publications}
+              onOpenPublicationPDF={pubId => {
+                setSelectedPubID(pubId);
+                setActiveSciFileID(null);
+                setDest("all");
+                setOpenPdfNonce(n => n + 1);
               }}
               onToast={notify}
             />

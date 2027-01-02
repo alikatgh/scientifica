@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.4.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.5.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-5-0">v7.5.0</a> &middot;
         <a href="#v7-4-0">v7.4.0</a> &middot;
         <a href="#v7-3-0">v7.3.0</a> &middot;
         <a href="#v7-2-0">v7.2.0</a> &middot;
@@ -86,6 +87,19 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-5-0">
+          <div class="entry-meta">
+            <strong>v7.5.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Obsidian-Style Citation Graph &amp; Calm Color-Coded PDF Toolbar &middot; <a href="/blog/scientifica-7-5-obsidian-citation-graph-and-calm-toolbar.html">Release Post &rarr;</a></span>
+          </div>
+          <ul>
+            <li><strong>Prominent 1-Click <code>Refs &amp; Graph (N)</code> Action:</strong> Surfaced Scientifica&rsquo;s Day-1 Zotero workflow directly on the PDF Reader toolbar and in the top bar/sidebar (<code>Knowledge Graph</code>).</li>
+            <li><strong>Interactive Obsidian-Style Force-Directed Graph:</strong> 60fps HTML5 Canvas physics with pan/zoom, draggable pinned nodes, hover neighborhood spotlight, search filter, OpenAlex <code>+ Cited By</code> expansion, and 1-click Obsidian <code>[[wikilink]]</code> Markdown export.</li>
+            <li><strong>Full Title + DOI Reference Resolution:</strong> Clicking <code>Get All Mentioned Articles</code> now resolves citations even when no DOI or arXiv ID is printed in the PDF (via paced OpenAlex title+year verification), links every paper via <code>relatedIDs</code>, and saves legal Open Access PDFs locally.</li>
+            <li><strong>Color-Coded Adobe Acrobat Pro Tools:</strong> Grouped PDF Pro tools into 4 visually distinct color pillars (<code>Pages</code> Red, <code>Sign &amp; Protect</code> Blue, <code>Inspect</code> Purple, <code>Export</code> Green) and added a direct 1-click <code>AI</code> toggle on the reader toolbar.</li>
+          </ul>
+        </li>
         <li class="entry-item" id="v7-4-0">
           <div class="entry-meta">
             <strong>v7.4.0</strong>

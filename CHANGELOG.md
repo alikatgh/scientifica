@@ -1,5 +1,20 @@
 # Changelog
 
+## 7.5.0 — 2027-01-02
+
+Interactive Obsidian-Style Citation Knowledge Graph, 1-Click "Get All Mentioned Articles" (Full Day-1 Zotero Parity) & Color-Coded Calm PDF Toolbar — putting reference discovery and graph synthesis front and center while removing visual toolbar clutter.
+
+### Highlights
+- **Interactive Obsidian-Style Citation Knowledge Graph (`web-app/src/components/CitationKnowledgeGraph.tsx`, `PDFStudioReader.tsx`, `App.tsx`):**
+  - Added a 60fps HTML5 HiDPI Canvas force-directed Citation & Knowledge Graph (zero heavy dependencies) featuring velocity-Verlet physics, drag-to-pin nodes, canvas pan/zoom, hover neighborhood spotlighting, live search filtering, physics controls, and 1-click **Obsidian `[[wikilink]]` Markdown export**.
+  - Accessible in **one click** directly from any open PDF via the prominent **`Refs & Graph (N)`** toolbar button AND from the top header / sidebar (`Graph` / `Knowledge Graph`) across the entire library.
+- **Full Day-1 Zotero Parity for "Get All Mentioned Articles & PDFs" (`PDFStudioReader.tsx`):**
+  - Upgraded the PDF reference tracer so it resolves **all** articles mentioned in the bibliography — including title/author/year citations without printed DOIs or arXiv IDs — via paced OpenAlex matching (≤3 concurrent requests, title-overlap safety verification), links every retrieved paper to the citing source via `relatedIDs` and `cited-by:<citekey>`, saves legal Open Access PDFs locally, and turns graph nodes from Spectrum Blue to Spectrum Green live in real time.
+- **Color-Coded Calm PDF Studio Toolbar (`PDFStudioReader.tsx`):**
+  - Eliminated monochrome tool fatigue by giving every primary landmark a distinct Adobe Spectrum 2 semantic accent (`Refs & Graph` in Spectrum Purple + Acrobat Red count pill, `Annotate` in Spectrum Blue, direct 1-click `AI` toggle in Spectrum Orange, and color-coded `Pages` / `Sign & Protect` / `Inspect` / `Export` clusters inside the collapsible Acrobat Tools Ribbon).
+- **Cross-Platform Parity (`CitationGraphView.swift`, `NativePdfReaderScreen.kt`, `crates/scientifica-desktop/src/app.rs`):**
+  - Upgraded macOS `CitationGraphView` with Acrobat Red / Spectrum Green / Spectrum Blue / Spectrum Purple semantic node colors, zoom/pan gestures, and a direct `Get All Ref PDFs` button; upgraded Android PDF Pro tools to export Obsidian `[[wikilink]]` Markdown + BibTeX graphs; promoted `Refs & Graph` in GPUI Desktop.
+
 ## 7.4.0 — 2027-01-02
 
 Unified Adobe Spectrum 2 + Acrobat Pro Color System Across All 6 Platforms — replacing fragmented cream, navy, and teal palettes with one WCAG AA/AAA-verified neutral gray, Adobe Spectrum Blue, and Acrobat Red design token system across Web PWA, Portal, Web Clipper, macOS, iOS/iPadOS, Android, Windows, and Linux.

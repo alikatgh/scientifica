@@ -13,6 +13,7 @@ import {
 } from "../services/sync";
 import { detectScannedPages } from "../components/pdf/pdfOcrEngine";
 import { parseWebShareTargetParams } from "../services/platformApis";
+import { buildObsidianMarkdownExport } from "../components/CitationKnowledgeGraph";
 
 function makeSnap(pubs: Array<{ id: string; title: string; doi?: string; tags?: string[]; updatedAt?: string }>, deletedPubs: Record<string, string> = {}): SyncWorkspaceSnapshotV1 {
   return {
@@ -134,5 +135,37 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
     expect(shared?.arxivID).toBe("1706.03762");
     expect(shared?.url).toBe("https://arxiv.org/abs/1706.03762");
     expect(parseWebShareTargetParams("")).toBeNull();
+  });
+
+  it("exports Obsidian-compatible [[wikilink]] citation graph Markdown", () => {
+    const md = buildObsidianMarkdownExport(
+      [
+        {
+          id: "pub:1",
+          label: "Vaswani 2017",
+          title: "Attention Is All You Need",
+          authors: "Vaswani et al.",
+          year: 2017,
+          kind: "focal",
+          hasLocalPDF: true,
+          degree: 1,
+        },
+        {
+          id: "ref:25",
+          label: "[25] Marcus 1993",
+          title: "Building a Large Annotated Corpus of English: The Penn Treebank",
+          authors: "Marcus",
+          year: "1993",
+          doi: "10.3115/1075671.1075742",
+          kind: "cited_ref",
+          degree: 1,
+        },
+      ],
+      [{ source: "pub:1", target: "ref:25", kind: "cites" }],
+      "Attention Is All You Need"
+    );
+    expect(md).toContain("[[Attention Is All You Need]]");
+    expect(md).toContain("[[Building a Large Annotated Corpus of English The Penn Treebank]]");
+    expect(md).toContain("10.3115/1075671.1075742");
   });
 });

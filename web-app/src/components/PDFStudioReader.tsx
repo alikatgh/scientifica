@@ -43,6 +43,7 @@ import {
   Moon,
   MoreHorizontal,
   MousePointer2,
+  Network,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
@@ -83,6 +84,8 @@ import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngi
 import {
   downloadOpenAccessPDF,
   formatByteSize,
+  searchResultToPublication,
+  searchScientificLiterature,
   type AIStagedContextItem,
   type PDFDownloadProgress,
 } from "../services/network";
@@ -122,6 +125,9 @@ const PDFOrganizeModal = lazy(() =>
 );
 const PDFSignatureModal = lazy(() =>
   import("./pdf/PDFSignatureModal").then(m => ({ default: m.PDFSignatureModal }))
+);
+const CitationKnowledgeGraph = lazy(() =>
+  import("./CitationKnowledgeGraph").then(m => ({ default: m.CitationKnowledgeGraph }))
 );
 import type { PageOperation } from "./pdf/pdfExporter";
 import {
@@ -492,6 +498,7 @@ export function PDFStudioReader({
   const [docToolsTab, setDocToolsTab] = useState<DocumentToolTab | null>(null);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [graphModalOpen, setGraphModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [snippedFigure, setSnippedFigure] = useState<SnippedFigurePayload | null>(null);
   const [extractedTableModal, setExtractedTableModal] = useState<{ page: number; table: ExtractedTable } | null>(null);
@@ -1950,7 +1957,7 @@ export function PDFStudioReader({
     async (r: (typeof parsedBibRefs)[number]): Promise<"ready" | "needs_copy" | "error"> => {
       setRefTraceStatus(prev => ({
         ...prev,
-        [r.id]: { state: "checking", detail: "Finding public PDF…" },
+        [r.id]: { state: "checking", detail: "Resolving article & public PDF…" },
       }));
       const existing = allPublications.find(
         p =>
@@ -1964,26 +1971,85 @@ export function PDFStudioReader({
         }));
         return "ready";
       }
-      if (!r.doi && !r.arxiv) {
+
+      let resolvedDoi = r.doi;
+      let resolvedArxiv = r.arxiv;
+      let resolvedOpenAccessUrl: string | undefined;
+      let resolvedPub: Publication = existing ?? parsedRefToPublication(r, publication.citekey);
+
+      // Day-1 Zotero parity: when a PDF citation lacks a printed DOI/arXiv ID, resolve it via OpenAlex title+author+year search
+      if (!resolvedDoi && !resolvedArxiv) {
+        try {
+          const query = [r.titleGuess, r.firstAuthorSurname, r.year].filter(Boolean).join(" ").trim();
+          if (query.length >= 6) {
+            const hits = await searchScientificLiterature({ query, source: "openalex" });
+            const stop = new Set(["the", "and", "for", "with", "from", "that", "this", "using", "based", "into", "over"]);
+            const wantTokens = r.titleGuess
+              .toLowerCase()
+              .replace(/[^a-z0-9\s]/g, " ")
+              .split(/\s+/)
+              .filter(t => t.length >= 3 && !stop.has(t));
+            const best = hits.find(h => {
+              if (r.year && h.year && Math.abs(h.year - Number(r.year)) > 2) return false;
+              const got = new Set(
+                h.title
+                  .toLowerCase()
+                  .replace(/[^a-z0-9\s]/g, " ")
+                  .split(/\s+/)
+                  .filter(t => t.length >= 3)
+              );
+              if (wantTokens.length === 0) return false;
+              const overlap = wantTokens.filter(t => got.has(t)).length / wantTokens.length;
+              return overlap >= 0.45;
+            });
+            if (best) {
+              resolvedDoi = best.doi ?? resolvedDoi;
+              resolvedArxiv = best.arxivID ?? resolvedArxiv;
+              resolvedOpenAccessUrl = best.pdfUrl;
+              if (!existing) {
+                resolvedPub = {
+                  ...searchResultToPublication(best),
+                  tags: Array.from(new Set(["traced-reference", `cited-by:${publication.citekey}`])),
+                  relatedIDs: [publication.id],
+                };
+              }
+            }
+          }
+        } catch {
+          // Non-fatal: continue with extracted citation metadata
+        }
+      }
+
+      const linkedPub: Publication = {
+        ...resolvedPub,
+        doi: resolvedPub.doi || resolvedDoi,
+        tags: Array.from(new Set([...resolvedPub.tags, "traced-reference", `cited-by:${publication.citekey}`])),
+        relatedIDs: Array.from(new Set([...(resolvedPub.relatedIDs ?? []), publication.id])),
+      };
+
+      if (!resolvedDoi && !resolvedArxiv && !resolvedOpenAccessUrl) {
+        if (!existing && onImportPublication) onImportPublication(linkedPub);
         setRefTraceStatus(prev => ({
           ...prev,
-          [r.id]: { state: "needs_copy", detail: "No DOI/arXiv in citation — use Find copies" },
+          [r.id]: {
+            state: "needs_copy",
+            detail: "Metadata linked — no public OA PDF URL found",
+            pubId: linkedPub.id,
+          },
         }));
         return "needs_copy";
       }
+
       try {
-        const pub = existing ?? parsedRefToPublication(r, publication.citekey);
         const { file, sourceUrl } = await downloadOpenAccessPDF({
-          title: pub.title,
-          citekey: pub.citekey,
-          doi: r.doi,
-          arxivID: r.arxiv,
+          title: linkedPub.title,
+          citekey: linkedPub.citekey,
+          doi: resolvedDoi,
+          arxivID: resolvedArxiv,
+          pdfUrl: resolvedOpenAccessUrl,
         });
         if (onAddAndAttachRefPDF) {
-          await onAddAndAttachRefPDF(
-            { ...pub, tags: Array.from(new Set([...pub.tags, "traced-reference", `cited-by:${publication.citekey}`])) },
-            file
-          );
+          await onAddAndAttachRefPDF(linkedPub, file);
         }
         const host = (() => {
           try {
@@ -1994,46 +2060,76 @@ export function PDFStudioReader({
         })();
         setRefTraceStatus(prev => ({
           ...prev,
-          [r.id]: { state: "ready", detail: `Saved ${formatByteSize(file.size)} from ${host}`, pubId: pub.id },
+          [r.id]: { state: "ready", detail: `Saved ${formatByteSize(file.size)} from ${host}`, pubId: linkedPub.id },
         }));
         return "ready";
       } catch {
+        if (!existing && onImportPublication) onImportPublication(linkedPub);
         setRefTraceStatus(prev => ({
           ...prev,
-          [r.id]: { state: "needs_copy", detail: "No public OA PDF — publisher gated or search copies" },
+          [r.id]: {
+            state: "needs_copy",
+            detail: resolvedDoi ? `Linked (${resolvedDoi}) — publisher-gated PDF` : "Metadata linked — no open PDF copy",
+            pubId: linkedPub.id,
+          },
         }));
         return "needs_copy";
       }
     },
-    [allPublications, onAddAndAttachRefPDF, publication.citekey]
+    [allPublications, onAddAndAttachRefPDF, onImportPublication, publication.citekey, publication.id]
   );
+
+  const importAllParsedReferences = useCallback(() => {
+    if (!onImportPublication || parsedBibRefs.length === 0) return;
+    const existingDois = new Set(allPublications.map(p => p.doi?.toLowerCase()).filter(Boolean));
+    const existingTitles = new Set(allPublications.map(p => p.title.trim().toLowerCase()));
+    let added = 0;
+    for (const r of parsedBibRefs.slice(0, 60)) {
+      if (r.doi && existingDois.has(r.doi.toLowerCase())) continue;
+      if (existingTitles.has(r.titleGuess.trim().toLowerCase())) continue;
+      const base = parsedRefToPublication(r, publication.citekey);
+      onImportPublication({
+        ...base,
+        tags: Array.from(new Set([...base.tags, "traced-reference", `cited-by:${publication.citekey}`])),
+        relatedIDs: [publication.id],
+      });
+      if (r.doi) existingDois.add(r.doi.toLowerCase());
+      existingTitles.add(r.titleGuess.trim().toLowerCase());
+      added++;
+    }
+    onToast(
+      added > 0
+        ? `Linked ${added} cited article(s) from this PDF into your library & Knowledge Graph.`
+        : "All extracted references are already linked in your library."
+    );
+  }, [allPublications, onImportPublication, onToast, parsedBibRefs, publication.citekey, publication.id]);
 
   const traceAllReferencePdfs = useCallback(async () => {
     if (tracingAllRefs || parsedBibRefs.length === 0) return;
-    const candidates = parsedBibRefs.filter(r => r.doi || r.arxiv).slice(0, 30);
-    if (candidates.length === 0) {
-      onToast("No DOIs or arXiv IDs detected in extracted references — use Find copies on individual rows.");
-      return;
-    }
+    // Prioritize references with DOI/arXiv first, then resolve title-only citations via OpenAlex (up to 45 per batch)
+    const sorted = [
+      ...parsedBibRefs.filter(r => r.doi || r.arxiv),
+      ...parsedBibRefs.filter(r => !r.doi && !r.arxiv),
+    ].slice(0, 45);
     setTracingAllRefs(true);
     let checked = 0;
     let ready = 0;
-    setTraceProgress({ checked: 0, total: candidates.length, ready: 0 });
+    setTraceProgress({ checked: 0, total: sorted.length, ready: 0 });
     // Paced concurrency (<= 3 concurrent requests, matching Day-1 Zotero core.mjs fairness rule)
     let cursor = 0;
     const worker = async () => {
-      while (cursor < candidates.length) {
+      while (cursor < sorted.length) {
         const idx = cursor++;
-        const r = candidates[idx]!;
+        const r = sorted[idx]!;
         const outcome = await fetchSingleRefPdf(r);
         checked++;
         if (outcome === "ready") ready++;
-        setTraceProgress({ checked, total: candidates.length, ready });
+        setTraceProgress({ checked, total: sorted.length, ready });
       }
     };
     await Promise.all([worker(), worker(), worker()]);
     setTracingAllRefs(false);
-    onToast(`Traced ${checked} references: ${ready} public PDF(s) saved locally.`);
+    onToast(`Resolved ${checked} cited article(s): ${ready} public PDF(s) saved & linked into Citation Graph.`);
   }, [fetchSingleRefPdf, onToast, parsedBibRefs, tracingAllRefs]);
   const detectedHeadings = useMemo(() => autoDetectPdfHeadings(extractedPages), [extractedPages]);
   const docStats = useMemo(
@@ -2682,42 +2778,87 @@ export function PDFStudioReader({
           )}
         </div>
 
-        {/* Right: 3-Tier Reader Actions (Markup | Document Tools | Search & Inspector) */}
+        {/* Right: Color-Coded Calm Actions (Refs & Graph | Annotate | AI | Tools | Search & Panel) */}
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => setMarkupBarOpen(v => !v)}
+            onClick={() => setGraphModalOpen(true)}
             disabled={!pdfDoc}
-            title="Toggle Acrobat Markup Bar (Highlight, Ink Pen, Box, Sticky Note, Text, Eraser, Export Annotated PDF)"
-            aria-label="Toggle PDF Markup Tools"
-            className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border px-2 text-[12px] font-medium transition-colors disabled:opacity-35 ${
-              markupBarOpen || (tool !== "select" && tool !== "hand")
-                ? "border-[var(--accent)]/30 bg-[var(--accent-subtle)] text-[var(--accent)]"
-                : "border-transparent text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+            title="Get All Articles Mentioned in This PDF & Open Interactive Obsidian-Style Citation Graph"
+            aria-label="Open Citation Graph and Trace References"
+            className={`inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-[12px] font-semibold transition-colors disabled:opacity-35 ${
+              graphModalOpen
+                ? "border-[#7a3ff2] bg-[#7a3ff2] text-white dark:border-[#a580ff] dark:bg-[#7a3ff2]"
+                : "border-[#7a3ff2]/35 bg-[#7a3ff2]/10 text-[#682bd7] hover:bg-[#7a3ff2]/18 dark:border-[#a580ff]/40 dark:bg-[#a580ff]/15 dark:text-[#c7b0ff]"
             }`}
           >
-            <PenTool className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden md:inline">Annotate</span>
-            {annotations.length > 0 && (
-              <span className="rounded-[2px] bg-[var(--surface-alt)] px-1 py-px font-mono text-[10px] leading-none tabular-nums text-[var(--ink-2)]">
-                {annotations.length}
+            <Network className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Refs &amp; Graph</span>
+            {parsedBibRefs.length > 0 && (
+              <span className="rounded-[3px] bg-[#eb1000] px-1 py-px font-mono text-[10px] leading-none tabular-nums text-white">
+                {parsedBibRefs.length}
               </span>
             )}
           </button>
 
           <button
             type="button"
+            onClick={() => setMarkupBarOpen(v => !v)}
+            disabled={!pdfDoc}
+            title="Toggle Acrobat Markup Bar (Highlight, Ink Pen, Box, Sticky Note, Text, Eraser, Export Annotated PDF)"
+            aria-label="Toggle PDF Markup Tools"
+            className={`inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-[12px] font-medium transition-colors disabled:opacity-35 ${
+              markupBarOpen || (tool !== "select" && tool !== "hand")
+                ? "border-[var(--accent)]/40 bg-[var(--accent-subtle)] text-[var(--accent)]"
+                : "border-transparent text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+            }`}
+          >
+            <PenTool className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            <span className="hidden md:inline">Annotate</span>
+            {annotations.length > 0 && (
+              <span className="rounded-[2px] bg-[var(--accent-subtle)] px-1 py-px font-mono text-[10px] leading-none tabular-nums text-[var(--accent)]">
+                {annotations.length}
+              </span>
+            )}
+          </button>
+
+          {aiChatNode && (
+            <button
+              type="button"
+              onClick={() => {
+                if (drawerOpen && drawerTab === "ai") {
+                  setDrawerOpen(false);
+                } else {
+                  setDrawerTab("ai");
+                  setDrawerOpen(true);
+                }
+              }}
+              title="Talk to Paper (Explicit-Ask Grounded AI Assistant)"
+              aria-label="Toggle AI Assistant"
+              className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[12px] font-medium transition-colors ${
+                drawerOpen && drawerTab === "ai"
+                  ? "border-[var(--accent)]/40 bg-[var(--accent-subtle)] text-[var(--accent)]"
+                  : "border-transparent text-[var(--ink-2)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#ae5900] dark:text-[#f29423]" />
+              <span className="hidden lg:inline">AI</span>
+            </button>
+          )}
+
+          <button
+            type="button"
             onClick={() => setAcrobatToolsOpen(v => !v)}
             disabled={!pdfDoc}
-            title="Document Tools Ribbon (Organize, Split, Watermark, Bates, Crop, Forms, Sign, Redact, Preflight, Compare, Export)"
+            title="Acrobat Pro PDF Tools (Pages, Sign & Protect, Inspect & OCR, Export)"
             aria-label="Toggle Document PDF Tools"
-            className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border px-2 text-[12px] font-medium transition-colors disabled:opacity-35 ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-[12px] font-medium transition-colors disabled:opacity-35 ${
               acrobatToolsOpen
                 ? "border-[var(--border-strong)] bg-[var(--surface-alt)] text-[var(--ink)]"
                 : "border-transparent text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--pdf-red)]" />
             <span className="hidden xl:inline">Tools</span>
           </button>
 
@@ -2948,20 +3089,23 @@ export function PDFStudioReader({
       )}
 
       {/* ================================================================= */}
-      {/* Collapsible Adobe Acrobat Pro Tools Ribbon (3 semantic clusters)  */}
+      {/* Collapsible Color-Coded Adobe Acrobat Pro Tools Ribbon            */}
       {/* ================================================================= */}
       {acrobatToolsOpen && pdfDoc && (
         <div
           aria-label="Acrobat Pro Tools Ribbon"
-          className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)]/55 px-3 py-1 text-[11px]"
+          className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1.5 text-[11px]"
         >
+          <span className="mr-0.5 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-[var(--pdf-red)]">
+            Pages
+          </span>
           {(
             [
-              { label: "Organize", icon: <Layers className="h-3 w-3" />, onClick: () => setOrganizeOpen(true) },
-              { label: "Watermark", icon: <Stamp className="h-3 w-3" />, onClick: () => setDocToolsTab("watermark") },
-              { label: "Bates", icon: <FileText className="h-3 w-3" />, onClick: () => setDocToolsTab("bates") },
-              { label: "Crop", icon: <Maximize2 className="h-3 w-3" />, onClick: () => setDocToolsTab("crop") },
-              { label: "Images→PDF", icon: <FileDown className="h-3 w-3" />, onClick: () => setDocToolsTab("export") },
+              { label: "Organize", icon: <Layers className="h-3 w-3 text-[var(--pdf-red)]" />, onClick: () => setOrganizeOpen(true) },
+              { label: "Watermark", icon: <Stamp className="h-3 w-3 text-[var(--pdf-red)]" />, onClick: () => setDocToolsTab("watermark") },
+              { label: "Bates", icon: <FileText className="h-3 w-3 text-[var(--pdf-red)]" />, onClick: () => setDocToolsTab("bates") },
+              { label: "Crop", icon: <Maximize2 className="h-3 w-3 text-[var(--pdf-red)]" />, onClick: () => setDocToolsTab("crop") },
+              { label: "Images→PDF", icon: <FileDown className="h-3 w-3 text-[var(--pdf-red)]" />, onClick: () => setDocToolsTab("export") },
             ] as Array<{ label: string; icon: ReactNode; onClick: () => void }>
           ).map(item => (
             <button
@@ -2974,17 +3118,38 @@ export function PDFStudioReader({
               <span>{item.label}</span>
             </button>
           ))}
-          <span className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border)]" aria-hidden="true" />
+          <span className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-strong)]" aria-hidden="true" />
+          <span className="mr-0.5 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-[var(--accent)]">
+            Sign &amp; Protect
+          </span>
           {(
             [
-              { label: "Fill & Sign", icon: <PenLine className="h-3 w-3" />, onClick: () => setSignatureModalOpen(true) },
-              { label: "Forms", icon: <SlidersHorizontal className="h-3 w-3" />, onClick: () => setDocToolsTab("forms") },
-              { label: "Redact", icon: <EyeOff className="h-3 w-3" />, onClick: () => { setTool("redact"); setMarkupBarOpen(true); } },
-              { label: "Blind Clean", icon: <ShieldAlert className="h-3 w-3" />, onClick: () => setDocToolsTab("metadata") },
-              { label: "Preflight", icon: <Check className="h-3 w-3" />, onClick: () => setDocToolsTab("preflight") },
+              { label: "Fill & Sign", icon: <PenLine className="h-3 w-3 text-[var(--accent)]" />, onClick: () => setSignatureModalOpen(true) },
+              { label: "Forms", icon: <SlidersHorizontal className="h-3 w-3 text-[var(--accent)]" />, onClick: () => setDocToolsTab("forms") },
+              { label: "Redact", icon: <EyeOff className="h-3 w-3 text-[var(--danger)]" />, onClick: () => { setTool("redact"); setMarkupBarOpen(true); } },
+              { label: "Blind Clean", icon: <ShieldAlert className="h-3 w-3 text-[var(--accent)]" />, onClick: () => setDocToolsTab("metadata") },
+            ] as Array<{ label: string; icon: ReactNode; onClick: () => void }>
+          ).map(item => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <span className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-strong)]" aria-hidden="true" />
+          <span className="mr-0.5 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-[#7a3ff2] dark:text-[#a580ff]">
+            Inspect
+          </span>
+          {(
+            [
+              { label: "Preflight", icon: <Check className="h-3 w-3 text-[#7a3ff2] dark:text-[#a580ff]" />, onClick: () => setDocToolsTab("preflight") },
               {
                 label: "Local OCR",
-                icon: <ScanText className="h-3 w-3" />,
+                icon: <ScanText className="h-3 w-3 text-[#7a3ff2] dark:text-[#a580ff]" />,
                 onClick: async () => {
                   if (!pdfDoc) return;
                   const { detectScannedPages, isBrowserTextDetectorAvailable, runLocalBrowserOcrOnPages } = await import("./pdf/pdfOcrEngine");
@@ -3014,7 +3179,7 @@ export function PDFStudioReader({
                   onToast(`Local OCR indexed ${chars.toLocaleString()} chars across ${ocrOut.length} page(s) into offline full-text search.`);
                 },
               },
-              { label: "Compare", icon: <GitCompare className="h-3 w-3" />, onClick: () => setDiffModalOpen(true) },
+              { label: "Compare", icon: <GitCompare className="h-3 w-3 text-[#7a3ff2] dark:text-[#a580ff]" />, onClick: () => setDiffModalOpen(true) },
             ] as Array<{ label: string; icon: ReactNode; onClick: () => void }>
           ).map(item => (
             <button
@@ -3027,12 +3192,12 @@ export function PDFStudioReader({
               <span>{item.label}</span>
             </button>
           ))}
-          <span className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border)]" aria-hidden="true" />
+          <span className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-strong)]" aria-hidden="true" />
           <div className="inline-flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={handleExportAnnotatedPdf}
-              className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent-subtle)] px-2 font-mono text-[10.5px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
+              className="inline-flex h-6 items-center gap-1 rounded bg-[var(--ok-subtle)] px-2 font-mono text-[10.5px] font-semibold text-[var(--ok)] transition-colors hover:bg-[var(--ok)] hover:text-white"
             >
               <FileDown className="h-3 w-3" />
               <span>Burn .pdf</span>
@@ -4231,6 +4396,14 @@ export function PDFStudioReader({
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setGraphModalOpen(true)}
+                      className="inline-flex items-center gap-1 rounded border border-[#7a3ff2]/40 bg-[#7a3ff2]/12 px-2 py-0.5 font-semibold text-[#682bd7] hover:bg-[#7a3ff2]/20 dark:border-[#a580ff]/40 dark:text-[#c7b0ff]"
+                    >
+                      <Network className="h-3 w-3" />
+                      <span>Obsidian Graph</span>
+                    </button>
                     {onAddAndAttachRefPDF && (
                       <button
                         type="button"
@@ -4239,7 +4412,7 @@ export function PDFStudioReader({
                         className="inline-flex items-center gap-1 rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-45"
                       >
                         {tracingAllRefs ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-                        <span>{tracingAllRefs ? `Tracing ${traceProgress.checked}/${traceProgress.total}` : "Trace Public PDFs"}</span>
+                        <span>{tracingAllRefs ? `Getting ${traceProgress.checked}/${traceProgress.total}` : "Get All Articles & PDFs"}</span>
                       </button>
                     )}
                     <button
@@ -4266,20 +4439,7 @@ export function PDFStudioReader({
                       <button
                         type="button"
                         disabled={parsedBibRefs.length === 0}
-                        onClick={() => {
-                          const existingDois = new Set(allPublications.map(p => p.doi?.toLowerCase()).filter(Boolean));
-                          const existingTitles = new Set(allPublications.map(p => p.title.trim().toLowerCase()));
-                          let added = 0;
-                          for (const r of parsedBibRefs.slice(0, 40)) {
-                            if (r.doi && existingDois.has(r.doi.toLowerCase())) continue;
-                            if (existingTitles.has(r.titleGuess.trim().toLowerCase())) continue;
-                            onImportPublication(parsedRefToPublication(r, publication.citekey));
-                            if (r.doi) existingDois.add(r.doi.toLowerCase());
-                            existingTitles.add(r.titleGuess.trim().toLowerCase());
-                            added++;
-                          }
-                          onToast(added > 0 ? `Imported ${added} cited paper(s) into local library.` : "All extracted references are already in your library.");
-                        }}
+                        onClick={importAllParsedReferences}
                         className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-40"
                       >
                         + All ({parsedBibRefs.length})
@@ -5189,6 +5349,94 @@ export function PDFStudioReader({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Interactive Obsidian-Style Citation Knowledge Graph Overlay */}
+      {graphModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-6"
+          onClick={() => setGraphModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Obsidian-Style Citation Knowledge Graph"
+        >
+          <div
+            className="flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center gap-2 font-mono text-xs text-[var(--muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Building interactive Citation Knowledge Graph…</span>
+                </div>
+              }
+            >
+              <CitationKnowledgeGraph
+                mode="pdf"
+                focalPublication={publication}
+                parsedRefs={parsedBibRefs}
+                refTraceStatus={refTraceStatus}
+                tracingAllRefs={tracingAllRefs}
+                traceProgress={traceProgress}
+                allPublications={allPublications}
+                onTraceAllRefs={() => void traceAllReferencePdfs()}
+                onImportAllRefs={onImportPublication ? importAllParsedReferences : undefined}
+                onFetchSingleRef={r => void fetchSingleRefPdf(r)}
+                onImportSingleRef={
+                  onImportPublication
+                    ? r => {
+                        const base = parsedRefToPublication(r, publication.citekey);
+                        onImportPublication({
+                          ...base,
+                          tags: Array.from(new Set([...base.tags, "traced-reference", `cited-by:${publication.citekey}`])),
+                          relatedIDs: [publication.id],
+                        });
+                        onToast(`Added '${r.titleGuess.slice(0, 48)}' to your library & Knowledge Graph.`);
+                      }
+                    : undefined
+                }
+                onImportOpenAlexNode={
+                  onImportPublication
+                    ? node => {
+                        onImportPublication({
+                          id: crypto.randomUUID(),
+                          title: node.title,
+                          authors: node.authors,
+                          year: node.year,
+                          venue: node.venue,
+                          doi: node.doi,
+                          citekey: `${(node.authors.split(/[,;\s]/)[0] || "ref").toLowerCase()}${node.year ?? ""}`,
+                          abstractText: "",
+                          tags: ["citation-lineage", `cited-by:${publication.citekey}`],
+                          relatedIDs: [publication.id],
+                          isFavorite: false,
+                          inReadingQueue: true,
+                          integrityStatus: "unchecked",
+                          integrityNote: "Imported from Citation Knowledge Graph.",
+                          evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+                          notes: node.openAccessPDF ? `Open Access PDF: ${node.openAccessPDF}` : "",
+                          createdAt: new Date().toISOString(),
+                        });
+                        onToast(`Imported '${node.title.slice(0, 48)}' into your library.`);
+                      }
+                    : undefined
+                }
+                onOpenPublicationPDF={
+                  onSelectPublication
+                    ? pubId => {
+                        setGraphModalOpen(false);
+                        onSelectPublication(pubId);
+                      }
+                    : undefined
+                }
+                onJumpToPdfPage={p => goToPage(p)}
+                onClose={() => setGraphModalOpen(false)}
+                onToast={onToast}
+              />
+            </Suspense>
+          </div>
         </div>
       )}
 

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.5.0: Obsidian-Style Citation Knowledge Graph &amp; Color-Coded PDF Toolbar — Scientifica</title>
+  <meta name="description" content="Scientifica v7.5.0 puts 1-click Get All Mentioned Articles and an interactive Obsidian-style force-directed Citation Knowledge Graph directly on the PDF toolbar, alongside a calm, color-coded Adobe Spectrum 2 tools ribbon.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.5.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/testers.html">Android Beta</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--muted);margin-bottom:8px;">
+        RELEASE NOTE &middot; 2027-01-02 &middot; v7.5.0
+      </p>
+      <h1>Obsidian-Style Citation Knowledge Graph, 1-Click &ldquo;Get All Mentioned Articles&rdquo; &amp; Color-Coded PDF Toolbar</h1>
+      <p class="doc-abstract">
+        Scientifica started on Zotero with one unforgettable workflow: open any scientific PDF, press one button to trace and fetch every article cited in its bibliography, and explore how papers connect. In v7.5.0, that workflow moves front and center with a 60fps Obsidian-style interactive Citation Knowledge Graph and a calmer, color-coded Adobe Spectrum 2 toolbar.
+      </p>
+
+      <h2>1. Prominent <code>Refs &amp; Graph (N)</code> Button Right on the PDF Toolbar</h2>
+      <p>
+        No more hunting inside closed right-hand drawers. Whenever you open a PDF, Scientifica parses its bibliography locally and displays a high-contrast <strong><code>Refs &amp; Graph (N)</code></strong> button right on the primary toolbar. Clicking it opens a full-canvas interactive force-directed graph centered on your active paper.
+      </p>
+
+      <h2>2. Full Day-1 Zotero Parity: Get All Mentioned Articles (Even Without Printed DOIs)</h2>
+      <p>
+        Older bibliographies and conference papers frequently omit printed DOIs and arXiv IDs. Pressing <strong><code>Get All Mentioned Articles</code></strong> now checks DOIs and arXiv identifiers first, then automatically resolves title/author/year references through paced OpenAlex lookups (capped at 3 concurrent requests with title-overlap verification so wrong articles are never attached), links every resolved paper via <code>relatedIDs</code>, and saves legal Open Access PDFs locally while turning nodes from Spectrum Blue to Spectrum Green live in real time.
+      </p>
+
+      <h2>3. Interactive Obsidian-Style Graph &amp; Native <code>[[wikilink]]</code> Export</h2>
+      <ul>
+        <li><strong>Force-directed 60fps Canvas:</strong> Drag any node to pin it, pan and zoom freely, tune Repel Force and Link Distance, and hover any paper for Obsidian-style neighborhood spotlighting.</li>
+        <li><strong>Semantic Adobe Spectrum 2 Node Colors:</strong> Source Paper (Acrobat Red <code>#EB1000</code>), Local PDF Ready (Spectrum Green <code>#007A4D</code>), Cited Reference (Spectrum Blue <code>#0265DC</code>), and OpenAlex Forward Citations (Spectrum Purple <code>#7A3FF2</code>).</li>
+        <li><strong>Library-Wide Graph &amp; Obsidian Export:</strong> Click <strong><code>Graph</code></strong> in the top bar or sidebar to visualize your entire library across citations, related links, and <code>#tags</code>, or export directly as Obsidian-compatible <code>[[wikilink]]</code> Markdown.</li>
+      </ul>
+
+      <h2>4. Calm, Color-Coded Adobe Acrobat Pro Tools</h2>
+      <p>
+        Monochrome 15-button strips create instant cognitive fatigue. Scientifica v7.5.0 organizes the PDF Pro ribbon into four color-coded pillars&mdash;<strong>Pages</strong> (Acrobat Red), <strong>Sign &amp; Protect</strong> (Spectrum Blue), <strong>Inspect &amp; OCR</strong> (Spectrum Purple), and <strong>Export</strong> (Spectrum Green)&mdash;while surfacing a direct 1-click <strong><code>AI</code></strong> button on the primary reader bar.
+      </p>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Try Citation Knowledge Graph in Web PWA v7.5.0 &rarr;</a> &middot;
+        <a href="/changelog.html#v7-5-0">View Full Changelog</a>
+      </p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>Scientifica &mdash; Aulenor LLC &middot; Apache-2.0</span>
+      <span><a href="/privacy.html">Privacy</a> &middot; <a href="/docs.html">Docs</a> &middot; <a href="https://github.com/alikatgh/scientifica">GitHub</a></span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("themeToggle");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var dark = document.documentElement.getAttribute("data-theme") === "dark";
+        if (dark) {
+          document.documentElement.removeAttribute("data-theme");
+          try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+        } else {
+          document.documentElement.setAttribute("data-theme", "dark");
+          try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

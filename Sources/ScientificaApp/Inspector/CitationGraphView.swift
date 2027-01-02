@@ -9,6 +9,8 @@ struct CitationGraphView: View {
     @Bindable var state: AppState
     let focal: Publication
     @State private var selectedNode: CitationGraphNode? = nil
+    @State private var graphScale: CGFloat = 1.0
+    @State private var graphOffset: CGSize = .zero
 
     private var nodes: [CitationGraphNode] {
         state.citationGraphNodes(for: focal)
@@ -19,22 +21,27 @@ struct CitationGraphView: View {
         let citing = nodes.filter { $0.role == .citedBy }
 
         VStack(spacing: 0) {
-            HStack {
-                Text("← \(refs.count) References")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("Focal Paper")
+            HStack(spacing: 8) {
+                Text("← \(refs.count) Refs")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(ScientificaTheme.accent)
                 Spacer()
+                Button {
+                    state.loadAndRetrieveReferences(for: focal)
+                } label: {
+                    Label("Get All Ref PDFs", systemImage: "arrow.down.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+                Spacer()
                 Text("Cited By (\(citing.count)) →")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(red: 0.478, green: 0.247, blue: 0.949))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(ScientificaTheme.secondarySurface.opacity(0.6))
+            .background(ScientificaTheme.secondarySurface.opacity(0.85))
 
             Divider()
 
@@ -90,17 +97,30 @@ struct CitationGraphView: View {
                             .position(center)
                     }
                 }
+                .scaleEffect(graphScale)
+                .offset(graphOffset)
+                .gesture(
+                    DragGesture()
+                        .onChanged { value in
+                            graphOffset = value.translation
+                        }
+                )
             }
-            .frame(minHeight: 250)
+            .frame(minHeight: 260)
 
             Divider()
 
             // Legend + Selected Node Inspector Strip
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    legendDot(color: ScientificaTheme.accent, label: "Focal / PDF Ready")
-                    legendDot(color: .blue, label: "Open Access")
-                    legendDot(color: .secondary, label: "Metadata Only")
+                    legendDot(color: ScientificaTheme.brandRed, label: "Source")
+                    legendDot(color: Color(red: 0.000, green: 0.478, blue: 0.302), label: "PDF Ready")
+                    legendDot(color: ScientificaTheme.accent, label: "Cited Ref")
+                    legendDot(color: Color(red: 0.478, green: 0.247, blue: 0.949), label: "Cited By")
+                    Spacer()
+                    Button("−") { graphScale = max(0.5, graphScale - 0.15) }.buttonStyle(.borderless)
+                    Button("Reset") { graphScale = 1.0; graphOffset = .zero }.buttonStyle(.borderless)
+                    Button("+") { graphScale = min(2.2, graphScale + 0.15) }.buttonStyle(.borderless)
                 }
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -144,9 +164,10 @@ struct CitationGraphView: View {
 
     private func nodeCircle(node: CitationGraphNode, radius: CGFloat) -> some View {
         let fill: Color = {
-            if node.role == .focal || node.hasPDF { return ScientificaTheme.accent }
-            if node.openAccessPDFURL != nil { return .blue }
-            return Color.secondary.opacity(0.65)
+            if node.role == .focal { return ScientificaTheme.brandRed }
+            if node.hasPDF { return Color(red: 0.000, green: 0.478, blue: 0.302) }
+            if node.role == .citedBy { return Color(red: 0.478, green: 0.247, blue: 0.949) }
+            return ScientificaTheme.accent
         }()
         let isSelected = selectedNode?.id == node.id
         return VStack(spacing: 2) {

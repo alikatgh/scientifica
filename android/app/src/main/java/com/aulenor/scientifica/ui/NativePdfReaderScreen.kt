@@ -1299,29 +1299,39 @@ fun NativePdfReaderScreen(
                         modifier = Modifier.weight(1f)
                     ) { Text("Fill AcroForms") }
                 }
-                OutlinedButton(
+                Button(
                     onClick = {
                         showProToolsSheet = false
-                        val srcUri = state.activeUri ?: return@OutlinedButton
+                        val srcUri = state.activeUri ?: return@Button
                         scope.launch(Dispatchers.IO) {
                             runCatching {
                                 val b = readUriBytesBounded(context, srcUri) ?: error("Read failed")
                                 val refs = PdfBinaryProEngine.extractReferences(b)
                                 val st = PdfBinaryProEngine.computeDocumentStats(b)
-                                Triple(refs, st, PdfBinaryProEngine.exportReferencesBibTeX(refs))
-                            }.onSuccess { (refs, st, bib) ->
+                                val obsidianMd = buildString {
+                                    appendLine("# ${state.documentTitle} — Citation Graph")
+                                    appendLine()
+                                    refs.forEachIndexed { idx, r ->
+                                        appendLine("- **[[${r.titleGuess.take(72)}]]** (${r.year ?: "n.d."})${r.doi?.let { " · DOI: `$it`" } ?: ""}")
+                                    }
+                                    appendLine()
+                                    appendLine("## BibTeX")
+                                    appendLine(PdfBinaryProEngine.exportReferencesBibTeX(refs))
+                                }
+                                Triple(refs, st, obsidianMd)
+                            }.onSuccess { (refs, st, exportPayload) ->
                                 withContext(Dispatchers.Main) {
                                     if (refs.isNotEmpty()) {
                                         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Scientifica PDF References", bib))
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Scientifica Citation Graph & BibTeX", exportPayload))
                                     }
-                                    proBanner = "Stats: ${st.wordCount} words (~${st.estimatedReadMinutes}m) · ${st.headingCount} headings · ${refs.size} refs${if (refs.isNotEmpty()) " (BibTeX copied)" else ""} · ${st.doiCount} DOIs"
+                                    proBanner = "Citation Graph: ${refs.size} mentioned articles extracted (${st.doiCount} DOIs · ${st.wordCount} words)${if (refs.isNotEmpty()) " — Obsidian [[wikilinks]] & .bib copied" else ""}"
                                 }
-                            }.onFailure { err -> withContext(Dispatchers.Main) { proBanner = "Refs/Stats error: ${err.message}" } }
+                            }.onFailure { err -> withContext(Dispatchers.Main) { proBanner = "Refs/Graph error: ${err.message}" } }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Extract Bibliography (.bib) & Document Stats") }
+                ) { Text("Get Mentioned Articles & Obsidian Graph (.md + .bib)") }
                 listOf(
                     "burnExport" to "Burn ${pageMarkups.size} Marks & Forensic Redactions (PdfDocument)",
                     "optimize" to "Optimize & Compress PDF (Flate + Purge Orphans)",

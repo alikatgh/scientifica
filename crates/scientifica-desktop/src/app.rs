@@ -1865,7 +1865,7 @@ impl ScientificaWorkbench {
                             .child(tool_btn("pro-audit", "Audit PDF", theme, cx.listener(|this, _, _, cx| this.run_live_pdf_audit(cx))))
                             .child(tool_btn("pro-toc", "Save TOC", theme, cx.listener(|this, _, _, cx| this.run_save_bookmarks_outlines(cx))))
                             .child(tool_btn("pro-autotoc", "Auto-TOC", theme, cx.listener(|this, _, _, cx| this.run_auto_toc_pdf(cx))))
-                            .child(tool_btn("pro-refs", "Refs & Stats", theme, cx.listener(|this, _, _, cx| this.run_extract_pdf_refs(cx))))
+                            .child(tool_btn("pro-refs", "Refs & Graph", theme, cx.listener(|this, _, _, cx| this.run_extract_pdf_refs(cx))))
                             .child(tool_btn("pro-bm", if self.bookmarked_pages.contains(&self.pdf_page_index) { "★ Bookmarked" } else { "☆ Bookmark" }, theme, cx.listener(|this, _, _, cx| {
                                 let p = this.pdf_page_index;
                                 if let Some(pos) = this.bookmarked_pages.iter().position(|&x| x == p) {
