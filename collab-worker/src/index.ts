@@ -21,6 +21,8 @@ import {
   emptySyncSnapshot,
   mergeSyncSnapshots,
   sanitizeIncomingSnapshot,
+  validateEncryptedEnvelope,
+  type EncryptedSyncEnvelopeV1,
   type SyncBackend,
   type SyncDeviceRecord,
   type SyncVaultSummary,
@@ -139,12 +141,14 @@ export class LabRoomDO extends DurableObject<Env> {
           vault_name TEXT NOT NULL,
           secret_hash TEXT NOT NULL,
           revision INTEGER NOT NULL DEFAULT 0,
+          e2ee_enabled INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS sync_vault_state (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-          snapshot_json TEXT NOT NULL
+          snapshot_json TEXT NOT NULL,
+          encrypted_envelope_json TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS sync_vault_devices (
           device_id TEXT PRIMARY KEY,
@@ -158,6 +162,16 @@ export class LabRoomDO extends DurableObject<Env> {
         this.ctx.storage.sql.exec("ALTER TABLE room_members ADD COLUMN member_token TEXT NOT NULL DEFAULT ''");
       } catch {
         // Column already exists on fresh or migrated DOs
+      }
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE sync_vault_meta ADD COLUMN e2ee_enabled INTEGER NOT NULL DEFAULT 0");
+      } catch {
+        // Column already exists
+      }
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE sync_vault_state ADD COLUMN encrypted_envelope_json TEXT NOT NULL DEFAULT ''");
+      } catch {
+        // Column already exists
       }
     });
   }
@@ -531,6 +545,7 @@ export class LabRoomDO extends DurableObject<Env> {
         vaultId: string;
         vaultName: string;
         revision: number;
+        e2eeEnabled: boolean;
         createdAt: string;
         updatedAt: string;
       }
@@ -543,9 +558,10 @@ export class LabRoomDO extends DurableObject<Env> {
         vault_name: string;
         secret_hash: string;
         revision: number;
+        e2ee_enabled: number;
         created_at: string;
         updated_at: string;
-      }>("SELECT vault_id, vault_name, secret_hash, revision, created_at, updated_at FROM sync_vault_meta WHERE singleton = 1")
+      }>("SELECT vault_id, vault_name, secret_hash, revision, e2ee_enabled, created_at, updated_at FROM sync_vault_meta WHERE singleton = 1")
       .toArray();
     const meta = rows[0];
     if (!meta) return "not_found";
@@ -555,6 +571,7 @@ export class LabRoomDO extends DurableObject<Env> {
       vaultId: meta.vault_id,
       vaultName: meta.vault_name,
       revision: Number(meta.revision) || 0,
+      e2eeEnabled: Number(meta.e2ee_enabled) === 1,
       createdAt: meta.created_at,
       updatedAt: meta.updated_at,
     };
@@ -591,6 +608,19 @@ export class LabRoomDO extends DurableObject<Env> {
     }
   }
 
+  private loadEncryptedEnvelope(): EncryptedSyncEnvelopeV1 | null {
+    const rows = this.ctx.storage.sql
+      .exec<{ encrypted_envelope_json: string }>("SELECT encrypted_envelope_json FROM sync_vault_state WHERE singleton = 1")
+      .toArray();
+    const raw = rows[0]?.encrypted_envelope_json;
+    if (!raw) return null;
+    try {
+      return validateEncryptedEnvelope(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
   private upsertSyncDevice(dev: SyncDeviceRecord, rev: number): void {
     this.ctx.storage.sql.exec(
       `INSERT OR REPLACE INTO sync_vault_devices (device_id, device_name, platform, last_seen_at, last_revision)
@@ -613,22 +643,24 @@ export class LabRoomDO extends DurableObject<Env> {
     vaultId: string;
     vaultName: string;
     secretHash: string;
+    e2eeEnabled: boolean;
     device: SyncDeviceRecord;
     now: string;
-  }): Promise<{ vaultId: string; vaultName: string; revision: number; createdAt: string }> {
+  }): Promise<{ vaultId: string; vaultName: string; revision: number; e2eeEnabled: boolean; createdAt: string }> {
     const initial = emptySyncSnapshot(input.now);
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
-        `INSERT OR REPLACE INTO sync_vault_meta (singleton, vault_id, vault_name, secret_hash, revision, created_at, updated_at)
-         VALUES (1, ?, ?, ?, 0, ?, ?)`,
+        `INSERT OR REPLACE INTO sync_vault_meta (singleton, vault_id, vault_name, secret_hash, revision, e2ee_enabled, created_at, updated_at)
+         VALUES (1, ?, ?, ?, 0, ?, ?, ?)`,
         input.vaultId,
         input.vaultName,
         input.secretHash,
+        input.e2eeEnabled ? 1 : 0,
         input.now,
         input.now
       );
       this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO sync_vault_state (singleton, snapshot_json) VALUES (1, ?)",
+        "INSERT OR REPLACE INTO sync_vault_state (singleton, snapshot_json, encrypted_envelope_json) VALUES (1, ?, '')",
         JSON.stringify(initial)
       );
       this.upsertSyncDevice(input.device, 0);
@@ -637,6 +669,7 @@ export class LabRoomDO extends DurableObject<Env> {
       vaultId: input.vaultId,
       vaultName: input.vaultName,
       revision: 0,
+      e2eeEnabled: input.e2eeEnabled,
       createdAt: input.now,
     };
   }
@@ -650,7 +683,7 @@ export class LabRoomDO extends DurableObject<Env> {
     const devices = this.loadSyncDevices();
     return {
       status: "ok",
-      summary: buildVaultSummary(meta.vaultId, meta.vaultName, meta.revision, snapshot, devices),
+      summary: buildVaultSummary(meta.vaultId, meta.vaultName, meta.revision, snapshot, devices, meta.e2eeEnabled),
     };
   }
 
@@ -658,7 +691,12 @@ export class LabRoomDO extends DurableObject<Env> {
     secretHash: string;
     device?: SyncDeviceRecord;
   }): Promise<
-    | { status: "ok"; summary: SyncVaultSummary; snapshot: SyncWorkspaceSnapshotV1 }
+    | {
+        status: "ok";
+        summary: SyncVaultSummary;
+        snapshot: SyncWorkspaceSnapshotV1;
+        encryptedEnvelope?: EncryptedSyncEnvelopeV1 | null;
+      }
     | { status: "not_found" | "forbidden" }
   > {
     const meta = await this.verifySyncVault(input.secretHash);
@@ -667,11 +705,13 @@ export class LabRoomDO extends DurableObject<Env> {
       this.upsertSyncDevice(input.device, meta.revision);
     }
     const snapshot = this.loadSyncSnapshot(meta.updatedAt);
+    const encryptedEnvelope = meta.e2eeEnabled ? this.loadEncryptedEnvelope() : null;
     const devices = this.loadSyncDevices();
     return {
       status: "ok",
-      summary: buildVaultSummary(meta.vaultId, meta.vaultName, meta.revision, snapshot, devices),
+      summary: buildVaultSummary(meta.vaultId, meta.vaultName, meta.revision, snapshot, devices, meta.e2eeEnabled),
       snapshot,
+      encryptedEnvelope,
     };
   }
 
@@ -679,16 +719,68 @@ export class LabRoomDO extends DurableObject<Env> {
     secretHash: string;
     device: SyncDeviceRecord;
     baseRevision: number;
-    incoming: SyncWorkspaceSnapshotV1;
+    incoming?: SyncWorkspaceSnapshotV1;
+    encryptedEnvelope?: EncryptedSyncEnvelopeV1;
     now: string;
   }): Promise<
-    | { status: "ok"; summary: SyncVaultSummary; snapshot: SyncWorkspaceSnapshotV1 }
-    | { status: "not_found" | "forbidden" }
+    | {
+        status: "ok";
+        summary: SyncVaultSummary;
+        snapshot: SyncWorkspaceSnapshotV1;
+        encryptedEnvelope?: EncryptedSyncEnvelopeV1 | null;
+      }
+    | {
+        status: "conflict";
+        summary: SyncVaultSummary;
+        encryptedEnvelope: EncryptedSyncEnvelopeV1 | null;
+      }
+    | { status: "not_found" | "forbidden" | "e2ee_required" }
   > {
     const meta = await this.verifySyncVault(input.secretHash);
     if (meta === "not_found" || meta === "forbidden") return { status: meta };
+
+    if (input.encryptedEnvelope) {
+      const currentEnvelope = this.loadEncryptedEnvelope();
+      if (meta.revision > 0 && input.baseRevision !== meta.revision) {
+        const devices = this.loadSyncDevices();
+        const emptySnap = emptySyncSnapshot(meta.updatedAt);
+        return {
+          status: "conflict",
+          summary: buildVaultSummary(meta.vaultId, meta.vaultName, meta.revision, emptySnap, devices, true),
+          encryptedEnvelope: currentEnvelope,
+        };
+      }
+      const nextRevision = meta.revision + 1;
+      const emptySnap = emptySyncSnapshot(input.now);
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec(
+          "UPDATE sync_vault_meta SET revision = ?, e2ee_enabled = 1, updated_at = ? WHERE singleton = 1",
+          nextRevision,
+          input.now
+        );
+        // Zero-knowledge guarantee: clear plaintext snapshot when storing E2EE ciphertext
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sync_vault_state (singleton, snapshot_json, encrypted_envelope_json) VALUES (1, ?, ?)",
+          JSON.stringify(emptySnap),
+          JSON.stringify(input.encryptedEnvelope)
+        );
+        this.upsertSyncDevice(input.device, nextRevision);
+      });
+      const devices = this.loadSyncDevices();
+      return {
+        status: "ok",
+        summary: buildVaultSummary(meta.vaultId, meta.vaultName, nextRevision, emptySnap, devices, true),
+        snapshot: emptySnap,
+        encryptedEnvelope: input.encryptedEnvelope,
+      };
+    }
+
+    if (meta.e2eeEnabled) {
+      return { status: "e2ee_required" };
+    }
+
     const existing = this.loadSyncSnapshot(meta.updatedAt);
-    const merged = mergeSyncSnapshots(existing, input.incoming, input.now);
+    const merged = mergeSyncSnapshots(existing, input.incoming ?? emptySyncSnapshot(input.now), input.now);
     const nextRevision = meta.revision + 1;
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
@@ -697,7 +789,7 @@ export class LabRoomDO extends DurableObject<Env> {
         input.now
       );
       this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO sync_vault_state (singleton, snapshot_json) VALUES (1, ?)",
+        "INSERT OR REPLACE INTO sync_vault_state (singleton, snapshot_json, encrypted_envelope_json) VALUES (1, ?, '')",
         JSON.stringify(merged)
       );
       this.upsertSyncDevice(input.device, nextRevision);
@@ -705,8 +797,9 @@ export class LabRoomDO extends DurableObject<Env> {
     const devices = this.loadSyncDevices();
     return {
       status: "ok",
-      summary: buildVaultSummary(meta.vaultId, meta.vaultName, nextRevision, merged, devices),
+      summary: buildVaultSummary(meta.vaultId, meta.vaultName, nextRevision, merged, devices, false),
       snapshot: merged,
+      encryptedEnvelope: null,
     };
   }
 }
@@ -795,6 +888,7 @@ function makeSyncBackend(env: Env): SyncBackend {
         device: input.device,
         baseRevision: input.baseRevision,
         incoming: input.incoming,
+        encryptedEnvelope: input.encryptedEnvelope,
         now: input.now,
       });
     },

@@ -20,14 +20,14 @@ describe("Cross-Device Personal Workspace Sync Client", () => {
 
     const nativeUri = buildNativePairingUri(cfg);
     expect(nativeUri).toContain("scientifica://sync?vault=");
-    expect(parseSyncPairingInput(nativeUri)).toEqual(cfg);
+    expect(parseSyncPairingInput(nativeUri)).toMatchObject(cfg);
 
     const webUrl = buildWebPairingUrl(cfg);
     expect(webUrl).toContain("#sync=");
-    expect(parseSyncPairingInput(webUrl)).toEqual(cfg);
+    expect(parseSyncPairingInput(webUrl)).toMatchObject(cfg);
 
     const compact = `${cfg.vaultId}:${cfg.syncSecret}`;
-    expect(parseSyncPairingInput(compact)).toEqual(cfg);
+    expect(parseSyncPairingInput(compact)).toMatchObject(cfg);
     expect(parseSyncPairingInput("invalid-key")).toBeNull();
   });
 

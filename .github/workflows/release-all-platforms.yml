@@ -11,7 +11,7 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows-native:
@@ -118,3 +118,35 @@ jobs:
         with:
           name: scientifica-web-pwa
           path: web-app/dist
+
+  publish-github-release:
+    name: Publish Official GitHub Release (v* tags)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-native, linux-native, apple-native, android-native, web-pwa]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - name: Package Web Clipper & CWYW Extensions + SHA256SUMS
+        run: |
+          mkdir -p release-out
+          cp release-artifacts/scientifica-windows-x86_64/scientifica-windows-x86_64.zip release-out/
+          cp release-artifacts/scientifica-linux-x86_64/scientifica-linux-x86_64.tar.gz release-out/
+          tar -czf release-out/scientifica-macos-cli.tar.gz -C release-artifacts/scientifica-macos-cli scientifica
+          zip -r release-out/scientifica-web-clipper-mv3.zip extensions/web-clipper/
+          zip -r release-out/scientifica-cwyw-integrations.zip integrations/
+          (cd release-out && sha256sum * > SHA256SUMS.txt)
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-out/* --clobber
+          else
+            gh release create "$TAG" release-out/* \
+              --title "Scientifica $TAG" \
+              --notes "Cross-platform native release for Windows, Linux, macOS CLI, Browser Web Clipper (MV3), and CWYW plugins (VS Code, Neovim, Overleaf/Google Docs). Web PWA live at https://app.scientifica.aulenor.com and Android Closed Beta at https://scientifica.aulenor.com/testers.html."
+          fi

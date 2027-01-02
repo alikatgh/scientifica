@@ -1,0 +1,126 @@
+// Copyright (c) 2026 Aulenor LLC. All rights reserved.
+// Scientifica v7.2.0 Verification Suite: Zero-Knowledge E2EE Sync (AES-256-GCM + HKDF-SHA256) & Local OCR Detection.
+
+import { describe, expect, it } from "vitest";
+import {
+  buildNativePairingUri,
+  buildWebPairingUrl,
+  decryptSyncSnapshot,
+  encryptSyncSnapshot,
+  mergeWorkspaceSnapshotsClient,
+  parseSyncPairingInput,
+  type SyncWorkspaceSnapshotV1,
+} from "../services/sync";
+import { detectScannedPages } from "../components/pdf/pdfOcrEngine";
+
+function makeSnap(pubs: Array<{ id: string; title: string; doi?: string; tags?: string[]; updatedAt?: string }>, deletedPubs: Record<string, string> = {}): SyncWorkspaceSnapshotV1 {
+  return {
+    schemaVersion: 1,
+    updatedAt: "2027-01-02T12:00:00Z",
+    publications: pubs.map(p => ({
+      id: p.id,
+      citekey: p.id,
+      title: p.title,
+      authors: "Author A",
+      year: 2026,
+      venue: "Nature",
+      doi: p.doi,
+      abstractText: "",
+      tags: p.tags ?? [],
+      isFavorite: false,
+      inReadingQueue: false,
+      integrityStatus: "unchecked",
+      evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+      notes: "",
+      hasLocalPDF: false,
+      createdAt: p.updatedAt ?? "2027-01-02T12:00:00Z",
+      updatedAt: p.updatedAt ?? "2027-01-02T12:00:00Z",
+    })),
+    collections: [],
+    highlights: [],
+    screeningRecords: [],
+    labEntries: [],
+    rebuttals: [],
+    savedSmartSearches: [],
+    pdfAnnotations: {},
+    pdfBookmarks: {},
+    deletedIds: {
+      publications: deletedPubs,
+      collections: {},
+      highlights: {},
+      labEntries: {},
+      rebuttals: {},
+    },
+  };
+}
+
+describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
+  it("encrypts and decrypts snapshots with HKDF-SHA256 + AES-256-GCM, random IVs, and AAD vault binding", async () => {
+    const secret = "SCISYNC-0123456789abcdef0123456789abcdef";
+    const vaultId = "vault-e2ee-test-0001";
+    const snap = makeSnap([{ id: "p1", title: "Confidential Preprint 2027", doi: "10.1000/secret" }]);
+
+    const env1 = await encryptSyncSnapshot(snap, secret, vaultId);
+    const env2 = await encryptSyncSnapshot(snap, secret, vaultId);
+    expect(env1.v).toBe(1);
+    expect(env1.alg).toBe("AES-256-GCM");
+    expect(env1.kdf).toBe("HKDF-SHA256");
+    expect(env1.iv).not.toBe(env2.iv); // Fresh random 96-bit IV every push
+    expect(JSON.stringify(env1)).not.toContain("Confidential Preprint");
+
+    const plain = await decryptSyncSnapshot(env1, secret, vaultId);
+    expect(plain.publications[0]?.title).toBe("Confidential Preprint 2027");
+
+    // Wrong secret or swapped vaultId (AAD mismatch) must fail authentication
+    await expect(decryptSyncSnapshot(env1, "SCISYNC-wrong-secret-0000000000000", vaultId)).rejects.toThrow();
+    await expect(decryptSyncSnapshot(env1, secret, "vault-other-9999")).rejects.toThrow();
+  });
+
+  it("round-trips e2ee=1 flag in both native scientifica://sync and web #sync= pairing URIs", () => {
+    const cfg = {
+      vaultId: "12345678-abcd-efgh",
+      syncSecret: "SCISYNC-abcdefghijklmnopqrstuv",
+      serverUrl: "https://collab.scientifica.aulenor.com",
+      e2eeEnabled: true,
+    };
+    const nativeUri = buildNativePairingUri(cfg);
+    expect(nativeUri).toContain("e2ee=1");
+    const parsedNative = parseSyncPairingInput(nativeUri);
+    expect(parsedNative?.e2eeEnabled).toBe(true);
+    expect(parsedNative?.vaultId).toBe(cfg.vaultId);
+
+    const webUrl = buildWebPairingUrl(cfg);
+    const parsedWeb = parseSyncPairingInput(webUrl);
+    expect(parsedWeb?.e2eeEnabled).toBe(true);
+    expect(parsedWeb?.syncSecret).toBe(cfg.syncSecret);
+  });
+
+  it("merges concurrent client snapshots with DOI deduplication, tag union, and tombstones", () => {
+    const remote = makeSnap([
+      { id: "p1", title: "Attention Is All You Need", doi: "10.48550/arXiv.1706.03762", tags: ["ml"], updatedAt: "2027-01-02T10:00:00Z" },
+      { id: "p2", title: "Old Paper", updatedAt: "2027-01-02T10:00:00Z" },
+    ]);
+    const local = makeSnap(
+      [
+        { id: "dup1", title: "Attention Is All You Need", doi: "https://doi.org/10.48550/arXiv.1706.03762", tags: ["read"], updatedAt: "2027-01-02T11:00:00Z" },
+        { id: "p3", title: "AlphaFold 3", tags: ["bio"], updatedAt: "2027-01-02T11:00:00Z" },
+      ],
+      { p2: "2027-01-02T11:05:00Z" }
+    );
+    const merged = mergeWorkspaceSnapshotsClient(remote, local, "2027-01-02T12:00:00Z");
+    expect(merged.publications.map(p => p.id).sort()).toEqual(["p1", "p3"]);
+    expect(merged.publications.find(p => p.id === "p1")?.tags.sort()).toEqual(["ml", "read"]);
+  });
+
+  it("detects scanned image-only PDF pages accurately", () => {
+    const audit = detectScannedPages([
+      "Title: Deep Learning in Genomics with extensive searchable text layer.",
+      "   \n  ",
+      "fig 1",
+      "Another full page of crisp searchable typography exceeding twenty characters easily.",
+    ]);
+    expect(audit.totalPages).toBe(4);
+    expect(audit.scannedPages).toEqual([2, 3]);
+    expect(audit.textPages).toBe(2);
+  });
+});

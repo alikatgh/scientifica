@@ -8,6 +8,7 @@ import {
   normalizePlatform,
   sanitizeIncomingSnapshot,
   sha256Hex,
+  validateEncryptedEnvelope,
   type SyncBackend,
   type SyncDeviceRecord,
 } from "./syncEngine.js";
@@ -330,12 +331,13 @@ export async function handleCollabRequest(
       return respond({
         status: "ok",
         service: "scientifica-collab-worker",
-        version: "7.0.0",
+        version: "7.2.0",
         storage: "sqlite-durable-objects",
         blindScreeningSupported: true,
         browserCorsSupported: true,
         openAccessPdfRelaySupported: true,
         crossDeviceSyncSupported: Boolean(syncBackend),
+        e2eeSyncSupported: Boolean(syncBackend),
         timestamp: isoNowNoFractional(),
       });
     }
@@ -357,6 +359,7 @@ export async function handleCollabRequest(
         const deviceId = optionalString(body.deviceId, 80) || crypto.randomUUID();
         const deviceName = optionalString(body.deviceName, 120) || "Scientifica Device";
         const platform = normalizePlatform(body.devicePlatform);
+        const e2eeEnabled = body.e2eeEnabled === true;
         const now = isoNowNoFractional();
         const vaultId = crypto.randomUUID();
         const syncSecret = generateSyncSecret();
@@ -372,17 +375,19 @@ export async function handleCollabRequest(
           vaultId,
           vaultName,
           secretHash,
+          e2eeEnabled,
           device,
           now,
         });
         const serverOrigin = `${url.protocol}//${url.host}`;
-        const pairingUri = `scientifica://sync?vault=${encodeURIComponent(vaultId)}&secret=${encodeURIComponent(syncSecret)}&server=${encodeURIComponent(serverOrigin)}`;
-        console.log(JSON.stringify({ event: "sync_vault_created", vaultId, platform }));
+        const pairingUri = `scientifica://sync?vault=${encodeURIComponent(vaultId)}&secret=${encodeURIComponent(syncSecret)}&server=${encodeURIComponent(serverOrigin)}${created.e2eeEnabled ? "&e2ee=1" : ""}`;
+        console.log(JSON.stringify({ event: "sync_vault_created", vaultId, platform, e2ee: created.e2eeEnabled }));
         return respond(
           {
             vaultId: created.vaultId,
             vaultName: created.vaultName,
             syncSecret,
+            e2eeEnabled: created.e2eeEnabled,
             pairingUri,
             serverUrl: serverOrigin,
             revision: created.revision,
@@ -438,6 +443,7 @@ export async function handleCollabRequest(
         return respond({
           ...res.summary,
           snapshot: res.snapshot,
+          encryptedEnvelope: res.encryptedEnvelope ?? null,
         });
       }
 
@@ -454,7 +460,12 @@ export async function handleCollabRequest(
           typeof body.baseRevision === "number" && Number.isFinite(body.baseRevision) && body.baseRevision >= 0
             ? Math.floor(body.baseRevision)
             : 0;
-        const incoming = sanitizeIncomingSnapshot(body.snapshot, now);
+        const hasEnvelope = body.encryptedEnvelope !== undefined && body.encryptedEnvelope !== null;
+        const encryptedEnvelope = hasEnvelope ? validateEncryptedEnvelope(body.encryptedEnvelope) : undefined;
+        if (hasEnvelope && !encryptedEnvelope) {
+          throw new HttpError(400, "Malformed encryptedEnvelope (expected v:1, AES-256-GCM, HKDF-SHA256, 12-byte base64url iv, non-empty ct).");
+        }
+        const incoming = encryptedEnvelope ? undefined : sanitizeIncomingSnapshot(body.snapshot, now);
         const device: SyncDeviceRecord = {
           deviceId,
           deviceName,
@@ -468,8 +479,23 @@ export async function handleCollabRequest(
           device,
           baseRevision,
           incoming,
+          encryptedEnvelope: encryptedEnvelope ?? undefined,
           now,
         });
+        if (res.status === "conflict") {
+          return respond(
+            {
+              ok: false,
+              conflict: true,
+              ...res.summary,
+              encryptedEnvelope: res.encryptedEnvelope,
+            },
+            409
+          );
+        }
+        if (res.status === "e2ee_required") {
+          throw new HttpError(409, "This sync vault enforces Zero-Knowledge E2EE; plaintext pushes are rejected.");
+        }
         if (res.status !== "ok") {
           throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Sync vault not found." : "Invalid sync vault secret.");
         }
@@ -479,6 +505,7 @@ export async function handleCollabRequest(
             vaultId,
             platform,
             revision: res.summary.revision,
+            e2ee: res.summary.e2eeEnabled,
             pubs: res.summary.counts.publications,
           })
         );
@@ -486,6 +513,7 @@ export async function handleCollabRequest(
           ok: true,
           ...res.summary,
           snapshot: res.snapshot,
+          encryptedEnvelope: res.encryptedEnvelope ?? null,
         });
       }
 

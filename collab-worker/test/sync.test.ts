@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 import { handleCollabRequest, type CollabBackend } from "../src/engine.js";
 import {
   buildVaultSummary,
+  decryptSyncSnapshot,
   emptySyncSnapshot,
+  encryptSyncSnapshot,
   mergeSyncSnapshots,
+  type EncryptedSyncEnvelopeV1,
   type SyncBackend,
   type SyncDeviceRecord,
   type SyncWorkspaceSnapshotV1,
@@ -19,7 +22,9 @@ function makeInMemorySyncBackend(): SyncBackend {
       vaultName: string;
       secretHash: string;
       revision: number;
+      e2eeEnabled: boolean;
       snapshot: SyncWorkspaceSnapshotV1;
+      encryptedEnvelope: EncryptedSyncEnvelopeV1 | null;
       devices: Map<string, SyncDeviceRecord>;
     }
   >();
@@ -32,10 +37,18 @@ function makeInMemorySyncBackend(): SyncBackend {
         vaultName: input.vaultName,
         secretHash: input.secretHash,
         revision: 0,
+        e2eeEnabled: input.e2eeEnabled,
         snapshot: emptySyncSnapshot(input.now),
+        encryptedEnvelope: null,
         devices,
       });
-      return { vaultId: input.vaultId, vaultName: input.vaultName, revision: 0, createdAt: input.now };
+      return {
+        vaultId: input.vaultId,
+        vaultName: input.vaultName,
+        revision: 0,
+        e2eeEnabled: input.e2eeEnabled,
+        createdAt: input.now,
+      };
     },
     async getVaultStatus(input) {
       const v = vaults.get(input.vaultId);
@@ -43,7 +56,7 @@ function makeInMemorySyncBackend(): SyncBackend {
       if (v.secretHash !== input.secretHash) return { status: "forbidden" };
       return {
         status: "ok",
-        summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, v.snapshot, Array.from(v.devices.values())),
+        summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, v.snapshot, Array.from(v.devices.values()), v.e2eeEnabled),
       };
     },
     async pullVault(input) {
@@ -53,21 +66,44 @@ function makeInMemorySyncBackend(): SyncBackend {
       if (input.device) v.devices.set(input.device.deviceId, { ...input.device, lastRevision: v.revision });
       return {
         status: "ok",
-        summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, v.snapshot, Array.from(v.devices.values())),
+        summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, v.snapshot, Array.from(v.devices.values()), v.e2eeEnabled),
         snapshot: v.snapshot,
+        encryptedEnvelope: v.encryptedEnvelope,
       };
     },
     async pushVault(input) {
       const v = vaults.get(input.vaultId);
       if (!v) return { status: "not_found" };
       if (v.secretHash !== input.secretHash) return { status: "forbidden" };
-      v.snapshot = mergeSyncSnapshots(v.snapshot, input.incoming, input.now);
+      if (input.encryptedEnvelope) {
+        if (v.revision > 0 && input.baseRevision !== v.revision) {
+          return {
+            status: "conflict",
+            summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, emptySyncSnapshot(input.now), Array.from(v.devices.values()), true),
+            encryptedEnvelope: v.encryptedEnvelope,
+          };
+        }
+        v.e2eeEnabled = true;
+        v.encryptedEnvelope = input.encryptedEnvelope;
+        v.snapshot = emptySyncSnapshot(input.now);
+        v.revision += 1;
+        v.devices.set(input.device.deviceId, { ...input.device, lastRevision: v.revision });
+        return {
+          status: "ok",
+          summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, v.snapshot, Array.from(v.devices.values()), true),
+          snapshot: v.snapshot,
+          encryptedEnvelope: v.encryptedEnvelope,
+        };
+      }
+      if (v.e2eeEnabled) return { status: "e2ee_required" };
+      v.snapshot = mergeSyncSnapshots(v.snapshot, input.incoming ?? emptySyncSnapshot(input.now), input.now);
       v.revision += 1;
       v.devices.set(input.device.deviceId, { ...input.device, lastRevision: v.revision });
       return {
         status: "ok",
-        summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, v.snapshot, Array.from(v.devices.values())),
+        summary: buildVaultSummary(input.vaultId, v.vaultName, v.revision, v.snapshot, Array.from(v.devices.values()), false),
         snapshot: v.snapshot,
+        encryptedEnvelope: null,
       };
     },
   };
@@ -208,5 +244,154 @@ describe("Cross-Device Personal Workspace Sync API (/api/sync/*)", () => {
       sync
     );
     expect(badAuth.status).toBe(403);
+  });
+
+  it("enforces Zero-Knowledge AES-256-GCM E2EE with 409 optimistic conflict merge & fails closed on plaintext/wrong key", async () => {
+    const sync = makeInMemorySyncBackend();
+    const createRes = await handleCollabRequest(
+      new Request("https://collab.scientifica.aulenor.com/api/sync/vaults", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vaultName: "Zero-Knowledge Vault",
+          deviceId: "web-1",
+          deviceName: "Web PWA",
+          devicePlatform: "web",
+          e2eeEnabled: true,
+        }),
+      }),
+      dummyCollab,
+      sync
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      vaultId: string;
+      syncSecret: string;
+      e2eeEnabled: boolean;
+      pairingUri: string;
+    };
+    expect(created.e2eeEnabled).toBe(true);
+    expect(created.pairingUri).toContain("e2ee=1");
+
+    // Plaintext push to E2EE vault MUST fail closed (409)
+    const plainReject = await handleCollabRequest(
+      new Request(`https://collab.scientifica.aulenor.com/api/sync/vaults/${created.vaultId}/push`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Scientifica-Sync-Secret": created.syncSecret,
+        },
+        body: JSON.stringify({
+          deviceId: "web-1",
+          devicePlatform: "web",
+          baseRevision: 0,
+          snapshot: emptySyncSnapshot("2027-01-02T01:00:00Z"),
+        }),
+      }),
+      dummyCollab,
+      sync
+    );
+    expect(plainReject.status).toBe(409);
+
+    // Device A encrypts & pushes rev 0 -> rev 1
+    const snapA: SyncWorkspaceSnapshotV1 = {
+      ...emptySyncSnapshot("2027-01-02T01:00:00Z"),
+      publications: [
+        { id: "p1", citekey: "vaswani2017", title: "Secret Preprint Alpha", tags: ["e2ee"], updatedAt: "2027-01-02T01:00:00Z" },
+      ],
+    };
+    const envA = await encryptSyncSnapshot(snapA, created.syncSecret, created.vaultId);
+    expect(JSON.stringify(envA)).not.toContain("Secret Preprint Alpha");
+
+    // Wrong key & AAD vault swap MUST fail decryption
+    await expect(decryptSyncSnapshot(envA, "SCISYNC-wrong-secret-000000000", created.vaultId)).rejects.toThrow();
+    await expect(decryptSyncSnapshot(envA, created.syncSecret, "different-vault-id")).rejects.toThrow();
+
+    const pushA = await handleCollabRequest(
+      new Request(`https://collab.scientifica.aulenor.com/api/sync/vaults/${created.vaultId}/push`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Scientifica-Sync-Secret": created.syncSecret,
+        },
+        body: JSON.stringify({
+          deviceId: "web-1",
+          deviceName: "Web PWA",
+          devicePlatform: "web",
+          baseRevision: 0,
+          encryptedEnvelope: envA,
+        }),
+      }),
+      dummyCollab,
+      sync
+    );
+    expect(pushA.status).toBe(200);
+    const bodyA = (await pushA.json()) as { revision: number; e2eeEnabled: boolean; snapshot: SyncWorkspaceSnapshotV1 };
+    expect(bodyA.revision).toBe(1);
+    expect(bodyA.e2eeEnabled).toBe(true);
+    expect(bodyA.snapshot.publications.length).toBe(0); // Server never holds plaintext!
+
+    // Device B pushes stale baseRevision=0 -> gets 409 with rev 1 envelope -> decrypts, merges locally, re-encrypts & pushes rev 1 -> rev 2!
+    const snapB: SyncWorkspaceSnapshotV1 = {
+      ...emptySyncSnapshot("2027-01-02T02:00:00Z"),
+      publications: [
+        { id: "p2", citekey: "jumper2021", title: "Confidential Structure Study", tags: ["mobile"], updatedAt: "2027-01-02T02:00:00Z" },
+      ],
+    };
+    const envBStale = await encryptSyncSnapshot(snapB, created.syncSecret, created.vaultId);
+    const conflictRes = await handleCollabRequest(
+      new Request(`https://collab.scientifica.aulenor.com/api/sync/vaults/${created.vaultId}/push`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Scientifica-Sync-Secret": created.syncSecret,
+        },
+        body: JSON.stringify({
+          deviceId: "ios-1",
+          deviceName: "iPhone 16",
+          devicePlatform: "ios",
+          baseRevision: 0,
+          encryptedEnvelope: envBStale,
+        }),
+      }),
+      dummyCollab,
+      sync
+    );
+    expect(conflictRes.status).toBe(409);
+    const conflictBody = (await conflictRes.json()) as {
+      conflict: boolean;
+      revision: number;
+      encryptedEnvelope: EncryptedSyncEnvelopeV1;
+    };
+    expect(conflictBody.conflict).toBe(true);
+    expect(conflictBody.revision).toBe(1);
+
+    // Client B decrypts server envelope, merges deterministically, re-encrypts, retries with baseRevision=1
+    const serverPlain = await decryptSyncSnapshot(conflictBody.encryptedEnvelope, created.syncSecret, created.vaultId);
+    const mergedPlain = mergeSyncSnapshots(serverPlain, snapB, "2027-01-02T02:00:01Z");
+    const envBMerged = await encryptSyncSnapshot(mergedPlain, created.syncSecret, created.vaultId);
+    const pushB = await handleCollabRequest(
+      new Request(`https://collab.scientifica.aulenor.com/api/sync/vaults/${created.vaultId}/push`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Scientifica-Sync-Secret": created.syncSecret,
+        },
+        body: JSON.stringify({
+          deviceId: "ios-1",
+          deviceName: "iPhone 16",
+          devicePlatform: "ios",
+          baseRevision: 1,
+          encryptedEnvelope: envBMerged,
+        }),
+      }),
+      dummyCollab,
+      sync
+    );
+    expect(pushB.status).toBe(200);
+    const finalBody = (await pushB.json()) as { revision: number; encryptedEnvelope: EncryptedSyncEnvelopeV1 };
+    expect(finalBody.revision).toBe(2);
+    const verified = await decryptSyncSnapshot(finalBody.encryptedEnvelope, created.syncSecret, created.vaultId);
+    expect(verified.publications.map((p) => p.id).sort()).toEqual(["p1", "p2"]);
   });
 });

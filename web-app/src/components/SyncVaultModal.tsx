@@ -32,8 +32,8 @@ interface SyncVaultModalProps {
   config: SyncVaultConfig | null;
   syncing: boolean;
   isOnline: boolean;
-  onCreateVault: (vaultName: string, serverUrl: string) => Promise<void>;
-  onConnectVault: (vaultId: string, syncSecret: string, serverUrl: string) => Promise<void>;
+  onCreateVault: (vaultName: string, serverUrl: string, e2eeEnabled: boolean) => Promise<void>;
+  onConnectVault: (vaultId: string, syncSecret: string, serverUrl: string, e2eeEnabled: boolean) => Promise<void>;
   onToggleAutoSync: (enabled: boolean) => void;
   onSyncNow: () => Promise<void>;
   onDisconnect: () => void;
@@ -65,6 +65,7 @@ export function SyncVaultModal({
 }: SyncVaultModalProps) {
   const [vaultName, setVaultName] = useState("Personal Research Vault");
   const [serverUrl, setServerUrl] = useState(config?.serverUrl || DEFAULT_COLLAB_SERVER);
+  const [e2eeEnabled, setE2eeEnabled] = useState(true);
   const [pairingInput, setPairingInput] = useState("");
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +108,7 @@ export function SyncVaultModal({
       return;
     }
     try {
-      await onConnectVault(parsed.vaultId, parsed.syncSecret, parsed.serverUrl || serverUrl);
+      await onConnectVault(parsed.vaultId, parsed.syncSecret, parsed.serverUrl || serverUrl, parsed.e2eeEnabled);
       setPairingInput("");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -117,7 +118,7 @@ export function SyncVaultModal({
   const handleCreate = async () => {
     setError(null);
     try {
-      await onCreateVault(vaultName, serverUrl);
+      await onCreateVault(vaultName, serverUrl, e2eeEnabled);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -186,6 +187,15 @@ export function SyncVaultModal({
                       <span className="rounded bg-[var(--surface-alt)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
                         rev {config.lastRevision}
                       </span>
+                      {config.e2eeEnabled && (
+                        <span
+                          title="Zero-Knowledge End-to-End Encrypted with HKDF-SHA256 + AES-256-GCM; server stores ciphertext only"
+                          className="inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                        >
+                          <Shield className="h-2.5 w-2.5" />
+                          <span>E2EE · AES-256-GCM</span>
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 font-mono text-[10.5px] text-[var(--muted)]">
                       {config.lastSyncedAt
@@ -386,6 +396,14 @@ export function SyncVaultModal({
                     placeholder={DEFAULT_COLLAB_SERVER}
                     className="h-8 w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--ink)]"
                   />
+                  <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-[var(--ink)]">
+                    <input
+                      type="checkbox"
+                      checked={e2eeEnabled}
+                      onChange={e => setE2eeEnabled(e.target.checked)}
+                    />
+                    <span>Zero-Knowledge E2EE (AES-256-GCM)</span>
+                  </label>
                 </div>
                 <button
                   type="button"

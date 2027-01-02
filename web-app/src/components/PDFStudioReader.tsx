@@ -57,6 +57,7 @@ import {
   RotateCcw,
   RotateCw,
   Ruler,
+  ScanText,
   Search,
   ShieldAlert,
   SlidersHorizontal,
@@ -2955,6 +2956,38 @@ export function PDFStudioReader({
               { label: "Redact", icon: <EyeOff className="h-3 w-3" />, onClick: () => { setTool("redact"); setMarkupBarOpen(true); } },
               { label: "Blind Clean", icon: <ShieldAlert className="h-3 w-3" />, onClick: () => setDocToolsTab("metadata") },
               { label: "Preflight", icon: <Check className="h-3 w-3" />, onClick: () => setDocToolsTab("preflight") },
+              {
+                label: "Local OCR",
+                icon: <ScanText className="h-3 w-3" />,
+                onClick: async () => {
+                  if (!pdfDoc) return;
+                  const { detectScannedPages, isBrowserTextDetectorAvailable, runLocalBrowserOcrOnPages } = await import("./pdf/pdfOcrEngine");
+                  const audit = detectScannedPages(extractedPages.map(p => p.text), 20);
+                  if (audit.scannedPages.length === 0) {
+                    onToast(`All ${audit.totalPages} pages already have searchable text — no OCR needed.`);
+                    return;
+                  }
+                  if (!isBrowserTextDetectorAvailable()) {
+                    const cliCmd = `scientifica pdf ocr "${publication.localPDFName || `${publication.citekey || "paper"}.pdf`}"`;
+                    navigator.clipboard?.writeText(cliCmd).catch(() => {});
+                    onToast(
+                      `Detected ${audit.scannedPages.length} scanned page(s) (p. ${audit.scannedPages.slice(0, 6).join(", ")}). Browser TextDetector unavailable — copied local CLI OCR command.`
+                    );
+                    return;
+                  }
+                  onToast(`Running 100% local on-device OCR on ${audit.scannedPages.length} scanned page(s)…`);
+                  const ocrOut = await runLocalBrowserOcrOnPages(pdfDoc, audit.scannedPages);
+                  const byPage = new Map(ocrOut.map(r => [r.pageNumber, r.text]));
+                  const merged = extractedPages.map(p => {
+                    const recognized = byPage.get(p.page);
+                    return recognized && recognized.length > p.text.length ? { ...p, text: recognized } : p;
+                  });
+                  setExtractedPages(merged);
+                  onPagesExtractedRef.current?.(merged);
+                  const chars = ocrOut.reduce((s, r) => s + r.charCount, 0);
+                  onToast(`Local OCR indexed ${chars.toLocaleString()} chars across ${ocrOut.length} page(s) into offline full-text search.`);
+                },
+              },
               { label: "Compare", icon: <GitCompare className="h-3 w-3" />, onClick: () => setDiffModalOpen(true) },
             ] as Array<{ label: string; icon: ReactNode; onClick: () => void }>
           ).map(item => (

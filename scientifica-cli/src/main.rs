@@ -24,6 +24,7 @@ use scientifica_core::legacy_parity::{
 use scientifica_core::manuscript::{
     audit_double_blind, audit_manuscript, grimmer_test, statcheck_text, StatCheckStatus,
 };
+use scientifica_core::ocr::{detect_scanned_pages_in_pdf, run_local_pdf_ocr};
 use scientifica_core::omni::evaluate_omni_query;
 use scientifica_core::pdf_engine::PdfEngine;
 use scientifica_core::pdf_pro::{
@@ -110,6 +111,7 @@ fn print_usage() {
            scientifica pdf auto-toc <IN.pdf> <OUT.pdf>     Auto-detect scholarly headings & embed PDF /Outlines TOC\n\
            scientifica pdf refs <FILE.pdf> [--bibtex]      Extract bibliography entries, DOIs & arXiv IDs (JSON or BibTeX)\n\
            scientifica pdf stats <FILE.pdf>                Document telemetry (pages, words, read time, headings, figs, refs)\n\
+           scientifica pdf ocr <FILE.pdf> [--lang eng] [--detect-only] [--json] Detect scanned pages & run local on-device Tesseract OCR\n\
            scientifica pdf report-pdf <OUT.pdf> --title T --body FILE.md Render camera-ready multi-page PDF report\n\
            scientifica pdf metadata <FILE.pdf> [--title T --author A --out OUT.pdf] Inspect or update PDF Info metadata\n\
            scientifica pdf blind-sanitize <IN.pdf> <OUT.pdf> Strip Info/XMP metadata & OpenAction for double-blind submission\n\
@@ -1503,6 +1505,54 @@ fn main() {
                         st.doi_count,
                         st.file_bytes
                     );
+                }
+                "ocr" if args.len() >= 3 => {
+                    let pdf_path = PathBuf::from(&args[2]);
+                    let as_json = args.iter().any(|a| a == "--json");
+                    let detect_only = args.iter().any(|a| a == "--detect-only");
+                    let lang = args
+                        .windows(2)
+                        .find(|w| w[0] == "--lang")
+                        .map(|w| w[1].clone())
+                        .unwrap_or_else(|| "eng".to_string());
+                    if detect_only {
+                        let bytes = fs::read(&pdf_path).unwrap_or_else(|e| {
+                            eprintln!("Read error: {}", e);
+                            process::exit(1);
+                        });
+                        let rep = detect_scanned_pages_in_pdf(&bytes, 20).unwrap_or_else(|e| {
+                            eprintln!("OCR detect error: {}", e);
+                            process::exit(1);
+                        });
+                        if as_json {
+                            println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                        } else {
+                            println!(
+                                "Total pages: {} | Searchable text pages: {} | Scanned pages needing OCR: {:?}",
+                                rep.total_pages, rep.text_pages, rep.scanned_pages
+                            );
+                        }
+                    } else {
+                        let res = run_local_pdf_ocr(&pdf_path, None, &lang).unwrap_or_else(|e| {
+                            eprintln!("Local OCR error: {}", e);
+                            process::exit(1);
+                        });
+                        if as_json {
+                            println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                        } else if res.processed_pages.is_empty() {
+                            println!("All {} pages already contain searchable text.", res.total_pages);
+                        } else {
+                            println!(
+                                "OCR complete ({}, {} page(s), lang={}):",
+                                res.engine,
+                                res.processed_pages.len(),
+                                res.language
+                            );
+                            for p in &res.processed_pages {
+                                println!("\n--- Page {} ({} chars) ---\n{}", p.page_number, p.char_count, p.text);
+                            }
+                        }
+                    }
                 }
                 "report-pdf" if args.len() >= 3 => {
                     let title = args

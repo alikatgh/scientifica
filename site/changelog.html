@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.1.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.2.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-2-0">v7.2.0</a> &middot;
         <a href="#v7-1-0">v7.1.0</a> &middot;
         <a href="#v7-0-0">v7.0.0</a> &middot;
         <a href="#v6-5-0">v6.5.0</a> &middot;
@@ -83,6 +84,20 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-2-0">
+          <div class="entry-meta">
+            <strong>v7.2.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Zero-Knowledge E2EE Sync, On-Device OCR, Web Clipper &amp; CWYW &middot; <a href="/blog/scientifica-7-2-e2ee-ocr-clipper-cwyw.html">Release Post &rarr;</a></span>
+          </div>
+          <ul>
+            <li><strong>Zero-Knowledge E2EE Sync v2:</strong> Client-side <code>HKDF-SHA256</code> + <code>AES-256-GCM</code> (<code>AAD = vaultId</code>, fresh random 96-bit IV per revision) across Web PWA, macOS, iOS/iPadOS, and Android, backed by optimistic-concurrency <code>HTTP 409</code> ciphertext merge loops on <code>collab-worker</code>.</li>
+            <li><strong>Native iOS Camera QR Pairing:</strong> Added <code>AVFoundation</code> live QR code scanner sheet in iOS/iPadOS Sync settings for 1-scan pairing with the Web PWA offline QR code.</li>
+            <li><strong>Local On-Device OCR:</strong> Added Apple <code>Vision.framework</code> PDF OCR in <code>ScientificaCore</code>, lazy <strong>Local OCR</strong> in Web PDF Studio with IndexedDB full-text re-indexing, <code>scientifica pdf ocr</code> (Poppler + Tesseract) in Rust CLI, and scanned-page detection on Android.</li>
+            <li><strong>Browser Web Clipper (MV3) &amp; CWYW Plugins:</strong> Added <code>POST /api/clip</code>, <code>GET /api/cwyw/cite</code>, and strict origin allowlisting to <code>scientifica serve</code> (<code>127.0.0.1:23119</code>), plus ready-to-use Web Clipper (<code>extensions/web-clipper/</code>), VS Code/Cursor, Neovim, and Overleaf/Google Docs CWYW plugins.</li>
+            <li><strong>Release Automation:</strong> Added GitHub Release publishing with <code>SHA256SUMS.txt</code> to <code>release-all-platforms.yml</code> and canonical Xcode Cloud <code>ci_scripts/ci_post_clone.sh</code>.</li>
+          </ul>
+        </li>
         <li class="entry-item" id="v7-1-0">
           <div class="entry-meta">
             <strong>v7.1.0</strong>

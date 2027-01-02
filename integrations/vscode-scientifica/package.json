@@ -1,0 +1,21 @@
+{
+  "name": "scientifica-cwyw",
+  "displayName": "Scientifica Cite-While-You-Write",
+  "description": "Insert LaTeX, Quarto, Typst & Pandoc citations and run offline statcheck + double-blind audits via local Scientifica bridge (127.0.0.1:23119).",
+  "version": "7.2.0",
+  "publisher": "aulenor",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onCommand:scientifica.insertCitation", "onCommand:scientifica.exportBib", "onCommand:scientifica.auditManuscript"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "scientifica.insertCitation", "title": "Scientifica: Insert Citation" },
+      { "command": "scientifica.exportBib", "title": "Scientifica: Refresh references.bib from Library" },
+      { "command": "scientifica.auditManuscript", "title": "Scientifica: Run statcheck & Double-Blind Audit" }
+    ],
+    "keybindings": [
+      { "command": "scientifica.insertCitation", "key": "ctrl+alt+c", "mac": "cmd+alt+c", "when": "editorTextFocus" }
+    ]
+  }
+}

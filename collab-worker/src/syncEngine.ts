@@ -46,11 +46,20 @@ export interface SyncWorkspaceSnapshotV1 {
   deletedIds: SyncDeletedIds;
 }
 
+export interface EncryptedSyncEnvelopeV1 {
+  v: 1;
+  alg: "AES-256-GCM";
+  kdf: "HKDF-SHA256";
+  iv: string;
+  ct: string;
+}
+
 export interface SyncVaultSummary {
   vaultId: string;
   vaultName: string;
   revision: number;
   updatedAt: string;
+  e2eeEnabled: boolean;
   counts: {
     publications: number;
     collections: number;
@@ -67,9 +76,10 @@ export interface SyncBackend {
     vaultId: string;
     vaultName: string;
     secretHash: string;
+    e2eeEnabled: boolean;
     device: SyncDeviceRecord;
     now: string;
-  }): Promise<{ vaultId: string; vaultName: string; revision: number; createdAt: string }>;
+  }): Promise<{ vaultId: string; vaultName: string; revision: number; e2eeEnabled: boolean; createdAt: string }>;
 
   getVaultStatus(input: {
     vaultId: string;
@@ -81,7 +91,12 @@ export interface SyncBackend {
     secretHash: string;
     device?: SyncDeviceRecord;
   }): Promise<
-    | { status: "ok"; summary: SyncVaultSummary; snapshot: SyncWorkspaceSnapshotV1 }
+    | {
+        status: "ok";
+        summary: SyncVaultSummary;
+        snapshot: SyncWorkspaceSnapshotV1;
+        encryptedEnvelope?: EncryptedSyncEnvelopeV1 | null;
+      }
     | { status: "not_found" | "forbidden" }
   >;
 
@@ -90,11 +105,22 @@ export interface SyncBackend {
     secretHash: string;
     device: SyncDeviceRecord;
     baseRevision: number;
-    incoming: SyncWorkspaceSnapshotV1;
+    incoming?: SyncWorkspaceSnapshotV1;
+    encryptedEnvelope?: EncryptedSyncEnvelopeV1;
     now: string;
   }): Promise<
-    | { status: "ok"; summary: SyncVaultSummary; snapshot: SyncWorkspaceSnapshotV1 }
-    | { status: "not_found" | "forbidden" }
+    | {
+        status: "ok";
+        summary: SyncVaultSummary;
+        snapshot: SyncWorkspaceSnapshotV1;
+        encryptedEnvelope?: EncryptedSyncEnvelopeV1 | null;
+      }
+    | {
+        status: "conflict";
+        summary: SyncVaultSummary;
+        encryptedEnvelope: EncryptedSyncEnvelopeV1 | null;
+      }
+    | { status: "not_found" | "forbidden" | "e2ee_required" }
   >;
 }
 
@@ -134,6 +160,108 @@ export async function sha256Hex(raw: string): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(b64u: string): Uint8Array | null {
+  if (typeof b64u !== "string" || !/^[A-Za-z0-9_-]+$/.test(b64u)) return null;
+  const padded = b64u.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64u.length % 4)) % 4);
+  try {
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function validateEncryptedEnvelope(raw: unknown): EncryptedSyncEnvelopeV1 | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (o.v !== 1 || o.alg !== "AES-256-GCM" || o.kdf !== "HKDF-SHA256") return null;
+  if (typeof o.iv !== "string" || typeof o.ct !== "string") return null;
+  if (o.iv.length < 12 || o.iv.length > 32 || o.ct.length < 22 || o.ct.length > MAX_SYNC_BODY_BYTES) return null;
+  const ivBytes = base64UrlToBytes(o.iv);
+  const ctBytes = base64UrlToBytes(o.ct);
+  if (!ivBytes || ivBytes.byteLength !== 12 || !ctBytes || ctBytes.byteLength < 16) return null;
+  return {
+    v: 1,
+    alg: "AES-256-GCM",
+    kdf: "HKDF-SHA256",
+    iv: o.iv,
+    ct: o.ct,
+  };
+}
+
+/**
+ * Canonical Zero-Knowledge E2EE Key Derivation (HKDF-SHA256):
+ * IKM = UTF8(syncSecret), salt = UTF8(vaultId), info = UTF8("scientifica-e2ee-v1") -> 256-bit AES-GCM key.
+ * Identical across Web Crypto, Apple CryptoKit, Android javax.crypto, and Rust.
+ */
+export async function deriveSyncE2eeKey(syncSecret: string, vaultId: string): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey("raw", enc.encode(syncSecret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: enc.encode(vaultId),
+      info: enc.encode("scientifica-e2ee-v1"),
+    },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export async function encryptSyncSnapshot(
+  snapshot: SyncWorkspaceSnapshotV1,
+  syncSecret: string,
+  vaultId: string
+): Promise<EncryptedSyncEnvelopeV1> {
+  const key = await deriveSyncE2eeKey(syncSecret, vaultId);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const enc = new TextEncoder();
+  const plaintext = enc.encode(JSON.stringify(snapshot));
+  const cipherBuf = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: enc.encode(vaultId) },
+    key,
+    plaintext
+  );
+  return {
+    v: 1,
+    alg: "AES-256-GCM",
+    kdf: "HKDF-SHA256",
+    iv: bytesToBase64Url(iv),
+    ct: bytesToBase64Url(new Uint8Array(cipherBuf)),
+  };
+}
+
+export async function decryptSyncSnapshot(
+  envelope: EncryptedSyncEnvelopeV1,
+  syncSecret: string,
+  vaultId: string
+): Promise<SyncWorkspaceSnapshotV1> {
+  const iv = base64UrlToBytes(envelope.iv);
+  const ct = base64UrlToBytes(envelope.ct);
+  if (!iv || iv.byteLength !== 12 || !ct || ct.byteLength < 16) {
+    throw new Error("Invalid encrypted sync envelope.");
+  }
+  const key = await deriveSyncE2eeKey(syncSecret, vaultId);
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(vaultId) },
+    key,
+    ct
+  );
+  const parsed = JSON.parse(new TextDecoder().decode(plainBuf));
+  return sanitizeIncomingSnapshot(parsed, new Date().toISOString().replace(/\.\d{3}Z$/, "Z"));
 }
 
 export function normalizePlatform(raw: unknown): SyncPlatform {
@@ -513,13 +641,15 @@ export function buildVaultSummary(
   vaultName: string,
   revision: number,
   snapshot: SyncWorkspaceSnapshotV1,
-  devices: SyncDeviceRecord[]
+  devices: SyncDeviceRecord[],
+  e2eeEnabled = false
 ): SyncVaultSummary {
   return {
     vaultId,
     vaultName,
     revision,
     updatedAt: snapshot.updatedAt,
+    e2eeEnabled,
     counts: {
       publications: snapshot.publications.length,
       collections: snapshot.collections.length,

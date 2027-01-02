@@ -393,13 +393,17 @@ export default function App() {
           vaultName: resp.vaultName || activeCfg.vaultName,
           lastRevision: resp.revision,
           lastSyncedAt: resp.updatedAt || new Date().toISOString(),
+          e2eeEnabled: resp.e2eeEnabled ?? activeCfg.e2eeEnabled,
           devices: resp.devices ?? activeCfg.devices ?? [],
         };
         lastAutoSyncAtRef.current = Date.now();
         setSyncConfig(updatedCfg);
         saveSyncVaultConfig(updatedCfg);
         if (!silent) {
-          notify(`Synced '${updatedCfg.vaultName}' (rev ${resp.revision} · ${resp.counts.publications} papers · ${resp.devices.length} device(s)).`);
+          const pubCount = snap?.publications?.length ?? resp.counts.publications;
+          notify(
+            `Synced '${updatedCfg.vaultName}'${updatedCfg.e2eeEnabled ? " [E2EE]" : ""} (rev ${resp.revision} · ${pubCount} papers · ${Math.max(1, resp.devices.length)} device(s)).`
+          );
         }
       } catch (err) {
         if (!silent) {
@@ -427,10 +431,64 @@ export default function App() {
       deviceId: getOrCreateWebDeviceId(),
       deviceName: detectWebDeviceName(),
       lastRevision: 0,
+      autoSyncEnabled: true,
+      e2eeEnabled: parsed.e2eeEnabled,
     };
     setSyncConfig(cfg);
     saveSyncVaultConfig(cfg);
     void performWorkspaceSync(cfg, false);
+  }, [loaded]);
+
+  // Web Clipper 1-click import via #import=<encodedJSON>
+  useEffect(() => {
+    if (!loaded || typeof window === "undefined") return;
+    if (!window.location.hash.startsWith("#import=")) return;
+    const raw = window.location.hash.slice("#import=".length);
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    try {
+      const payload = JSON.parse(decodeURIComponent(raw)) as {
+        title?: string;
+        authors?: string;
+        year?: number;
+        venue?: string;
+        doi?: string;
+        arxivID?: string;
+        url?: string;
+        pdfUrl?: string;
+        abstractText?: string;
+        tags?: string[];
+      };
+      const title = (payload.title || "").trim();
+      if (!title) return;
+      const year = typeof payload.year === "number" && payload.year >= 1800 ? payload.year : new Date().getFullYear();
+      const firstAuthor = (payload.authors || "clipped").split(/[,;]/)[0]?.trim().split(/\s+/).pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "clipped";
+      const citekey = `${firstAuthor}${year}${title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6)}`;
+      const newPub: Publication = {
+        id: crypto.randomUUID(),
+        citekey,
+        title,
+        authors: (payload.authors || "Unknown Author").trim(),
+        year,
+        venue: (payload.venue || "Web Clip").trim(),
+        doi: payload.doi?.trim() || undefined,
+        arxivID: payload.arxivID?.trim() || undefined,
+        abstractText: (payload.abstractText || "").trim(),
+        tags: Array.isArray(payload.tags) && payload.tags.length > 0 ? payload.tags : ["clipped"],
+        isFavorite: false,
+        inReadingQueue: true,
+        integrityStatus: "unchecked",
+        evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+        notes: payload.url ? `Clipped from: ${payload.url}${payload.pdfUrl ? `\nPDF: ${payload.pdfUrl}` : ""}` : "",
+        hasLocalPDF: false,
+        createdAt: new Date().toISOString(),
+      };
+      setPublications(prev => [newPub, ...prev]);
+      setSelectedPubID(newPub.id);
+      setDest("all");
+      notify(`Clipped "${title.slice(0, 60)}" into your library.`);
+    } catch {
+      // ignore malformed #import hash
+    }
   }, [loaded]);
 
   // Track online/offline state + PWA install prompt + automatic reconnect/focus sync
@@ -1146,7 +1204,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.1.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.2.0</span>
           </a>
           {!isOnline && (
             <span
@@ -1930,14 +1988,14 @@ export default function App() {
           config={syncConfig}
           syncing={syncingNow}
           isOnline={isOnline}
-          onCreateVault={async (name, srv) => {
-            const created = await createPersonalSyncVaultAPI(name, srv);
+          onCreateVault={async (name, srv, e2ee) => {
+            const created = await createPersonalSyncVaultAPI(name, srv, e2ee);
             const withAuto: SyncVaultConfig = { ...created, autoSyncEnabled: true };
             setSyncConfig(withAuto);
             saveSyncVaultConfig(withAuto);
             await performWorkspaceSync(withAuto, false);
           }}
-          onConnectVault={async (vaultId, syncSecret, srv) => {
+          onConnectVault={async (vaultId, syncSecret, srv, e2ee) => {
             const cfg: SyncVaultConfig = {
               vaultId,
               vaultName: "Personal Research Vault",
@@ -1947,6 +2005,7 @@ export default function App() {
               deviceName: detectWebDeviceName(),
               lastRevision: 0,
               autoSyncEnabled: true,
+              e2eeEnabled: e2ee,
             };
             await performWorkspaceSync(cfg, false);
           }}

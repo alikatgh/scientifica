@@ -10,6 +10,7 @@ pub mod genomics;
 pub mod integrity;
 pub mod legacy_parity;
 pub mod manuscript;
+pub mod ocr;
 pub mod omni;
 pub mod pdf_engine;
 pub mod pdf_pro;

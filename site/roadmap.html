@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.1.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.2.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -102,25 +102,25 @@
               <td>Browser Workbench (PWA)</td>
               <td><code>web-app/</code> (TypeScript, React, IndexedDB, <code>pdfjs-dist</code>, lazy <code>pdf-lib</code>)</td>
               <td>Zero-install offline browser studio at <a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a></td>
-              <td class="status-pass">Live (v7.1.0)</td>
+              <td class="status-pass">Live (v7.2.0)</td>
             </tr>
             <tr>
               <td>Lab Rooms &amp; Gateway DLP</td>
-              <td><code>collab-worker/</code> (SQLite DO + OA PDF relay) + <code>gateway-worker/</code></td>
-              <td>Blind dual-reviewer PRISMA rooms, legal OA PDF relay &amp; institutional JSON PHI/secret redaction</td>
-              <td class="status-pass">Live (v7.1.0)</td>
+              <td><code>collab-worker/</code> (SQLite DO + E2EE Sync + OA PDF relay) + <code>gateway-worker/</code></td>
+              <td>Zero-Knowledge E2EE Sync, blind dual-reviewer PRISMA rooms, legal OA PDF relay &amp; DLP</td>
+              <td class="status-pass">Live (v7.2.0)</td>
             </tr>
             <tr>
               <td>iOS &amp; iPadOS Companion</td>
-              <td><code>Sources/ScientificaMobile/</code> sharing <code>ScientificaCore</code> (PDFKit + SwiftUI)</td>
-              <td>Mobile PDF Pro studio (Fill &amp; Sign, Bulk Redact, Preflight, Optimizer, Audit), PRISMA &amp; ELN</td>
-              <td class="status-pass">Verified (v7.0.0)</td>
+              <td><code>Sources/ScientificaMobile/</code> sharing <code>ScientificaCore</code> (PDFKit + Vision OCR + AVFoundation QR)</td>
+              <td>Mobile PDF Pro studio, Vision OCR, QR E2EE sync pairing, PRISMA &amp; ELN</td>
+              <td class="status-pass">Verified (v7.2.0)</td>
             </tr>
             <tr>
               <td>Android Companion</td>
-              <td><code>android/</code> (Kotlin, Jetpack Compose, <code>PdfRenderer</code>, <code>PdfDocument</code>, <code>PdfBinaryProEngine</code>)</td>
-              <td>Full-text PDF Search, Forensic Audit, On-Page Markup Canvas, Preflight, Optimizer, AcroForms &amp; Organize</td>
-              <td class="status-pass">Verified (v7.0.0)</td>
+              <td><code>android/</code> (Kotlin, Jetpack Compose, <code>PdfRenderer</code>, E2EE Sync, OCR Detector)</td>
+              <td>Google Play Closed Testing (<code>alpha</code>) beta — <a href="/testers.html">3-step testers portal</a></td>
+              <td class="status-pass">Closed Beta (v7.1.0)</td>
             </tr>
           </tbody>
         </table>
@@ -240,8 +240,13 @@
               <td class="status-pass">Shipped</td>
             </tr>
             <tr>
-              <td class="col-mono">v7.2+</td>
-              <td>Signed App Store Connect (macOS/iOS) &amp; Google Play Closed Testing (<code>alpha</code>) store binaries, Browser Web Clipper extension, Word/Google Docs/Overleaf live cite plugin, and local on-device OCR for scanned PDFs.</td>
+              <td class="col-mono">v7.2.0</td>
+              <td>Zero-Knowledge E2EE Sync v2 (<code>HKDF-SHA256</code> + <code>AES-256-GCM</code> with <code>HTTP 409</code> ciphertext merge), iOS <code>AVFoundation</code> QR camera scanner, local on-device OCR (Apple Vision, Web <code>TextDetector</code>, Rust CLI Tesseract, Android detector), Manifest V3 Browser Web Clipper, VS Code / Neovim / Overleaf CWYW plugins, Xcode Cloud hook &amp; GitHub Release packager.</td>
+              <td class="status-pass">Shipped</td>
+            </tr>
+            <tr>
+              <td class="col-mono">v7.3+</td>
+              <td>App Store Connect / TestFlight public Mac &amp; iOS binaries, optional E2EE PDF attachment blob sync (R2 / WebDAV / iCloud Drive), and Android Play Production promotion after Closed Testing completion.</td>
               <td class="col-mono">Next</td>
             </tr>
           </tbody>

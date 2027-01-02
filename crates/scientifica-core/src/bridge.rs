@@ -24,6 +24,7 @@ pub struct BridgeRequest {
     pub path: String,
     pub query: HashMap<String, String>,
     pub body: String,
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +33,20 @@ pub struct BridgeResponse {
     pub status_text: &'static str,
     pub content_type: &'static str,
     pub body: String,
+    pub allow_origin: Option<String>,
+}
+
+pub fn is_allowed_bridge_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    o.starts_with("chrome-extension://")
+        || o.starts_with("moz-extension://")
+        || o.starts_with("safari-web-extension://")
+        || o == "https://www.overleaf.com"
+        || o == "https://overleaf.com"
+        || o == "https://docs.google.com"
+        || o == "https://app.scientifica.aulenor.com"
+        || o.starts_with("http://127.0.0.1")
+        || o.starts_with("http://localhost")
 }
 
 impl BridgeResponse {
@@ -41,6 +56,7 @@ impl BridgeResponse {
             status_text: "OK",
             content_type: "application/json; charset=utf-8",
             body,
+            allow_origin: None,
         }
     }
 
@@ -50,6 +66,7 @@ impl BridgeResponse {
             status_text: "OK",
             content_type,
             body,
+            allow_origin: None,
         }
     }
 
@@ -59,21 +76,44 @@ impl BridgeResponse {
             status_text,
             content_type: "application/json; charset=utf-8",
             body: serde_json::json!({ "error": msg }).to_string(),
+            allow_origin: None,
         }
     }
 
+    pub fn with_origin(mut self, origin: Option<&str>) -> Self {
+        if let Some(o) = origin {
+            if is_allowed_bridge_origin(o) {
+                self.allow_origin = Some(o.to_string());
+            }
+        }
+        self
+    }
+
     pub fn to_http_bytes(&self) -> Vec<u8> {
+        let cors = if let Some(ref o) = self.allow_origin {
+            format!(
+                "Access-Control-Allow-Origin: {}\r\n\
+                 Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
+                 Access-Control-Allow-Headers: Content-Type\r\n\
+                 Vary: Origin\r\n",
+                o
+            )
+        } else {
+            "Vary: Origin\r\n".to_string()
+        };
         let header = format!(
             "HTTP/1.1 {} {}\r\n\
              Content-Type: {}\r\n\
              Content-Length: {}\r\n\
+             {}\
              X-Content-Type-Options: nosniff\r\n\
              Cache-Control: no-store\r\n\
              Connection: close\r\n\r\n",
             self.status,
             self.status_text,
             self.content_type,
-            self.body.len()
+            self.body.len(),
+            cors
         );
         let mut out = header.into_bytes();
         out.extend_from_slice(self.body.as_bytes());
@@ -175,11 +215,21 @@ pub fn parse_http_request(raw: &[u8]) -> Option<BridgeRequest> {
             query.insert(percent_decode(k), percent_decode(v));
         }
     }
+    let mut origin = None;
+    for line in head.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("origin") {
+                origin = Some(v.trim().to_string());
+                break;
+            }
+        }
+    }
     Some(BridgeRequest {
         method,
         path: percent_decode(path_raw),
         query,
         body: String::from_utf8_lossy(body_bytes).into_owned(),
+        origin,
     })
 }
 
@@ -202,16 +252,19 @@ pub fn handle_bridge_request(
     req: &BridgeRequest,
     watch_bib: Option<&PathBuf>,
 ) -> BridgeResponse {
+    let origin = req.origin.as_deref();
     if req.method == "OPTIONS" {
         return BridgeResponse {
             status: 204,
             status_text: "No Content",
             content_type: "text/plain; charset=utf-8",
             body: String::new(),
-        };
+            allow_origin: None,
+        }
+        .with_origin(origin);
     }
 
-    match (req.method.as_str(), req.path.as_str()) {
+    let resp = match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/health") | ("GET", "/") => {
             let count = store.list_publications().map(|v| v.len()).unwrap_or(0);
             BridgeResponse::ok_json(
@@ -227,6 +280,8 @@ pub fn handle_bridge_request(
                         "GET /api/library.ris",
                         "GET /api/library.json",
                         "GET /api/cite/<id_or_citekey>?style=apa7",
+                        "GET /api/cwyw/cite?keys=k1,k2&format=latex|quarto|typst|pandoc|apa7|ieee|nature",
+                        "POST /api/clip",
                         "POST /api/eval",
                         "POST /api/audit"
                     ]
@@ -314,6 +369,149 @@ pub fn handle_bridge_request(
                 None => BridgeResponse::err_json(404, "Not Found", "Publication not found."),
             }
         }
+        ("GET", "/api/cwyw/cite") => {
+            let raw_keys = req.query.get("keys").map(String::as_str).unwrap_or("").trim();
+            let fmt = req.query.get("format").map(String::as_str).unwrap_or("latex").trim().to_lowercase();
+            let keys: Vec<String> = raw_keys
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if keys.is_empty() {
+                return BridgeResponse::err_json(400, "Bad Request", "Provide ?keys=key1,key2&format=latex|quarto|typst|apa7|ieee|nature.")
+                    .with_origin(origin);
+            }
+            let pubs = store.list_publications().unwrap_or_default();
+            let matched: Vec<&Publication> = keys
+                .iter()
+                .filter_map(|k| pubs.iter().find(|p| p.id == *k || p.citekey.eq_ignore_ascii_case(k)))
+                .collect();
+            if matched.is_empty() {
+                return BridgeResponse::err_json(404, "Not Found", "No matching publications found for keys.")
+                    .with_origin(origin);
+            }
+            let resolved_keys: Vec<String> = matched
+                .iter()
+                .map(|p| if p.citekey.trim().is_empty() { p.id.clone() } else { p.citekey.trim().to_string() })
+                .collect();
+            let inline = match fmt.as_str() {
+                "quarto" | "pandoc" | "markdown" => format!("[{}]", resolved_keys.iter().map(|k| format!("@{}", k)).collect::<Vec<_>>().join("; ")),
+                "typst" => resolved_keys.iter().map(|k| format!("@{}", k)).collect::<Vec<_>>().join(" "),
+                "apa7" | "ieee" | "nature" | "chicago" | "vancouver" | "harvard" | "mla9" => {
+                    let st = parse_style(Some(&fmt));
+                    matched.iter().map(|p| format_citation(p, &st)).collect::<Vec<_>>().join("\n")
+                }
+                _ => format!("\\cite{{{}}}", resolved_keys.join(", ")),
+            };
+            let bib_vec: Vec<Publication> = matched.iter().map(|p| (*p).clone()).collect();
+            BridgeResponse::ok_json(
+                serde_json::json!({
+                    "format": fmt,
+                    "keys": resolved_keys,
+                    "inline": inline,
+                    "bibtex": export_bibtex(&bib_vec),
+                })
+                .to_string(),
+            )
+        }
+        ("POST", "/api/clip") => {
+            let v: serde_json::Value = match serde_json::from_str(&req.body) {
+                Ok(parsed) => parsed,
+                Err(_) => return BridgeResponse::err_json(400, "Bad Request", "Malformed JSON body for /api/clip.").with_origin(origin),
+            };
+            let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            if title.is_empty() {
+                return BridgeResponse::err_json(400, "Bad Request", "Field 'title' is required.").with_origin(origin);
+            }
+            let authors: Vec<String> = if let Some(arr) = v.get("authors").and_then(|x| x.as_array()) {
+                arr.iter().filter_map(|a| a.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect()
+            } else if let Some(s) = v.get("authors").and_then(|x| x.as_str()) {
+                s.split(';').flat_map(|p| p.split(',')).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+            } else {
+                vec!["Unknown Author".to_string()]
+            };
+            let year = v.get("year").and_then(|x| x.as_i64()).unwrap_or(2027) as i32;
+            let venue = v.get("venue").and_then(|x| x.as_str()).unwrap_or("Web Clip").trim().to_string();
+            let doi = v.get("doi").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let arxiv_id = v.get("arxivID").or_else(|| v.get("arxiv_id")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let abstract_text = v.get("abstractText").or_else(|| v.get("abstract")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let url = v.get("url").and_then(|x| x.as_str()).unwrap_or("").trim();
+            let pdf_url = v.get("pdfUrl").and_then(|x| x.as_str()).unwrap_or("").trim();
+            let mut tags: Vec<String> = v
+                .get("tags")
+                .and_then(|x| x.as_array())
+                .map(|arr| arr.iter().filter_map(|t| t.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default();
+            if tags.is_empty() {
+                tags.push("clipped".to_string());
+            }
+            let first_surname = authors
+                .first()
+                .and_then(|a| a.split_whitespace().last())
+                .unwrap_or("clip")
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>();
+            let title_slug: String = title
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(6)
+                .collect();
+            let citekey = v
+                .get("citekey")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{}{}{}", if first_surname.is_empty() { "clip" } else { &first_surname }, year, title_slug));
+            let id = format!("clip-{}", crate::integrity::sha256_hex(format!("{}|{}|{}", title, doi, arxiv_id).as_bytes())[..16].to_string());
+            let mut notes = String::new();
+            if !url.is_empty() {
+                notes.push_str(&format!("Clipped from: {}", url));
+            }
+            if !pdf_url.is_empty() {
+                if !notes.is_empty() { notes.push('\n'); }
+                notes.push_str(&format!("PDF: {}", pdf_url));
+            }
+            let pub_rec = Publication {
+                id: id.clone(),
+                citekey: citekey.clone(),
+                title: title.clone(),
+                authors,
+                year,
+                venue,
+                volume: String::new(),
+                pages: String::new(),
+                doi,
+                arxiv_id,
+                abstract_text,
+                notes,
+                tags,
+                pdf_path: None,
+                is_favorite: false,
+                in_reading_queue: true,
+                is_retracted: false,
+                added_at: crate::sync::now_iso(),
+            };
+            if let Err(e) = store.upsert_publication(&pub_rec) {
+                return BridgeResponse::err_json(500, "Internal Server Error", &format!("Failed to save clipped paper: {}", e))
+                    .with_origin(origin);
+            }
+            if let Some(p) = watch_bib {
+                let bib = export_bibtex(&store.list_publications().unwrap_or_default());
+                let _ = crate::integrity::write_file_atomic(p, bib.as_bytes());
+            }
+            BridgeResponse::ok_json(
+                serde_json::json!({
+                    "ok": true,
+                    "id": id,
+                    "citekey": citekey,
+                    "title": title,
+                })
+                .to_string(),
+            )
+        }
         ("POST", "/api/eval") => {
             let query = if let Ok(v) = serde_json::from_str::<serde_json::Value>(&req.body) {
                 v.get("query")
@@ -366,7 +564,8 @@ pub fn handle_bridge_request(
             )
         }
         _ => BridgeResponse::err_json(404, "Not Found", "Unknown bridge route."),
-    }
+    };
+    resp.with_origin(origin)
 }
 
 fn read_http_stream(stream: &mut TcpStream) -> Option<Vec<u8>> {
@@ -526,5 +725,32 @@ mod tests {
         assert_eq!(audit.status, 200);
         assert!(audit.body.contains("decision_error") || audit.body.contains("DecisionError"));
         assert!(audit.body.contains("alice@mit.edu"));
+
+        // Web Clipper POST /api/clip + allowlisted CORS
+        let clip_req = parse_http_request(
+            b"POST /api/clip HTTP/1.1\r\nOrigin: chrome-extension://abcdef\r\nContent-Type: application/json\r\n\r\n{\"title\":\"Clipped Quantum Paper\",\"authors\":[\"Jane Doe\"],\"year\":2026,\"doi\":\"10.1000/clip1\"}"
+        ).unwrap();
+        let clip_resp = handle_bridge_request(&store, &clip_req, None);
+        assert_eq!(clip_resp.status, 200);
+        assert_eq!(clip_resp.allow_origin.as_deref(), Some("chrome-extension://abcdef"));
+        assert!(clip_resp.body.contains("Clipped Quantum Paper"));
+
+        // Disallowed external origin MUST NOT receive Access-Control-Allow-Origin
+        let evil_req = parse_http_request(
+            b"GET /health HTTP/1.1\r\nOrigin: https://evil.example.com\r\n\r\n"
+        ).unwrap();
+        let evil_resp = handle_bridge_request(&store, &evil_req, None);
+        assert_eq!(evil_resp.allow_origin, None);
+
+        // CWYW multi-key citation formatter
+        let clip_json: serde_json::Value = serde_json::from_str(&clip_resp.body).unwrap();
+        let ckey = clip_json["citekey"].as_str().unwrap();
+        let cwyw_req = parse_http_request(
+            format!("GET /api/cwyw/cite?keys={}&format=quarto HTTP/1.1\r\nOrigin: https://www.overleaf.com\r\n\r\n", ckey).as_bytes()
+        ).unwrap();
+        let cwyw_resp = handle_bridge_request(&store, &cwyw_req, None);
+        assert_eq!(cwyw_resp.status, 200);
+        assert_eq!(cwyw_resp.allow_origin.as_deref(), Some("https://www.overleaf.com"));
+        assert!(cwyw_resp.body.contains(&format!("[@{}]", ckey)));
     }
 }

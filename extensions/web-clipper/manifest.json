@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Scientifica Web Clipper",
+  "version": "7.2.0",
+  "description": "1-click scholarly capture from arXiv, PubMed, Nature, IEEE, ScienceDirect, bioRxiv & Google Scholar into Scientifica (local bridge or Web PWA).",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1:23119/*"],
+  "action": {
+    "default_title": "Clip to Scientifica",
+    "default_popup": "popup.html"
+  }
+}

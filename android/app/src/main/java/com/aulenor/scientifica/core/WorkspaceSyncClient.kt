@@ -10,11 +10,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
+import java.util.Base64
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 data class SyncDeviceRecord(
     val deviceId: String,
@@ -33,7 +39,16 @@ data class SyncVaultConfig(
     val deviceName: String,
     val lastRevision: Int = 0,
     val lastSyncedAt: String? = null,
+    val e2eeEnabled: Boolean = true,
     val devices: List<SyncDeviceRecord> = emptyList()
+)
+
+data class EncryptedSyncEnvelopeV1(
+    val v: Int = 1,
+    val alg: String = "AES-256-GCM",
+    val kdf: String = "HKDF-SHA256",
+    val iv: String,
+    val ct: String
 )
 
 data class SyncedPaperItem(
@@ -75,22 +90,72 @@ object WorkspaceSyncClient {
         return fmt.format(Date())
     }
 
+    // Zero-Knowledge E2EE (HKDF-SHA256 + AES-256-GCM, byte-for-byte compatible with Web & Apple CryptoKit)
+    private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(data)
+    }
+
+    fun deriveE2eeKey(syncSecret: String, vaultId: String): ByteArray {
+        // RFC 5869 HKDF-Extract + HKDF-Expand (1 block = 32 bytes for AES-256)
+        val prk = hmacSha256(vaultId.toByteArray(Charsets.UTF_8), syncSecret.toByteArray(Charsets.UTF_8))
+        val info = "scientifica-e2ee-v1".toByteArray(Charsets.UTF_8)
+        val t1Input = ByteArray(info.size + 1)
+        System.arraycopy(info, 0, t1Input, 0, info.size)
+        t1Input[info.size] = 0x01
+        return hmacSha256(prk, t1Input)
+    }
+
+    fun encryptSnapshotJson(snapshotJson: String, syncSecret: String, vaultId: String): EncryptedSyncEnvelopeV1 {
+        val keyBytes = deriveE2eeKey(syncSecret, vaultId)
+        val iv = ByteArray(12)
+        SecureRandom().nextBytes(iv)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(vaultId.toByteArray(Charsets.UTF_8))
+        val ctAndTag = cipher.doFinal(snapshotJson.toByteArray(Charsets.UTF_8))
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        return EncryptedSyncEnvelopeV1(iv = enc.encodeToString(iv), ct = enc.encodeToString(ctAndTag))
+    }
+
+    fun decryptSnapshotJson(envelope: EncryptedSyncEnvelopeV1, syncSecret: String, vaultId: String): String {
+        require(envelope.v == 1 && envelope.alg == "AES-256-GCM") { "Unsupported E2EE envelope." }
+        val dec = Base64.getUrlDecoder()
+        val iv = dec.decode(envelope.iv)
+        val ctAndTag = dec.decode(envelope.ct)
+        require(iv.size == 12 && ctAndTag.size >= 16) { "Invalid E2EE IV or ciphertext length." }
+        val keyBytes = deriveE2eeKey(syncSecret, vaultId)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(vaultId.toByteArray(Charsets.UTF_8))
+        val plain = cipher.doFinal(ctAndTag)
+        return String(plain, Charsets.UTF_8)
+    }
+
     fun buildPairingUri(
         vaultId: String,
         syncSecret: String,
-        serverUrl: String = DEFAULT_SERVER
+        serverUrl: String = DEFAULT_SERVER,
+        e2eeEnabled: Boolean = false
     ): String {
         val srv = serverUrl.trim().trimEnd('/')
         val v = URLEncoder.encode(vaultId.trim(), "UTF-8")
         val s = URLEncoder.encode(syncSecret.trim(), "UTF-8")
         val u = URLEncoder.encode(srv, "UTF-8")
-        return "scientifica://sync?vault=$v&secret=$s&server=$u"
+        val e2eePart = if (e2eeEnabled) "&e2ee=1" else ""
+        return "scientifica://sync?vault=$v&secret=$s&server=$u$e2eePart"
     }
 
     fun buildPairingUri(config: SyncVaultConfig): String =
-        buildPairingUri(config.vaultId, config.syncSecret, config.serverUrl)
+        buildPairingUri(config.vaultId, config.syncSecret, config.serverUrl, config.e2eeEnabled)
 
-    fun parsePairingInput(raw: String): Triple<String, String, String>? {
+    fun parsePairingInput(raw: String): Triple<String, String, String>? =
+        parsePairingInputWithFlags(raw)?.let { Triple(it.vaultId, it.syncSecret, it.serverUrl) }
+
+    data class ParsedPairing(val vaultId: String, val syncSecret: String, val serverUrl: String, val e2eeEnabled: Boolean)
+
+    fun parsePairingInputWithFlags(raw: String): ParsedPairing? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
         if (trimmed.startsWith("scientifica://") || trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
@@ -105,6 +170,7 @@ object WorkspaceSyncClient {
             var vaultId = ""
             var secret = ""
             var server = DEFAULT_SERVER
+            var e2ee = false
             for (pair in query.split("&")) {
                 val eq = pair.indexOf('=')
                 if (eq <= 0) continue
@@ -115,16 +181,17 @@ object WorkspaceSyncClient {
                     "vault", "vaultId" -> vaultId = v
                     "secret", "syncSecret" -> secret = v
                     "server" -> if (v.isNotEmpty()) server = v.trimEnd('/')
+                    "e2ee" -> e2ee = v == "1" || v.equals("true", ignoreCase = true)
                 }
             }
-            return if (vaultId.length >= 8 && secret.length >= 16) Triple(vaultId, secret, server) else null
+            return if (vaultId.length >= 8 && secret.length >= 16) ParsedPairing(vaultId, secret, server, e2ee) else null
         }
         val colon = trimmed.indexOf(':')
         if (colon > 0) {
             val v = trimmed.substring(0, colon).trim()
             val s = trimmed.substring(colon + 1).trim()
             if (v.length >= 8 && s.length >= 16) {
-                return Triple(v, s, DEFAULT_SERVER)
+                return ParsedPairing(v, s, DEFAULT_SERVER, false)
             }
         }
         return null
@@ -155,6 +222,7 @@ object WorkspaceSyncClient {
                 deviceName = (obj["deviceName"] as? String).orEmpty().ifBlank { "Scientifica Android" },
                 lastRevision = (obj["lastRevision"] as? Number)?.toInt() ?: 0,
                 lastSyncedAt = (obj["lastSyncedAt"] as? String)?.takeIf { it.isNotBlank() },
+                e2eeEnabled = (obj["e2eeEnabled"] as? Boolean) ?: false,
                 devices = devs
             )
         } catch (_: Throwable) {
@@ -181,6 +249,7 @@ object WorkspaceSyncClient {
             sb.append("\"deviceName\":").append(q(config.deviceName)).append(',')
             sb.append("\"lastRevision\":").append(config.lastRevision).append(',')
             sb.append("\"lastSyncedAt\":").append(q(config.lastSyncedAt ?: "")).append(',')
+            sb.append("\"e2eeEnabled\":").append(config.e2eeEnabled).append(',')
             sb.append("\"devices\":[")
             config.devices.forEachIndexed { idx, d ->
                 if (idx > 0) sb.append(',')
@@ -402,12 +471,13 @@ object WorkspaceSyncClient {
     fun createVault(
         serverBaseUrl: String = DEFAULT_SERVER,
         vaultName: String = "Personal Research Vault",
-        deviceName: String = "Scientifica Android"
+        deviceName: String = "Scientifica Android",
+        e2eeEnabled: Boolean = true
     ): SyncVaultConfig {
         val base = serverBaseUrl.trim().trimEnd('/')
         val deviceId = "android-${UUID.randomUUID().toString().take(12).lowercase(Locale.US)}"
-        val body = "{\"vaultName\":${q(vaultName.trim().ifEmpty { "Personal Research Vault" })},\"deviceId\":${q(deviceId)},\"deviceName\":${q(deviceName)},\"devicePlatform\":\"android\"}"
-        val respText = httpPostJson("$base/api/sync/vaults", null, body)
+        val body = "{\"vaultName\":${q(vaultName.trim().ifEmpty { "Personal Research Vault" })},\"deviceId\":${q(deviceId)},\"deviceName\":${q(deviceName)},\"devicePlatform\":\"android\",\"e2eeEnabled\":$e2eeEnabled}"
+        val (_, respText) = httpPostJsonRaw("$base/api/sync/vaults", null, body)
         val obj = parseJsonObject(respText) ?: throw IllegalStateException("Invalid create-vault response.")
         val vaultId = (obj["vaultId"] as? String)?.trim().orEmpty()
         val syncSecret = (obj["syncSecret"] as? String)?.trim().orEmpty()
@@ -423,6 +493,7 @@ object WorkspaceSyncClient {
             deviceName = deviceName,
             lastRevision = (obj["revision"] as? Number)?.toInt() ?: 0,
             lastSyncedAt = obj["createdAt"] as? String,
+            e2eeEnabled = (obj["e2eeEnabled"] as? Boolean) ?: e2eeEnabled,
             devices = emptyList()
         )
     }
@@ -431,16 +502,17 @@ object WorkspaceSyncClient {
         pairingInput: String,
         deviceName: String = "Scientifica Android"
     ): SyncVaultConfig {
-        val (vaultId, syncSecret, serverUrl) = parsePairingInput(pairingInput)
+        val parsed = parsePairingInputWithFlags(pairingInput)
             ?: throw IllegalArgumentException("Invalid scientifica://sync pairing URI or key.")
         val deviceId = "android-${UUID.randomUUID().toString().take(12).lowercase(Locale.US)}"
         return SyncVaultConfig(
-            vaultId = vaultId,
+            vaultId = parsed.vaultId,
             vaultName = "Personal Research Vault",
-            syncSecret = syncSecret,
-            serverUrl = serverUrl,
+            syncSecret = parsed.syncSecret,
+            serverUrl = parsed.serverUrl,
             deviceId = deviceId,
-            deviceName = deviceName
+            deviceName = deviceName,
+            e2eeEnabled = parsed.e2eeEnabled
         )
     }
 
@@ -450,10 +522,52 @@ object WorkspaceSyncClient {
         localLabNotes: List<LabNoteRecord>,
         researcherName: String
     ): Pair<SyncVaultConfig, SyncMergeResult> {
+        val url = "${config.serverUrl.trimEnd('/')}/api/sync/vaults/${config.vaultId}/push"
+        if (config.e2eeEnabled) {
+            var baseRev = config.lastRevision
+            var curPapers = localPapers
+            var curNotes = localLabNotes
+            for (attempt in 0 until 3) {
+                val snapJson = buildSnapshotJson(curPapers, curNotes, researcherName)
+                val env = encryptSnapshotJson(snapJson, config.syncSecret, config.vaultId)
+                val body = "{\"deviceId\":${q(config.deviceId)},\"deviceName\":${q(config.deviceName)},\"devicePlatform\":\"android\",\"baseRevision\":$baseRev,\"encryptedEnvelope\":{\"v\":1,\"alg\":\"AES-256-GCM\",\"kdf\":\"HKDF-SHA256\",\"iv\":${q(env.iv)},\"ct\":${q(env.ct)}}}"
+                val (status, respText) = httpPostJsonRaw(url, config.syncSecret, body, allow409 = true)
+                if (status == 409) {
+                    val conflictObj = parseJsonObject(respText) ?: throw IllegalStateException("Malformed 409 conflict body.")
+                    val rawEnv = conflictObj["encryptedEnvelope"] as? Map<*, *>
+                    val iv = rawEnv?.get("iv") as? String
+                    val ct = rawEnv?.get("ct") as? String
+                    if (!iv.isNullOrBlank() && !ct.isNullOrBlank()) {
+                        val remoteSnapJson = decryptSnapshotJson(EncryptedSyncEnvelopeV1(iv = iv, ct = ct), config.syncSecret, config.vaultId)
+                        val wrapped = "{\"vaultId\":${q(config.vaultId)},\"vaultName\":${q(config.vaultName)},\"revision\":$baseRev,\"updatedAt\":${q(nowIsoUtc())},\"devices\":[],\"snapshot\":$remoteSnapJson}"
+                        val merged = parseAndMergePushResponse(wrapped, config.vaultId, config.vaultName, curPapers, curNotes)
+                        curPapers = merged.papers
+                        curNotes = merged.labNotes
+                    }
+                    baseRev = (conflictObj["revision"] as? Number)?.toInt() ?: (baseRev + 1)
+                    continue
+                }
+                val root = parseJsonObject(respText) ?: throw IllegalStateException("Invalid E2EE push response.")
+                val rev = (root["revision"] as? Number)?.toInt() ?: (baseRev + 1)
+                val updatedAt = (root["updatedAt"] as? String).orEmpty().ifBlank { nowIsoUtc() }
+                val vName = (root["vaultName"] as? String).orEmpty().ifBlank { config.vaultName }
+                val devices = parseDevices(root["devices"])
+                val merged = SyncMergeResult(config.vaultId, vName, rev, updatedAt, devices, curPapers, curNotes)
+                val updatedCfg = config.copy(
+                    vaultName = vName,
+                    lastRevision = rev,
+                    lastSyncedAt = updatedAt,
+                    e2eeEnabled = true,
+                    devices = devices
+                )
+                return updatedCfg to merged
+            }
+            throw IllegalStateException("E2EE sync conflict persisted after 3 attempts.")
+        }
+
         val snapJson = buildSnapshotJson(localPapers, localLabNotes, researcherName)
         val body = "{\"deviceId\":${q(config.deviceId)},\"deviceName\":${q(config.deviceName)},\"devicePlatform\":\"android\",\"baseRevision\":${config.lastRevision},\"snapshot\":$snapJson}"
-        val url = "${config.serverUrl.trimEnd('/')}/api/sync/vaults/${config.vaultId}/push"
-        val respText = httpPostJson(url, config.syncSecret, body)
+        val (_, respText) = httpPostJsonRaw(url, config.syncSecret, body)
         val merged = parseAndMergePushResponse(respText, config.vaultId, config.vaultName, localPapers, localLabNotes)
         val updatedCfg = config.copy(
             vaultName = merged.vaultName,
@@ -464,7 +578,7 @@ object WorkspaceSyncClient {
         return updatedCfg to merged
     }
 
-    private fun httpPostJson(urlStr: String, syncSecret: String?, bodyJson: String): String {
+    private fun httpPostJsonRaw(urlStr: String, syncSecret: String?, bodyJson: String, allow409: Boolean = false): Pair<Int, String> {
         val url = URL(urlStr)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -483,10 +597,10 @@ object WorkspaceSyncClient {
             val body = if (stream != null) {
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
             } else ""
-            if (status !in 200..299) {
+            if (status !in 200..299 && !(allow409 && status == 409)) {
                 throw IllegalStateException("HTTP $status: ${body.ifBlank { "Sync server error" }}")
             }
-            return body
+            return status to body
         } finally {
             conn.disconnect()
         }

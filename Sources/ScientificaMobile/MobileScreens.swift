@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
+import AVFoundation
 import PDFKit
 import ScientificaCore
 import SwiftUI
@@ -754,6 +755,7 @@ struct MobileCollabTab: View {
     @State private var inviteCode: String = ""
     @State private var pairingInput: String = ""
     @State private var vaultName: String = "Personal Research Vault"
+    @State private var showingQRScanner: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -761,7 +763,14 @@ struct MobileCollabTab: View {
                 Section("Cross-Device Personal Sync (All 6 Platforms)") {
                     if let cfg = state.syncVaultConfig {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(cfg.vaultName).font(.subheadline.weight(.semibold))
+                            HStack(spacing: 6) {
+                                Text(cfg.vaultName).font(.subheadline.weight(.semibold))
+                                if cfg.e2eeEnabled {
+                                    Label("E2EE", systemImage: "lock.shield")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.green)
+                                }
+                            }
                             Text("Revision \(cfg.lastRevision) · \(max(1, cfg.devices.count)) device(s)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -779,8 +788,14 @@ struct MobileCollabTab: View {
                         }
                     } else {
                         TextField("New Vault Name", text: $vaultName)
-                        Button("Create Personal Sync Vault") {
+                        Button("Create Zero-Knowledge E2EE Vault") {
                             Task { await state.createPersonalSyncVault(name: vaultName) }
+                        }
+                        .disabled(state.isBusy)
+                        Button {
+                            showingQRScanner = true
+                        } label: {
+                            Label("Scan Pairing QR Code", systemImage: "qrcode.viewfinder")
                         }
                         .disabled(state.isBusy)
                         TextField("Or paste scientifica://sync URI", text: $pairingInput)
@@ -834,6 +849,130 @@ struct MobileCollabTab: View {
                 }
             }
             .navigationTitle("Lab Rooms")
+            .sheet(isPresented: $showingQRScanner) {
+                MobileQRPairingScannerSheet { scannedPayload in
+                    showingQRScanner = false
+                    Task { await state.connectPersonalSyncVault(pairingInput: scannedPayload) }
+                } onCancel: {
+                    showingQRScanner = false
+                }
+            }
+        }
+    }
+}
+
+/// Native iOS/iPadOS AVFoundation QR Code Scanner for 1-second pairing with Web/Desktop Sync Vaults.
+private struct MobileQRPairingScannerSheet: View {
+    let onScanned: (String) -> Void
+    let onCancel: () -> Void
+    @State private var cameraError: String? = nil
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                if let err = cameraError {
+                    ContentUnavailableView("Camera Unavailable", systemImage: "camera.fill", description: Text(err))
+                } else {
+                    AVFoundationQRCameraView(onCodeDetected: onScanned, onError: { cameraError = $0 })
+                        .ignoresSafeArea()
+                    VStack {
+                        Spacer()
+                        Text("Point camera at the Scientifica Pairing QR code")
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, 32)
+                    }
+                }
+            }
+            .navigationTitle("Scan Pairing QR")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onCancel)
+                }
+            }
+        }
+    }
+}
+
+private struct AVFoundationQRCameraView: UIViewControllerRepresentable {
+    let onCodeDetected: (String) -> Void
+    let onError: (String) -> Void
+
+    func makeUIViewController(context: Context) -> QRScannerViewController {
+        let vc = QRScannerViewController()
+        vc.onCodeDetected = onCodeDetected
+        vc.onError = onError
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: QRScannerViewController, context: Context) {}
+
+    final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+        var onCodeDetected: ((String) -> Void)?
+        var onError: ((String) -> Void)?
+        private let session = AVCaptureSession()
+        private var previewLayer: AVCaptureVideoPreviewLayer?
+        private var didEmit = false
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .black
+            guard let device = AVCaptureDevice.default(for: .video) else {
+                onError?("No video camera is available on this device.")
+                return
+            }
+            do {
+                let input = try AVCaptureDeviceInput(device: device)
+                if session.canAddInput(input) { session.addInput(input) }
+                let output = AVCaptureMetadataOutput()
+                if session.canAddOutput(output) {
+                    session.addOutput(output)
+                    output.setMetadataObjectsDelegate(self, queue: .main)
+                    output.metadataObjectTypes = [.qr]
+                }
+                let layer = AVCaptureVideoPreviewLayer(session: session)
+                layer.videoGravity = .resizeAspectFill
+                layer.frame = view.bounds
+                view.layer.addSublayer(layer)
+                previewLayer = layer
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    self?.session.startRunning()
+                }
+            } catch {
+                onError?("Could not start camera: \(error.localizedDescription)")
+            }
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            previewLayer?.frame = view.bounds
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if session.isRunning {
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    self?.session.stopRunning()
+                }
+            }
+        }
+
+        func metadataOutput(
+            _ output: AVCaptureMetadataOutput,
+            didOutput metadataObjects: [AVMetadataObject],
+            from connection: AVCaptureConnection
+        ) {
+            guard !didEmit,
+                  let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+                  obj.type == .qr,
+                  let payload = obj.stringValue,
+                  WorkspaceSyncService.parsePairingInputWithFlags(payload) != nil else { return }
+            didEmit = true
+            session.stopRunning()
+            onCodeDetected?(payload)
         }
     }
 }

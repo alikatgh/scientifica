@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 
+import CryptoKit
 import Foundation
 
 public struct SyncDeviceRecord: Codable, Identifiable, Hashable, Sendable {
@@ -34,6 +35,7 @@ public struct SyncVaultConfig: Codable, Hashable, Sendable {
     public var deviceName: String
     public var lastRevision: Int
     public var lastSyncedAt: String?
+    public var e2eeEnabled: Bool
     public var devices: [SyncDeviceRecord]
 
     public init(
@@ -45,6 +47,7 @@ public struct SyncVaultConfig: Codable, Hashable, Sendable {
         deviceName: String,
         lastRevision: Int = 0,
         lastSyncedAt: String? = nil,
+        e2eeEnabled: Bool = true,
         devices: [SyncDeviceRecord] = []
     ) {
         self.vaultId = vaultId
@@ -55,6 +58,7 @@ public struct SyncVaultConfig: Codable, Hashable, Sendable {
         self.deviceName = deviceName
         self.lastRevision = lastRevision
         self.lastSyncedAt = lastSyncedAt
+        self.e2eeEnabled = e2eeEnabled
         self.devices = devices
     }
 }
@@ -101,9 +105,26 @@ private struct StoredSyncMeta: Codable {
     var deviceName: String
     var lastRevision: Int
     var lastSyncedAt: String?
+    var e2eeEnabled: Bool?
     var devices: [SyncDeviceRecord]
     /// Used only if Keychain is unavailable (e.g., headless CI/SPM test runner without entitlements).
     var fallbackSecret: String?
+}
+
+public struct EncryptedSyncEnvelopeV1: Codable, Hashable, Sendable {
+    public var v: Int
+    public var alg: String
+    public var kdf: String
+    public var iv: String
+    public var ct: String
+
+    public init(v: Int = 1, alg: String = "AES-256-GCM", kdf: String = "HKDF-SHA256", iv: String, ct: String) {
+        self.v = v
+        self.alg = alg
+        self.kdf = kdf
+        self.iv = iv
+        self.ct = ct
+    }
 }
 
 private struct SyncTombstonesStore: Codable {
@@ -138,26 +159,105 @@ public final class WorkspaceSyncService: Sendable {
         self.keychain = keychain
     }
 
-    // MARK: - Pairing URI Codec
+    // MARK: - Pairing URI Codec & Zero-Knowledge E2EE (HKDF-SHA256 + AES-256-GCM)
 
-    public static func buildPairingURI(vaultId: String, syncSecret: String, serverURL: String = defaultServerURL) -> String {
+    private static func base64URLEncode(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func base64URLDecode(_ str: String) -> Data? {
+        var s = str.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let rem = s.count % 4
+        if rem > 0 { s += String(repeating: "=", count: 4 - rem) }
+        return Data(base64Encoded: s)
+    }
+
+    public static func deriveE2EEKey(syncSecret: String, vaultId: String) -> SymmetricKey {
+        let ikm = SymmetricKey(data: Data(syncSecret.utf8))
+        return HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: ikm,
+            salt: Data(vaultId.utf8),
+            info: Data("scientifica-e2ee-v1".utf8),
+            outputByteCount: 32
+        )
+    }
+
+    public static func encryptSnapshot(
+        _ snapshot: [String: Any],
+        syncSecret: String,
+        vaultId: String
+    ) throws -> EncryptedSyncEnvelopeV1 {
+        let plainData = try JSONSerialization.data(withJSONObject: snapshot)
+        let key = deriveE2EEKey(syncSecret: syncSecret, vaultId: vaultId)
+        let nonce = AES.GCM.Nonce()
+        let sealed = try AES.GCM.seal(plainData, using: key, nonce: nonce, authenticating: Data(vaultId.utf8))
+        let ctAndTag = sealed.ciphertext + sealed.tag
+        return EncryptedSyncEnvelopeV1(
+            iv: base64URLEncode(Data(nonce)),
+            ct: base64URLEncode(ctAndTag)
+        )
+    }
+
+    public static func decryptSnapshot(
+        _ envelope: EncryptedSyncEnvelopeV1,
+        syncSecret: String,
+        vaultId: String
+    ) throws -> [String: Any] {
+        guard envelope.v == 1,
+              envelope.alg == "AES-256-GCM",
+              let ivData = base64URLDecode(envelope.iv),
+              let ctAndTag = base64URLDecode(envelope.ct),
+              ivData.count == 12,
+              ctAndTag.count >= 16 else {
+            throw WorkspaceSyncError.invalidResponse
+        }
+        let ct = ctAndTag.prefix(ctAndTag.count - 16)
+        let tag = ctAndTag.suffix(16)
+        let nonce = try AES.GCM.Nonce(data: ivData)
+        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ct, tag: tag)
+        let key = deriveE2EEKey(syncSecret: syncSecret, vaultId: vaultId)
+        let plain = try AES.GCM.open(box, using: key, authenticating: Data(vaultId.utf8))
+        guard let dict = try JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
+            throw WorkspaceSyncError.invalidResponse
+        }
+        return dict
+    }
+
+    public static func buildPairingURI(
+        vaultId: String,
+        syncSecret: String,
+        serverURL: String = defaultServerURL,
+        e2eeEnabled: Bool = false
+    ) -> String {
         let srv = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         var comps = URLComponents()
         comps.scheme = "scientifica"
         comps.host = "sync"
-        comps.queryItems = [
+        var items = [
             URLQueryItem(name: "vault", value: vaultId.trimmingCharacters(in: .whitespacesAndNewlines)),
             URLQueryItem(name: "secret", value: syncSecret.trimmingCharacters(in: .whitespacesAndNewlines)),
             URLQueryItem(name: "server", value: srv),
         ]
+        if e2eeEnabled {
+            items.append(URLQueryItem(name: "e2ee", value: "1"))
+        }
+        comps.queryItems = items
         return comps.string ?? "scientifica://sync?vault=\(vaultId)&secret=\(syncSecret)"
     }
 
     public static func buildPairingURI(config: SyncVaultConfig) -> String {
-        buildPairingURI(vaultId: config.vaultId, syncSecret: config.syncSecret, serverURL: config.serverURL)
+        buildPairingURI(vaultId: config.vaultId, syncSecret: config.syncSecret, serverURL: config.serverURL, e2eeEnabled: config.e2eeEnabled)
     }
 
     public static func parsePairingInput(_ raw: String) -> (vaultId: String, syncSecret: String, serverURL: String)? {
+        guard let full = parsePairingInputWithFlags(raw) else { return nil }
+        return (full.vaultId, full.syncSecret, full.serverURL)
+    }
+
+    public static func parsePairingInputWithFlags(_ raw: String) -> (vaultId: String, syncSecret: String, serverURL: String, e2eeEnabled: Bool)? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -170,17 +270,19 @@ public final class WorkspaceSyncService: Sendable {
                 var vaultId = ""
                 var secret = ""
                 var server = defaultServerURL
+                var e2ee = false
                 for item in items {
                     let val = (item.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     switch item.name {
                     case "vault", "vaultId": vaultId = val
                     case "secret", "syncSecret": secret = val
                     case "server" where !val.isEmpty: server = val.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+                    case "e2ee": e2ee = (val == "1" || val.lowercased() == "true")
                     default: break
                     }
                 }
                 if vaultId.count >= 8 && secret.count >= 16 {
-                    return (vaultId, secret, server)
+                    return (vaultId, secret, server, e2ee)
                 }
                 return nil
             } else {
@@ -190,6 +292,7 @@ public final class WorkspaceSyncService: Sendable {
             var vaultId = ""
             var secret = ""
             var server = defaultServerURL
+            var e2ee = false
             for pair in queryString.split(separator: "&") {
                 let parts = pair.split(separator: "=", maxSplits: 1)
                 guard parts.count == 2 else { continue }
@@ -200,11 +303,12 @@ public final class WorkspaceSyncService: Sendable {
                 case "vault", "vaultId": vaultId = v
                 case "secret", "syncSecret": secret = v
                 case "server" where !v.isEmpty: server = v.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+                case "e2ee": e2ee = (v == "1" || v.lowercased() == "true")
                 default: break
                 }
             }
             if vaultId.count >= 8 && secret.count >= 16 {
-                return (vaultId, secret, server)
+                return (vaultId, secret, server, e2ee)
             }
             return nil
         }
@@ -215,7 +319,7 @@ public final class WorkspaceSyncService: Sendable {
             let v = String(colonParts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
             let s = String(colonParts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
             if v.count >= 8 && s.count >= 16 {
-                return (v, s, defaultServerURL)
+                return (v, s, defaultServerURL, false)
             }
         }
         return nil
@@ -239,6 +343,7 @@ public final class WorkspaceSyncService: Sendable {
             deviceName: meta.deviceName,
             lastRevision: meta.lastRevision,
             lastSyncedAt: meta.lastSyncedAt,
+            e2eeEnabled: meta.e2eeEnabled ?? false,
             devices: meta.devices
         )
     }
@@ -260,6 +365,7 @@ public final class WorkspaceSyncService: Sendable {
             deviceName: config.deviceName,
             lastRevision: config.lastRevision,
             lastSyncedAt: config.lastSyncedAt,
+            e2eeEnabled: config.e2eeEnabled,
             devices: config.devices,
             fallbackSecret: fallbackSecret
         )
@@ -587,7 +693,8 @@ public final class WorkspaceSyncService: Sendable {
         vaultName: String = "Personal Research Vault",
         serverURL: String = defaultServerURL,
         platform: String,
-        deviceName: String
+        deviceName: String,
+        e2eeEnabled: Bool = true
     ) async throws -> SyncVaultConfig {
         let base = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: "\(base)/api/sync/vaults") else {
@@ -602,6 +709,7 @@ public final class WorkspaceSyncService: Sendable {
             "deviceId": deviceId,
             "deviceName": deviceName,
             "devicePlatform": platform,
+            "e2eeEnabled": e2eeEnabled,
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await session.data(for: req)
@@ -620,6 +728,7 @@ public final class WorkspaceSyncService: Sendable {
             deviceName: deviceName,
             lastRevision: (json["revision"] as? Int) ?? 0,
             lastSyncedAt: json["createdAt"] as? String,
+            e2eeEnabled: (json["e2eeEnabled"] as? Bool) ?? e2eeEnabled,
             devices: []
         )
         try saveConfig(cfg, to: store)
@@ -632,7 +741,7 @@ public final class WorkspaceSyncService: Sendable {
         platform: String,
         deviceName: String
     ) throws -> SyncVaultConfig {
-        guard let parsed = Self.parsePairingInput(pairingInput) else {
+        guard let parsed = Self.parsePairingInputWithFlags(pairingInput) else {
             throw WorkspaceSyncError.invalidPairingInput
         }
         let deviceId = "\(platform)-\(UUID().uuidString.prefix(12).lowercased())"
@@ -645,6 +754,7 @@ public final class WorkspaceSyncService: Sendable {
             deviceName: deviceName,
             lastRevision: 0,
             lastSyncedAt: nil,
+            e2eeEnabled: parsed.e2eeEnabled,
             devices: []
         )
         try saveConfig(cfg, to: store)
@@ -662,6 +772,75 @@ public final class WorkspaceSyncService: Sendable {
         guard let url = URL(string: "\(base)/api/sync/vaults/\(cfg.vaultId)/push") else {
             throw WorkspaceSyncError.invalidEndpoint(base)
         }
+
+        if cfg.e2eeEnabled {
+            var baseRev = cfg.lastRevision
+            var mergedCounts: (publications: Int, labEntries: Int, screening: Int) = (0, 0, 0)
+            for _ in 0..<3 {
+                let snapshot = try exportSnapshot(from: store)
+                let envelope = try Self.encryptSnapshot(snapshot, syncSecret: cfg.syncSecret, vaultId: cfg.vaultId)
+                let payload: [String: Any] = [
+                    "deviceId": cfg.deviceId,
+                    "deviceName": cfg.deviceName,
+                    "devicePlatform": platform,
+                    "baseRevision": baseRev,
+                    "encryptedEnvelope": [
+                        "v": envelope.v,
+                        "alg": envelope.alg,
+                        "kdf": envelope.kdf,
+                        "iv": envelope.iv,
+                        "ct": envelope.ct,
+                    ],
+                ]
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue(cfg.syncSecret, forHTTPHeaderField: "X-Scientifica-Sync-Secret")
+                req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                let (data, resp) = try await session.data(for: req)
+                guard let http = resp as? HTTPURLResponse else { throw WorkspaceSyncError.invalidResponse }
+                if http.statusCode == 409 {
+                    if let conflictJson = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        if let rawEnv = conflictJson["encryptedEnvelope"] as? [String: Any],
+                           let iv = rawEnv["iv"] as? String,
+                           let ct = rawEnv["ct"] as? String {
+                            let remoteEnv = EncryptedSyncEnvelopeV1(iv: iv, ct: ct)
+                            let remotePlain = try Self.decryptSnapshot(remoteEnv, syncSecret: cfg.syncSecret, vaultId: cfg.vaultId)
+                            mergedCounts = try applySnapshot(remotePlain, to: store)
+                        }
+                        baseRev = (conflictJson["revision"] as? Int) ?? (baseRev + 1)
+                        continue
+                    }
+                }
+                try validateHTTP(resp, data: data)
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    throw WorkspaceSyncError.invalidResponse
+                }
+                let rev = (json["revision"] as? Int) ?? (baseRev + 1)
+                let updatedAt = (json["updatedAt"] as? String) ?? ISO8601DateFormatter().string(from: Date())
+                let vName = (json["vaultName"] as? String) ?? cfg.vaultName
+                let devices = parseDevices(json["devices"], fallbackDate: updatedAt, fallbackRev: rev)
+                cfg.vaultName = vName
+                cfg.lastRevision = rev
+                cfg.lastSyncedAt = updatedAt
+                cfg.e2eeEnabled = true
+                cfg.devices = devices
+                try saveConfig(cfg, to: store)
+                let pubCount = (try? store.fetchPublications(includeDeleted: false).count) ?? mergedCounts.publications
+                return SyncOutcome(
+                    vaultId: cfg.vaultId,
+                    vaultName: vName,
+                    revision: rev,
+                    publicationsSynced: max(pubCount, mergedCounts.publications),
+                    labEntriesSynced: mergedCounts.labEntries,
+                    screeningSynced: mergedCounts.screening,
+                    deviceCount: max(1, devices.count),
+                    updatedAt: updatedAt
+                )
+            }
+            throw WorkspaceSyncError.serverError(409, "E2EE sync conflict persisted after 3 retries.")
+        }
+
         let snapshot = try exportSnapshot(from: store)
         let payload: [String: Any] = [
             "deviceId": cfg.deviceId,
@@ -691,20 +870,7 @@ public final class WorkspaceSyncService: Sendable {
         let rev = (json["revision"] as? Int) ?? (cfg.lastRevision + 1)
         let updatedAt = (json["updatedAt"] as? String) ?? ISO8601DateFormatter().string(from: Date())
         let vName = (json["vaultName"] as? String) ?? cfg.vaultName
-        var devices: [SyncDeviceRecord] = []
-        if let rawDevices = json["devices"] as? [[String: Any]] {
-            for rd in rawDevices {
-                if let dId = rd["deviceId"] as? String {
-                    devices.append(SyncDeviceRecord(
-                        deviceId: dId,
-                        deviceName: (rd["deviceName"] as? String) ?? dId,
-                        platform: (rd["platform"] as? String) ?? "unknown",
-                        lastSeenAt: (rd["lastSeenAt"] as? String) ?? updatedAt,
-                        lastRevision: (rd["lastRevision"] as? Int) ?? rev
-                    ))
-                }
-            }
-        }
+        let devices = parseDevices(json["devices"], fallbackDate: updatedAt, fallbackRev: rev)
         cfg.vaultName = vName
         cfg.lastRevision = rev
         cfg.lastSyncedAt = updatedAt
@@ -721,6 +887,24 @@ public final class WorkspaceSyncService: Sendable {
             deviceCount: max(1, devices.count),
             updatedAt: updatedAt
         )
+    }
+
+    private func parseDevices(_ raw: Any?, fallbackDate: String, fallbackRev: Int) -> [SyncDeviceRecord] {
+        var devices: [SyncDeviceRecord] = []
+        if let rawDevices = raw as? [[String: Any]] {
+            for rd in rawDevices {
+                if let dId = rd["deviceId"] as? String {
+                    devices.append(SyncDeviceRecord(
+                        deviceId: dId,
+                        deviceName: (rd["deviceName"] as? String) ?? dId,
+                        platform: (rd["platform"] as? String) ?? "unknown",
+                        lastSeenAt: (rd["lastSeenAt"] as? String) ?? fallbackDate,
+                        lastRevision: (rd["lastRevision"] as? Int) ?? fallbackRev
+                    ))
+                }
+            }
+        }
+        return devices
     }
 
     private func validateHTTP(_ response: URLResponse, data: Data) throws {

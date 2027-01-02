@@ -1,5 +1,24 @@
 # Changelog
 
+## 7.2.0 — 2027-01-02
+
+Zero-Knowledge E2EE Sync v2, iOS Camera QR Pairing, Local On-Device OCR, Browser Web Clipper (MV3), Cite-While-You-Write (VS Code, Neovim, Overleaf/Google Docs) & Automated GitHub Releases (`181 / 181` verified unit & torture tests across Web, Cloudflare Workers, Apple SwiftPM, and Rust Core/CLI + `4 / 4` extension JS checks).
+
+### Highlights
+- **Zero-Knowledge End-to-End Encrypted Sync (`AES-256-GCM` + `HKDF-SHA256`) Across All Platforms (`collab-worker`, `web-app/src/services/sync.ts`, `SyncVaultModal.tsx`, `WorkspaceSyncService.swift`, `WorkspaceSyncClient.kt`):**
+  - Derived per-vault 256-bit keys client-side via `HKDF-SHA256(ikm=syncSecret, salt=vaultId, info="scientifica-e2ee-v1")` and authenticated every push with `AES-256-GCM` (`AAD = vaultId`, fresh 96-bit random IV per revision).
+  - Upgraded `collab-worker` Durable Objects with opaque `encryptedEnvelope` storage, fail-closed rejection of plaintext pushes on E2EE vaults (`HTTP 409`), and optimistic-concurrency `HTTP 409 Conflict` responses enabling automatic bounded client-side decrypt → CRDT/LWW merge → re-encrypt → retry loops without the server ever seeing plaintext.
+  - Defaulted new Web, Apple, and Android Sync Vaults to Zero-Knowledge E2EE with `e2ee=1` QR/URI flag negotiation and live `E2EE · AES-256-GCM` status badges.
+- **Native iOS/iPadOS QR Camera Pairing (`Sources/ScientificaMobile/MobileScreens.swift`, `project.yml`):**
+  - Added an `AVFoundation` live QR camera scanner sheet (`MobileQRPairingScannerSheet`) directly inside iOS/iPadOS Sync settings to pair with the Web PWA's offline vector QR code in one scan, with `NSCameraUsageDescription` declared in `project.yml`.
+- **Local On-Device OCR for Scanned Scientific PDFs (`NativeOcrEngine.swift`, `pdfOcrEngine.ts`, `PDFStudioReader.tsx`, `crates/scientifica-core/src/ocr.rs`, `scientifica-cli`, `PdfOcrDetector.kt`):**
+  - Built 100% local on-device OCR with zero cloud uploads: Apple `Vision.framework` (`VNRecognizeTextRequest` with top-left normalized boxes and 12 MP safety cap) in `ScientificaCore`, scanned-page detection + lazy `Local OCR` (`TextDetector` + IndexedDB full-text re-indexing) in Web PDF Studio, pure-Rust scanned-page detection + local `tesseract`/`pdftoppm` CLI (`scientifica pdf ocr <FILE.pdf>`), and Kotlin scanned-page detection in Android.
+- **Browser Web Clipper (MV3) & Cite-While-You-Write (CWYW) Plugins (`extensions/web-clipper/`, `integrations/`, `crates/scientifica-core/src/bridge.rs`):**
+  - Added `POST /api/clip`, `GET /api/cwyw/cite`, and strict allowlisted CORS (extensions, Overleaf, Google Docs, localhost only — never `*`) to `scientifica serve` (`127.0.0.1:23119`) plus `#import=...` URL clip handling in the Web PWA.
+  - Shipped a zero-telemetry Manifest V3 **Scientifica Web Clipper** (`extensions/web-clipper/`) extracting `citation_*` meta tags and JSON-LD from arXiv, PubMed, Nature, IEEE, ScienceDirect, and Google Scholar, alongside ready-to-use CWYW integrations for **VS Code / Cursor** (`integrations/vscode-scientifica/`), **Neovim** (`integrations/nvim-scientifica/`), and **Overleaf / Google Docs** (`integrations/overleaf-cwyw/`).
+- **Automated Multi-Platform GitHub Releases & Xcode Cloud Hook (`.github/workflows/release-all-platforms.yml`, `ci_scripts/ci_post_clone.sh`):**
+  - Upgraded the all-platform release workflow to publish official GitHub Releases on `v*` tags with Windows, Linux, macOS CLI, Web Clipper, CWYW plugins, and `SHA256SUMS.txt`, and added the canonical Xcode Cloud `ci_scripts/ci_post_clone.sh` XcodeGen hook.
+
 ## 7.1.0 — 2027-01-02
 
 Browser PWA Daily-Driver Workbench Upgrade — zero-CDN offline QR sync pairing, debounced background auto-sync, IndexedDB quota telemetry, 3-mode Add Paper modal, inline metadata & tag editing, bulk library tagging/collections, PDF Zen Focus Mode, `?` Keyboard Shortcuts modal, and native PWA desktop install prompt (`203 / 203` passing tests).

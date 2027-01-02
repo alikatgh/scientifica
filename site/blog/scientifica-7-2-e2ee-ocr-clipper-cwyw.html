@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.2.0: Zero-Knowledge E2EE Sync, On-Device OCR, Web Clipper &amp; Cite-While-You-Write — Scientifica</title>
+  <meta name="description" content="Scientifica v7.2.0 introduces client-side AES-256-GCM Zero-Knowledge Sync, iOS QR camera pairing, local on-device Vision/Tesseract OCR, a Manifest V3 Web Clipper, and VS Code, Neovim, and Overleaf CWYW plugins.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.2.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/testers.html">Android Beta</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--muted);margin-bottom:8px;">
+        RELEASE NOTE &middot; 2027-01-02 &middot; v7.2.0
+      </p>
+      <h1>Zero-Knowledge E2EE Sync, On-Device OCR, Web Clipper &amp; Cite-While-You-Write</h1>
+      <p class="doc-abstract">
+        Scientifica v7.2.0 completes the local-first researcher ecosystem: client-side AES-256-GCM Zero-Knowledge Sync across all six platforms, 1-scan iOS camera QR pairing, private on-device OCR for scanned PDFs, a zero-telemetry Manifest V3 Browser Web Clipper, and native Cite-While-You-Write plugins for VS Code, Neovim, Overleaf, and Google Docs.
+      </p>
+
+      <h2>1. Zero-Knowledge End-to-End Encrypted Sync (HKDF-SHA256 + AES-256-GCM)</h2>
+      <p>
+        Newly created Sync Vaults now default to <strong>Zero-Knowledge E2EE</strong> across Browser PWA, macOS, iOS/iPadOS, and Android. Each device derives a 256-bit key locally from your vault secret and vault ID (<code>HKDF-SHA256</code> with <code>info="scientifica-e2ee-v1"</code>), authenticates every push with <code>AES-256-GCM</code> (fresh random 96-bit IV + <code>AAD = vaultId</code>), and stores only opaque ciphertext on the sync relay.
+      </p>
+      <p>
+        When two devices edit offline concurrently, the sync relay returns an optimistic-concurrency <code>HTTP 409</code> with the latest ciphertext envelope; the client decrypts locally in RAM, runs deterministic CRDT/LWW + DOI deduplication merge, re-encrypts with a fresh IV, and retries cleanly — never exposing a single title, note, or ELN entry to the server.
+      </p>
+
+      <h2>2. 1-Scan iOS/iPadOS Camera QR Pairing</h2>
+      <p>
+        Pair your iPhone or iPad directly against the Web PWA's offline vector QR code using the new native <code>AVFoundation</code> camera scanner in <strong>Lab Rooms &rarr; Cross-Device Personal Sync</strong>, automatically propagating <code>e2ee=1</code> encryption settings.
+      </p>
+
+      <h2>3. Private On-Device OCR for Scanned Scientific PDFs</h2>
+      <ul>
+        <li><strong>macOS &amp; iOS/iPadOS:</strong> Native Apple <code>Vision.framework</code> (<code>VNRecognizeTextRequest</code>) extracts searchable text and normalized bounding boxes locally with a hard 12 MP per-page memory cap.</li>
+        <li><strong>Browser PWA:</strong> Open the <strong>Tools</strong> ribbon in PDF Studio and click <strong>Local OCR</strong> to detect image-only scanned pages, run local on-device <code>TextDetector</code> OCR where supported, and re-index recognized text straight into offline IndexedDB full-text search (<code>&#8984;K</code>).</li>
+        <li><strong>Rust CLI &amp; Android:</strong> Run <code>scientifica pdf ocr paper.pdf [--detect-only] [--lang eng]</code> on Linux/Windows/macOS workstations via local Poppler + Tesseract, or detect scanned pages offline on Android.</li>
+      </ul>
+
+      <h2>4. Browser Web Clipper (MV3) &amp; Cite-While-You-Write Plugins</h2>
+      <ul>
+        <li><strong>Manifest V3 Web Clipper (<code>extensions/web-clipper/</code>):</strong> 1-click capture from arXiv, PubMed, Nature, IEEE Xplore, ScienceDirect, bioRxiv, and Google Scholar directly into <code>scientifica serve</code> (<code>127.0.0.1:23119/api/clip</code>) with live <code>.bib</code> sync, or straight into <code>app.scientifica.aulenor.com</code>.</li>
+        <li><strong>VS Code / Cursor (<code>integrations/vscode-scientifica/</code>):</strong> Press <code>Cmd+Alt+C</code> / <code>Ctrl+Alt+C</code> to search your local library, insert <code>\cite{}</code>, <code>[@key]</code>, or <code>@key</code> automatically by file type, refresh <code>references.bib</code>, or run <code>statcheck</code> + double-blind leak audits.</li>
+        <li><strong>Neovim (<code>integrations/nvim-scientifica/</code>):</strong> Zero-dependency Lua commands <code>:ScientificaCite</code> and <code>:ScientificaBib</code>.</li>
+        <li><strong>Overleaf &amp; Google Docs (<code>integrations/overleaf-cwyw/</code>):</strong> Press <code>Alt+Shift+C</code> for an instant local citation picker backed by <code>/api/cwyw/cite</code> with strict origin allowlisting.</li>
+      </ul>
+
+      <h2>5. Distribution Readiness</h2>
+      <p>
+        We upgraded <code>release-all-platforms.yml</code> to publish official GitHub Releases with Windows, Linux, macOS CLI, Web Clipper, CWYW bundles, and <code>SHA256SUMS.txt</code>, and added the canonical Xcode Cloud <code>ci_scripts/ci_post_clone.sh</code> hook for Apple TestFlight builds alongside our active Google Play Closed Testing beta at <a href="/testers.html">scientifica.aulenor.com/testers.html</a>.
+      </p>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Open Scientifica v7.2.0 Web Workbench &rarr;</a> &middot;
+        <a href="/changelog.html">Full Changelog</a> &middot;
+        <a href="/testers.html">Android Beta Testers</a>
+      </p>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v7.2.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Index</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+      <a href="https://app.scientifica.aulenor.com">Web Workbench</a>
+      <a href="/changelog.html">Changelog</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var t = document.getElementById("themeToggle");
+      if (t) t.addEventListener("click", function () {
+        var d = document.documentElement.getAttribute("data-theme") === "dark";
+        if (d) { document.documentElement.removeAttribute("data-theme"); try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {} }
+        else { document.documentElement.setAttribute("data-theme", "dark"); try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {} }
+      });
+    })();
+  </script>
+</body>
+</html>
