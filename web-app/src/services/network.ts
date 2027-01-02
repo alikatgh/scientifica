@@ -1360,6 +1360,381 @@ function rankOACandidateUrl(url: string): number {
   }
 }
 
+export interface DiscoveredArticleSource {
+  label: string;
+  host: string;
+  url: string;
+  isPdf: boolean;
+  isEmbeddable: boolean;
+  source: "Unpaywall" | "OpenAlex" | "Semantic Scholar" | "arXiv" | "Europe PMC" | "DOI";
+}
+
+export interface ArticleDiscoveryResult {
+  title: string;
+  authors?: string;
+  year?: number | null;
+  venue?: string;
+  abstractText?: string;
+  doi?: string;
+  arxivID?: string;
+  pmcid?: string;
+  pdfCandidates: string[];
+  landingPages: DiscoveredArticleSource[];
+}
+
+function isLikelyEmbeddableHost(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return (
+      h.endsWith("arxiv.org") ||
+      h.endsWith("openreview.net") ||
+      h.endsWith("aclanthology.org") ||
+      h.endsWith("proceedings.mlr.press") ||
+      h.endsWith("papers.nips.cc") ||
+      h.endsWith("proceedings.neurips.cc") ||
+      h.endsWith("jmlr.org") ||
+      h.endsWith("hal.science") ||
+      h.endsWith("europepmc.org") ||
+      h.endsWith("plos.org") ||
+      h.endsWith("mdpi.com") ||
+      h.endsWith("peerj.com") ||
+      h.endsWith(".edu") ||
+      h.endsWith(".ac.uk")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function titleMatchesStrict(expected: string, actual: string, expectedYear?: number | null, actualYear?: number | null): boolean {
+  if (expectedYear && actualYear && Math.abs(expectedYear - actualYear) > 2) return false;
+  const stop = new Set(["the", "and", "for", "with", "from", "that", "this", "using", "based", "into", "over", "via", "towards", "toward"]);
+  const tokenize = (s: string) =>
+    s
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(w => w.length >= 3 && !stop.has(w));
+  const want = tokenize(expected);
+  const got = tokenize(actual);
+  if (want.length === 0 || got.length === 0) return false;
+  const wantSet = new Set(want);
+  const gotSet = new Set(got);
+  let shared = 0;
+  for (const w of wantSet) {
+    if (gotSet.has(w)) shared++;
+  }
+  const recall = shared / wantSet.size;
+  const precision = shared / gotSet.size;
+  // Bidirectional match prevents generic substrings ("protein structure prediction") from false-matching unrelated papers!
+  return (recall >= 0.72 && precision >= 0.55) || (recall >= 0.85 && shared >= 4);
+}
+
+/**
+ * Deep multi-source legal Open-Access discovery across Unpaywall, OpenAlex (all editions/locations),
+ * Semantic Scholar, Europe PMC, and arXiv.
+ * Strictly prioritizes Tier-1 DOI/arXiv/PMC exact matches ahead of Tier-2 title-search matches
+ * so a paper with a known DOI NEVER downloads an unrelated preprint.
+ */
+export async function discoverArticleLocations(target: {
+  title: string;
+  authors?: string;
+  year?: number | null;
+  doi?: string;
+  arxivID?: string;
+  pmcid?: string;
+  pdfUrl?: string;
+  pdfCandidates?: string[];
+}): Promise<ArticleDiscoveryResult> {
+  const tier1PdfSet = new Set<string>();
+  const tier2PdfSet = new Set<string>();
+  const landingPages: DiscoveredArticleSource[] = [];
+  const seenLanding = new Set<string>();
+
+  const pushPdf = (u?: string | null, tier: 1 | 2 = 1) => {
+    if (!u) return;
+    const t = u.trim();
+    if (!t.startsWith("https://")) return;
+    if (tier === 1) tier1PdfSet.add(t);
+    else tier2PdfSet.add(t);
+  };
+  const pushLanding = (
+    url: string | null | undefined,
+    label: string,
+    source: DiscoveredArticleSource["source"],
+    isPdf = false
+  ) => {
+    if (!url) return;
+    const t = url.trim();
+    if (!t.startsWith("https://") || seenLanding.has(t)) return;
+    seenLanding.add(t);
+    let host = t;
+    try {
+      host = new URL(t).hostname;
+    } catch {
+      // ignore
+    }
+    landingPages.push({
+      label,
+      host,
+      url: t,
+      isPdf,
+      isEmbeddable: isLikelyEmbeddableHost(t),
+      source,
+    });
+  };
+
+  let doi = cleanDOI(target.doi);
+  let arxivID = target.arxivID?.replace(/^arXiv:\s*/i, "").trim() || undefined;
+  let pmcid = target.pmcid?.trim().toUpperCase() || undefined;
+  let bestTitle = target.title;
+  let bestAuthors = target.authors;
+  let bestYear = target.year ?? null;
+  let bestVenue: string | undefined;
+  let bestAbstract: string | undefined;
+
+  if (arxivID) {
+    const axPdf = `https://arxiv.org/pdf/${encodeArxivPath(arxivID)}.pdf`;
+    pushPdf(axPdf, 1);
+    pushLanding(`https://arxiv.org/abs/${encodeArxivPath(arxivID)}`, `arXiv:${arxivID}`, "arXiv", false);
+  }
+  if (pmcid) {
+    const pmcPdf = `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${encodeURIComponent(pmcid)}&blobtype=pdf`;
+    pushPdf(pmcPdf, 1);
+    pushLanding(`https://europepmc.org/article/PMC/${encodeURIComponent(pmcid)}`, `Europe PMC (${pmcid})`, "Europe PMC", false);
+  }
+  pushPdf(target.pdfUrl, 1);
+  for (const c of target.pdfCandidates ?? []) pushPdf(c, 1);
+  if (doi) {
+    pushLanding(`https://doi.org/${doi}`, `Publisher DOI (${doi})`, "DOI", false);
+  }
+
+  const tasks: Array<Promise<void>> = [];
+
+  // 1. Unpaywall API (Tier 1 exact DOI lookup — catches Nature OA, Wiley OA, Springer OA, institutional repositories, PMC!)
+  if (doi) {
+    tasks.push(
+      fetch(`https://api.unpaywall.org/v2/${encodeURIComponent(doi)}?email=${encodeURIComponent(POLITE_MAILTO)}`)
+        .then(async res => {
+          if (!res.ok) return;
+          const up = (await res.json()) as {
+            best_oa_location?: { url_for_pdf?: string | null; url_for_landing_page?: string | null; host_type?: string };
+            oa_locations?: Array<{ url_for_pdf?: string | null; url_for_landing_page?: string | null; host_type?: string }>;
+          };
+          if (up.best_oa_location?.url_for_pdf) {
+            pushPdf(up.best_oa_location.url_for_pdf, 1);
+            pushLanding(up.best_oa_location.url_for_pdf, "Unpaywall Best OA PDF", "Unpaywall", true);
+          }
+          if (up.best_oa_location?.url_for_landing_page) {
+            pushLanding(up.best_oa_location.url_for_landing_page, "Unpaywall OA Page", "Unpaywall", false);
+          }
+          for (const loc of up.oa_locations ?? []) {
+            if (loc.url_for_pdf) {
+              pushPdf(loc.url_for_pdf, 1);
+              pushLanding(loc.url_for_pdf, `Unpaywall (${loc.host_type || "OA"}) PDF`, "Unpaywall", true);
+            }
+            if (loc.url_for_landing_page) {
+              pushLanding(loc.url_for_landing_page, `Unpaywall (${loc.host_type || "OA"})`, "Unpaywall", false);
+            }
+          }
+        })
+        .catch(() => {})
+    );
+  }
+
+  // 2. OpenAlex (Tier 1 exact DOI + Tier 2 strict title search for alternate editions/university preprints!)
+  tasks.push(
+    (async () => {
+      const queries: Array<{ url: string; tier: 1 | 2 }> = [];
+      if (doi) {
+        queries.push({
+          url: `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(doi)}?mailto=${encodeURIComponent(POLITE_MAILTO)}`,
+          tier: 1,
+        });
+      }
+      if (target.title.trim().length >= 5) {
+        const cleanQuery = [target.title.trim(), target.year ?? ""].filter(Boolean).join(" ");
+        queries.push({
+          url: `https://api.openalex.org/works?search=${encodeURIComponent(cleanQuery)}&per-page=4&mailto=${encodeURIComponent(POLITE_MAILTO)}`,
+          tier: 2,
+        });
+      }
+      for (const { url, tier } of queries) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) continue;
+          const raw = (await res.json()) as {
+            results?: Array<OpenAlexWorkRaw & {
+              locations?: Array<{ pdf_url?: string | null; landing_page_url?: string | null }>;
+              ids?: { pmcid?: string };
+              abstract_inverted_index?: Record<string, number[]>;
+            }>;
+            locations?: Array<{ pdf_url?: string | null; landing_page_url?: string | null }>;
+            ids?: { pmcid?: string };
+            abstract_inverted_index?: Record<string, number[]>;
+          } & OpenAlexWorkRaw;
+
+          const works = raw.results
+            ? raw.results.filter(w => Boolean(w.title) && titleMatchesStrict(target.title, w.title!, target.year, w.publication_year))
+            : raw.title
+              ? [raw]
+              : [];
+
+          for (const w of works) {
+            if (!bestAbstract && w.abstract_inverted_index) {
+              bestAbstract = reconstructOpenAlexAbstract(w.abstract_inverted_index);
+            }
+            if (!bestVenue && w.primary_location?.source?.display_name) {
+              bestVenue = w.primary_location.source.display_name;
+            }
+            const wDoi = cleanDOI(w.doi);
+            if (!doi && wDoi) {
+              doi = wDoi;
+              pushLanding(`https://doi.org/${wDoi}`, `Publisher DOI (${wDoi})`, "DOI", false);
+            }
+            if (w.title && bestTitle.split(/\s+/).length <= 2) bestTitle = w.title;
+            if (!bestAuthors && w.authorships?.length) {
+              bestAuthors = w.authorships.slice(0, 8).map(a => a.author?.display_name).filter(Boolean).join(", ");
+            }
+            if (!bestYear && w.publication_year) bestYear = w.publication_year;
+
+            pushPdf(w.best_oa_location?.pdf_url, tier);
+            pushPdf(w.primary_location?.pdf_url, tier);
+            for (const loc of w.locations ?? []) {
+              if (loc.pdf_url) {
+                pushPdf(loc.pdf_url, tier);
+                pushLanding(loc.pdf_url, "OpenAlex OA PDF", "OpenAlex", true);
+              }
+              if (loc.landing_page_url) {
+                pushLanding(loc.landing_page_url, "OpenAlex Source Page", "OpenAlex", false);
+              }
+              const ax = extractArxivIdFromStrings(loc.landing_page_url, loc.pdf_url);
+              if (ax) {
+                if (!arxivID && tier === 1) arxivID = ax;
+                pushPdf(`https://arxiv.org/pdf/${encodeArxivPath(ax)}.pdf`, tier);
+                pushLanding(`https://arxiv.org/abs/${encodeArxivPath(ax)}`, `arXiv:${ax}`, "arXiv", false);
+              }
+            }
+            const pmc = w.ids?.pmcid?.replace(/^https?:\/\/.*\/(PMC\d+)\/?$/i, "$1");
+            if (pmc && /^PMC\d+$/i.test(pmc)) {
+              const pUp = pmc.toUpperCase();
+              if (!pmcid) pmcid = pUp;
+              pushPdf(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pUp}&blobtype=pdf`, tier);
+              pushLanding(`https://europepmc.org/article/PMC/${pUp}`, `Europe PMC (${pUp})`, "Europe PMC", false);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    })()
+  );
+
+  // 3. Semantic Scholar Graph API (Tier 1 if DOI lookup, Tier 2 strict title match if title search)
+  if (target.title.trim().length >= 6 || doi) {
+    tasks.push(
+      (async () => {
+        try {
+          const tier: 1 | 2 = doi ? 1 : 2;
+          const s2Url = doi
+            ? `https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(doi)}?fields=title,year,venue,abstract,url,externalIds,openAccessPdf,authors`
+            : `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(target.title.trim())}&limit=3&fields=title,year,venue,abstract,url,externalIds,openAccessPdf,authors`;
+          const res = await fetch(s2Url);
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            data?: Array<{
+              title?: string;
+              year?: number;
+              venue?: string;
+              abstract?: string;
+              url?: string;
+              externalIds?: { DOI?: string; ArXiv?: string; PubMedCentral?: string };
+              openAccessPdf?: { url?: string };
+              authors?: Array<{ name?: string }>;
+            }>;
+            title?: string;
+            year?: number;
+            venue?: string;
+            abstract?: string;
+            url?: string;
+            externalIds?: { DOI?: string; ArXiv?: string; PubMedCentral?: string };
+            openAccessPdf?: { url?: string };
+            authors?: Array<{ name?: string }>;
+          };
+          const hits = json.data
+            ? json.data.filter(d => Boolean(d.title) && titleMatchesStrict(target.title, d.title!, target.year, d.year))
+            : json.title
+              ? [json]
+              : [];
+          for (const h of hits) {
+            if (!bestAbstract && h.abstract) bestAbstract = h.abstract;
+            if (!bestVenue && h.venue) bestVenue = h.venue;
+            if (h.openAccessPdf?.url) {
+              pushPdf(h.openAccessPdf.url, tier);
+              pushLanding(h.openAccessPdf.url, "Semantic Scholar OA PDF", "Semantic Scholar", true);
+            }
+            if (h.url) pushLanding(h.url, "Semantic Scholar Page", "Semantic Scholar", false);
+            if (h.externalIds?.ArXiv) {
+              const ax = h.externalIds.ArXiv.replace(/v\d+$/i, "");
+              if (!arxivID && tier === 1) arxivID = ax;
+              pushPdf(`https://arxiv.org/pdf/${encodeArxivPath(ax)}.pdf`, tier);
+              pushLanding(`https://arxiv.org/abs/${encodeArxivPath(ax)}`, `arXiv:${ax}`, "arXiv", false);
+            }
+            if (h.externalIds?.PubMedCentral) {
+              const pUp = h.externalIds.PubMedCentral.startsWith("PMC")
+                ? h.externalIds.PubMedCentral.toUpperCase()
+                : `PMC${h.externalIds.PubMedCentral}`;
+              if (!pmcid) pmcid = pUp;
+              pushPdf(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pUp}&blobtype=pdf`, tier);
+            }
+          }
+        } catch {
+          // ignore S2 rate limits
+        }
+      })()
+    );
+  }
+
+  // 4. Direct arXiv edge search (Tier 2 strict title+year match, only when no explicit arXiv ID is known)
+  if (!arxivID && target.title.trim().length >= 10) {
+    tasks.push(
+      searchArxivViaEdge(target.title.trim(), "relevance")
+        .then(hits => {
+          const hit = hits.find(h => titleMatchesStrict(target.title, h.title, target.year, h.year));
+          if (hit?.arxivID) {
+            pushPdf(hit.pdfUrl, 2);
+            pushLanding(`https://arxiv.org/abs/${encodeArxivPath(hit.arxivID)}`, `arXiv:${hit.arxivID}`, "arXiv", false);
+            if (!bestAbstract && hit.abstractText) bestAbstract = hit.abstractText;
+          }
+        })
+        .catch(() => {})
+    );
+  }
+
+  await Promise.allSettled(tasks);
+
+  // Tier 1 (exact DOI/arXiv/PMC) ALWAYS ranked before Tier 2 (title search)!
+  const tier1Sorted = Array.from(tier1PdfSet).sort((a, b) => rankOACandidateUrl(a) - rankOACandidateUrl(b));
+  const tier2Sorted = Array.from(tier2PdfSet)
+    .filter(u => !tier1PdfSet.has(u))
+    .sort((a, b) => rankOACandidateUrl(a) - rankOACandidateUrl(b));
+  const pdfCandidates = [...tier1Sorted, ...tier2Sorted];
+  return {
+    title: bestTitle,
+    authors: bestAuthors,
+    year: bestYear,
+    venue: bestVenue,
+    abstractText: bestAbstract,
+    doi,
+    arxivID,
+    pmcid,
+    pdfCandidates,
+    landingPages,
+  };
+}
+
 export async function downloadOpenAccessPDF(
   target: {
     title: string;
@@ -1395,13 +1770,13 @@ export async function downloadOpenAccessPDF(
   }
 
   const normDoi = cleanDOI(target.doi);
-  // Always enrich with OpenAlex locations if we have <= 1 candidate (so a single blocked/HTML URL falls back to arXiv/PMLR/HAL/PMC mirrors!)
+  // Deep multi-source enrichment (Unpaywall + OpenAlex all-locations + Semantic Scholar + arXiv) whenever we have <= 1 candidate
   if (candidates.length <= 1 && (normDoi || target.title)) {
     onProgress?.({
       stage: "resolving",
       message: normDoi
-        ? `Resolving Open-Access PDF locations for DOI ${normDoi}…`
-        : "Resolving Open-Access PDF locations via OpenAlex…",
+        ? `Searching Unpaywall, OpenAlex, Semantic Scholar & PMC for DOI ${normDoi}…`
+        : "Searching OpenAlex, Semantic Scholar & arXiv for legal OA PDF…",
       sourceHost: "api.openalex.org",
       destination,
       receivedBytes: 0,
@@ -1411,67 +1786,21 @@ export async function downloadOpenAccessPDF(
       totalAttempts: 1,
     });
     try {
-      const lookupUrl = normDoi
-        ? `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(normDoi)}?mailto=support@aulenor.com`
-        : `https://api.openalex.org/works?search=${encodeURIComponent(target.title)}&per-page=3&mailto=support@aulenor.com`;
-      const oaRes = await fetch(lookupUrl);
-      if (oaRes.ok) {
-        const raw = (await oaRes.json()) as {
-          results?: Array<{
-            title?: string;
-            best_oa_location?: { pdf_url?: string; landing_page_url?: string };
-            primary_location?: { pdf_url?: string };
-            locations?: Array<{ pdf_url?: string; landing_page_url?: string }>;
-            ids?: { pmcid?: string };
-          }>;
-          best_oa_location?: { pdf_url?: string; landing_page_url?: string };
-          primary_location?: { pdf_url?: string };
-          locations?: Array<{ pdf_url?: string; landing_page_url?: string }>;
-          ids?: { pmcid?: string };
-        };
-        let work = raw.results ? undefined : raw;
-        if (raw.results && raw.results.length > 0) {
-          const wantWords = new Set(
-            target.title
-              .toLowerCase()
-              .replace(/[^a-z0-9\s]/g, " ")
-              .split(/\s+/)
-              .filter(w => w.length >= 3)
-          );
-          work =
-            raw.results.find(r => {
-              const got = (r.title ?? "")
-                .toLowerCase()
-                .replace(/[^a-z0-9\s]/g, " ")
-                .split(/\s+/)
-                .filter(w => w.length >= 3);
-              if (wantWords.size === 0) return true;
-              const overlap = got.filter(w => wantWords.has(w)).length / wantWords.size;
-              return overlap >= 0.45;
-            }) ?? raw.results[0];
-        }
-        if (work) {
-          pushUnique(work.best_oa_location?.pdf_url);
-          pushUnique(work.primary_location?.pdf_url);
-          for (const loc of work.locations ?? []) {
-            pushUnique(loc.pdf_url);
-            const ax = extractArxivIdFromStrings(loc.landing_page_url, loc.pdf_url);
-            if (ax) pushUnique(`https://arxiv.org/pdf/${encodeArxivPath(ax)}.pdf`);
-          }
-          const pmc = work.ids?.pmcid?.replace(/^https?:\/\/.*\/(PMC\d+)\/?$/i, "$1");
-          if (pmc && /^PMC\d+$/i.test(pmc)) {
-            pushUnique(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmc.toUpperCase()}&blobtype=pdf`);
-          }
-        }
-      }
+      const discovered = await discoverArticleLocations({
+        title: target.title,
+        doi: normDoi,
+        arxivID: target.arxivID,
+        pmcid: target.pmcid,
+        pdfUrl: target.pdfUrl,
+        pdfCandidates: target.pdfCandidates,
+      });
+      for (const u of discovered.pdfCandidates) pushUnique(u);
     } catch {
-      // Ignore metadata lookup error and proceed to candidate check
+      // Proceed with any existing candidates
     }
   }
 
-  // Sort high-reliability OA repositories (arXiv, PMLR, NeurIPS, ACL, OpenReview, Europe PMC, HAL, Semantic Scholar) first
-  candidates.sort((a, b) => rankOACandidateUrl(a) - rankOACandidateUrl(b));
-
+  // Preserve Tier-1 (exact DOI/arXiv/PMC) priority ahead of Tier-2 (title-search) candidates!
   if (candidates.length === 0) {
     throw new Error("No legal Open-Access PDF found for this paper. Open the publisher DOI or drop a local PDF.");
   }

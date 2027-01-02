@@ -782,6 +782,26 @@ export function repairAuthorTitledPublications(pubs: Publication[]): { updated: 
       }
     }
 
+    // Repair legacy short stub titles (e.g. "Tieleman", "Schuster", "G.E 2007", "R.R 2006") from preserved raw citation
+    if (rawNote && (p.title.trim().split(/\s+/).length <= 2 || /^[A-Z]\.?[A-Z]\.?\s+\d{4}$/.test(p.title.trim()))) {
+      const fixedTitle = guessRefTitle(rawNote);
+      if (fixedTitle && fixedTitle.length >= 12 && !isLikelyAuthorSegment(fixedTitle) && fixedTitle !== p.title) {
+        const fixedAuthors = extractAuthorsGuess(rawNote) || p.authors;
+        const surname = extractFirstAuthorSurname(rawNote);
+        const fixedCitekey =
+          surname && p.year
+            ? `${surname.replace(/[^a-z0-9]/gi, "")}${p.year}`
+            : p.citekey;
+        repairedCount++;
+        return {
+          ...p,
+          title: fixedTitle,
+          authors: fixedAuthors,
+          citekey: fixedCitekey,
+        };
+      }
+    }
+
     // Repair legacy first-name-only author stub (e.g., "Alex et al." when raw note starts with "Alex Graves.")
     if (rawNote && /^[A-Z][a-z\-]+\s+et\s+al\.?$/i.test(p.authors.trim())) {
       const fixedAuthors = extractAuthorsGuess(rawNote);

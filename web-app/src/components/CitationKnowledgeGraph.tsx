@@ -3,16 +3,18 @@
 // Powered by HTML5 HiDPI Canvas + velocity-Verlet physics (zero external graph deps).
 // Supports both Single-PDF Reference Graph ("Get All Mentioned Articles") and Library-Wide Knowledge Graph.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
   ExternalLink,
   FileText,
   GitBranch,
+  Globe,
   Loader2,
   Maximize2,
   Network,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -21,6 +23,10 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+
+const ArticleBrowserModal = lazy(() =>
+  import("./ArticleBrowserModal").then(m => ({ default: m.ArticleBrowserModal }))
+);
 import type { CitationGraphNode, FulltextIndexedPaper, Publication } from "../engines/types";
 import {
   cleanPdfCitationText,
@@ -91,6 +97,7 @@ export interface CitationKnowledgeGraphProps {
   onImportSingleRef?: (ref: ParsedPdfReference) => void;
   onImportOpenAlexNode?: (node: CitationGraphNode) => void;
   onOpenPublicationPDF?: (pubId: string) => void;
+  onAttachPdfForNode?: (node: KnowledgeGraphNode, file: File) => Promise<void>;
   onJumpToPdfPage?: (page: number) => void;
   onClose?: () => void;
   onToast?: (msg: string) => void;
@@ -275,6 +282,7 @@ export function CitationKnowledgeGraph({
   onImportSingleRef,
   onImportOpenAlexNode,
   onOpenPublicationPDF,
+  onAttachPdfForNode,
   onJumpToPdfPage,
   onClose,
   onToast,
@@ -298,6 +306,7 @@ export function CitationKnowledgeGraph({
   const [loadingForward, setLoadingForward] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [browserNode, setBrowserNode] = useState<KnowledgeGraphNode | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
   const recentlyReadyRef = useRef<Map<string, number>>(new Map());
@@ -1493,16 +1502,73 @@ export function CitationKnowledgeGraph({
                   <span>Open Saved PDF</span>
                 </button>
               )}
-              {selectedNode.refObj && !selectedNode.hasLocalPDF && onFetchSingleRef && (
-                <button
-                  type="button"
-                  onClick={() => onFetchSingleRef(selectedNode.refObj!)}
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Fetch Public PDF &amp; Save</span>
-                </button>
-              )}
+              {(() => {
+                if (selectedNode.hasLocalPDF || selectedNode.kind === "tag") return null;
+                const traceEntry = selectedNode.refObj ? refTraceStatus[selectedNode.refObj.id] : undefined;
+                const isChecking = traceEntry?.state === "checking";
+                const alreadyFailed = traceEntry?.state === "needs_copy" || traceEntry?.state === "error";
+
+                if (isChecking) {
+                  return (
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded bg-[var(--accent)] px-3 text-xs font-semibold text-white opacity-70"
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Searching OA PDFs…</span>
+                    </button>
+                  );
+                }
+
+                if (alreadyFailed) {
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setBrowserNode(selectedNode)}
+                        className="inline-flex h-8 items-center justify-center gap-1.5 rounded bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+                      >
+                        <Globe className="h-3.5 w-3.5" />
+                        <span>Find in Built-in Browser</span>
+                      </button>
+                      {selectedNode.refObj && onFetchSingleRef && (
+                        <button
+                          type="button"
+                          onClick={() => onFetchSingleRef(selectedNode.refObj!)}
+                          className="inline-flex h-7 items-center justify-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[11px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Retry Deep OA Search</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                }
+
+                return (
+                  <>
+                    {selectedNode.refObj && onFetchSingleRef && (
+                      <button
+                        type="button"
+                        onClick={() => onFetchSingleRef(selectedNode.refObj!)}
+                        className="inline-flex h-8 items-center justify-center gap-1.5 rounded bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Fetch Public PDF &amp; Save</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setBrowserNode(selectedNode)}
+                      className="inline-flex h-7 items-center justify-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+                    >
+                      <Globe className="h-3 w-3 text-[var(--accent)]" />
+                      <span>Open in Built-in Browser</span>
+                    </button>
+                  </>
+                );
+              })()}
               {selectedNode.refObj && !selectedNode.pubId && onImportSingleRef && (
                 <button
                   type="button"
@@ -1554,6 +1620,29 @@ export function CitationKnowledgeGraph({
           </aside>
         )}
       </div>
+
+      {/* Built-in Article Browser Modal (launched when OA fetch misses or user explores any graph node) */}
+      {browserNode && (
+        <Suspense fallback={null}>
+          <ArticleBrowserModal
+            target={{
+              title: browserNode.title,
+              authors: browserNode.authors,
+              year: browserNode.year,
+              venue: browserNode.venue,
+              doi: browserNode.doi,
+              arxivID: browserNode.arxiv,
+            }}
+            onAttachPDF={async file => {
+              if (onAttachPdfForNode) {
+                await onAttachPdfForNode(browserNode, file);
+              }
+            }}
+            onClose={() => setBrowserNode(null)}
+            onToast={onToast}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

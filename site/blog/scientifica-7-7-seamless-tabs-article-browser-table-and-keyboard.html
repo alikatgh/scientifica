@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.7: Seamless Tabs, Built-in Article Browser, Full Sortable Table &amp; Keyboard-First Workflow</title>
+  <meta name="description" content="Scientifica v7.7 introduces seamless Chrome/Acrobat document tabs, a 5-source legal OA PDF waterfall with a Built-in Article Browser, a full sortable A-Z library data grid, and end-to-end keyboard-first workflows for scientists.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.7.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--ink-muted);margin-bottom:6px;">Release Notes &middot; 2027-01-02 &middot; Scientifica v7.7.0</p>
+      <h1>Seamless Tabs, Built-in Article Browser, Full A&ndash;Z Library Table &amp; Keyboard-First Workflows</h1>
+      <p class="doc-abstract">
+        Scientifica v7.7 upgrades the entire daily reading loop: real Chrome/Acrobat seamless document tabs, a 5-source legal Open-Access PDF resolver with an in-app Article Browser for publisher-gated papers, live cross-linking of every downloaded PDF into the Citation Knowledge Graph, a modern sortable and filterable library data grid, and zero-mouse keyboard navigation across every screen.
+      </p>
+
+      <h2>1. True Seamless Browser &amp; Acrobat Document Tabs</h2>
+      <p>
+        Active tabs now sit completely flush on the toolbar surface with zero separating bottom hairline and concave corner fillets that merge into the reading canvas, backed by instant <code>&#8984;1&ndash;9</code> tab switching and <code>Alt+W</code> tab closing.
+      </p>
+
+      <h2>2. 5-Source Legal OA PDF Waterfall + Built-in Article Browser</h2>
+      <p>
+        Opening a paper without a local PDF—or clicking <strong>Fetch Missing PDFs</strong> in the library toolbar—automatically queries <strong>Unpaywall</strong>, <strong>OpenAlex</strong> (all editions and repository locations), <strong>Semantic Scholar</strong>, <strong>Europe PMC</strong>, and <strong>arXiv</strong>, including legal university open repositories (<code>.edu</code>, <code>.ac.uk</code>, <code>.ethz.ch</code>, <code>.epfl.ch</code>, <code>.mpg.de</code>, <code>.inria.fr</code>).
+      </p>
+      <p>
+        When a journal article is publisher-gated, Scientifica never dead-ends on a repeated Fetch button: it opens the <strong>Built-in Article Browser</strong> with all discovered OA mirrors, in-app previews for embeddable preprints, 1-click Google Scholar <code>[PDF]</code>, Semantic Scholar, and Publisher DOI launchers, a direct HTTPS <code>.pdf</code> URL fetcher, and drag-and-drop local saving.
+      </p>
+
+      <h2>3. Live Citation Graph Matching &amp; Cross-Citation Discovery</h2>
+      <p>
+        Every downloaded PDF in your local IndexedDB vault is now fuzzy-matched against cited references (DOI, arXiv ID, diacritic-normalized title, and author/year) and quietly indexed in the background so downloaded papers turn Spectrum Green immediately, stay visible under <strong>Cited in PDF</strong>, and draw real cross-citation edges with 2D label decluttering.
+      </p>
+
+      <h2>4. Full Sortable &amp; Composable Filterable Library Table</h2>
+      <p>
+        Every key field now lives cleanly in the table: inline Favorite/Queue stars, clickable A&rarr;Z / Z&rarr;A sortable headers (<code>Title</code>, <code>Authors</code>, <code>Year</code>, <code>Venue</code>, <code>PDF</code>, <code>Marks</code>, <code>Status</code>), monospace citekey copy pills, clickable <code>#tag</code> filters, per-row <code>PDF</code> / <code>Get PDF</code> / <code>Browse</code> actions, an A&ndash;Z quick-jump strip, Year/Venue/Tag filters, row density toggle, and column visibility controls.
+      </p>
+
+      <h2>5. Keyboard-First Workflow for Scientists</h2>
+      <p>
+        Press <code>?</code> anywhere to view the full cheatsheet: <code>/</code> focuses search, <code>j/k</code> navigates and auto-scrolls rows, <code>Enter</code>/<code>o</code> opens PDF Studio, <code>f</code> fetches or browses the PDF, <code>s</code>/<code>q</code> stars or queues, <code>c</code>/<code>C</code>/<code>A</code> copies <code>\cite</code>, BibTeX, or APA 7th, <code>g</code>-chords jump across Library, Knowledge Graph, Find Papers, PRISMA, ELN, and Biostatistics, and inside PDF Studio <code>g</code> opens the Citation Graph while <code>w</code>/<code>0</code> fit width or page.
+      </p>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Launch Scientifica v7.7.0 &rarr;</a> &middot;
+        <a href="/changelog.html">Full Changelog</a>
+      </p>
+    </article>
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("themeToggle");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+        if (isDark) {
+          document.documentElement.removeAttribute("data-theme");
+          try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+        } else {
+          document.documentElement.setAttribute("data-theme", "dark");
+          try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

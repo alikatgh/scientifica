@@ -2,24 +2,30 @@
 
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
-  FileText,
-  Star,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Bookmark,
-  Copy,
-  Upload,
-  Download,
-  Trash2,
-  CheckCircle2,
-  AlertTriangle,
-  ExternalLink,
-  Search,
-  X,
-  Code2,
-  SlidersHorizontal,
-  FolderPlus,
-  Pencil,
-  Tag,
   Check,
+  CheckCircle2,
+  Code2,
+  Columns3,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  FolderPlus,
+  Globe,
+  Loader2,
+  Pencil,
+  Search,
+  SlidersHorizontal,
+  Star,
+  Tag,
+  Trash2,
+  Upload,
+  X,
+  AlertTriangle,
 } from "lucide-react";
 import type {
   CitationStyle,
@@ -53,7 +59,7 @@ import {
   compileAnnotationsToMarkdownNote,
   searchPdfFulltextIndex,
 } from "../engines/legacyParity";
-import type { AIStagedContextItem } from "../services/network";
+import { downloadOpenAccessPDF, formatByteSize, type AIStagedContextItem } from "../services/network";
 import { deletePdfFulltext, downloadTextFile, loadPDFBlob, savePDFBlob, savePdfFulltext } from "../services/storage";
 import { normalizeMatchTitle } from "./pdf/pdfReferenceResolver";
 import { PDFStudioReader } from "./PDFStudioReader";
@@ -63,6 +69,9 @@ const BYOKScientificAIPanel = lazy(() =>
 );
 const CitationLineagePanel = lazy(() =>
   import("./ScholarlyParityPanels").then(m => ({ default: m.CitationLineagePanel }))
+);
+const ArticleBrowserModal = lazy(() =>
+  import("./ArticleBrowserModal").then(m => ({ default: m.ArticleBrowserModal }))
 );
 
 interface Props {
@@ -147,7 +156,31 @@ export function LibraryWorkspace({
   const [buildingPacket, setBuildingPacket] = useState(false);
   const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
   const [facet, setFacet] = useState<"all" | "has-pdf" | "no-pdf" | "annotated" | "flagged">("all");
-  const [sortBy, setSortBy] = useState<"added" | "year-desc" | "year-asc" | "title" | "highlights">("added");
+  const [sortCol, setSortCol] = useState<"added" | "title" | "authors" | "year" | "venue" | "pdf" | "highlights" | "status">("added");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [letterFilter, setLetterFilter] = useState<string>("");
+  const [yearBucket, setYearBucket] = useState<"" | "2020s" | "2010s" | "2000s" | "pre2000">("");
+  const [venueFilter, setVenueFilter] = useState<string>("");
+  const [tagFilter, setTagFilter] = useState<string>("");
+  const [compactRows, setCompactRows] = useState<boolean>(false);
+  const [columnsMenuOpen, setColumnsMenuOpen] = useState<boolean>(false);
+  const [visibleCols, setVisibleCols] = useState({
+    citekey: false,
+    authors: true,
+    year: true,
+    venue: true,
+    pdf: true,
+    tags: false,
+    marks: false,
+    status: true,
+  });
+  const [rowFetchingIds, setRowFetchingIds] = useState<Record<string, "checking" | "failed">>({});
+  const [batchFetchingMissing, setBatchFetchingMissing] = useState(false);
+  const [batchMissingProgress, setBatchMissingProgress] = useState({ checked: 0, total: 0, saved: 0 });
+  const batchCancelRef = useRef(false);
+  const [articleBrowserPub, setArticleBrowserPub] = useState<Publication | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefsMap = useRef<Map<string, HTMLTableRowElement>>(new Map());
   const [dupModalOpen, setDupModalOpen] = useState(false);
   const [dragImportOver, setDragImportOver] = useState(false);
   const [editingMeta, setEditingMeta] = useState(false);
@@ -277,6 +310,116 @@ export function LibraryWorkspace({
     [fulltextIndex, search]
   );
 
+  const toggleColumnSort = (col: typeof sortCol) => {
+    if (sortCol === col) {
+      setSortDir(d => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortCol(col);
+      setSortDir(col === "title" || col === "authors" || col === "venue" ? "asc" : "desc");
+    }
+  };
+
+  const fetchSingleMissingPdfForPub = async (pub: Publication, openBrowserOnFail = false): Promise<boolean> => {
+    if (pub.hasLocalPDF) return true;
+    setRowFetchingIds(prev => ({ ...prev, [pub.id]: "checking" }));
+    try {
+      const { file, sourceUrl } = await downloadOpenAccessPDF({
+        title: pub.title,
+        citekey: pub.citekey,
+        doi: pub.doi,
+        arxivID: pub.arxivID,
+      });
+      await savePDFBlob(pub.id, file);
+      const updated: Publication = { ...pub, hasLocalPDF: true, localPDFName: file.name };
+      onUpdatePub(updated);
+      void indexDownloadedPdfInBackground(pub.id, file);
+      setRowFetchingIds(prev => {
+        const next = { ...prev };
+        delete next[pub.id];
+        return next;
+      });
+      let host = "OA mirror";
+      try {
+        host = new URL(sourceUrl).hostname;
+      } catch {
+        // ignore
+      }
+      onToast(`Downloaded PDF for "${pub.title.slice(0, 42)}" (${formatByteSize(file.size)}) from ${host}.`);
+      return true;
+    } catch {
+      setRowFetchingIds(prev => ({ ...prev, [pub.id]: "failed" }));
+      if (openBrowserOnFail) {
+        setArticleBrowserPub(pub);
+      }
+      return false;
+    }
+  };
+
+  const fetchAllMissingLibraryPdfs = async () => {
+    if (batchFetchingMissing) return;
+    const missing = publicationsRef.current.filter(p => !p.hasLocalPDF);
+    if (missing.length === 0) {
+      onToast("All articles in your library already have local PDFs!");
+      return;
+    }
+    batchCancelRef.current = false;
+    setBatchFetchingMissing(true);
+    let checked = 0;
+    let saved = 0;
+    setBatchMissingProgress({ checked: 0, total: missing.length, saved: 0 });
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < missing.length && !batchCancelRef.current) {
+        const idx = cursor++;
+        const pub = missing[idx]!;
+        const ok = await fetchSingleMissingPdfForPub(pub, false);
+        checked++;
+        if (ok) saved++;
+        setBatchMissingProgress({ checked, total: missing.length, saved });
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    setBatchFetchingMissing(false);
+    onToast(
+      `Missing PDF scan finished: downloaded ${saved} of ${checked} checked article(s). Click "Browse" on any remaining locked paper to open the Built-in Article Browser.`
+    );
+  };
+
+  const allLibraryVenues = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          publications
+            .map(p => p.venue.trim())
+            .filter(v => v.length >= 2 && v.length <= 48)
+        )
+      ).sort((a, b) => a.localeCompare(b)),
+    [publications]
+  );
+
+  const availableLetters = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of publications) {
+      const ch = p.title.trim().charAt(0).toUpperCase();
+      if (/^[A-Z]$/.test(ch)) s.add(ch);
+    }
+    return s;
+  }, [publications]);
+
+  const hasActiveFilters = Boolean(
+    search.trim() || facet !== "all" || letterFilter || yearBucket || venueFilter || tagFilter || showDuplicatesOnly
+  );
+
+  const clearAllFilters = () => {
+    setSearch("");
+    setFacet("all");
+    setLetterFilter("");
+    setYearBucket("");
+    setVenueFilter("");
+    setTagFilter("");
+    setShowDuplicatesOnly(false);
+  };
+
   const filtered = useMemo(
     () =>
       publications
@@ -289,6 +432,16 @@ export function LibraryWorkspace({
           if (facet === "no-pdf" && p.hasLocalPDF) return false;
           if (facet === "annotated" && (highlightCounts.get(p.id) ?? 0) === 0) return false;
           if (facet === "flagged" && p.integrityStatus !== "retracted" && p.integrityStatus !== "concern") return false;
+          if (letterFilter && p.title.trim().charAt(0).toUpperCase() !== letterFilter) return false;
+          if (yearBucket) {
+            const y = p.year ?? 0;
+            if (yearBucket === "2020s" && y < 2020) return false;
+            if (yearBucket === "2010s" && (y < 2010 || y > 2019)) return false;
+            if (yearBucket === "2000s" && (y < 2000 || y > 2009)) return false;
+            if (yearBucket === "pre2000" && (y <= 0 || y >= 2000)) return false;
+          }
+          if (venueFilter && p.venue.trim().toLowerCase() !== venueFilter.toLowerCase()) return false;
+          if (tagFilter && !p.tags.some(t => t.toLowerCase() === tagFilter.toLowerCase())) return false;
           const q = search.trim().toLowerCase();
           if (!q) return true;
           return (
@@ -296,18 +449,51 @@ export function LibraryWorkspace({
             p.authors.toLowerCase().includes(q) ||
             p.venue.toLowerCase().includes(q) ||
             p.citekey.toLowerCase().includes(q) ||
+            (p.doi?.toLowerCase().includes(q) ?? false) ||
+            (p.arxivID?.toLowerCase().includes(q) ?? false) ||
             p.tags.some(t => t.toLowerCase().includes(q)) ||
             fulltextHitByPub.has(p.id)
           );
         })
         .sort((a, b) => {
-          if (sortBy === "year-desc") return (b.year ?? -9999) - (a.year ?? -9999);
-          if (sortBy === "year-asc") return (a.year ?? 9999) - (b.year ?? 9999);
-          if (sortBy === "title") return a.title.localeCompare(b.title);
-          if (sortBy === "highlights") return (highlightCounts.get(b.id) ?? 0) - (highlightCounts.get(a.id) ?? 0);
-          return 0;
+          const mul = sortDir === "asc" ? 1 : -1;
+          switch (sortCol) {
+            case "title":
+              return mul * a.title.localeCompare(b.title);
+            case "authors":
+              return mul * a.authors.localeCompare(b.authors);
+            case "year":
+              return mul * ((a.year ?? -9999) - (b.year ?? -9999));
+            case "venue":
+              return mul * (a.venue || "zzz").localeCompare(b.venue || "zzz");
+            case "pdf":
+              return mul * (Number(Boolean(a.hasLocalPDF)) - Number(Boolean(b.hasLocalPDF)));
+            case "highlights":
+              return mul * ((highlightCounts.get(a.id) ?? 0) - (highlightCounts.get(b.id) ?? 0));
+            case "status":
+              return mul * a.integrityStatus.localeCompare(b.integrityStatus);
+            case "added":
+            default:
+              return 0;
+          }
         }),
-    [publications, filter, activeCollection, showDuplicatesOnly, duplicatePubIdSet, facet, highlightCounts, search, fulltextHitByPub, sortBy]
+    [
+      publications,
+      filter,
+      activeCollection,
+      showDuplicatesOnly,
+      duplicatePubIdSet,
+      facet,
+      letterFilter,
+      yearBucket,
+      venueFilter,
+      tagFilter,
+      highlightCounts,
+      search,
+      fulltextHitByPub,
+      sortCol,
+      sortDir,
+    ]
   );
 
   // Resolve selected publication from the active filtered view first so Favorites/Queue/Collection filters match the inspector!
@@ -324,14 +510,46 @@ export function LibraryWorkspace({
     setNewTagInput("");
   }, [selected?.id]);
 
-  // Keyboard-first Library Triage when browsing List/Matrix (j/k, Enter, f, q, c)
+  // Keep active keyboard-selected row scrolled into view
   useEffect(() => {
-    if (!isActive || mode === "pdf" || dupModalOpen) return;
+    if (mode !== "list" || !selected) return;
+    rowRefsMap.current.get(selected.id)?.scrollIntoView({ block: "nearest" });
+  }, [mode, selected?.id]);
+
+  // Keyboard-First Scientific Library Triage (/, j/k, Home/End, Enter/o, f, s, q, x/Space, c/C/A, 1-4, m, e, Esc)
+  useEffect(() => {
+    if (!isActive || mode === "pdf" || dupModalOpen || articleBrowserPub) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
+      if (e.key === "Escape" && (tag === "INPUT" || tag === "SELECT")) {
+        (el as HTMLElement).blur();
+        return;
+      }
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if (e.key === "m") {
+        e.preventDefault();
+        setMode(cur => (cur === "list" ? "matrix" : "list"));
+        return;
+      }
+      if (e.key === "Escape" && hasActiveFilters) {
+        e.preventDefault();
+        clearAllFilters();
+        return;
+      }
+      if (e.key === "1") { e.preventDefault(); setInspectorTab("info"); return; }
+      if (e.key === "2") { e.preventDefault(); setInspectorTab("lineage"); return; }
+      if (e.key === "3") { e.preventDefault(); setInspectorTab("ai"); return; }
+      if (e.key === "4") { e.preventDefault(); setInspectorTab("cite"); return; }
+
       if (filtered.length === 0) return;
       const idx = selected ? filtered.findIndex(p => p.id === selected.id) : -1;
       if (e.key === "j" || e.key === "ArrowDown") {
@@ -342,24 +560,68 @@ export function LibraryWorkspace({
         e.preventDefault();
         const prev = filtered[Math.max(0, idx - 1)];
         if (prev) onSelect(prev.id);
-      } else if (e.key === "Enter" && selected) {
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        if (filtered[0]) onSelect(filtered[0].id);
+      } else if (e.key === "End" || e.key === "G") {
+        e.preventDefault();
+        const last = filtered[filtered.length - 1];
+        if (last) onSelect(last.id);
+      } else if ((e.key === "Enter" || e.key === "o") && selected) {
         e.preventDefault();
         setMode("pdf");
       } else if (e.key === "f" && selected) {
         e.preventDefault();
+        if (selected.hasLocalPDF) {
+          setMode("pdf");
+        } else if (rowFetchingIds[selected.id] === "failed") {
+          setArticleBrowserPub(selected);
+        } else {
+          void fetchSingleMissingPdfForPub(selected, true);
+        }
+      } else if (e.key === "s" && selected) {
+        e.preventDefault();
         onUpdatePub({ ...selected, isFavorite: !selected.isFavorite });
+        onToast(selected.isFavorite ? "Removed from Favorites." : "Starred in Favorites.");
       } else if (e.key === "q" && selected) {
         e.preventDefault();
         onUpdatePub({ ...selected, inReadingQueue: !selected.inReadingQueue });
+        onToast(selected.inReadingQueue ? "Removed from Reading Queue." : "Added to Reading Queue.");
+      } else if ((e.key === "x" || e.key === " ") && selected) {
+        e.preventDefault();
+        setCheckedIDs(prev =>
+          prev.includes(selected.id) ? prev.filter(id => id !== selected.id) : [...prev, selected.id]
+        );
       } else if (e.key === "c" && selected) {
         e.preventDefault();
         navigator.clipboard?.writeText(`\\cite{${selected.citekey}}`).catch(() => {});
         onToast(`Copied \\cite{${selected.citekey}}`);
+      } else if (e.key === "C" && selected) {
+        e.preventDefault();
+        navigator.clipboard?.writeText(exportBibTeX([selected])).catch(() => {});
+        onToast(`Copied BibTeX for ${selected.citekey}`);
+      } else if (e.key === "A" && selected) {
+        e.preventDefault();
+        void copyRichCitation(selected, "APA 7th");
+      } else if (e.key === "e" && selected) {
+        e.preventDefault();
+        setInspectorTab("info");
+        setEditingMeta(true);
+        setMetaDraft({
+          title: selected.title,
+          authors: selected.authors,
+          year: selected.year ? String(selected.year) : "",
+          venue: selected.venue,
+          citekey: selected.citekey,
+          doi: selected.doi ?? "",
+          arxivID: selected.arxivID ?? "",
+          abstractText: selected.abstractText,
+        });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isActive, mode, dupModalOpen, filtered, selected, onSelect, onUpdatePub, onToast]);
+  }, [isActive, mode, dupModalOpen, articleBrowserPub, hasActiveFilters, filtered, selected, rowFetchingIds, onSelect, onUpdatePub, onToast]);
 
   useEffect(() => {
     if (openPdfNonce && openPdfNonce > 0) {
@@ -1117,10 +1379,11 @@ export function LibraryWorkspace({
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
               <input
+                ref={searchInputRef}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Filter library & indexed PDF text…"
-                className="h-7 w-52 rounded-md border border-[var(--border)] bg-[var(--bg)] pl-8 pr-7 text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] sm:w-64"
+                placeholder="Filter library, DOI, tags & PDFs…  /"
+                className="h-7 w-56 rounded-md border border-[var(--border)] bg-[var(--bg)] pl-8 pr-7 text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] sm:w-68"
               />
               {search && (
                 <button
@@ -1243,71 +1506,256 @@ export function LibraryWorkspace({
         </div>
         )}
 
-        {/* Faceted Smart Filter & Sort Strip (List / Matrix modes) */}
+        {/* Modern Composable Facets, Filters, Batch Missing-PDF Fetcher & Columns Strip */}
         {mode !== "pdf" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)]/60 px-4 py-1.5 text-[11px]">
-            <div className="flex flex-wrap items-center gap-1 font-mono">
-              {(
-                [
-                  ["all", `All (${publications.length})`],
-                  ["has-pdf", `Has PDF (${pdfAttachedCount})`],
-                  ["no-pdf", `No PDF (${publications.length - pdfAttachedCount})`],
-                  ["annotated", `Annotated (${annotatedCount})`],
-                  ...(flaggedCount > 0 ? ([["flagged", `Flagged (${flaggedCount})`]] as const) : []),
-                ] as Array<[typeof facet, string]>
-              ).map(([key, label]) => (
+          <div className="space-y-1.5 border-b border-[var(--border)] bg-[var(--surface-alt)]/60 px-4 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1 font-mono">
+                {(
+                  [
+                    ["all", `All (${publications.length})`],
+                    ["has-pdf", `Has PDF (${pdfAttachedCount})`],
+                    ["no-pdf", `No PDF (${publications.length - pdfAttachedCount})`],
+                    ["annotated", `Annotated (${annotatedCount})`],
+                    ...(flaggedCount > 0 ? ([["flagged", `Flagged (${flaggedCount})`]] as const) : []),
+                  ] as Array<[typeof facet, string]>
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setFacet(key)}
+                    className={`rounded px-2 py-0.5 transition-colors ${
+                      facet === key
+                        ? "bg-[var(--accent)] font-semibold text-white"
+                        : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+
+                {publications.length - pdfAttachedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (batchFetchingMissing) {
+                        batchCancelRef.current = true;
+                      } else {
+                        void fetchAllMissingLibraryPdfs();
+                      }
+                    }}
+                    className={`ml-1 inline-flex items-center gap-1 rounded px-2 py-0.5 font-sans text-[11px] font-semibold transition-colors ${
+                      batchFetchingMissing
+                        ? "border border-[var(--danger)]/40 bg-[var(--danger-subtle)] text-[var(--danger)]"
+                        : "border border-[var(--accent)]/40 bg-[var(--accent-subtle)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                    }`}
+                    title="Auto-resolve and download legal Open-Access PDFs for every missing article via Unpaywall, OpenAlex, Semantic Scholar, Europe PMC & arXiv"
+                  >
+                    {batchFetchingMissing ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>
+                          Fetching {batchMissingProgress.checked}/{batchMissingProgress.total} ({batchMissingProgress.saved} saved) · Stop
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-3 w-3" />
+                        <span>Fetch Missing PDFs ({publications.length - pdfAttachedCount})</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* Composable Year, Venue, Tag, Density & Column Visibility Controls */}
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                <select
+                  aria-label="Filter by year range"
+                  value={yearBucket}
+                  onChange={e => setYearBucket(e.target.value as typeof yearBucket)}
+                  className="h-6 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10.5px] text-[var(--ink)]"
+                >
+                  <option value="">All Years</option>
+                  <option value="2020s">2020–Present</option>
+                  <option value="2010s">2010–2019</option>
+                  <option value="2000s">2000–2009</option>
+                  <option value="pre2000">Pre-2000</option>
+                </select>
+
+                {allLibraryVenues.length > 0 && (
+                  <select
+                    aria-label="Filter by venue"
+                    value={venueFilter}
+                    onChange={e => setVenueFilter(e.target.value)}
+                    className="h-6 max-w-[132px] truncate rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10.5px] text-[var(--ink)]"
+                  >
+                    <option value="">All Venues</option>
+                    {allLibraryVenues.map(v => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {allLibraryTags.length > 0 && (
+                  <select
+                    aria-label="Filter by tag"
+                    value={tagFilter}
+                    onChange={e => setTagFilter(e.target.value)}
+                    className="h-6 max-w-[126px] truncate rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10.5px] text-[var(--ink)]"
+                  >
+                    <option value="">All Tags</option>
+                    {allLibraryTags.map(t => (
+                      <option key={t} value={t}>
+                        #{t}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 <button
-                  key={key}
                   type="button"
-                  onClick={() => setFacet(key)}
-                  className={`rounded px-2 py-0.5 transition-colors ${
-                    facet === key
-                      ? "bg-[var(--accent-subtle)] font-semibold text-[var(--accent)]"
+                  onClick={() => setCompactRows(v => !v)}
+                  title="Toggle compact / comfortable row density"
+                  className={`h-6 rounded border px-1.5 text-[10px] ${
+                    compactRows
+                      ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                      : "border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {compactRows ? "Dense" : "Cozy"}
+                </button>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setColumnsMenuOpen(v => !v)}
+                    aria-label="Toggle table columns"
+                    className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10px] text-[var(--ink)] hover:border-[var(--accent)]"
+                  >
+                    <Columns3 className="h-3 w-3 text-[var(--muted)]" />
+                    <span className="hidden sm:inline">Cols</span>
+                  </button>
+                  {columnsMenuOpen && (
+                    <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-44 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 text-[11px] shadow-xl">
+                      <div className="mb-1 flex items-center justify-between font-mono text-[9.5px] uppercase text-[var(--muted)]">
+                        <span>Visible Columns</span>
+                        <button type="button" onClick={() => setColumnsMenuOpen(false)} className="hover:text-[var(--ink)]">
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                      {(
+                        [
+                          ["citekey", "Citekey"],
+                          ["authors", "Authors"],
+                          ["year", "Year"],
+                          ["venue", "Venue"],
+                          ["pdf", "PDF Action"],
+                          ["tags", "Tags"],
+                          ["marks", "Marks / Notes"],
+                          ["status", "Integrity Status"],
+                        ] as Array<[keyof typeof visibleCols, string]>
+                      ).map(([k, lbl]) => (
+                        <label key={k} className="flex cursor-pointer items-center justify-between py-1 text-[var(--ink)]">
+                          <span>{lbl}</span>
+                          <input
+                            type="checkbox"
+                            checked={visibleCols[k]}
+                            onChange={e => setVisibleCols(prev => ({ ...prev, [k]: e.target.checked }))}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {onSaveSmartSearch && hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const label = search.trim()
+                        ? `${facet !== "all" ? `${facet}: ` : ""}"${search.trim().slice(0, 24)}"`
+                        : tagFilter
+                          ? `#${tagFilter}`
+                          : venueFilter || yearBucket || letterFilter || facet;
+                      onSaveSmartSearch({
+                        id: `smart-${Date.now()}`,
+                        name: label,
+                        query: search.trim(),
+                        facet,
+                        createdAt: new Date().toISOString(),
+                      });
+                      onToast(`Saved smart search "${label}".`);
+                    }}
+                    className="rounded border border-[var(--accent)]/40 bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                  >
+                    + Save
+                  </button>
+                )}
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-[var(--danger)] hover:bg-[var(--danger-subtle)]"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* A–Z Instant Alphabetical Filter Bar */}
+            {publications.length >= 6 && (
+              <div className="no-scrollbar flex items-center gap-0.5 overflow-x-auto pt-0.5 font-mono text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setLetterFilter("")}
+                  className={`h-5 shrink-0 rounded px-1.5 transition-colors ${
+                    letterFilter === ""
+                      ? "bg-[var(--ink)] font-semibold text-[var(--bg)]"
                       : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  {label}
+                  A–Z
                 </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2 font-mono text-[10.5px] text-[var(--muted)]">
-              {onSaveSmartSearch && (search.trim().length > 0 || facet !== "all") && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const label = search.trim()
-                      ? `${facet !== "all" ? `${facet}: ` : ""}"${search.trim().slice(0, 24)}"`
-                      : facet;
-                    onSaveSmartSearch({
-                      id: `smart-${Date.now()}`,
-                      name: label,
-                      query: search.trim(),
-                      facet,
-                      createdAt: new Date().toISOString(),
-                    });
-                    onToast(`Saved smart search "${label}".`);
-                  }}
-                  className="rounded border border-[var(--accent)]/40 bg-[var(--accent-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
-                >
-                  + Save Smart Search
-                </button>
-              )}
-              <span className="hidden md:inline" title="Keyboard triage: j/k navigate, Enter open PDF, f star, q queue, c copy cite">
-                PDFs {publications.length > 0 ? Math.round((pdfAttachedCount / publications.length) * 100) : 0}% · {fulltextIndex.length} indexed · {highlights.length} hl
-              </span>
-              <select
-                aria-label="Sort library"
-                value={sortBy}
-                onChange={e => setSortBy(e.target.value as typeof sortBy)}
-                className="h-6 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-              >
-                <option value="added">Sort: Added</option>
-                <option value="year-desc">Sort: Year ↓</option>
-                <option value="year-asc">Sort: Year ↑</option>
-                <option value="title">Sort: Title A–Z</option>
-                <option value="highlights">Sort: Highlights</option>
-              </select>
-            </div>
+                {"ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map(ch => {
+                  const hasAny = availableLetters.has(ch);
+                  const active = letterFilter === ch;
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      disabled={!hasAny && !active}
+                      onClick={() => {
+                        setLetterFilter(prev => (prev === ch ? "" : ch));
+                        if (sortCol === "added") {
+                          setSortCol("title");
+                          setSortDir("asc");
+                        }
+                      }}
+                      className={`h-5 w-5 shrink-0 rounded text-center transition-colors ${
+                        active
+                          ? "bg-[var(--accent)] font-bold text-white"
+                          : hasAny
+                            ? "text-[var(--ink-2)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                            : "cursor-default text-[var(--muted)]/30"
+                      }`}
+                    >
+                      {ch}
+                    </button>
+                  );
+                })}
+                <span className="ml-auto hidden shrink-0 pl-2 text-[10px] text-[var(--muted)] xl:inline">
+                  <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1">j/k</kbd> nav ·{" "}
+                  <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1">↵</kbd> read ·{" "}
+                  <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1">f</kbd> fetch PDF ·{" "}
+                  <kbd className="rounded border border-[var(--border)] bg-[var(--bg)] px-1">/</kbd> search
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -1538,10 +1986,10 @@ export function LibraryWorkspace({
                 )}
               </div>
             ) : (
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-[var(--surface)] text-[11px] text-[var(--muted)] shadow-[inset_0_-1px_0_var(--border)]">
+              <table className="w-full table-fixed border-collapse text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-[var(--surface-alt)] text-[11px] text-[var(--muted)] shadow-[inset_0_-1px_0_var(--border)]">
                   <tr>
-                    <th className="w-8 px-3 py-2.5">
+                    <th className="w-9 px-2.5 py-2">
                       <input
                         type="checkbox"
                         aria-label="Select all visible papers"
@@ -1551,32 +1999,73 @@ export function LibraryWorkspace({
                         }
                       />
                     </th>
-                    <th className="px-3 py-2.5 font-semibold">Title</th>
-                    <th className="hidden px-3 py-2.5 font-semibold sm:table-cell">Authors</th>
-                    <th className="w-16 px-3 py-2.5 font-semibold">Year</th>
-                    <th className="hidden w-36 px-3 py-2.5 font-semibold md:table-cell">Venue</th>
-                    <th className="w-24 px-3 py-2.5 font-semibold">Status</th>
+                    <th className="w-12 px-1 py-2 text-center" aria-label="Favorite and Queue">
+                      ★
+                    </th>
+                    <th className="px-2.5 py-2 font-semibold">
+                      <SortableHeader label="Title" active={sortCol === "title"} dir={sortDir} onClick={() => toggleColumnSort("title")} />
+                    </th>
+                    {visibleCols.authors && (
+                      <th className="hidden w-[150px] px-2.5 py-2 font-semibold sm:table-cell">
+                        <SortableHeader label="Authors" active={sortCol === "authors"} dir={sortDir} onClick={() => toggleColumnSort("authors")} />
+                      </th>
+                    )}
+                    {visibleCols.year && (
+                      <th className="w-14 px-2 py-2 font-semibold">
+                        <SortableHeader label="Year" active={sortCol === "year"} dir={sortDir} onClick={() => toggleColumnSort("year")} />
+                      </th>
+                    )}
+                    {visibleCols.venue && (
+                      <th className="hidden w-[96px] px-2 py-2 font-semibold md:table-cell">
+                        <SortableHeader label="Venue" active={sortCol === "venue"} dir={sortDir} onClick={() => toggleColumnSort("venue")} />
+                      </th>
+                    )}
+                    {visibleCols.pdf && (
+                      <th className="w-[82px] px-2 py-2 font-semibold">
+                        <SortableHeader label="PDF" active={sortCol === "pdf"} dir={sortDir} onClick={() => toggleColumnSort("pdf")} />
+                      </th>
+                    )}
+                    {visibleCols.tags && (
+                      <th className="hidden w-[124px] px-2 py-2 font-semibold xl:table-cell">Tags</th>
+                    )}
+                    {visibleCols.marks && (
+                      <th className="hidden w-14 px-2 py-2 font-semibold lg:table-cell">
+                        <SortableHeader label="Marks" active={sortCol === "highlights"} dir={sortDir} onClick={() => toggleColumnSort("highlights")} />
+                      </th>
+                    )}
+                    {visibleCols.status && (
+                      <th className="w-[74px] px-2 py-2 font-semibold">
+                        <SortableHeader label="Status" active={sortCol === "status"} dir={sortDir} onClick={() => toggleColumnSort("status")} />
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]/70 bg-[var(--surface)]">
                   {filtered.map(p => {
                     const active = selected?.id === p.id;
                     const checked = checkedIDs.includes(p.id);
+                    const rowState = rowFetchingIds[p.id];
+                    const hlCount = highlightCounts.get(p.id) ?? 0;
+                    const cellPy = compactRows ? "py-1.5" : "py-2.5";
                     return (
                       <tr
                         key={p.id}
+                        ref={el => {
+                          if (el) rowRefsMap.current.set(p.id, el);
+                          else rowRefsMap.current.delete(p.id);
+                        }}
                         onClick={() => onSelect(p.id)}
                         onDoubleClick={() => {
                           onSelect(p.id);
                           setMode("pdf");
                         }}
-                        className={`cursor-pointer transition-colors ${
+                        className={`group cursor-pointer transition-colors ${
                           active
                             ? "bg-[var(--accent-subtle)] shadow-[inset_2px_0_0_var(--accent)]"
                             : "hover:bg-[var(--surface-alt)]/65"
                         }`}
                       >
-                        <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
+                        <td className={`px-2.5 ${cellPy}`} onClick={e => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             aria-label={`Select ${p.title}`}
@@ -1588,21 +2077,102 @@ export function LibraryWorkspace({
                             }
                           />
                         </td>
-                        <td className="px-3 py-2.5 font-medium text-[var(--ink)]">
-                          <button
-                            type="button"
-                            onClick={e => {
-                              e.stopPropagation();
-                              onSelect(p.id);
-                              setMode("pdf");
-                            }}
-                            className="flex items-center gap-2 text-left hover:text-[var(--accent)] hover:underline"
-                          >
-                            {p.hasLocalPDF && (
-                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pdf-red)]" aria-label="Local PDF attached" />
+                        <td className={`px-1 ${cellPy}`} onClick={e => e.stopPropagation()}>
+                          <div className="flex items-center justify-center gap-0.5">
+                            <button
+                              type="button"
+                              aria-label={p.isFavorite ? "Unstar paper" : "Star paper"}
+                              title="Toggle Favorite (s)"
+                              onClick={() => onUpdatePub({ ...p, isFavorite: !p.isFavorite })}
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+                                p.isFavorite
+                                  ? "text-amber-500"
+                                  : "text-[var(--muted)]/40 opacity-50 hover:text-amber-500 group-hover:opacity-100"
+                              }`}
+                            >
+                              <Star className={`h-3 w-3 ${p.isFavorite ? "fill-amber-500" : ""}`} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={p.inReadingQueue ? "Remove from queue" : "Add to queue"}
+                              title="Toggle Reading Queue (q)"
+                              onClick={() => onUpdatePub({ ...p, inReadingQueue: !p.inReadingQueue })}
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+                                p.inReadingQueue
+                                  ? "text-[var(--accent)]"
+                                  : "text-[var(--muted)]/40 opacity-50 hover:text-[var(--accent)] group-hover:opacity-100"
+                              }`}
+                            >
+                              <Bookmark className={`h-3 w-3 ${p.inReadingQueue ? "fill-current" : ""}`} />
+                            </button>
+                          </div>
+                        </td>
+                        <td className={`px-2.5 ${cellPy} font-medium text-[var(--ink)]`}>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                onSelect(p.id);
+                                setMode("pdf");
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-[var(--accent)] hover:underline"
+                            >
+                              <FileText
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  p.hasLocalPDF ? "text-[var(--pdf-red)]" : "text-[var(--muted)]/45"
+                                }`}
+                                aria-label={p.hasLocalPDF ? "Local PDF attached" : "No local PDF yet"}
+                              />
+                              <span className="truncate">{p.title}</span>
+                            </button>
+                            {visibleCols.citekey && p.citekey && (
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  copyText(`\\cite{${p.citekey}}`, `\\cite{${p.citekey}}`);
+                                }}
+                                title="Copy LaTeX \\cite{key} (c)"
+                                className="hidden shrink-0 rounded bg-[var(--surface-alt)] px-1 py-px font-mono text-[9.5px] text-[var(--muted)] hover:bg-[var(--accent-subtle)] hover:text-[var(--accent)] md:inline"
+                              >
+                                {p.citekey}
+                              </button>
                             )}
-                            <span className="line-clamp-1">{p.title}</span>
-                          </button>
+                          </div>
+                          {!compactRows && (
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-5 font-mono text-[9.5px] text-[var(--muted)]">
+                              {p.citekey && (
+                                <button
+                                  type="button"
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    copyText(`\\cite{${p.citekey}}`, `\\cite{${p.citekey}}`);
+                                  }}
+                                  title="Copy LaTeX \\cite{key} (c)"
+                                  className="hover:text-[var(--accent)]"
+                                >
+                                  {p.citekey}
+                                </button>
+                              )}
+                              {p.tags
+                                .filter(t => !t.startsWith("cited-by:") && t !== "traced-reference" && t !== "extracted-ref")
+                                .slice(0, 3)
+                                .map(t => (
+                                  <button
+                                    key={t}
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      setTagFilter(prev => (prev === t ? "" : t));
+                                    }}
+                                    className="rounded bg-[var(--surface-alt)] px-1 py-px text-[9px] text-[var(--ink-2)] hover:bg-[var(--accent-subtle)] hover:text-[var(--accent)]"
+                                  >
+                                    #{t}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
                           {(() => {
                             const ft = fulltextHitByPub.get(p.id);
                             if (!ft) return null;
@@ -1624,16 +2194,97 @@ export function LibraryWorkspace({
                             );
                           })()}
                         </td>
-                        <td className="hidden max-w-[180px] truncate px-3 py-2.5 text-[var(--muted)] sm:table-cell">
-                          {p.authors}
-                        </td>
-                        <td className="px-3 py-2.5 font-mono tabular-nums text-[var(--muted)]">{p.year ?? "—"}</td>
-                        <td className="hidden max-w-[150px] truncate px-3 py-2.5 text-[var(--muted)] md:table-cell">
-                          {p.venue || "—"}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <StatusPill status={p.integrityStatus} />
-                        </td>
+                        {visibleCols.authors && (
+                          <td className={`hidden max-w-[175px] truncate px-2.5 ${cellPy} text-[var(--muted)] sm:table-cell`}>
+                            {p.authors}
+                          </td>
+                        )}
+                        {visibleCols.year && (
+                          <td className={`px-2 ${cellPy} font-mono tabular-nums text-[var(--muted)]`}>{p.year ?? "—"}</td>
+                        )}
+                        {visibleCols.venue && (
+                          <td className={`hidden max-w-[140px] truncate px-2.5 ${cellPy} text-[var(--muted)] md:table-cell`}>
+                            {p.venue || "—"}
+                          </td>
+                        )}
+                        {visibleCols.pdf && (
+                          <td className={`px-2 ${cellPy}`} onClick={e => e.stopPropagation()}>
+                            {p.hasLocalPDF ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelect(p.id);
+                                  setMode("pdf");
+                                }}
+                                className="inline-flex h-5 items-center gap-1 rounded bg-[var(--ok-subtle)] px-1.5 font-mono text-[10px] font-semibold text-[var(--ok)] hover:bg-[var(--ok)] hover:text-white"
+                                title="Open local PDF in PDF Studio (Enter)"
+                              >
+                                <FileText className="h-2.5 w-2.5" />
+                                <span>PDF</span>
+                              </button>
+                            ) : rowState === "checking" ? (
+                              <span className="inline-flex h-5 items-center gap-1 font-mono text-[10px] text-[var(--accent)]">
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                <span>Finding…</span>
+                              </span>
+                            ) : rowState === "failed" ? (
+                              <button
+                                type="button"
+                                onClick={() => setArticleBrowserPub(p)}
+                                className="inline-flex h-5 items-center gap-1 rounded border border-[var(--accent)]/50 bg-[var(--accent-subtle)] px-1.5 font-mono text-[10px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                                title="Open Built-in Article Browser to find PDF or institutional page"
+                              >
+                                <Globe className="h-2.5 w-2.5" />
+                                <span>Browse</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void fetchSingleMissingPdfForPub(p, true)}
+                                className="inline-flex h-5 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                                title="Auto-fetch Open-Access PDF or open Built-in Browser (f)"
+                              >
+                                <Download className="h-2.5 w-2.5" />
+                                <span>Get PDF</span>
+                              </button>
+                            )}
+                          </td>
+                        )}
+                        {visibleCols.tags && (
+                          <td className={`hidden max-w-[150px] px-2 ${cellPy} xl:table-cell`} onClick={e => e.stopPropagation()}>
+                            <div className="flex flex-wrap gap-1">
+                              {p.tags
+                                .filter(t => !t.startsWith("cited-by:") && t !== "traced-reference" && t !== "extracted-ref")
+                                .slice(0, 2)
+                                .map(t => (
+                                  <button
+                                    key={t}
+                                    type="button"
+                                    onClick={() => setTagFilter(prev => (prev === t ? "" : t))}
+                                    className="max-w-[90px] truncate rounded bg-[var(--surface-alt)] px-1.5 py-px font-mono text-[9.5px] text-[var(--ink-2)] hover:bg-[var(--accent-subtle)] hover:text-[var(--accent)]"
+                                  >
+                                    #{t}
+                                  </button>
+                                ))}
+                            </div>
+                          </td>
+                        )}
+                        {visibleCols.marks && (
+                          <td className={`hidden px-2 ${cellPy} font-mono tabular-nums text-[var(--muted)] lg:table-cell`}>
+                            {hlCount > 0 ? (
+                              <span className="rounded bg-[var(--accent-subtle)] px-1.5 py-px text-[10px] font-semibold text-[var(--accent)]">
+                                {hlCount}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        )}
+                        {visibleCols.status && (
+                          <td className={`px-2.5 ${cellPy}`}>
+                            <StatusPill status={p.integrityStatus} />
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -1957,7 +2608,65 @@ export function LibraryWorkspace({
           </div>
         </div>
       )}
+      {/* Built-in Article Browser Modal launched from any No-PDF library row */}
+      {articleBrowserPub && (
+        <Suspense fallback={null}>
+          <ArticleBrowserModal
+            target={{
+              title: articleBrowserPub.title,
+              authors: articleBrowserPub.authors,
+              year: articleBrowserPub.year,
+              venue: articleBrowserPub.venue,
+              doi: articleBrowserPub.doi,
+              arxivID: articleBrowserPub.arxivID,
+              citekey: articleBrowserPub.citekey,
+              abstractText: articleBrowserPub.abstractText,
+              notes: articleBrowserPub.notes,
+            }}
+            onAttachPDF={async file => {
+              await attachLocalPDF(articleBrowserPub, file);
+              void indexDownloadedPdfInBackground(articleBrowserPub.id, file);
+              setRowFetchingIds(prev => {
+                const next = { ...prev };
+                delete next[articleBrowserPub.id];
+                return next;
+              });
+            }}
+            onClose={() => setArticleBrowserPub(null)}
+            onToast={onToast}
+          />
+        </Suspense>
+      )}
     </div>
+  );
+}
+
+function SortableHeader({
+  label,
+  active,
+  dir,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  dir: "asc" | "desc";
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1 font-mono text-[11px] font-semibold transition-colors ${
+        active ? "text-[var(--accent)]" : "text-[var(--ink)] hover:text-[var(--accent)]"
+      }`}
+    >
+      <span>{label}</span>
+      {active ? (
+        dir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
+      ) : (
+        <ArrowUpDown className="h-2.5 w-2.5 opacity-40" />
+      )}
+    </button>
   );
 }
 

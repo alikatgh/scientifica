@@ -364,10 +364,32 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
     expect(matchReferenceToPublication(refs[0]!, library)?.id).toBe("lib-grunwald");
 
     // Repair first-name-only author stub ("Alex et al." -> "Alex Graves", citekey "graves2013")
-    const repaired = repairAuthorTitledPublications(library);
-    expect(repaired.repairedCount).toBe(1);
+    // AND 1-word stub title ("Tieleman" -> full ICML 2008 title)
+    const repaired = repairAuthorTitledPublications([
+      ...library,
+      {
+        id: "lib-tieleman",
+        title: "Tieleman",
+        authors: "Tieleman et al.",
+        year: 2008,
+        venue: "",
+        citekey: "ref2008",
+        abstractText: "",
+        tags: ["traced-reference"],
+        isFavorite: false,
+        inReadingQueue: true,
+        integrityStatus: "unchecked" as const,
+        evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+        hasLocalPDF: false,
+        notes: "Extracted from sutskever2008 p. 8:\nT. Tieleman. Training restricted Boltzmann machines using approximations to the likelihood gradient. In ICML, 2008.",
+        createdAt: "2027-01-02T00:00:00Z",
+      },
+    ]);
+    expect(repaired.repairedCount).toBe(2);
     expect(repaired.updated[1]!.authors).toBe("Alex Graves");
     expect(repaired.updated[1]!.citekey).toBe("graves2013");
+    expect(repaired.updated[2]!.title).toContain("Training restricted Boltzmann machines");
+    expect(repaired.updated[2]!.citekey).toBe("tieleman2008");
 
     // 3) Cited in PDF filter MUST keep BOTH green pdf_ready AND blue cited_ref nodes!
     const filtered = filterGraphNodesAndEdges(

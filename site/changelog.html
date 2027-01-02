@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.6.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.7.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-7-0">v7.7.0</a> &middot;
         <a href="#v7-6-0">v7.6.0</a> &middot;
         <a href="#v7-5-0">v7.5.0</a> &middot;
         <a href="#v7-4-0">v7.4.0</a> &middot;
@@ -88,6 +89,20 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-7-0">
+          <div class="entry-meta">
+            <strong>v7.7.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Seamless Tabs, Built-in Article Browser, Full Sortable A&ndash;Z Library Table &amp; Keyboard-First Workflow &middot; <a href="/blog/scientifica-7-7-seamless-tabs-article-browser-table-and-keyboard.html">Release Post &rarr;</a></span>
+          </div>
+          <ul>
+            <li><strong>True Seamless Browser/Acrobat Document Tabs:</strong> Removed the clipped bottom border under active tabs with concave corner fillets merging seamlessly into the toolbar surface, plus instant <code>&#8984;1&ndash;9</code> tab switching and <code>Alt+W</code> close tab.</li>
+            <li><strong>5-Source Legal OA PDF Waterfall + Built-in Article Browser:</strong> Searches Unpaywall, OpenAlex (all editions/locations), Semantic Scholar, Europe PMC, arXiv, and academic <code>.edu</code>/<code>.ac.uk</code> repositories automatically on open or in batch (<code>Fetch Missing PDFs</code>). Publisher-gated papers open in the Built-in Article Browser with embeddable previews, Google Scholar <code>[PDF]</code> / Publisher launchers, direct <code>.pdf</code> URL import, and drag-and-drop saving.</li>
+            <li><strong>Live Citation Graph Sync:</strong> Fixed <code>Cited in PDF</code> filtering so downloaded green nodes stay visible, fuzzy-matched all already-downloaded library PDFs, auto-indexed full text in the background for cross-citations, and added 2D label decluttering.</li>
+            <li><strong>Modern Sortable &amp; Filterable Library Data Table:</strong> Clickable A&rarr;Z / Z&rarr;A headers (<code>Title</code>, <code>Authors</code>, <code>Year</code>, <code>Venue</code>, <code>PDF</code>, <code>Marks</code>, <code>Status</code>), A&ndash;Z letter bar, Year/Venue/Tag dropdowns, per-row <code>PDF</code> / <code>Get PDF</code> / <code>Browse</code> actions, density toggle, and column picker.</li>
+            <li><strong>Keyboard-First Scientific Triage:</strong> Vim <code>j/k</code> navigation, <code>g</code>-chords (<code>gl</code>, <code>gg</code>, <code>gd</code>, <code>gp</code>, <code>ge</code>, <code>gs</code>), <code>/</code> search, <code>Enter</code>/<code>o</code> read, <code>f</code> fetch PDF, <code>s</code>/<code>q</code> star/queue, <code>c</code>/<code>C</code>/<code>A</code> cite copy, <code>1&ndash;4</code> inspector tabs, PDF <code>g</code> graph &amp; <code>w</code>/<code>0</code> fit zoom.</li>
+          </ul>
+        </li>
         <li class="entry-item" id="v7-6-0">
           <div class="entry-meta">
             <strong>v7.6.0</strong>

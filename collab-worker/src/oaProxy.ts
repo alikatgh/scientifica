@@ -6,6 +6,43 @@
 export const MAX_OA_PDF_BYTES = 25 * 1024 * 1024; // 25 MiB
 const MAX_REDIRECT_HOPS = 5;
 
+export const ALLOWED_OA_PDF_SUFFIXES: readonly string[] = [
+  ".edu",
+  ".ac.uk",
+  ".edu.au",
+  ".ac.jp",
+  ".ac.nz",
+  ".ac.il",
+  ".ac.in",
+  ".ac.kr",
+  ".ac.cn",
+  ".ac.za",
+  ".ac.at",
+  ".ac.be",
+  ".ethz.ch",
+  ".epfl.ch",
+  ".uzh.ch",
+  ".unibe.ch",
+  ".unige.ch",
+  ".unil.ch",
+  ".mpg.de",
+  ".inria.fr",
+  ".cnrs.fr",
+  ".tudelft.nl",
+  ".uva.nl",
+  ".uu.nl",
+  ".ku.dk",
+  ".dtu.dk",
+  ".kth.se",
+  ".aalto.fi",
+  ".umontreal.ca",
+  ".utoronto.ca",
+  ".ubc.ca",
+  ".mcgill.ca",
+  ".uwaterloo.ca",
+  ".gov",
+];
+
 export const ALLOWED_OA_PDF_HOSTS: readonly string[] = [
   "arxiv.org",
   "export.arxiv.org",
@@ -29,7 +66,6 @@ export const ALLOWED_OA_PDF_HOSTS: readonly string[] = [
   "ojs.aaai.org",
   "cdn.aaai.org",
   "jmlr.org",
-  "jmlr.csail.mit.edu",
   "openaccess.thecvf.com",
   "cv-foundation.org",
   "isca-speech.org",
@@ -59,6 +95,12 @@ export const ALLOWED_OA_PDF_HOSTS: readonly string[] = [
   "academic.oup.com",
   "direct.mit.edu",
   "mitpressjournals.org",
+  "nowpublishers.com",
+  "cambridge.org",
+  "onlinelibrary.wiley.com",
+  "wiley.com",
+  "dl.acm.org",
+  "ieeexplore.ieee.org",
   "epubs.siam.org",
   "projecteuclid.org",
   "usenix.org",
@@ -71,36 +113,11 @@ export const ALLOWED_OA_PDF_HOSTS: readonly string[] = [
   "hal.science",
   "hal.archives-ouvertes.fr",
   "eprint.iacr.org",
-  "dash.harvard.edu",
-  "dspace.mit.edu",
   "escholarship.org",
-  "infoscience.epfl.ch",
-  "pure.mpg.de",
-  "openaccess.mpg.de",
   "publications.idiap.ch",
-  "eprints.soton.ac.uk",
-  "repository.tudelft.nl",
-  "cs.toronto.edu",
-  "cs.cmu.edu",
-  "cs.stanford.edu",
-  "ai.stanford.edu",
-  "nlp.stanford.edu",
-  "web.stanford.edu",
-  "cs.nyu.edu",
-  "cs.princeton.edu",
-  "cs.ubc.ca",
-  "csail.mit.edu",
   "people.idsia.ch",
   "yann.lecun.com",
-  "iro.umontreal.ca",
   "di.ens.fr",
-  "robots.ox.ac.uk",
-  "cl.cam.ac.uk",
-  "gatsby.ucl.ac.uk",
-  "doc.ic.ac.uk",
-  "homepages.inf.ed.ac.uk",
-  "people.eecs.berkeley.edu",
-  "homes.cs.washington.edu",
   "cwi.nl",
   "iam.unibe.ch",
   "fki.tic.heia-fr.ch",
@@ -117,9 +134,16 @@ export const ALLOWED_OA_PDF_HOSTS: readonly string[] = [
   "eartharxiv.org",
   "psyarxiv.com",
   "socarxiv.org",
+  "techrxiv.org",
+  "preprints.org",
+  "researchsquare.com",
+  "f1000research.com",
   "core.ac.uk",
   "royalsocietypublishing.org",
   "iopscience.iop.org",
+  "diva-portal.org",
+  "d-nb.info",
+  "nbn-resolving.org",
 ];
 
 function isIpLiteral(hostname: string): boolean {
@@ -146,7 +170,9 @@ export function isAllowedOAPdfUrl(rawUrl: string): URL | null {
   }
   if (isIpLiteral(host)) return null;
 
-  const allowed = ALLOWED_OA_PDF_HOSTS.some(dom => host === dom || host.endsWith(`.${dom}`));
+  const allowed =
+    ALLOWED_OA_PDF_HOSTS.some(dom => host === dom || host.endsWith(`.${dom}`)) ||
+    ALLOWED_OA_PDF_SUFFIXES.some(suf => host.endsWith(suf));
   return allowed ? parsed : null;
 }
 

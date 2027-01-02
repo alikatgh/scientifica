@@ -88,7 +88,6 @@ import {
   searchResultToPublication,
   searchScientificLiterature,
   type AIStagedContextItem,
-  type PDFDownloadProgress,
 } from "../services/network";
 import { downloadTextFile, loadPDFBlob } from "../services/storage";
 import {
@@ -129,6 +128,9 @@ const PDFSignatureModal = lazy(() =>
 );
 const CitationKnowledgeGraph = lazy(() =>
   import("./CitationKnowledgeGraph").then(m => ({ default: m.CitationKnowledgeGraph }))
+);
+const ArticleBrowserPanel = lazy(() =>
+  import("./ArticleBrowserModal").then(m => ({ default: m.ArticleBrowserPanel }))
 );
 import type { PageOperation } from "./pdf/pdfExporter";
 import {
@@ -627,10 +629,8 @@ export function PDFStudioReader({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const speechRate = 1.1;
 
-  // Drag-and-drop PDF attachment & 1-click legal OA PDF retrieval
+  // Drag-and-drop PDF attachment
   const [isDragging, setIsDragging] = useState(false);
-  const [fetchingOA, setFetchingOA] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState<PDFDownloadProgress | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const xfdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -1523,7 +1523,44 @@ export function PDFStudioReader({
         setSelectionPopover(null);
         setViewMenuOpen(false);
         setShortcutsOpen(false);
+        setGraphModalOpen(false);
         setZenFocus(false);
+        return;
+      }
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setSearchOpen(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+        return;
+      }
+      if (e.key === "]" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setDrawerOpen(v => !v);
+        return;
+      }
+      if (e.key === "g" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        setGraphModalOpen(v => !v);
+        return;
+      }
+      if (e.key === "j" && !e.metaKey && !e.ctrlKey && !e.altKey && scrollMode !== "page" && canvasStageRef.current) {
+        e.preventDefault();
+        canvasStageRef.current.scrollBy({ top: 180, behavior: "smooth" });
+        return;
+      }
+      if (e.key === "k" && !e.metaKey && !e.ctrlKey && !e.altKey && scrollMode !== "page" && canvasStageRef.current) {
+        e.preventDefault();
+        canvasStageRef.current.scrollBy({ top: -180, behavior: "smooth" });
+        return;
+      }
+      if (e.key === "w" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        applyFitZoom("fit-width");
+        return;
+      }
+      if (e.key === "0" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        applyFitZoom("fit-page");
         return;
       }
       if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
@@ -2308,11 +2345,9 @@ export function PDFStudioReader({
   const comparePub = otherPublications.find(p => p.id === comparePubId) ?? null;
 
   // -------------------------------------------------------------------------
-  // Empty State (pdfBlob === null): Local PDF Drop Zone + Real Source Links
+  // Empty State (pdfBlob === null): Auto-Fetch Legal OA PDF + Built-in Article Browser
   // -------------------------------------------------------------------------
   if (!pdfBlob) {
-    const cleanDoi = publication.doi?.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/^doi:\s*/i, "");
-    const cleanArxiv = publication.arxivID?.trim().replace(/^https?:\/\/arxiv\.org\/(abs|pdf)\//i, "").replace(/\.pdf$/i, "");
     return (
       <div
         className="flex h-full min-h-[460px] flex-col bg-[var(--bg)]"
@@ -2408,140 +2443,44 @@ export function PDFStudioReader({
         />
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex flex-1 items-center justify-center p-6">
-        <div
-          className={`w-full max-w-lg rounded border border-dashed p-6 text-left transition-colors ${
-            isDragging
-              ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
-              : "border-[var(--border)] bg-[var(--surface)]"
-          }`}
-        >
-          <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--muted)]">
-            <FileText className="h-3.5 w-3.5" />
-            <span>No local PDF attached · {publication.citekey || publication.id}</span>
-          </div>
-          <h3 className="mt-2 text-sm font-semibold text-[var(--ink)]">{publication.title}</h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-            Drop a local <span className="font-mono text-[var(--ink)]">.pdf</span> file here or select one from disk.
-            PDFs are stored locally in browser IndexedDB and rendered offline via PDF.js; no document bytes are uploaded.
-          </p>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {(cleanArxiv || cleanDoi || publication.title) && (
-              <button
-                type="button"
-                disabled={fetchingOA}
-                onClick={async () => {
-                  setFetchingOA(true);
-                  setDownloadProgress(null);
-                  try {
-                    const { file, sourceUrl } = await downloadOpenAccessPDF(
-                      {
-                        title: publication.title,
-                        citekey: publication.citekey,
-                        arxivID: cleanArxiv,
-                        doi: cleanDoi,
-                      },
-                      progress => setDownloadProgress(progress)
-                    );
-                    await onAttachPDF(file);
-                    const host = (() => {
-                      try {
-                        return new URL(sourceUrl).hostname;
-                      } catch {
-                        return "open-access mirror";
-                      }
-                    })();
-                    onToast(`Downloaded ${file.name} (${formatByteSize(file.size)}) from ${host}.`);
-                  } catch (err) {
-                    onToast(err instanceof Error ? err.message : "No legal Open-Access PDF found.");
-                  } finally {
-                    setFetchingOA(false);
-                    setDownloadProgress(null);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
-              >
-                {fetchingOA ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                {fetchingOA ? "Downloading OA PDF…" : "Download Open-Access PDF"}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          <div className="min-h-0 min-w-0 flex-1">
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center gap-2 font-mono text-xs text-[var(--muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Opening Built-in Article Browser…</span>
+                </div>
+              }
             >
-              <Upload className="h-3.5 w-3.5" />
-              Attach Local PDF…
-            </button>
-
-            {cleanArxiv && (
-              <a
-                href={`https://arxiv.org/pdf/${encodeURIComponent(cleanArxiv)}.pdf`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                arXiv PDF ({cleanArxiv})
-                <ArrowUpRight className="h-3 w-3" />
-              </a>
-            )}
-
-            {cleanDoi && (
-              <a
-                href={`https://doi.org/${encodeURI(cleanDoi)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                DOI ({cleanDoi})
-                <ArrowUpRight className="h-3 w-3" />
-              </a>
-            )}
+              <ArticleBrowserPanel
+                key={publication.id}
+                inline
+                autoFetchOnMount
+                target={{
+                  title: publication.title,
+                  authors: publication.authors,
+                  year: publication.year,
+                  venue: publication.venue,
+                  doi: publication.doi,
+                  arxivID: publication.arxivID,
+                  citekey: publication.citekey,
+                  abstractText: publication.abstractText,
+                  notes: publication.notes,
+                }}
+                onAttachPDF={onAttachPDF}
+                onToast={onToast}
+              />
+            </Suspense>
           </div>
-
-          {fetchingOA && downloadProgress && (
-            <div className="mt-4 space-y-1.5 border-t border-[var(--border)] pt-3 font-mono text-[11px]">
-              <div className="flex items-center justify-between gap-2 text-[var(--ink)]">
-                <span className="truncate font-medium">{downloadProgress.message}</span>
-                {downloadProgress.percent !== null && (
-                  <span className="shrink-0 tabular-nums text-[var(--accent)]">{downloadProgress.percent}%</span>
-                )}
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-alt)]">
-                <div
-                  className={`h-full bg-[var(--accent)] transition-[width] duration-150 ${
-                    downloadProgress.percent === null ? "w-1/3 animate-pulse" : ""
-                  }`}
-                  style={downloadProgress.percent !== null ? { width: `${downloadProgress.percent}%` } : undefined}
-                />
-              </div>
-              <div className="space-y-0.5 text-[10.5px] text-[var(--muted)]">
-                <div className="truncate">
-                  <span className="text-[var(--ink)]">From:</span>{" "}
-                  {downloadProgress.sourceUrl ?? downloadProgress.sourceHost}
-                  {downloadProgress.totalAttempts > 1 && (
-                    <span> ({downloadProgress.attempt}/{downloadProgress.totalAttempts})</span>
-                  )}
-                </div>
-                <div className="truncate">
-                  <span className="text-[var(--ink)]">To:</span> {downloadProgress.destination}
-                </div>
-              </div>
-            </div>
+          {drawerOpen && (paperInspectorNode || aiChatNode) && (
+            <aside className="flex w-[min(92vw,356px)] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--panel-bg)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl md:w-[348px] xl:w-[364px]">
+              {drawerTab === "ai" && aiChatNode ? (
+                <div className="min-h-0 flex-1 overflow-hidden p-2.5">{aiChatNode}</div>
+              ) : (
+                paperInspectorNode
+              )}
+            </aside>
           )}
-        </div>
-        </div>
-        {drawerOpen && (paperInspectorNode || aiChatNode) && (
-          <aside className="flex w-[min(92vw,356px)] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--panel-bg)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl md:w-[348px] xl:w-[364px]">
-            {drawerTab === "ai" && aiChatNode ? (
-              <div className="min-h-0 flex-1 overflow-hidden p-2.5">{aiChatNode}</div>
-            ) : (
-              paperInspectorNode
-            )}
-          </aside>
-        )}
         </div>
       </div>
     );
@@ -5495,6 +5434,58 @@ export function PDFStudioReader({
                     ? pubId => {
                         setGraphModalOpen(false);
                         onSelectPublication(pubId);
+                      }
+                    : undefined
+                }
+                onAttachPdfForNode={
+                  onAddAndAttachRefPDF
+                    ? async (node, file) => {
+                        const livePubs = allPublicationsRef.current;
+                        const existing =
+                          (node.pubId ? livePubs.find(p => p.id === node.pubId) : undefined) ??
+                          (node.refObj ? matchReferenceToPublication(node.refObj, livePubs) : undefined);
+                        const basePub: Publication = existing
+                          ? {
+                              ...existing,
+                              tags: Array.from(new Set([...existing.tags, "traced-reference", `cited-by:${publication.citekey}`])),
+                              relatedIDs: Array.from(new Set([...(existing.relatedIDs ?? []), publication.id])),
+                            }
+                          : node.refObj
+                            ? {
+                                ...parsedRefToPublication(node.refObj, publication.citekey),
+                                tags: Array.from(new Set(["traced-reference", `cited-by:${publication.citekey}`])),
+                                relatedIDs: [publication.id],
+                              }
+                            : {
+                                id: crypto.randomUUID(),
+                                title: node.title,
+                                authors: node.authors,
+                                year: typeof node.year === "number" ? node.year : node.year ? Number.parseInt(String(node.year), 10) || null : null,
+                                venue: node.venue || "",
+                                doi: node.doi,
+                                arxivID: node.arxiv,
+                                citekey: `${(node.authors.split(/[,;\s]/)[0] || "ref").toLowerCase()}${node.year ?? ""}`,
+                                abstractText: "",
+                                tags: ["traced-reference", `cited-by:${publication.citekey}`],
+                                relatedIDs: [publication.id],
+                                isFavorite: false,
+                                inReadingQueue: true,
+                                integrityStatus: "unchecked",
+                                evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+                                notes: "",
+                                createdAt: new Date().toISOString(),
+                              };
+                        await onAddAndAttachRefPDF(basePub, file);
+                        if (node.refObj) {
+                          setRefTraceStatus(prev => ({
+                            ...prev,
+                            [node.refObj!.id]: {
+                              state: "ready",
+                              detail: `Saved ${formatByteSize(file.size)} locally`,
+                              pubId: basePub.id,
+                            },
+                          }));
+                        }
                       }
                     : undefined
                 }

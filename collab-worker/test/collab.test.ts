@@ -295,6 +295,14 @@ describe("scientifica-collab-worker", () => {
     expect(okRes.status).toBe(200);
     expect(okRes.headers.get("content-type")).toBe("application/pdf");
 
+    // University institutional OA repositories (.edu, .ac.uk, .ethz.ch) allowed while HTTP/IP/localhost remain strictly blocked
+    expect(isAllowedOAPdfUrl("https://ideals.illinois.edu/items/123/bitstreams/456/data.pdf")).not.toBeNull();
+    expect(isAllowedOAPdfUrl("https://people.eecs.berkeley.edu/~wainwrig/Papers/WaiJor08_FTML.pdf")).not.toBeNull();
+    expect(isAllowedOAPdfUrl("https://mlg.eng.cam.ac.uk/pub/pdf/test.pdf")).not.toBeNull();
+    expect(isAllowedOAPdfUrl("http://ideals.illinois.edu/test.pdf")).toBeNull();
+    expect(isAllowedOAPdfUrl("https://127.0.0.1/test.pdf")).toBeNull();
+    expect(isAllowedOAPdfUrl("https://evil.example.com/test.pdf")).toBeNull();
+
     // arXiv Atom XML parser extracts clean structured DTOs
     const xml = `<feed><entry>
       <id>http://arxiv.org/abs/1706.03762v7</id>

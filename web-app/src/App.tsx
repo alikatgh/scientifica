@@ -355,39 +355,176 @@ export default function App() {
   const autoSyncTimerRef = useRef<number | null>(null);
   const suppressNextAutoSyncRef = useRef<boolean>(false);
 
+  const gChordUntilRef = useRef<number>(0);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el?.isContentEditable);
+      const pdfHasFocus =
+        (dest === "all" || dest === "favorites" || dest === "queue" || dest.startsWith("col:")) &&
+        readingPdf &&
+        activeSciFileID === null;
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen(o => !o);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
         e.preventDefault();
         universalFileInputRef.current?.click();
-      } else if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.toLowerCase() === "c") {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        setSidebarOpen(s => !s);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "i" && !inInput) {
+        e.preventDefault();
+        setShowAddDOI(true);
+        return;
+      }
+      // ⌘1..⌘9 instant Document Tab switching (⌘1 = Library, ⌘2..⌘9 = open PDF / Sci-file tabs)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+        e.preventDefault();
+        const num = Number(e.key);
+        if (num === 1) {
+          setActiveSciFileID(null);
+          if (!(dest === "all" || dest === "favorites" || dest === "queue" || dest.startsWith("col:"))) {
+            setDest("all");
+          }
+          setClosePdfNonce(n => n + 1);
+          return;
+        }
+        const tabIdx = num - 2;
+        if (tabIdx < openPdfTabIDs.length) {
+          const pid = openPdfTabIDs[tabIdx]!;
+          setActiveSciFileID(null);
+          setSelectedPubID(pid);
+          setDest("all");
+          setOpenPdfNonce(n => n + 1);
+        } else {
+          const sciIdx = tabIdx - openPdfTabIDs.length;
+          const sf = openSciFiles[sciIdx];
+          if (sf) setActiveSciFileID(sf.id);
+        }
+        return;
+      }
+      // Alt+W closes active PDF or Sci-file document tab cleanly
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "w") {
+        if (activeSciFileID) {
+          e.preventDefault();
+          const closing = activeSciFileID;
+          setOpenSciFiles(prev => prev.filter(f => f.id !== closing));
+          setActiveSciFileID(null);
+          return;
+        }
+        if (pdfHasFocus && selectedPubID && openPdfTabIDs.includes(selectedPubID)) {
+          e.preventDefault();
+          const closing = selectedPubID;
+          setOpenPdfTabIDs(prev => {
+            const next = prev.filter(id => id !== closing);
+            const fallback = next[next.length - 1] ?? null;
+            if (fallback) setSelectedPubID(fallback);
+            else setClosePdfNonce(n => n + 1);
+            return next;
+          });
+          return;
+        }
+      }
+      if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.toLowerCase() === "c") {
         const pub = publications.find(p => p.id === selectedPubID) ?? publications[0];
         if (pub) {
           e.preventDefault();
           navigator.clipboard?.writeText(formatCitation(pub, "APA 7th")).catch(() => {});
           notify(`Quick Cite copied (APA 7th): ${pub.citekey}`);
         }
-      } else if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const el = e.target as HTMLElement | null;
-        const tag = el?.tagName;
-        const pdfHasFocus = (dest === "all" || dest === "favorites" || dest === "queue" || dest.startsWith("col:")) && readingPdf && activeSciFileID === null;
-        if (!pdfHasFocus && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !el?.isContentEditable) {
-          e.preventDefault();
-          setShortcutsOpen(o => !o);
-        }
-      } else if (e.key === "Escape") {
+        return;
+      }
+      if (e.key === "Escape") {
         if (authMenuOpen) setAuthMenuOpen(false);
         if (showAddDOI) setShowAddDOI(false);
         if (shortcutsOpen) setShortcutsOpen(false);
         if (syncModalOpen) setSyncModalOpen(false);
+        return;
+      }
+
+      if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "?") {
+        if (!pdfHasFocus) {
+          e.preventDefault();
+          setShortcutsOpen(o => !o);
+        }
+        return;
+      }
+
+      if (e.key === "[" && !pdfHasFocus) {
+        e.preventDefault();
+        setSidebarOpen(s => !s);
+        return;
+      }
+
+      if (e.key === "n" && !pdfHasFocus) {
+        e.preventDefault();
+        setShowAddDOI(true);
+        return;
+      }
+
+      // Vim-style `g` navigation chords (outside PDF reading mode)
+      if (!pdfHasFocus) {
+        const now = Date.now();
+        if (now < gChordUntilRef.current) {
+          gChordUntilRef.current = 0;
+          const k = e.key.toLowerCase();
+          const map: Record<string, NavDest> = {
+            l: "all",
+            f: "favorites",
+            q: "queue",
+            g: "graph",
+            d: "discover",
+            p: "prisma",
+            e: "eln",
+            s: "stats",
+            t: "toolkit",
+            r: "rebuttal",
+            c: "collab",
+          };
+          const targetDest = map[k];
+          if (targetDest) {
+            e.preventDefault();
+            setActiveSciFileID(null);
+            setDest(targetDest);
+            if (targetDest === "all" || targetDest === "favorites" || targetDest === "queue") {
+              setClosePdfNonce(n => n + 1);
+            }
+          }
+          return;
+        }
+        if (e.key === "g") {
+          gChordUntilRef.current = now + 900;
+          return;
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [authMenuOpen, showAddDOI, shortcutsOpen, syncModalOpen, publications, selectedPubID, dest, readingPdf, activeSciFileID]);
+  }, [
+    authMenuOpen,
+    showAddDOI,
+    shortcutsOpen,
+    syncModalOpen,
+    publications,
+    selectedPubID,
+    dest,
+    readingPdf,
+    activeSciFileID,
+    openPdfTabIDs,
+    openSciFiles,
+  ]);
 
   useEffect(() => {
     if (!authMenuOpen) return;
@@ -1048,7 +1185,7 @@ export default function App() {
               S
             </span>
             <span className="truncate text-[14px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="font-mono text-[10px] font-medium text-[var(--muted)]">v7.6</span>
+            <span className="font-mono text-[10px] font-medium text-[var(--muted)]">v7.7</span>
           </a>
           <button
             onClick={() => setSidebarOpen(false)}
@@ -1602,23 +1739,23 @@ export default function App() {
 
         {/* Right Full-Height Column: Real Native Browser/Zotero Document Tabs + Content */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* True Elevated Desktop Document Tab Strip (Zotero 7 / Chrome / Adobe Acrobat style) */}
+          {/* True Seamless Chrome / Acrobat Pro Document Tab Strip */}
           <div
             role="tablist"
             aria-label="Open documents and views"
-            className="no-scrollbar flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b border-[var(--border)] bg-[#e6e6e6] px-2 pt-1.5 text-[11.5px] dark:bg-[#141414]"
+            className="sci-tab-strip no-scrollbar flex h-[36px] shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden px-2 pt-1.5 text-[11.5px]"
           >
             {/* Mobile Sidebar Trigger */}
             <button
               type="button"
               onClick={() => setSidebarOpen(s => !s)}
               aria-label="Toggle navigation rail"
-              className="mb-1 mr-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--ink-2)] hover:bg-[var(--bg)]/70 md:hidden"
+              className="mb-1.5 mr-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--ink-2)] hover:bg-[var(--bg)]/70 md:hidden"
             >
               <PanelLeft className="h-3.5 w-3.5" />
             </button>
 
-            {/* Pinned Library / Home Tab */}
+            {/* Pinned Library / Home Tab (⌘1) */}
             {(() => {
               const libraryTabActive = activeSciFileID === null && (!isLibraryView || !readingPdf);
               return (
@@ -1626,52 +1763,38 @@ export default function App() {
                   type="button"
                   role="tab"
                   aria-selected={libraryTabActive}
+                  title="Library & Workspace (⌘1)"
                   onClick={() => {
                     setActiveSciFileID(null);
                     if (!isLibraryView) setDest("all");
                     setClosePdfNonce(n => n + 1);
                   }}
-                  className={`relative inline-flex h-[29px] shrink-0 items-center gap-1.5 rounded-t-[7px] px-3 transition-all ${
-                    libraryTabActive
-                      ? "-mb-px z-10 border border-b-0 border-[var(--border)] bg-[var(--bg)] pb-px font-semibold text-[var(--ink)] shadow-[0_-1px_3px_rgba(0,0,0,0.04)]"
-                      : "mb-0.5 rounded-[5px] text-[var(--ink-2)] hover:bg-[var(--bg)]/55 hover:text-[var(--ink)]"
+                  className={`inline-flex shrink-0 items-center gap-1.5 px-3 ${
+                    libraryTabActive ? "sci-tab-active font-semibold" : "sci-tab-inactive font-medium"
                   }`}
                 >
-                  {libraryTabActive && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 top-0 h-[2px] rounded-t-[7px] bg-[var(--accent)]"
-                    />
-                  )}
                   <BookOpen className={`h-3.5 w-3.5 shrink-0 ${libraryTabActive ? "text-[var(--accent)]" : "text-[var(--muted)]"}`} />
                   <span>{dest === "graph" ? "Knowledge Graph" : dest === "discover" ? "Find Papers" : "Library"}</span>
-                  <span className="rounded bg-[var(--surface-alt)] px-1 py-px font-mono text-[9.5px] tabular-nums text-[var(--muted)]">
+                  <span className="rounded bg-[var(--surface-alt)] px-1.5 py-px font-mono text-[9.5px] tabular-nums text-[var(--muted)]">
                     {publications.length}
                   </span>
                 </button>
               );
             })()}
 
-            {/* Open PDF Document Tabs */}
-            {openPdfTabIDs.map(pid => {
+            {/* Open PDF Document Tabs (⌘2..⌘9) */}
+            {openPdfTabIDs.map((pid, tabIdx) => {
               const pub = publications.find(p => p.id === pid);
               if (!pub) return null;
               const active = activeSciFileID === null && isLibraryView && readingPdf && selectedPubID === pid;
+              const shortcutNum = tabIdx + 2;
               return (
                 <div
                   key={`pdf-tab-${pid}`}
-                  className={`group relative inline-flex h-[29px] max-w-[230px] shrink-0 items-center gap-1.5 rounded-t-[7px] pl-2.5 pr-1.5 transition-all ${
-                    active
-                      ? "-mb-px z-10 border border-b-0 border-[var(--border)] bg-[var(--bg)] pb-px font-semibold text-[var(--ink)] shadow-[0_-1px_3px_rgba(0,0,0,0.04)]"
-                      : "mb-0.5 rounded-[5px] text-[var(--ink-2)] hover:bg-[var(--bg)]/55 hover:text-[var(--ink)]"
+                  className={`group inline-flex max-w-[232px] shrink-0 items-center gap-1.5 pl-2.5 pr-1.5 ${
+                    active ? "sci-tab-active font-semibold" : "sci-tab-inactive font-medium"
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 top-0 h-[2px] rounded-t-[7px] bg-[#eb1000] dark:bg-[#ff4b42]"
-                    />
-                  )}
                   <button
                     type="button"
                     role="tab"
@@ -1683,14 +1806,19 @@ export default function App() {
                       setOpenPdfNonce(n => n + 1);
                     }}
                     className="inline-flex min-w-0 items-center gap-1.5 truncate"
-                    title={pub.title}
+                    title={`${pub.title}${shortcutNum <= 9 ? ` (⌘${shortcutNum})` : ""}`}
                   >
-                    <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pdf-red)]" />
+                    <FileText
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        pub.hasLocalPDF ? "text-[var(--pdf-red)]" : "text-[var(--muted)]"
+                      }`}
+                    />
                     <span className="truncate">{pub.title || pub.localPDFName}</span>
                   </button>
                   <button
                     type="button"
                     aria-label={`Close ${pub.title}`}
+                    title="Close tab (Alt+W)"
                     onClick={() => {
                       setOpenPdfTabIDs(prev => {
                         const next = prev.filter(id => id !== pid);
@@ -1721,18 +1849,10 @@ export default function App() {
               return (
                 <div
                   key={sf.id}
-                  className={`group relative inline-flex h-[29px] max-w-[220px] shrink-0 items-center gap-1.5 rounded-t-[7px] pl-2.5 pr-1.5 transition-all ${
-                    active
-                      ? "-mb-px z-10 border border-b-0 border-[var(--border)] bg-[var(--bg)] pb-px font-semibold text-[var(--ink)] shadow-[0_-1px_3px_rgba(0,0,0,0.04)]"
-                      : "mb-0.5 rounded-[5px] text-[var(--ink-2)] hover:bg-[var(--bg)]/55 hover:text-[var(--ink)]"
+                  className={`group inline-flex max-w-[220px] shrink-0 items-center gap-1.5 pl-2.5 pr-1.5 ${
+                    active ? "sci-tab-active font-semibold" : "sci-tab-inactive font-medium"
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 top-0 h-[2px] rounded-t-[7px] bg-[var(--accent)]"
-                    />
-                  )}
                   <button
                     type="button"
                     role="tab"
@@ -1768,7 +1888,7 @@ export default function App() {
               onClick={() => universalFileInputRef.current?.click()}
               title="Open another PDF or scientific file (⌘O)"
               aria-label="Open PDF or scientific file"
-              className="mb-1 ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)]/80 hover:text-[var(--ink)]"
+              className="mb-1.5 ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)]/80 hover:text-[var(--ink)]"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -2172,6 +2292,28 @@ export default function App() {
                 setDest("all");
                 setOpenPdfNonce(n => n + 1);
               }}
+              onAttachPdfForNode={async (node, file) => {
+                if (!node.pubId) return;
+                const pub = publications.find(p => p.id === node.pubId);
+                if (!pub) return;
+                await savePDFBlob(pub.id, file);
+                setPublications(prev =>
+                  prev.map(p => (p.id === pub.id ? { ...p, hasLocalPDF: true, localPDFName: file.name } : p))
+                );
+                try {
+                  const { extractPdfPagesFromBlob } = await import("./components/pdf/pdfBackgroundIndex");
+                  const pages = await extractPdfPagesFromBlob(file, 60);
+                  if (pages.length > 0) {
+                    await savePdfFulltext(pub.id, pages).catch(() => {});
+                    setFulltextIndex(prev => [
+                      { pubID: pub.id, updatedAt: new Date().toISOString(), pages },
+                      ...prev.filter(x => x.pubID !== pub.id),
+                    ]);
+                  }
+                } catch {
+                  // non-fatal
+                }
+              }}
               onToast={notify}
             />
           )}
@@ -2305,7 +2447,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed bottom-9 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-md border border-[var(--border-strong)] bg-[var(--ink)] px-3.5 py-2 text-xs font-medium text-[var(--bg)] shadow-lg"
+          className="pointer-events-none fixed bottom-9 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-md border border-white/15 bg-[#222222] px-3.5 py-2 text-xs font-medium text-[#efefef] shadow-lg dark:border-[var(--border-strong)] dark:bg-[#2c2c2c]"
         >
           {toast}
         </div>

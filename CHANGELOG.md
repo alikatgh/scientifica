@@ -1,5 +1,21 @@
 # Changelog
 
+## 7.7.0 — 2027-01-02
+
+Seamless Chrome/Acrobat Document Tabs, Built-in Article Browser & 5-Source Legal OA PDF Waterfall, Modern Sortable/Filterable Library Data Table & Keyboard-First Scientific Workflows — turning every missing-PDF tab into an automatic OA fetcher or in-app scholarly browser, putting every field into a sortable A–Z table, and letting researchers navigate the entire workbench without lifting hands off the keyboard.
+
+### Highlights
+- **True Seamless Browser/Acrobat Document Tabs (`web-app/src/index.css`, `App.tsx`):**
+  - Eliminated the clipped bottom seam under active tabs with concave Chrome-style corner fillets (`::before`/`::after`) merging flush into the toolbar surface, crisp inactive tab hover pills, and `⌘1`–`⌘9` / `Alt+W` keyboard tab control.
+- **Built-in Article Browser, 5-Source Legal OA Waterfall & Batch Missing-PDF Fetcher (`ArticleBrowserModal.tsx`, `network.ts`, `collab-worker/src/oaProxy.ts`, `PDFStudioReader.tsx`, `CitationKnowledgeGraph.tsx`):**
+  - Expanded legal OA PDF discovery across **Unpaywall + OpenAlex (all editions/locations) + Semantic Scholar + Europe PMC + arXiv** plus institutional academic repository suffixes (`.edu`, `.ac.uk`, `.ethz.ch`, `.epfl.ch`, `.mpg.de`, `.inria.fr`, `.gov`) while preserving strict HTTPS, redirect validation, 25 MiB cap, and `%PDF-` magic-byte verification.
+  - Opening any no-PDF paper automatically attempts legal OA retrieval and falls back cleanly to the inline **Built-in Article Browser** (discovered mirrors, in-app embeddable OA preview, 1-click Google Scholar `[PDF]` / Semantic Scholar / Publisher DOI launchers, direct `.pdf` URL fetcher, and drag-and-drop local PDF saver).
+  - Eliminated stale `"Fetch Public PDF & Save"` buttons in the Citation Graph inspector after a failed attempt, added **`Fetch Missing PDFs (N)`** batch recovery in the Library, fixed `Cited in PDF` filtering so downloaded green nodes stay visible, and wired background PDF.js full-text indexing so all downloaded articles auto-cross-link in the Knowledge Graph.
+- **Modern Sortable & Composable Filterable Library Data Table (`LibraryWorkspace.tsx`):**
+  - Put everything into the table with clickable A→Z / Z→A sortable headers (`Title`, `Authors`, `Year`, `Venue`, `PDF`, `Marks`, `Status`), inline Favorite/Queue stars, clickable `#tag` chips, citekey copy pills, per-row `PDF` / `Get PDF` / `Browse` actions, an **A–Z Alphabetical Filter Bar**, Year/Venue/Tag dropdowns, `Cozy`/`Dense` density toggle, and a `Cols` visibility picker.
+- **Keyboard-First Research Workflow (`App.tsx`, `LibraryWorkspace.tsx`, `PDFStudioReader.tsx`, `KeyboardShortcutsModal.tsx`):**
+  - Added full Vim/Linear/Zotero keyboard navigation: `⌘1`–`⌘9` tabs, `Alt+W` close tab, `⌘\` / `[` sidebar, `g`-chords (`gl`, `gf`, `gq`, `gg`, `gd`, `gp`, `ge`, `gs`, `gt`), `/` search focus, `j/k` auto-scrolling row triage, `Enter`/`o` open PDF, `f` fetch/browse PDF, `s` star, `q` queue, `x`/`Space` select, `c`/`C`/`A` cite copy, `1`–`4` inspector tabs, `m` matrix, `e` edit, plus PDF `g` graph, `]` inspector, `w`/`0` fit zoom, and updated `?` cheatsheet.
+
 ## 7.6.0 — 2027-01-02
 
 Full-Height Left-Sidebar Shell, True Elevated Desktop Tabs, Redesigned Right Inspector & Universal ICML/NeurIPS/APA Bibliography Parser — reclaiming +44px of vertical PDF reading height, eliminating author-in-title import bugs across Web and Rust Core, and decluttering the right inspector.
