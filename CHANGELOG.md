@@ -1,5 +1,20 @@
 # Changelog
 
+## 7.1.0 — 2027-01-02
+
+Browser PWA Daily-Driver Workbench Upgrade — zero-CDN offline QR sync pairing, debounced background auto-sync, IndexedDB quota telemetry, 3-mode Add Paper modal, inline metadata & tag editing, bulk library tagging/collections, PDF Zen Focus Mode, `?` Keyboard Shortcuts modal, and native PWA desktop install prompt (`203 / 203` passing tests).
+
+### Highlights
+- **Offline ISO/IEC 18004 QR Code Pairing, Background Auto-Sync & Storage Telemetry (`qrSvg.ts`, `SyncVaultModal.tsx`, `storage.ts`, `App.tsx`, `sw.js`):**
+  - Implemented a clean-room, zero-CDN TypeScript QR Code SVG generator (Versions 1–14, Reed-Solomon ECC-L) inside `SyncVaultModal` for 1-second iOS/Android camera pairing (`scientifica://sync` or `#sync=`).
+  - Added opt-in debounced background auto-sync (~3.5s after workspace mutations + automatic `online` reconnect & 60s-throttled tab-refocus sync), live **Offline** topbar indicator, **IndexedDB Storage & Quota Gauge** (`estimateLocalStorageStats()`), `beforeinstallprompt` **Install Desktop App** trigger, and Service Worker `v6`.
+- **3-Mode Add Paper Modal (`AddPaperModal.tsx`):**
+  - Upgraded `Add DOI` into a unified modal supporting single DOI/arXiv/title lookup, **Batch Paste** (auto-detecting BibTeX, RIS, CSL-JSON, or up to 30 DOIs/arXiv IDs resolved at `<= 3` concurrent requests with live progress), and **Manual Entry**.
+- **Inline Metadata & Tag Editing + Bulk Triage (`LibraryWorkspace.tsx`):**
+  - Added inline **Edit Metadata** on `Paper → Info` (title, authors, venue, year, citekey, DOI, arXiv ID, abstract), interactive clickable/removable tag pills with library-wide `<datalist>` autocomplete, and bulk **+ Tag Selected** & **+ Collection** actions in the List multi-select bar.
+- **PDF Zen Focus Mode & `?` Keyboard Shortcuts Modal (`PDFStudioReader.tsx`, `KeyboardShortcutsModal.tsx`):**
+  - Added `Shift+F` **Zen Focus Reading Mode** (hides chrome and sidebars with a minimal floating `p. N/M · Exit (Esc)` pill) and a global `?` Keyboard Shortcuts reference modal.
+
 ## 7.0.0 — 2027-01-02
 
 Native Six-Platform Targeting & Unified Cross-Device Personal Workspace Sync — connecting **Android, Windows, Linux, macOS, iOS/iPadOS, and Web** natively over **Scientifica Sync Protocol v1** (`https://collab.scientifica.aulenor.com/api/sync/*`) with 1-click `scientifica://sync` OS deep-link pairing, deterministic CRDT/LWW conflict-free merge, tombstone deletion propagation, and non-destructive local PDF preservation.

@@ -506,6 +506,7 @@ export function PDFStudioReader({
 
   // Left Thumbnails / Outline / Bookmarks Sidebar, View Menu & Document Properties Modal
   const [leftRailOpen, setLeftRailOpen] = useState(false);
+  const [zenFocus, setZenFocus] = useState(false);
   const [outline, setOutline] = useState<OutlineNode[]>([]);
   const [docProps, setDocProps] = useState<PdfDocProperties | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
@@ -1482,6 +1483,21 @@ export function PDFStudioReader({
         setSelectionPopover(null);
         setViewMenuOpen(false);
         setShortcutsOpen(false);
+        setZenFocus(false);
+        return;
+      }
+      if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setZenFocus(z => {
+          const next = !z;
+          if (next) {
+            setLeftRailOpen(false);
+            setDrawerOpen(false);
+            setMarkupBarOpen(false);
+            setAcrobatToolsOpen(false);
+          }
+          return next;
+        });
         return;
       }
       if (
@@ -2386,6 +2402,21 @@ export function PDFStudioReader({
       {/* ================================================================= */}
       {/* Single-Row Quiet PDF Reader Bar (40px + 2px progress hairline)    */}
       {/* ================================================================= */}
+      {zenFocus ? (
+        <div className="pointer-events-none fixed right-4 top-14 z-40 flex items-center gap-1.5">
+          <span className="pointer-events-auto inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)]/95 px-2.5 py-1 font-mono text-[11px] text-[var(--ink)] shadow-lg backdrop-blur-sm">
+            <span>p.{currentPage}/{numPages || "–"}</span>
+            <span className="text-[var(--border-strong)]">·</span>
+            <button
+              type="button"
+              onClick={() => setZenFocus(false)}
+              className="font-medium text-[var(--accent)] hover:underline"
+            >
+              Exit Zen Focus (Esc)
+            </button>
+          </span>
+        </div>
+      ) : (
       <div className="relative flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[var(--border)] bg-[var(--bg)] px-1.5 sm:gap-2 sm:px-2.5">
         {/* Left: Back to Library, Thumbnails/TOC toggle, Page Nav, Zoom + Fit */}
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
@@ -2774,6 +2805,25 @@ export function PDFStudioReader({
             {viewMenuOpen && (
               <div className="absolute right-0 top-9 z-40 w-60 rounded border border-[var(--border-strong)] bg-[var(--bg)] p-1.5 text-xs shadow-xl">
                 <div className="space-y-0.5 border-b border-[var(--border)] pb-1.5">
+                  <MenuRow
+                    icon={<Maximize2 className="h-3.5 w-3.5" />}
+                    label={zenFocus ? "Exit Zen Focus Mode" : "Zen Focus Reading Mode"}
+                    shortcut="⇧F"
+                    active={zenFocus}
+                    onClick={() => {
+                      setZenFocus(z => {
+                        const next = !z;
+                        if (next) {
+                          setLeftRailOpen(false);
+                          setDrawerOpen(false);
+                          setMarkupBarOpen(false);
+                          setAcrobatToolsOpen(false);
+                        }
+                        return next;
+                      });
+                      setViewMenuOpen(false);
+                    }}
+                  />
                   <MenuRow icon={<Maximize2 className="h-3.5 w-3.5" />} label="Presentation Mode" onClick={handlePresentationMode} />
                   <MenuRow icon={<ChevronFirst className="h-3.5 w-3.5" />} label="Go to First Page" shortcut="Home" onClick={() => { goToPage(1); setViewMenuOpen(false); }} />
                   <MenuRow icon={<ChevronLast className="h-3.5 w-3.5" />} label="Go to Last Page" shortcut="End" onClick={() => { goToPage(numPages); setViewMenuOpen(false); }} />
@@ -2868,6 +2918,7 @@ export function PDFStudioReader({
           </div>
         )}
       </div>
+      )}
 
       {/* ================================================================= */}
       {/* Collapsible Adobe Acrobat Pro Tools Ribbon (3 semantic clusters)  */}

@@ -17,6 +17,9 @@ import {
   Code2,
   SlidersHorizontal,
   FolderPlus,
+  Pencil,
+  Tag,
+  Check,
 } from "lucide-react";
 import type {
   CitationStyle,
@@ -144,6 +147,19 @@ export function LibraryWorkspace({
   const [sortBy, setSortBy] = useState<"added" | "year-desc" | "year-asc" | "title" | "highlights">("added");
   const [dupModalOpen, setDupModalOpen] = useState(false);
   const [dragImportOver, setDragImportOver] = useState(false);
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaDraft, setMetaDraft] = useState<{
+    title: string;
+    authors: string;
+    year: string;
+    venue: string;
+    citekey: string;
+    doi: string;
+    arxivID: string;
+    abstractText: string;
+  } | null>(null);
+  const [newTagInput, setNewTagInput] = useState("");
+  const [bulkTagInput, setBulkTagInput] = useState("");
   const justAttachedRef = useRef<{ id: string; blob: Blob } | null>(null);
 
   const handleLibraryFileDrop = async (files: FileList | null) => {
@@ -274,6 +290,16 @@ export function LibraryWorkspace({
   // Resolve selected publication from the active filtered view first so Favorites/Queue/Collection filters match the inspector!
   const selected = filtered.find(p => p.id === selectedID) ?? filtered[0] ?? null;
   const selectedHighlights = selected ? highlights.filter(h => h.publicationID === selected.id) : [];
+  const allLibraryTags = useMemo(
+    () => Array.from(new Set(publications.flatMap(p => p.tags))).sort((a, b) => a.localeCompare(b)),
+    [publications]
+  );
+
+  useEffect(() => {
+    setEditingMeta(false);
+    setMetaDraft(null);
+    setNewTagInput("");
+  }, [selected?.id]);
 
   // Keyboard-first Library Triage when browsing List/Matrix (j/k, Enter, f, q, c)
   useEffect(() => {
@@ -521,19 +547,146 @@ export function LibraryWorkspace({
               </div>
             </div>
 
-            {/* Title & Bibliographic Metadata */}
+            {/* Title & Bibliographic Metadata (with inline editor) */}
             <div>
-              <h2 className="text-[15.5px] font-semibold leading-snug text-[var(--ink)]">{selected.title}</h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{selected.authors}</p>
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 font-medium text-[var(--ink-2)]">
-                  {selected.venue || "Unspecified venue"}
-                </span>
-                <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 font-mono tabular-nums text-[var(--muted)]">
-                  {selected.year ?? "n.d."}
-                </span>
-                <StatusPill status={selected.integrityStatus} />
-              </div>
+              {editingMeta && metaDraft ? (
+                <div className="space-y-2 rounded border border-[var(--accent)]/40 bg-[var(--bg)] p-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10.5px] font-semibold uppercase text-[var(--accent)]">Edit Metadata</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => { setEditingMeta(false); setMetaDraft(null); }}
+                        className="h-6 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:text-[var(--ink)]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parsedYr = Number.parseInt(metaDraft.year.trim(), 10);
+                          onUpdatePub({
+                            ...selected,
+                            title: metaDraft.title.trim() || selected.title,
+                            authors: metaDraft.authors.trim() || selected.authors,
+                            year: Number.isFinite(parsedYr) && parsedYr >= 1600 && parsedYr <= 2100 ? parsedYr : null,
+                            venue: metaDraft.venue.trim(),
+                            citekey: metaDraft.citekey.trim() || selected.citekey,
+                            doi: metaDraft.doi.trim() || undefined,
+                            arxivID: metaDraft.arxivID.trim() || undefined,
+                            abstractText: metaDraft.abstractText.trim(),
+                          });
+                          setEditingMeta(false);
+                          setMetaDraft(null);
+                          onToast("Updated paper metadata.");
+                        }}
+                        className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent)] px-2 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>Save</span>
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    aria-label="Edit title"
+                    value={metaDraft.title}
+                    onChange={e => setMetaDraft({ ...metaDraft, title: e.target.value })}
+                    placeholder="Title"
+                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)]"
+                  />
+                  <input
+                    aria-label="Edit authors"
+                    value={metaDraft.authors}
+                    onChange={e => setMetaDraft({ ...metaDraft, authors: e.target.value })}
+                    placeholder="Authors"
+                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
+                  />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <input
+                      aria-label="Edit venue"
+                      value={metaDraft.venue}
+                      onChange={e => setMetaDraft({ ...metaDraft, venue: e.target.value })}
+                      placeholder="Venue"
+                      className="col-span-2 h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--ink)]"
+                    />
+                    <input
+                      aria-label="Edit year"
+                      value={metaDraft.year}
+                      onChange={e => setMetaDraft({ ...metaDraft, year: e.target.value.replace(/[^\d]/g, "").slice(0, 4) })}
+                      placeholder="Year"
+                      className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-xs text-[var(--ink)]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      aria-label="Edit citekey"
+                      value={metaDraft.citekey}
+                      onChange={e => setMetaDraft({ ...metaDraft, citekey: e.target.value })}
+                      placeholder="Citekey"
+                      className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]"
+                    />
+                    <input
+                      aria-label="Edit DOI"
+                      value={metaDraft.doi}
+                      onChange={e => setMetaDraft({ ...metaDraft, doi: e.target.value })}
+                      placeholder="DOI (10....)"
+                      className="h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]"
+                    />
+                  </div>
+                  <input
+                    aria-label="Edit arXiv ID"
+                    value={metaDraft.arxivID}
+                    onChange={e => setMetaDraft({ ...metaDraft, arxivID: e.target.value })}
+                    placeholder="arXiv ID (optional, e.g. 1706.03762)"
+                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 font-mono text-[11px] text-[var(--ink)]"
+                  />
+                  <textarea
+                    aria-label="Edit abstract"
+                    rows={3}
+                    value={metaDraft.abstractText}
+                    onChange={e => setMetaDraft({ ...metaDraft, abstractText: e.target.value })}
+                    placeholder="Abstract"
+                    className="w-full rounded border border-[var(--border)] bg-[var(--surface)] p-2 text-xs text-[var(--ink)]"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="text-[15.5px] font-semibold leading-snug text-[var(--ink)]">{selected.title}</h2>
+                    <button
+                      type="button"
+                      title="Edit title, authors, venue, DOI, citekey & abstract"
+                      aria-label="Edit paper metadata"
+                      onClick={() => {
+                        setMetaDraft({
+                          title: selected.title,
+                          authors: selected.authors,
+                          year: selected.year ? String(selected.year) : "",
+                          venue: selected.venue,
+                          citekey: selected.citekey,
+                          doi: selected.doi ?? "",
+                          arxivID: selected.arxivID ?? "",
+                          abstractText: selected.abstractText,
+                        });
+                        setEditingMeta(true);
+                      }}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--accent)]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">{selected.authors}</p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 font-medium text-[var(--ink-2)]">
+                      {selected.venue || "Unspecified venue"}
+                    </span>
+                    <span className="rounded bg-[var(--surface-alt)] px-2 py-0.5 font-mono tabular-nums text-[var(--muted)]">
+                      {selected.year ?? "n.d."}
+                    </span>
+                    <StatusPill status={selected.integrityStatus} />
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Structured Quick Actions: Primary CTA (only outside PDF mode), Unified Citation Strip, Secondary Row */}
@@ -646,6 +799,73 @@ export function LibraryWorkspace({
                 </pre>
               </div>
             )}
+
+            {/* Interactive Tags (click tag to filter, × to remove, inline + tag with autocomplete) */}
+            <div className="border-t border-[var(--border)] pt-4">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                <Tag className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span>Tags</span>
+              </h3>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {selected.tags.map(tag => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ink-2)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearch(tag);
+                        setMode("list");
+                      }}
+                      title={`Filter library by #${tag}`}
+                      className="hover:text-[var(--accent)]"
+                    >
+                      #{tag}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove tag ${tag}`}
+                      onClick={() =>
+                        onUpdatePub({
+                          ...selected,
+                          tags: selected.tags.filter(t => t !== tag),
+                        })
+                      }
+                      className="text-[var(--muted)] hover:text-[var(--danger)]"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    const clean = newTagInput.trim().replace(/^#+/, "");
+                    if (!clean) return;
+                    if (!selected.tags.some(t => t.toLowerCase() === clean.toLowerCase())) {
+                      onUpdatePub({ ...selected, tags: [...selected.tags, clean] });
+                    }
+                    setNewTagInput("");
+                  }}
+                  className="inline-flex items-center"
+                >
+                  <input
+                    list="scientifica-tag-suggestions"
+                    value={newTagInput}
+                    onChange={e => setNewTagInput(e.target.value)}
+                    placeholder="+ add tag"
+                    aria-label="Add tag to paper"
+                    className="h-6 w-24 rounded border border-dashed border-[var(--border)] bg-[var(--bg)] px-1.5 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:w-32 focus:border-[var(--accent)]"
+                  />
+                  <datalist id="scientifica-tag-suggestions">
+                    {allLibraryTags.map(t => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
+                </form>
+              </div>
+            </div>
 
             {/* Collections Membership */}
             {collections.length > 0 && (
@@ -1252,6 +1472,66 @@ export function LibraryWorkspace({
               >
                 <span>Digest .md</span>
               </button>
+              <form
+                onSubmit={e => {
+                  e.preventDefault();
+                  const clean = bulkTagInput.trim().replace(/^#+/, "");
+                  if (!clean) return;
+                  const chosen = publications.filter(p => checkedIDs.includes(p.id));
+                  for (const pub of chosen) {
+                    if (!pub.tags.some(t => t.toLowerCase() === clean.toLowerCase())) {
+                      onUpdatePub({ ...pub, tags: [...pub.tags, clean] });
+                    }
+                  }
+                  setBulkTagInput("");
+                  onToast(`Tagged ${chosen.length} paper(s) with #${clean}.`);
+                }}
+                className="inline-flex items-center gap-1"
+              >
+                <input
+                  value={bulkTagInput}
+                  onChange={e => setBulkTagInput(e.target.value)}
+                  placeholder="+ tag selected…"
+                  aria-label="Bulk tag selected papers"
+                  className="h-7 w-28 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                {bulkTagInput.trim() && (
+                  <button
+                    type="submit"
+                    className="h-7 rounded bg-[var(--accent)] px-2 font-mono text-[10.5px] font-medium text-white"
+                  >
+                    Apply
+                  </button>
+                )}
+              </form>
+              {collections.length > 0 && (
+                <select
+                  aria-label="Add selected papers to collection"
+                  value=""
+                  onChange={e => {
+                    const colId = e.target.value;
+                    if (!colId) return;
+                    const col = collections.find(c => c.id === colId);
+                    if (!col) return;
+                    let addedCount = 0;
+                    for (const pid of checkedIDs) {
+                      if (!col.publicationIDs.includes(pid)) {
+                        onToggleCollectionMember(colId, pid);
+                        addedCount++;
+                      }
+                    }
+                    onToast(`Added ${addedCount} paper(s) to '${col.name}'.`);
+                  }}
+                  className="h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[10.5px] text-[var(--ink)]"
+                >
+                  <option value="">+ Collection…</option>
+                  {collections.map(c => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 type="button"
                 onClick={() => setCheckedIDs([])}

@@ -1,21 +1,40 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 // Cross-Device Personal Workspace Sync Modal (Web, macOS, iOS, Android, Linux, Windows).
 
-import { useState } from "react";
-import { Check, Cloud, Copy, Laptop, Link2, RefreshCw, Shield, Smartphone, Unlink, X } from "lucide-react";
-import { DEFAULT_COLLAB_SERVER, securityHubURL } from "../services/network";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Check,
+  Cloud,
+  Copy,
+  HardDrive,
+  Laptop,
+  Link2,
+  QrCode,
+  RefreshCw,
+  Shield,
+  Smartphone,
+  Unlink,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { DEFAULT_COLLAB_SERVER, formatByteSize, securityHubURL } from "../services/network";
+import { estimateLocalStorageStats, type LocalStorageStats } from "../services/storage";
 import {
   buildNativePairingUri,
   buildWebPairingUrl,
   parseSyncPairingInput,
   type SyncVaultConfig,
 } from "../services/sync";
+import { renderQrSvg } from "../engines/qrSvg";
 
 interface SyncVaultModalProps {
   config: SyncVaultConfig | null;
   syncing: boolean;
+  isOnline: boolean;
   onCreateVault: (vaultName: string, serverUrl: string) => Promise<void>;
   onConnectVault: (vaultId: string, syncSecret: string, serverUrl: string) => Promise<void>;
+  onToggleAutoSync: (enabled: boolean) => void;
   onSyncNow: () => Promise<void>;
   onDisconnect: () => void;
   onClose: () => void;
@@ -35,8 +54,10 @@ const PLATFORM_LABELS: Record<string, string> = {
 export function SyncVaultModal({
   config,
   syncing,
+  isOnline,
   onCreateVault,
   onConnectVault,
+  onToggleAutoSync,
   onSyncNow,
   onDisconnect,
   onClose,
@@ -47,6 +68,29 @@ export function SyncVaultModal({
   const [pairingInput, setPairingInput] = useState("");
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
+  const [qrMode, setQrMode] = useState<"native" | "web">("native");
+  const [storageStats, setStorageStats] = useState<LocalStorageStats | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    estimateLocalStorageStats().then(s => {
+      if (active) setStorageStats(s);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const qrSvgMarkup = useMemo(() => {
+    if (!config || !showQr) return null;
+    try {
+      const payload = qrMode === "native" ? buildNativePairingUri(config) : buildWebPairingUrl(config);
+      return renderQrSvg(payload, 3);
+    } catch {
+      return null;
+    }
+  }, [config, showQr, qrMode]);
 
   const copyText = (label: string, val: string) => {
     navigator.clipboard?.writeText(val).catch(() => {});
@@ -79,6 +123,8 @@ export function SyncVaultModal({
     }
   };
 
+  const autoSyncOn = config ? config.autoSyncEnabled !== false : true;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
@@ -94,7 +140,19 @@ export function SyncVaultModal({
           <div className="flex items-center gap-2">
             <Cloud className="h-4 w-4 text-[var(--accent)]" />
             <div>
-              <h2 className="text-sm font-semibold text-[var(--ink)]">Cross-Device Sync</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--ink)]">Cross-Device Sync &amp; Local Vault</h2>
+                <span
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                    isOnline
+                      ? "bg-[var(--ok-subtle)] text-[var(--ok)]"
+                      : "bg-[var(--warn-subtle)] text-[var(--warn)]"
+                  }`}
+                >
+                  {isOnline ? <Wifi className="h-2.5 w-2.5" /> : <WifiOff className="h-2.5 w-2.5" />}
+                  <span>{isOnline ? "Online" : "Offline"}</span>
+                </span>
+              </div>
               <p className="font-mono text-[10.5px] text-[var(--muted)]">
                 macOS · iOS · Android · Windows · Linux · Web PWA
               </p>
@@ -119,7 +177,7 @@ export function SyncVaultModal({
 
           {config ? (
             <>
-              <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <div className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
@@ -139,7 +197,7 @@ export function SyncVaultModal({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      disabled={syncing}
+                      disabled={syncing || !isOnline}
                       onClick={() => void onSyncNow()}
                       className="inline-flex h-7 items-center gap-1.5 rounded bg-[var(--accent)] px-2.5 text-[11.5px] font-medium text-white hover:opacity-95 disabled:opacity-60"
                     >
@@ -157,29 +215,57 @@ export function SyncVaultModal({
                     </button>
                   </div>
                 </div>
+
+                {/* Background Auto-Sync Toggle */}
+                <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5 text-[11px]">
+                  <div>
+                    <span className="font-medium text-[var(--ink)]">Automatic Background Sync</span>
+                    <p className="text-[10.5px] text-[var(--muted)]">
+                      Debounces edits (~3.5s) and automatically reconciles on reconnect or tab refocus.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={autoSyncOn}
+                    onChange={e => onToggleAutoSync(e.target.checked)}
+                    aria-label="Enable automatic background sync"
+                  />
+                </label>
               </div>
 
-              {/* Pair Another Device */}
-              <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              {/* Pair Another Device + Offline QR Code */}
+              <div className="space-y-2.5 rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-[var(--ink)]">Pair macOS, iOS, Android, Windows or Linux</span>
                   <span className="font-mono text-[10px] text-[var(--muted)]">Zero-plaintext hashed secret</span>
                 </div>
                 <p className="text-[11px] text-[var(--muted)]">
-                  Paste this pairing URI into Scientifica on any native device (or run{" "}
+                  Scan the offline QR code with iOS/Android, or paste the URI into any native app (or run{" "}
                   <code className="rounded bg-[var(--surface-alt)] px-1 font-mono text-[10px]">
                     scientifica sync connect "&lt;uri&gt;"
                   </code>{" "}
                   on Linux/Windows/macOS CLI).
                 </p>
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowQr(v => !v)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded border px-2.5 font-mono text-[11px] transition-colors ${
+                      showQr
+                        ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+                        : "border-[var(--border-strong)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+                    }`}
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>{showQr ? "Hide Pairing QR" : "Show Pairing QR"}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => copyText("native pairing URI", buildNativePairingUri(config))}
                     className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--ink)] hover:bg-[var(--surface-alt)]"
                   >
                     {copiedField === "native pairing URI" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    <span>Copy Native URI (scientifica://sync)</span>
+                    <span>Copy Native URI</span>
                   </button>
                   <button
                     type="button"
@@ -187,7 +273,7 @@ export function SyncVaultModal({
                     className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--ink)] hover:bg-[var(--surface-alt)]"
                   >
                     {copiedField === "web pairing link" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Link2 className="h-3.5 w-3.5" />}
-                    <span>Copy Browser Link</span>
+                    <span>Browser Link</span>
                   </button>
                   <button
                     type="button"
@@ -195,9 +281,46 @@ export function SyncVaultModal({
                     className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--ink)] hover:bg-[var(--surface-alt)]"
                   >
                     {copiedField === "compact sync key" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    <span>Copy Compact Key</span>
+                    <span>Compact Key</span>
                   </button>
                 </div>
+
+                {showQr && qrSvgMarkup && (
+                  <div className="mt-2 flex flex-col items-center gap-2 rounded border border-[var(--border)] bg-[var(--surface-alt)]/50 p-3 sm:flex-row sm:items-start">
+                    <div
+                      className="h-40 w-40 shrink-0 overflow-hidden rounded border border-[var(--border)] bg-white p-1"
+                      dangerouslySetInnerHTML={{ __html: qrSvgMarkup.svg }}
+                    />
+                    <div className="space-y-2 text-[11px]">
+                      <div className="font-semibold text-[var(--ink)]">
+                        Offline Vector QR (v{qrSvgMarkup.version} · {qrSvgMarkup.size}×{qrSvgMarkup.size})
+                      </div>
+                      <p className="text-[var(--muted)]">
+                        Generated 100% locally in your browser — your sync secret never touches a third-party QR service.
+                      </p>
+                      <div className="inline-flex rounded border border-[var(--border)] bg-[var(--bg)] p-0.5 font-mono text-[10.5px]">
+                        <button
+                          type="button"
+                          onClick={() => setQrMode("native")}
+                          className={`rounded px-2 py-0.5 ${
+                            qrMode === "native" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          Native App (scientifica://)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQrMode("web")}
+                          className={`rounded px-2 py-0.5 ${
+                            qrMode === "web" ? "bg-[var(--accent)] text-white" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          Mobile Browser (#sync)
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Connected Devices */}
@@ -266,7 +389,7 @@ export function SyncVaultModal({
                 </div>
                 <button
                   type="button"
-                  disabled={syncing}
+                  disabled={syncing || !isOnline}
                   onClick={() => void handleCreate()}
                   className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded bg-[var(--accent)] px-3 text-xs font-medium text-white hover:opacity-95 disabled:opacity-60"
                 >
@@ -291,7 +414,7 @@ export function SyncVaultModal({
                 </div>
                 <button
                   type="button"
-                  disabled={syncing || !pairingInput.trim()}
+                  disabled={syncing || !pairingInput.trim() || !isOnline}
                   onClick={() => void handleConnect()}
                   className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)] disabled:opacity-50"
                 >
@@ -299,6 +422,37 @@ export function SyncVaultModal({
                   <span>{syncing ? "Connecting…" : "Connect & Merge Library"}</span>
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Local Offline IndexedDB Storage Gauge */}
+          {storageStats && (
+            <div className="space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] p-3">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--muted)]" />
+                  <span>Offline IndexedDB Storage</span>
+                </span>
+                <span className="font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
+                  {storageStats.pdfCount} local PDF{storageStats.pdfCount === 1 ? "" : "s"} ({formatByteSize(storageStats.pdfBytes)}) · {storageStats.fulltextCount} indexed
+                </span>
+              </div>
+              {storageStats.browserUsageBytes !== null && storageStats.browserQuotaBytes !== null && storageStats.browserQuotaBytes > 0 && (
+                <div className="space-y-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-alt)]">
+                    <div
+                      className="h-full bg-[var(--accent)]"
+                      style={{
+                        width: `${Math.min(100, Math.max(1, (storageStats.browserUsageBytes / storageStats.browserQuotaBytes) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex justify-between font-mono text-[10px] tabular-nums text-[var(--muted)]">
+                    <span>Used: {formatByteSize(storageStats.browserUsageBytes)}</span>
+                    <span>Browser Quota: {formatByteSize(storageStats.browserQuotaBytes)}</span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

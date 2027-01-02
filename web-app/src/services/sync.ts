@@ -42,6 +42,7 @@ export interface SyncVaultConfig {
   deviceName: string;
   lastRevision: number;
   lastSyncedAt?: string;
+  autoSyncEnabled?: boolean;
   devices?: SyncDeviceRecord[];
 }
 

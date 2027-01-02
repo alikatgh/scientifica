@@ -28,10 +28,15 @@ import {
   Globe,
   Trash2,
   Cloud,
+  Download,
+  Keyboard,
+  WifiOff,
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { LibraryWorkspace } from "./components/LibraryWorkspace";
 import { SyncVaultModal } from "./components/SyncVaultModal";
+import { AddPaperModal } from "./components/AddPaperModal";
+import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
 
 const ScientificFileStudio = lazy(() =>
   import("./components/ScientificFileStudio").then(m => ({ default: m.ScientificFileStudio }))
@@ -80,7 +85,7 @@ import type {
   ScreeningRecord,
   UserCollection,
 } from "./engines/types";
-import { fetchAulenorSession, logoutAulenor, resolveDOIorArxiv, securityHubURL, startAulenorOAuth } from "./services/network";
+import { fetchAulenorSession, logoutAulenor, securityHubURL, startAulenorOAuth } from "./services/network";
 import {
   applySyncedReaderStorage,
   buildLocalSyncSnapshot,
@@ -165,8 +170,14 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [showAddDOI, setShowAddDOI] = useState(false);
-  const [doiInput, setDoiInput] = useState("");
-  const [resolvingDOI, setResolvingDOI] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine !== false
+  );
+  const [installPromptEvent, setInstallPromptEvent] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: string }>;
+  } | null>(null);
 
   const [addingCollection, setAddingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
@@ -285,6 +296,20 @@ export default function App() {
     }
   }, [dark]);
 
+  const [openSciFiles, setOpenSciFiles] = useState<ParsedScientificFile[]>([]);
+  const [activeSciFileID, setActiveSciFileID] = useState<string | null>(null);
+  const [openPdfTabIDs, setOpenPdfTabIDs] = useState<string[]>([]);
+  const [discoverQuery, setDiscoverQuery] = useState("");
+  const [externalAIContext, setExternalAIContext] = useState<import("./services/network").AIStagedContextItem | null>(null);
+  const [globalFileDrag, setGlobalFileDrag] = useState(false);
+  const universalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [syncConfig, setSyncConfig] = useState<SyncVaultConfig | null>(() => loadSyncVaultConfig());
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const lastAutoSyncAtRef = useRef<number>(0);
+  const autoSyncTimerRef = useRef<number | null>(null);
+  const suppressNextAutoSyncRef = useRef<boolean>(false);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -300,14 +325,24 @@ export default function App() {
           navigator.clipboard?.writeText(formatCitation(pub, "APA 7th")).catch(() => {});
           notify(`Quick Cite copied (APA 7th): ${pub.citekey}`);
         }
+      } else if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const el = e.target as HTMLElement | null;
+        const tag = el?.tagName;
+        const pdfHasFocus = (dest === "all" || dest === "favorites" || dest === "queue" || dest.startsWith("col:")) && readingPdf && activeSciFileID === null;
+        if (!pdfHasFocus && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !el?.isContentEditable) {
+          e.preventDefault();
+          setShortcutsOpen(o => !o);
+        }
       } else if (e.key === "Escape") {
         if (authMenuOpen) setAuthMenuOpen(false);
         if (showAddDOI) setShowAddDOI(false);
+        if (shortcutsOpen) setShortcutsOpen(false);
+        if (syncModalOpen) setSyncModalOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [authMenuOpen, showAddDOI, publications, selectedPubID]);
+  }, [authMenuOpen, showAddDOI, shortcutsOpen, syncModalOpen, publications, selectedPubID, dest, readingPdf, activeSciFileID]);
 
   useEffect(() => {
     if (!authMenuOpen) return;
@@ -319,17 +354,6 @@ export default function App() {
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [authMenuOpen]);
-
-  const [openSciFiles, setOpenSciFiles] = useState<ParsedScientificFile[]>([]);
-  const [activeSciFileID, setActiveSciFileID] = useState<string | null>(null);
-  const [openPdfTabIDs, setOpenPdfTabIDs] = useState<string[]>([]);
-  const [discoverQuery, setDiscoverQuery] = useState("");
-  const [externalAIContext, setExternalAIContext] = useState<import("./services/network").AIStagedContextItem | null>(null);
-  const [globalFileDrag, setGlobalFileDrag] = useState(false);
-  const universalFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [syncConfig, setSyncConfig] = useState<SyncVaultConfig | null>(() => loadSyncVaultConfig());
-  const [syncModalOpen, setSyncModalOpen] = useState(false);
-  const [syncingNow, setSyncingNow] = useState(false);
 
   const performWorkspaceSync = useCallback(
     async (overrideCfg?: SyncVaultConfig, silent = false) => {
@@ -353,6 +377,7 @@ export default function App() {
         const resp = await pushAndMergeSyncVaultAPI(activeCfg, localSnap);
         const snap = resp.snapshot;
         if (snap) {
+          suppressNextAutoSyncRef.current = true;
           setPublications(prev => reconcileSyncedPublications(prev, snap.publications ?? []));
           if (Array.isArray(snap.collections)) setCollections(snap.collections);
           if (Array.isArray(snap.highlights)) setHighlights(snap.highlights);
@@ -370,6 +395,7 @@ export default function App() {
           lastSyncedAt: resp.updatedAt || new Date().toISOString(),
           devices: resp.devices ?? activeCfg.devices ?? [],
         };
+        lastAutoSyncAtRef.current = Date.now();
         setSyncConfig(updatedCfg);
         saveSyncVaultConfig(updatedCfg);
         if (!silent) {
@@ -406,6 +432,63 @@ export default function App() {
     saveSyncVaultConfig(cfg);
     void performWorkspaceSync(cfg, false);
   }, [loaded]);
+
+  // Track online/offline state + PWA install prompt + automatic reconnect/focus sync
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      if (syncConfig && syncConfig.autoSyncEnabled !== false) {
+        void performWorkspaceSync(undefined, true);
+      }
+    };
+    const onOffline = () => setIsOnline(false);
+    const onVisibility = () => {
+      if (
+        document.visibilityState === "visible" &&
+        syncConfig &&
+        syncConfig.autoSyncEnabled !== false &&
+        Date.now() - lastAutoSyncAtRef.current > 60_000
+      ) {
+        void performWorkspaceSync(undefined, true);
+      }
+    };
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(
+        e as unknown as { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
+      );
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+    };
+  }, [syncConfig, performWorkspaceSync]);
+
+  // Debounced background auto-sync (~3.5s after local edits when connected & online)
+  useEffect(() => {
+    if (!loaded || storageReadFailed || !syncConfig || syncConfig.autoSyncEnabled === false || !isOnline) return;
+    if (suppressNextAutoSyncRef.current) {
+      suppressNextAutoSyncRef.current = false;
+      return;
+    }
+    if (autoSyncTimerRef.current !== null) window.clearTimeout(autoSyncTimerRef.current);
+    autoSyncTimerRef.current = window.setTimeout(() => {
+      autoSyncTimerRef.current = null;
+      void performWorkspaceSync(undefined, true);
+    }, 3500);
+    return () => {
+      if (autoSyncTimerRef.current !== null) {
+        window.clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = null;
+      }
+    };
+  }, [loaded, storageReadFailed, syncConfig?.vaultId, syncConfig?.autoSyncEnabled, isOnline, publications, collections, highlights, savedSearches, screeningRecords, labEntries, rebuttalProjects]);
 
   const openFilesFromOS = useCallback(
     async (files: File[]) => {
@@ -614,23 +697,22 @@ export default function App() {
     if (isPdf) setSidebarOpen(false);
   }, []);
 
-  const handleResolveDOI = async () => {
-    if (resolvingDOI || !doiInput.trim()) return;
-    setResolvingDOI(true);
-    try {
-      const pub = await resolveDOIorArxiv(doiInput);
-      setPublications(prev => [pub, ...prev]);
-      setSelectedPubID(pub.id);
-      setActiveSciFileID(null);
-      setDest("all");
-      setDoiInput("");
-      setShowAddDOI(false);
-      notify(`Resolved '${pub.title.slice(0, 48)}' (${pub.integrityStatus}).`);
-    } catch (e) {
-      notify(`Lookup failed: ${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setResolvingDOI(false);
-    }
+  const handleAddPublicationsBatch = (added: Publication[]) => {
+    if (added.length === 0) return;
+    setPublications(prev => {
+      const used = new Set(prev.map(p => p.citekey.toLowerCase()));
+      const deduped = added.map(p => {
+        let ck = p.citekey || `ref${p.year || new Date().getFullYear()}`;
+        let n = 2;
+        while (used.has(ck.toLowerCase())) ck = `${p.citekey || "ref"}_${n++}`;
+        used.add(ck.toLowerCase());
+        return ck === p.citekey ? p : { ...p, citekey: ck };
+      });
+      return [...deduped, ...prev];
+    });
+    setSelectedPubID(added[0].id);
+    setActiveSciFileID(null);
+    setDest("all");
   };
 
   const handleMergeDuplicates = async (merged: Publication, removedIDs: string[]) => {
@@ -926,6 +1008,28 @@ export default function App() {
       </div>
 
       <div className="mt-6 space-y-2 border-t border-[var(--border)] pt-3">
+        {installPromptEvent && (
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await installPromptEvent.prompt();
+                const choice = await installPromptEvent.userChoice;
+                if (choice.outcome === "accepted") {
+                  notify("Installing Scientifica as a standalone offline app.");
+                }
+              } catch {
+                // ignore
+              } finally {
+                setInstallPromptEvent(null);
+              }
+            }}
+            className="flex h-8 w-full items-center justify-between rounded-md border border-[var(--accent)]/40 bg-[var(--accent-subtle)] px-2.5 text-left text-[11.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white"
+          >
+            <span>Install Desktop App</span>
+            <Download className="h-3.5 w-3.5 shrink-0" />
+          </button>
+        )}
         <button
           onClick={() => {
             setPaletteOpen(true);
@@ -1042,8 +1146,17 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.0.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.1.0</span>
           </a>
+          {!isOnline && (
+            <span
+              title="Offline mode: IndexedDB library, PDFs & 500+ scientific calculators remain 100% functional."
+              className="inline-flex items-center gap-1 rounded bg-[var(--warn-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--warn)]"
+            >
+              <WifiOff className="h-2.5 w-2.5" />
+              <span className="hidden sm:inline">Offline</span>
+            </span>
+          )}
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
             href="https://scientifica.aulenor.com/docs.html"
@@ -1760,6 +1873,15 @@ export default function App() {
           </span>
           <span className="hidden h-3 w-px bg-[var(--border)] md:inline-block" aria-hidden="true" />
           <button
+            onClick={() => setShortcutsOpen(true)}
+            title="Keyboard Shortcuts (?)"
+            className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+          >
+            <Keyboard className="h-3 w-3" />
+            <span className="hidden sm:inline">Shortcuts (?)</span>
+          </button>
+          <span className="hidden h-3 w-px bg-[var(--border)] sm:inline-block" aria-hidden="true" />
+          <button
             onClick={() => setPaletteOpen(true)}
             className="font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline"
           >
@@ -1769,68 +1891,16 @@ export default function App() {
       </footer>
       )}
 
-      {/* Add DOI Modal */}
+      {/* Add Paper Modal (Single DOI/arXiv, Batch Paste / BibTeX / RIS, Manual Entry) */}
       {showAddDOI && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-          onClick={() => setShowAddDOI(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="add-doi-title"
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="add-doi-title" className="text-[15px] font-semibold text-[var(--ink)]">
-                  Add paper by DOI, arXiv ID, or title
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
-                  Resolves bibliographic metadata and retraction checks directly from Crossref, OpenAlex, and arXiv.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowAddDOI(false)}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-                aria-label="Close modal"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <label htmlFor="doi-resolver-input" className="mt-4 block text-xs font-medium text-[var(--ink)]">
-              Identifier or query
-            </label>
-            <input
-              id="doi-resolver-input"
-              autoFocus
-              value={doiInput}
-              onChange={e => setDoiInput(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter") handleResolveDOI();
-              }}
-              placeholder="10.1038/s41586-021-03819-2"
-              className="mt-1.5 h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 font-mono text-xs text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]"
-            />
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                onClick={() => setShowAddDOI(false)}
-                className="h-9 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-alt)]"
-              >
-                Cancel
-              </button>
-              <button
-                disabled={resolvingDOI || !doiInput.trim()}
-                onClick={handleResolveDOI}
-                className="h-9 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
-              >
-                {resolvingDOI ? "Resolving…" : "Resolve & Add"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <AddPaperModal
+          onAddPublications={handleAddPublicationsBatch}
+          onClose={() => setShowAddDOI(false)}
+          onToast={notify}
+        />
       )}
+
+      {shortcutsOpen && <KeyboardShortcutsModal onClose={() => setShortcutsOpen(false)} />}
 
       {/* Precision ⌘K Command Palette */}
       <CommandPalette
@@ -1859,11 +1929,13 @@ export default function App() {
         <SyncVaultModal
           config={syncConfig}
           syncing={syncingNow}
+          isOnline={isOnline}
           onCreateVault={async (name, srv) => {
             const created = await createPersonalSyncVaultAPI(name, srv);
-            setSyncConfig(created);
-            saveSyncVaultConfig(created);
-            await performWorkspaceSync(created, false);
+            const withAuto: SyncVaultConfig = { ...created, autoSyncEnabled: true };
+            setSyncConfig(withAuto);
+            saveSyncVaultConfig(withAuto);
+            await performWorkspaceSync(withAuto, false);
           }}
           onConnectVault={async (vaultId, syncSecret, srv) => {
             const cfg: SyncVaultConfig = {
@@ -1874,8 +1946,16 @@ export default function App() {
               deviceId: getOrCreateWebDeviceId(),
               deviceName: detectWebDeviceName(),
               lastRevision: 0,
+              autoSyncEnabled: true,
             };
             await performWorkspaceSync(cfg, false);
+          }}
+          onToggleAutoSync={enabled => {
+            if (!syncConfig) return;
+            const next = { ...syncConfig, autoSyncEnabled: enabled };
+            setSyncConfig(next);
+            saveSyncVaultConfig(next);
+            notify(enabled ? "Automatic background sync enabled." : "Automatic background sync paused (manual sync still available).");
           }}
           onSyncNow={() => performWorkspaceSync(undefined, false)}
           onDisconnect={() => {

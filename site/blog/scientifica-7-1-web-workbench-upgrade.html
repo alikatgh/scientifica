@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica Web 7.1: Offline QR Sync Pairing, Background Auto-Sync, Batch Import &amp; Inline Library Editing</title>
+  <meta name="description" content="Scientifica Web 7.1 upgrades the browser PWA with zero-CDN offline ISO/IEC 18004 QR sync pairing, debounced background auto-sync, IndexedDB quota telemetry, 3-mode Add Paper modal (DOI/Batch/Manual), inline metadata &amp; tag editing, bulk tagging/collections, Zen Focus PDF reading, and a ? Keyboard Shortcuts modal.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.1.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a></p>
+      <h1>Scientifica Web 7.1: Offline QR Sync Pairing, Background Auto-Sync, Batch Import &amp; Inline Library Editing</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-02">January 2, 2027</time>
+        <strong>v7.1.0</strong>
+        <span>Web Workbench Release</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        Following our six-platform native sync architecture in v7.0, Scientifica Web 7.1 elevates the browser PWA at <a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a> into an effortless daily research workstation &mdash; eliminating manual copy-paste friction for mobile pairing, background syncing, batch literature ingestion, metadata cleanup, and distraction-free reading.
+      </p>
+
+      <h2>What Ships in Scientifica Web 7.1</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Offline ISO/IEC 18004 QR Code Pairing &amp; Background Auto-Sync</dt>
+          <dd>Built a clean-room, zero-CDN TypeScript QR Code SVG encoder directly into the Browser PWA. Click <strong>Show Pairing QR</strong> inside the Sync modal to scan your <code>scientifica://sync</code> URI (or mobile browser <code>#sync=</code> link) with iOS or Android without your secret ever touching a third-party service. Connected vaults now also support opt-in <strong>Automatic Background Sync</strong> (3.5s debounced edit sync + automatic reconnect/tab-refocus reconciliation), an explicit <strong>Offline</strong> topbar badge, and a live <strong>IndexedDB Storage &amp; Quota Gauge</strong>.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Unified 3-Mode Add Paper Modal (Single, Batch/BibTeX/RIS &amp; Manual)</dt>
+          <dd>Upgraded <strong>Add DOI</strong> into a fast 3-tab ingestion dialog: resolve a single DOI/arXiv/title, paste up to 30 DOIs/arXiv IDs (or raw BibTeX, RIS, or CSL-JSON) with live paced concurrency progress, or create a manual citation entry for books, lab protocols, and pre-DOI archival sources.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Inline Metadata &amp; Tag Editor + Bulk Library Triage</dt>
+          <dd>Edit any paper's title, authors, venue, year, citekey, DOI, arXiv ID, and abstract directly inside <strong>Paper &rarr; Info</strong>, click tags to filter or remove, add tags with library-wide autocomplete, and apply bulk <strong>+ Tag Selected</strong> or <strong>+ Collection</strong> actions across multi-selected rows in Library List view.</dd>
+        </div>
+        <div class="def-row">
+          <dt>PDF Zen Focus Mode (<code>Shift+F</code>), <code>?</code> Shortcuts Sheet &amp; Desktop PWA Install</dt>
+          <dd>Press <code>Shift+F</code> (or choose <strong>Zen Focus Reading Mode</strong> in the PDF View menu) to hide all sidebars and toolbars for 100% canvas reading with a quiet floating page pill; press <code>?</code> anywhere to open the full Keyboard Shortcuts reference; and install Scientifica as a standalone desktop app in one click when offered via <code>beforeinstallprompt</code> (backed by Service Worker <code>v6</code> and <code>203 / 203</code> automated tests).</dd>
+        </div>
+      </dl>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v7.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

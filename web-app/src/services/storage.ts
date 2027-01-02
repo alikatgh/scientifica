@@ -323,6 +323,53 @@ export function downloadTextFile(filename: string, content: string, mime = "text
   URL.revokeObjectURL(url);
 }
 
+export interface LocalStorageStats {
+  pdfCount: number;
+  pdfBytes: number;
+  fulltextCount: number;
+  browserUsageBytes: number | null;
+  browserQuotaBytes: number | null;
+}
+
+export async function estimateLocalStorageStats(): Promise<LocalStorageStats> {
+  let pdfCount = 0;
+  let pdfBytes = 0;
+  let fulltextCount = 0;
+  try {
+    const db = await openDB();
+    await new Promise<void>(resolve => {
+      const tx = db.transaction([STORE_PDFS, STORE_FULLTEXT], "readonly");
+      const pdfReq = tx.objectStore(STORE_PDFS).getAll();
+      const ftReq = tx.objectStore(STORE_FULLTEXT).count();
+      pdfReq.onsuccess = () => {
+        const blobs = (pdfReq.result as Blob[]) ?? [];
+        pdfCount = blobs.length;
+        for (const b of blobs) pdfBytes += typeof b?.size === "number" ? b.size : 0;
+      };
+      ftReq.onsuccess = () => {
+        fulltextCount = typeof ftReq.result === "number" ? ftReq.result : 0;
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // non-fatal
+  }
+  let browserUsageBytes: number | null = null;
+  let browserQuotaBytes: number | null = null;
+  try {
+    if (typeof navigator !== "undefined" && navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate();
+      if (typeof est.usage === "number") browserUsageBytes = est.usage;
+      if (typeof est.quota === "number") browserQuotaBytes = est.quota;
+    }
+  } catch {
+    // non-fatal
+  }
+  return { pdfCount, pdfBytes, fulltextCount, browserUsageBytes, browserQuotaBytes };
+}
+
 interface WritableFileHandleLike {
   createWritable?: () => Promise<{
     write: (data: string | Blob | BufferSource) => Promise<void>;

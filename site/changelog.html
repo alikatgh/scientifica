@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.0.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.1.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-1-0">v7.1.0</a> &middot;
         <a href="#v7-0-0">v7.0.0</a> &middot;
         <a href="#v6-5-0">v6.5.0</a> &middot;
         <a href="#v6-4-0">v6.4.0</a> &middot;
@@ -82,6 +83,27 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-1-0">
+          <div class="entry-meta">
+            <strong>v7.1.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Browser PWA Daily-Driver Upgrade &middot; <a href="/blog/scientifica-7-1-web-workbench-upgrade.html">Release Post &rarr;</a></span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Offline ISO/IEC 18004 QR Sync Pairing &amp; Background Auto-Sync</dt>
+              <dd>Added zero-CDN offline vector QR pairing inside the Sync modal, opt-in 3.5s debounced background auto-sync + reconnect/refocus reconciliation, live Offline indicator, IndexedDB storage &amp; quota telemetry, PWA desktop install hook, and Service Worker <code>v6</code>.</dd>
+            </div>
+            <div class="def-row">
+              <dt>3-Mode Add Paper Modal, Inline Metadata/Tags &amp; Bulk Triage</dt>
+              <dd>Upgraded <strong>Add DOI</strong> with Batch Paste (DOIs/arXiv/BibTeX/RIS/CSL-JSON) and Manual Entry, added inline metadata &amp; autocomplete tag editing on <code>Paper &rarr; Info</code>, and wired bulk <strong>+ Tag Selected</strong> and <strong>+ Collection</strong> controls in Library List view.</dd>
+            </div>
+            <div class="def-row">
+              <dt>PDF Zen Focus Mode (<code>Shift+F</code>) &amp; <code>?</code> Keyboard Shortcuts</dt>
+              <dd>Added distraction-free Zen Focus PDF reading with floating exit pill and an interactive global Keyboard Shortcuts reference modal (<code>69 / 69</code> Web Vitest tests; <code>203 / 203</code> across all 6 platforms).</dd>
+            </div>
+          </dl>
+        </li>
         <li class="entry-item" id="v7-0-0">
           <div class="entry-meta">
             <strong>v7.0.0</strong>
@@ -771,7 +793,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v7.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v7.1.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>
