@@ -66,10 +66,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
       - name: Run Kotlin unit tests
         working-directory: android
-        run: gradle testDebugUnitTest --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon
 
   macos-swift-core:
     name: Apple Native Core (macOS & iOS SwiftPM)

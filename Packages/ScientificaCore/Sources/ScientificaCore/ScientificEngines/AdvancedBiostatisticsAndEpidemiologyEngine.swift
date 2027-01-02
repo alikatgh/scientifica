@@ -478,7 +478,9 @@ public enum AdvancedBiostatisticsEngine {
     private static func regularizedBeta(x: Double, a: Double, b: Double) -> Double {
         if x <= 0.0 { return 0.0 }
         if x >= 1.0 { return 1.0 }
-        let bt = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * log(x) + b * log(1.0 - x))
+        let logGammaTerm: Double = lgamma(a + b) - lgamma(a) - lgamma(b)
+        let logXTerm: Double = a * log(x) + b * log(1.0 - x)
+        let bt: Double = exp(logGammaTerm + logXTerm)
         func cf(x: Double, a: Double, b: Double) -> Double {
             let eps = 3e-12, fpMin = 1e-30
             let qab = a + b, qap = a + 1, qam = a - 1

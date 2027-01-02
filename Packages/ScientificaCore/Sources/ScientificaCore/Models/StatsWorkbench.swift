@@ -323,7 +323,9 @@ public enum StatsWorkbench {
     private static func regularizedIncompleteBeta(x: Double, a: Double, b: Double) -> Double {
         if x <= 0.0 { return 0.0 }
         if x >= 1.0 { return 1.0 }
-        let bt = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * log(x) + b * log(1.0 - x))
+        let logGammaTerm: Double = lgamma(a + b) - lgamma(a) - lgamma(b)
+        let logXTerm: Double = a * log(x) + b * log(1.0 - x)
+        let bt: Double = exp(logGammaTerm + logXTerm)
         if x < (a + 1.0) / (a + b + 2.0) {
             return bt * betacf(x: x, a: a, b: b) / a
         } else {
