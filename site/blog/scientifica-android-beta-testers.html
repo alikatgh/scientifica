@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica for Android Closed Beta — Join Google Play Testing in 3 Steps</title>
+  <meta name="description" content="Scientifica Android (v7.1.0, API 36) is packaged for Google Play Closed Testing with native PdfRenderer PDF Studio, Cross-Device Sync via scientifica://sync QR pairing, PRISMA 2020, SHA-256 ELN, and 500+ offline scientific calculators.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.1.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/testers.html">Android Beta</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p><a href="/changelog.html">&larr; Changelog</a> &middot; <a href="/testers.html">3-Step Android Beta Guide &rarr;</a></p>
+      <h1>Scientifica for Android Closed Beta &mdash; Native PDF Pro &amp; Cross-Device Sync</h1>
+      <div class="entry-meta">
+        <time datetime="2027-01-02">January 2, 2027</time>
+        <strong>v7.1.0 (build 21)</strong>
+        <span>Android Beta Program</span>
+        <span>Aulenor LLC</span>
+      </div>
+
+      <p>
+        We are opening our native Android Closed Testing track (<code>com.aulenor.scientifica</code>, Android 16 / API 36, Jetpack Compose + native <code>PdfRenderer</code>) following our proven Google Groups + Google Play Closed Testing (<code>alpha</code>) beta workflow.
+      </p>
+
+      <h2>What Ships in the Android Beta Build</h2>
+      <dl class="def-list">
+        <div class="def-row">
+          <dt>Native Android PDF Studio &amp; 20+ Scientific Extensions</dt>
+          <dd>Open <code>.pdf</code>, <code>.bib</code>, <code>.ris</code>, <code>.xfdf</code>, <code>.tex</code>, <code>.ipynb</code>, <code>.csv</code>, <code>.tsv</code>, <code>.fasta</code>, <code>.fastq</code>, <code>.pdb</code>, <code>.cif</code>, <code>.sdf</code>, and <code>.mol</code> straight from Android Files or Share Sheet, with on-page markup, Acrobat Pro Preflight/Optimizer/AcroForm tools, and zero telemetry.</dd>
+        </div>
+        <div class="def-row">
+          <dt>1-Second QR / <code>scientifica://sync</code> Cross-Device Pairing</dt>
+          <dd>Pair your Android phone or tablet with macOS, Windows, Linux, iOS, or <a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a> via our native <code>scientifica://sync</code> deep-link handler &mdash; syncing papers, PRISMA votes, and SHA-256 lab notes seamlessly across all 6 OSes.</dd>
+        </div>
+        <div class="def-row">
+          <dt>Offline Scientific Toolkit &amp; Zero-Cloud-Keystore Builds</dt>
+          <dd>Includes PRISMA 2020 screening, SHA-256 witnessed Electronic Lab Notebook with PDF export, Welch&rsquo;s <em>t</em>, Fisher&rsquo;s Exact 2&times;2, Mann&ndash;Whitney U, ANOVA, OLS Regression, ROC-AUC, Kaplan&ndash;Meier, Egger&rsquo;s Test, and 118-element chemistry &amp; CODATA calculators &mdash; compiled via Always-Free Cloud Build and signed strictly locally with our RSA-4096 Play upload key.</dd>
+        </div>
+      </dl>
+
+      <p style="margin-top:20px;">
+        <a href="/testers.html" style="display:inline-block;padding:8px 14px;background:var(--link);color:#ffffff;border:1px solid var(--link);border-radius:3px;text-decoration:none;font-family:var(--font-mono);font-size:12.5px;font-weight:500;">Join Android Beta (3 Steps) &rarr;</a>
+      </p>
+    </article>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v7.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/testers.html">Android Beta</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/privacy.html">Privacy</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

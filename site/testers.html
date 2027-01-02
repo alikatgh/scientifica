@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Android Beta Testers — Scientifica (Google Play Closed Testing)</title>
+  <meta name="description" content="Install the native Scientifica Android app from Google Play Closed Testing in 3 simple steps: join the testers group, opt in on Google Play, and sync your research library across all 6 platforms.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    .beta-steps { list-style: none; padding: 0; margin: 24px 0; display: grid; gap: 16px; }
+    .beta-card { border: 1px solid var(--rule); background: var(--bg-subtle); border-radius: 4px; padding: 20px 22px; display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: space-between; }
+    .beta-step-head { display: flex; align-items: center; gap: 12px; }
+    .beta-num { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 3px; background: var(--link); color: #fff; font-family: var(--font-mono); font-size: 13px; font-weight: 600; flex-shrink: 0; }
+    .beta-cta { display: inline-block; margin-top: 12px; padding: 8px 14px; border-radius: 3px; font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; text-decoration: none; }
+    .beta-cta-primary { background: var(--link); color: #fff !important; border: 1px solid var(--link); }
+    .beta-cta-secondary { background: var(--bg); color: var(--ink) !important; border: 1px solid var(--rule-strong); }
+    .beta-tip { border: 1px solid var(--rule); background: var(--bg-code); border-radius: 4px; padding: 16px 18px; margin-top: 20px; font-size: 13.5px; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.1.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/testers.html" aria-current="page">Android Beta</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <section class="doc-section">
+      <p><a href="/">&larr; Scientifica Home</a></p>
+      <p style="font-family:var(--font-mono);font-size:11.5px;color:var(--link);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">
+        Android &middot; Google Play Closed Testing (alpha)
+      </p>
+      <h1>Install Scientifica on Android in 3 Steps</h1>
+      <p class="doc-abstract">
+        Join the official Scientifica Android Closed Testing beta (<code>com.aulenor.scientifica</code>, API 36) with native <code>PdfRenderer</code> PDF Studio, on-page markup, Acrobat Pro tools, PRISMA 2020 screening, SHA-256 Lab Notebook, 500+ offline scientific calculators, and instant QR / <code>scientifica://sync</code> pairing with your desktop and browser library.
+      </p>
+
+      <ol class="beta-steps">
+        <li class="beta-card">
+          <div style="flex:1;min-width:260px;">
+            <div class="beta-step-head">
+              <span class="beta-num">1</span>
+              <h2 style="margin:0;font-size:18px;">Join the Google Testers Group</h2>
+            </div>
+            <p style="margin:10px 0 0;color:var(--ink-2);font-size:14.5px;">
+              Sign in with the exact same Google account you use in Google Play and click <strong>Join group</strong>.
+            </p>
+            <a class="beta-cta beta-cta-primary" href="https://groups.google.com/g/scientifica-android-testers" target="_blank" rel="noopener noreferrer">
+              Join Google Group &rarr;
+            </a>
+          </div>
+          <svg width="148" height="96" viewBox="0 0 148 96" fill="none" aria-hidden="true" style="border:1px solid var(--rule);border-radius:4px;background:var(--bg);">
+            <rect x="12" y="14" width="124" height="16" rx="2" fill="var(--bg-subtle)" stroke="var(--rule)"/>
+            <text x="20" y="25" fill="var(--ink-2)" font-family="monospace" font-size="8.5">scientifica-android-testers</text>
+            <rect x="28" y="46" width="92" height="26" rx="3" fill="var(--link)"/>
+            <text x="74" y="62" text-anchor="middle" fill="#ffffff" font-family="monospace" font-size="10" font-weight="600">Join group</text>
+          </svg>
+        </li>
+
+        <li class="beta-card">
+          <div style="flex:1;min-width:260px;">
+            <div class="beta-step-head">
+              <span class="beta-num">2</span>
+              <h2 style="margin:0;font-size:18px;">Opt in on Google Play Testing</h2>
+            </div>
+            <p style="margin:10px 0 0;color:var(--ink-2);font-size:14.5px;">
+              Open the Google Play Closed Testing opt-in page and tap <strong>Become a tester</strong>.
+            </p>
+            <a class="beta-cta beta-cta-secondary" href="https://play.google.com/apps/testing/com.aulenor.scientifica" target="_blank" rel="noopener noreferrer">
+              Become a tester &rarr;
+            </a>
+          </div>
+          <svg width="148" height="96" viewBox="0 0 148 96" fill="none" aria-hidden="true" style="border:1px solid var(--rule);border-radius:4px;background:var(--bg);">
+            <rect x="12" y="14" width="124" height="16" rx="2" fill="var(--bg-subtle)" stroke="var(--rule)"/>
+            <text x="20" y="25" fill="var(--ink-2)" font-family="monospace" font-size="8.5">play.google.com/apps/testing</text>
+            <rect x="22" y="46" width="104" height="26" rx="3" fill="var(--bg-subtle)" stroke="var(--link)" stroke-width="1.5"/>
+            <text x="74" y="62" text-anchor="middle" fill="var(--link)" font-family="monospace" font-size="9.5" font-weight="600">Become a tester</text>
+          </svg>
+        </li>
+
+        <li class="beta-card">
+          <div style="flex:1;min-width:260px;">
+            <div class="beta-step-head">
+              <span class="beta-num">3</span>
+              <h2 style="margin:0;font-size:18px;">Install from Google Play &amp; Pair via QR</h2>
+            </div>
+            <p style="margin:10px 0 0;color:var(--ink-2);font-size:14.5px;">
+              Wait 1&ndash;2 minutes, install <strong>Scientifica</strong> from Google Play, then scan the offline Pairing QR inside <a href="https://app.scientifica.aulenor.com">app.scientifica.aulenor.com</a> (Sync &rarr; Show Pairing QR) to sync your library via <code>scientifica://sync</code>.
+            </p>
+            <a class="beta-cta beta-cta-secondary" href="https://play.google.com/store/apps/details?id=com.aulenor.scientifica" target="_blank" rel="noopener noreferrer">
+              Open Google Play &rarr;
+            </a>
+          </div>
+          <svg width="148" height="96" viewBox="0 0 148 96" fill="none" aria-hidden="true" style="border:1px solid var(--rule);border-radius:4px;background:var(--bg);">
+            <rect x="12" y="14" width="124" height="16" rx="2" fill="var(--bg-subtle)" stroke="var(--rule)"/>
+            <text x="20" y="25" fill="var(--ink-2)" font-family="monospace" font-size="8.5">com.aulenor.scientifica</text>
+            <rect x="28" y="46" width="92" height="26" rx="3" fill="#1f5f3b"/>
+            <text x="74" y="62" text-anchor="middle" fill="#ffffff" font-family="monospace" font-size="10" font-weight="600">Install</text>
+          </svg>
+        </li>
+      </ol>
+
+      <div class="beta-tip">
+        <strong style="font-family:var(--font-mono);font-size:11.5px;text-transform:uppercase;">Troubleshooting</strong>
+        <p style="margin:6px 0 0;color:var(--ink-2);">
+          If Google Play says <em>App not available</em> on Step 2, verify that the exact same Google account is active in both Google Groups and Google Play, wait 3&ndash;5 minutes for group membership propagation, and reload Step 2. Report any device bugs or PDF edge cases on <a href="https://github.com/alikatgh/scientifica/issues">GitHub Issues</a>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="doc-footer">
+    <div>Scientifica v7.1.0 &middot; Apache-2.0 &middot; Aulenor LLC</div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="https://app.scientifica.aulenor.com">PDF Workbench</a>
+      <a href="/docs.html">Docs</a>
+      <a href="/changelog.html">Changelog</a>
+      <a href="/privacy.html">Privacy</a>
+      <a href="https://github.com/alikatgh/scientifica">GitHub</a>
+    </nav>
+  </footer>
+  <script>
+    (function () {
+      var toggle = document.getElementById("themeToggle");
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            document.documentElement.removeAttribute("data-theme");
+            try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+          } else {
+            document.documentElement.setAttribute("data-theme", "dark");
+            try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
