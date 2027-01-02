@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.8.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.9.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-9-0">v7.9.0</a> &middot;
         <a href="#v7-8-0">v7.8.0</a> &middot;
         <a href="#v7-7-0">v7.7.0</a> &middot;
         <a href="#v7-6-0">v7.6.0</a> &middot;
@@ -90,6 +91,19 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-9-0">
+          <div class="entry-meta">
+            <strong>v7.9.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Extension Side Panel, <code>sci</code> Omnibox, Scholarly Pill, Domain Exclusions &amp; Firefox MV3 &middot; <a href="/blog/scientifica-7-9-extension-sidepanel-omnibox-and-firefox.html">Release Post &rarr;</a></span>
+          </div>
+          <ul>
+            <li><strong>Tab-Scoped <code>Raw PDF</code> Bypass:</strong> Uses temporary high-priority <code>declarativeNetRequest</code> session allow rules so falling back to the browser&rsquo;s native viewer never redirect-loops and never mutates AWS S3 / CloudFront / university signed URLs.</li>
+            <li><strong>Side Panel, Firefox Sidebar &amp; <code>sci</code> Omnibox:</strong> Dock Scientifica beside any tab via <code>Alt+Shift+S</code> (Chrome Side Panel &amp; Firefox <code>sidebar_action</code>) or type <code>sci &lt;DOI | arXiv | PDF URL | query&gt;</code> directly in the address bar.</li>
+            <li><strong>Shadow-DOM Scholarly Page Pill &amp; Domain Exclusions:</strong> Subtle closed Shadow-DOM quick-action pill on arXiv, Nature, IEEE, OpenReview, PubMed, ACM, and Springer pages, plus an Adobe Spectrum Settings page (<code>options.html</code>) with live <code>file://</code> access detection and DNR-synced domain exclusions.</li>
+            <li><strong>Dual Chrome/Edge &amp; Firefox 128+ Packaging:</strong> Single-command packager (<code>npm run package:extensions</code>) produces ready-to-load Chrome/Edge and Firefox MV3 bundles verified by automated extension and bridge test suites.</li>
+          </ul>
+        </li>
         <li class="entry-item" id="v7-8-0">
           <div class="entry-meta">
             <strong>v7.8.0</strong>

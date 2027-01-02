@@ -98,13 +98,13 @@ import {
   startAulenorOAuth,
 } from "./services/network";
 import {
-  buildRawBypassUrl,
   fetchPdfBytesInExtension,
   inferArxivIdFromPdfUrl,
   inferDoiFromPdfUrl,
   inferPdfFilenameFromUrl,
   isExtensionRuntime,
-  parseInterceptedPdfUrl,
+  openRawPdfInTab,
+  parseWorkbenchLaunchParams,
 } from "./services/extensionBridge";
 import {
   parseWebShareTargetParams,
@@ -363,7 +363,9 @@ export default function App() {
   const [interceptedPdfSourceUrl, setInterceptedPdfSourceUrl] = useState<string | null>(null);
   const [interceptedPdfStatus, setInterceptedPdfStatus] = useState<{ state: "loading" | "error"; url: string; message: string } | null>(null);
   const interceptedHandledRef = useRef<string>("");
+  const launchHandledRef = useRef<boolean>(false);
   const [discoverQuery, setDiscoverQuery] = useState("");
+  const [libraryExternalQuery, setLibraryExternalQuery] = useState("");
   const [externalAIContext, setExternalAIContext] = useState<import("./services/network").AIStagedContextItem | null>(null);
   const [globalFileDrag, setGlobalFileDrag] = useState(false);
   const universalFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -640,10 +642,11 @@ export default function App() {
     void performWorkspaceSync(cfg, false);
   }, [loaded]);
 
-  // Chrome Extension PDF Takeover & Direct ?pdf=<url> Viewer Auto-Loader
+  // Chrome / Firefox Extension PDF Takeover & Direct ?pdf=<url> Viewer Auto-Loader
   useEffect(() => {
     if (!loaded || typeof window === "undefined") return;
-    const rawPdfUrl = parseInterceptedPdfUrl(window.location.href);
+    const launch = parseWorkbenchLaunchParams(window.location.href);
+    const rawPdfUrl = launch.pdfUrl;
     if (!rawPdfUrl || interceptedHandledRef.current === rawPdfUrl) return;
     interceptedHandledRef.current = rawPdfUrl;
     setInterceptedPdfSourceUrl(rawPdfUrl);
@@ -651,9 +654,12 @@ export default function App() {
     let cancelled = false;
     (async () => {
       const arxivID = inferArxivIdFromPdfUrl(rawPdfUrl);
-      const doi = inferDoiFromPdfUrl(rawPdfUrl);
+      const doi = launch.doi || inferDoiFromPdfUrl(rawPdfUrl);
       const fallbackFilename = inferPdfFilenameFromUrl(rawPdfUrl);
-      const cleanStem = fallbackFilename.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim() || "PDF Document";
+      const cleanStem =
+        launch.title ||
+        fallbackFilename.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim() ||
+        "PDF Document";
 
       // 1) Reuse existing library record if this exact PDF URL, arXiv ID, or DOI is already saved (preserves highlights & notes!)
       const existing = publications.find(
@@ -719,16 +725,16 @@ export default function App() {
           : {
               id: targetId,
               citekey: `${(arxivID || cleanStem).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 14) || "pdf"}${year}`,
-              title: arxivID ? `arXiv:${arxivID}` : cleanStem,
+              title: launch.title || (arxivID ? `arXiv:${arxivID}` : cleanStem),
               authors: "Browser PDF",
               year,
               venue: arxivID ? "arXiv" : (() => { try { return new URL(finalUrl).hostname; } catch { return "Local PDF"; } })(),
               doi,
               arxivID,
               abstractText: "",
-              tags: ["browser-pdf"],
+              tags: launch.autosave ? ["browser-pdf"] : ["browser-pdf", "quick-view"],
               isFavorite: false,
-              inReadingQueue: true,
+              inReadingQueue: launch.autosave,
               integrityStatus: "unchecked",
               evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
               notes: `Opened from: ${finalUrl}`,
@@ -807,6 +813,67 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+
+  // Extension Omnibox (`sci <query | doi | library>`) & Context-Menu Launch Parameters
+  useEffect(() => {
+    if (!loaded || launchHandledRef.current || typeof window === "undefined") return;
+    const launch = parseWorkbenchLaunchParams(window.location.href);
+    if (launch.pdfUrl) return;
+    if (!launch.action && !launch.q && !launch.resolve) return;
+    launchHandledRef.current = true;
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
+
+    if (launch.action === "search" && launch.q) {
+      setActiveSciFileID(null);
+      setDiscoverQuery(launch.q);
+      setDest("discover");
+      notify(`Searching literature for "${launch.q}"…`);
+      return;
+    }
+
+    if (launch.resolve) {
+      const idToResolve = launch.resolve;
+      notify(`Resolving ${idToResolve}…`);
+      resolveDOIorArxiv(idToResolve)
+        .then(pub => {
+          const existing = publications.find(
+            p =>
+              (pub.doi && p.doi?.toLowerCase() === pub.doi.toLowerCase()) ||
+              (pub.arxivID && p.arxivID?.toLowerCase() === pub.arxivID.toLowerCase())
+          );
+          if (existing) {
+            setSelectedPubID(existing.id);
+            setDest("all");
+            if (existing.hasLocalPDF) {
+              setOpenPdfTabIDs(prev => (prev.includes(existing.id) ? prev : [...prev, existing.id]));
+              setOpenPdfNonce(n => n + 1);
+            } else {
+              setClosePdfNonce(n => n + 1);
+            }
+            notify(`Found "${existing.title.slice(0, 56)}" in your library.`);
+            return;
+          }
+          setPublications(prev => [pub, ...prev]);
+          setSelectedPubID(pub.id);
+          setDest("all");
+          setClosePdfNonce(n => n + 1);
+          notify(`Resolved & added "${pub.title.slice(0, 56)}".`);
+        })
+        .catch(err => {
+          notify(`Could not resolve ${idToResolve}: ${err instanceof Error ? err.message : String(err)}`);
+        });
+      return;
+    }
+
+    if (launch.q) {
+      setActiveSciFileID(null);
+      setDest("all");
+      setClosePdfNonce(n => n + 1);
+      setLibraryExternalQuery(launch.q);
+      notify(`Filtered library by "${launch.q}".`);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
 
@@ -1374,7 +1441,7 @@ export default function App() {
               S
             </span>
             <span className="truncate text-[14px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="font-mono text-[10px] font-medium text-[var(--muted)]">v7.8</span>
+            <span className="font-mono text-[10px] font-medium text-[var(--muted)]">v7.9</span>
           </a>
           <button
             onClick={() => setSidebarOpen(false)}
@@ -2083,14 +2150,15 @@ export default function App() {
             </button>
 
             {interceptedPdfSourceUrl && (
-              <a
-                href={buildRawBypassUrl(interceptedPdfSourceUrl)}
-                title="Open original raw PDF URL without Scientifica interception"
-                className="mb-1.5 ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)]/85 px-2 font-mono text-[10px] font-medium text-[var(--ink-2)] no-underline hover:border-[var(--accent)] hover:text-[var(--ink)]"
+              <button
+                type="button"
+                onClick={() => void openRawPdfInTab(interceptedPdfSourceUrl)}
+                title="Open original raw PDF URL without Scientifica interception (preserves signed URLs)"
+                className="mb-1.5 ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)]/85 px-2 font-mono text-[10px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
               >
                 <span>Raw PDF</span>
                 <ExternalLink className="h-2.5 w-2.5" />
-              </a>
+              </button>
             )}
           </div>
 
@@ -2104,12 +2172,13 @@ export default function App() {
             >
               <span className="truncate">{interceptedPdfStatus.message}</span>
               <div className="flex shrink-0 items-center gap-2">
-                <a
-                  href={buildRawBypassUrl(interceptedPdfStatus.url)}
-                  className="rounded border border-current px-2 py-0.5 text-[10.5px] font-semibold no-underline hover:opacity-80"
+                <button
+                  type="button"
+                  onClick={() => void openRawPdfInTab(interceptedPdfStatus.url)}
+                  className="rounded border border-current px-2 py-0.5 text-[10.5px] font-semibold hover:opacity-80"
                 >
-                  Open in Chrome Default Viewer ↗
-                </a>
+                  Open in Browser Default Viewer ↗
+                </button>
                 <button
                   type="button"
                   onClick={() => setInterceptedPdfStatus(null)}
@@ -2226,6 +2295,8 @@ export default function App() {
                 setActiveSciFileID(null);
                 setDest("discover");
               }}
+              externalSearchQuery={libraryExternalQuery}
+              onConsumeExternalSearchQuery={() => setLibraryExternalQuery("")}
               externalAIContext={externalAIContext}
               onConsumeExternalAIContext={() => setExternalAIContext(null)}
               onToast={notify}

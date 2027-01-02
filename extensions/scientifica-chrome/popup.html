@@ -30,7 +30,7 @@
     }
     * { box-sizing: border-box; }
     body {
-      width: 360px;
+      width: 368px;
       margin: 0;
       padding: 12px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -45,13 +45,7 @@
       padding-bottom: 10px;
       border-bottom: 1px solid var(--border);
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-weight: 700;
-      font-size: 13.5px;
-    }
+    .brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13.5px; }
     .brand-mark {
       display: inline-flex;
       align-items: center;
@@ -64,12 +58,8 @@
       font-weight: 800;
       font-size: 12px;
     }
-    .ver {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 10px;
-      color: var(--muted);
-      font-weight: 500;
-    }
+    .ver { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--muted); font-weight: 500; }
+    .header-actions { display: flex; align-items: center; gap: 5px; }
     .toggle-card {
       margin-top: 10px;
       padding: 9px 10px;
@@ -83,65 +73,47 @@
     }
     .toggle-title { font-weight: 600; font-size: 12px; }
     .toggle-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
-    .switch {
-      position: relative;
-      display: inline-block;
-      width: 36px;
-      height: 20px;
-      flex-shrink: 0;
-    }
+    .switch { position: relative; display: inline-block; width: 36px; height: 20px; flex-shrink: 0; }
     .switch input { opacity: 0; width: 0; height: 0; }
-    .slider {
-      position: absolute;
-      inset: 0;
-      cursor: pointer;
-      background: var(--border);
-      border-radius: 99px;
-      transition: 150ms;
-    }
-    .slider:before {
-      content: "";
-      position: absolute;
-      height: 14px;
-      width: 14px;
-      left: 3px;
-      bottom: 3px;
-      background: #ffffff;
-      border-radius: 50%;
-      transition: 150ms;
-    }
+    .slider { position: absolute; inset: 0; cursor: pointer; background: var(--border); border-radius: 99px; transition: 150ms; }
+    .slider:before { content: ""; position: absolute; height: 14px; width: 14px; left: 3px; bottom: 3px; background: #ffffff; border-radius: 50%; transition: 150ms; }
     input:checked + .slider { background: var(--red); }
     input:checked + .slider:before { transform: translateX(16px); }
-    .cta-row {
+    .site-bar {
+      margin-top: 6px;
       display: flex;
-      gap: 6px;
-      margin-top: 8px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 11px;
     }
+    .site-host {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cta-row { display: flex; gap: 6px; margin-top: 8px; }
     button {
       border-radius: 5px;
       font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
-      padding: 7px 10px;
+      padding: 6px 9px;
       border: 1px solid var(--border);
       background: var(--bg);
       color: var(--ink);
       transition: 120ms;
     }
     button:hover { border-color: var(--accent); }
-    button.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
     button.primary:hover { background: var(--accent-hover); }
-    button.pdf-cta {
-      width: 100%;
-      margin-top: 8px;
-      background: var(--red);
-      border-color: var(--red);
-      color: #ffffff;
-    }
+    button.pdf-cta { width: 100%; margin-top: 8px; background: var(--red); border-color: var(--red); color: #ffffff; padding: 7px 10px; }
     button.pdf-cta:hover { opacity: 0.92; }
     .section-label {
       margin-top: 11px;
@@ -183,11 +155,7 @@
       justify-content: space-between;
       font-size: 10.5px;
     }
-    .footer-links a {
-      color: var(--accent);
-      text-decoration: none;
-      cursor: pointer;
-    }
+    .footer-links a { color: var(--accent); text-decoration: none; cursor: pointer; }
     .footer-links a:hover { text-decoration: underline; }
     .hidden { display: none; }
   </style>
@@ -197,20 +165,28 @@
     <div class="brand">
       <span class="brand-mark">S</span>
       <span>Scientifica</span>
-      <span class="ver">v7.8</span>
+      <span class="ver">v7.9</span>
     </div>
-    <button id="openWorkbench" class="primary" style="padding:4px 9px;font-size:11px;">Open Workbench ↗</button>
+    <div class="header-actions">
+      <button id="openSidePanel" title="Dock Scientifica in Chrome Side Panel (Alt+Shift+S)" style="padding:4px 8px;font-size:11px;">Side Panel</button>
+      <button id="openWorkbench" class="primary" style="padding:4px 8px;font-size:11px;">Workbench ↗</button>
+    </div>
   </div>
 
   <div class="toggle-card">
     <div>
       <div class="toggle-title">Take over all PDFs in Chrome</div>
-      <div class="toggle-sub">Open every web &amp; local PDF directly in Scientifica Studio</div>
+      <div class="toggle-sub">Auto-open web &amp; local PDFs in Scientifica PDF Studio</div>
     </div>
     <label class="switch" title="Automatically open all PDFs in Scientifica">
       <input id="autoIntercept" type="checkbox" checked />
       <span class="slider"></span>
     </label>
+  </div>
+
+  <div id="siteExclusionBar" class="site-bar hidden">
+    <span id="siteHostLabel" class="site-host"></span>
+    <button id="toggleSiteExclude" style="padding:3px 7px;font-size:10.5px;">Pause on site</button>
   </div>
 
   <button id="openCurrentPdf" class="pdf-cta hidden">Open Detected PDF in Scientifica Studio</button>
@@ -251,15 +227,16 @@
 
   <div class="cta-row">
     <button id="saveExtension" class="primary" style="flex:1;">Save to Scientifica</button>
-    <button id="saveLocal" title="Send to local desktop SQLite bridge (127.0.0.1:23119)">Desktop</button>
+    <button id="saveLocal" title="Send to local desktop SQLite bridge">Desktop</button>
     <button id="saveWeb" title="Open on app.scientifica.aulenor.com">Web</button>
   </div>
 
   <div id="status" class="status"></div>
 
   <div class="footer-links">
-    <a id="enableFileUrls" href="#">Enable local file:// PDFs</a>
-    <a id="openDocs" href="https://scientifica.aulenor.com/docs.html" target="_blank" rel="noreferrer">Docs &amp; Shortcuts</a>
+    <a id="openOptions" href="#">Settings &amp; Exclusions</a>
+    <a id="enableFileUrls" href="#">Local file:// PDFs</a>
+    <a id="openDocs" href="https://scientifica.aulenor.com/docs.html" target="_blank" rel="noreferrer">Docs</a>
   </div>
 
   <script src="popup.js"></script>

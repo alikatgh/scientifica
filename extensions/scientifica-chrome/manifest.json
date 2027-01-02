@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Scientifica — PDF Reader & Research Workbench",
   "short_name": "Scientifica PDF",
-  "version": "7.8.0",
-  "description": "Takes over every PDF in Chrome with Scientifica PDF Studio (PDF.js 6.5, Acrobat markup, Citation Graph, OA PDF finder & full offline research workbench).",
+  "version": "7.9.0",
+  "description": "Replaces Chrome's PDF viewer with Scientifica PDF Studio (PDF.js 6.5, Acrobat markup, Citation Graph, Side Panel, sci omnibox & full offline workbench).",
   "permissions": [
     "declarativeNetRequest",
     "webRequest",
@@ -12,7 +12,8 @@
     "storage",
     "activeTab",
     "scripting",
-    "contextMenus"
+    "contextMenus",
+    "sidePanel"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -29,6 +30,32 @@
       "32": "icons/icon-32.png",
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "app/index.html"
+  },
+  "omnibox": {
+    "keyword": "sci"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "Open Scientifica Side Panel"
+    },
+    "open-workbench": {
+      "suggested_key": {
+        "default": "Alt+Shift+W",
+        "mac": "Alt+Shift+W"
+      },
+      "description": "Open Scientifica Research Workbench in a new tab"
     }
   },
   "icons": {
@@ -49,6 +76,17 @@
         "content-pdf-detect.js"
       ],
       "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "scholar-pill.js"
+      ],
+      "run_at": "document_idle",
       "all_frames": false
     }
   ],

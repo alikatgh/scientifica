@@ -1,6 +1,6 @@
 {
   "name": "scientifica-web-app",
-  "version": "7.8.0",
+  "version": "7.9.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,9 +9,11 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:extension": "node --test ../extensions/scientifica-chrome/test/extension.test.mjs",
     "prebuild": "node scripts/sync-pdfjs-assets.mjs",
     "build": "vite build",
     "build:extension": "node scripts/sync-pdfjs-assets.mjs && VITE_EXT_BUILD=1 vite build",
+    "package:extensions": "npm run build:extension && node scripts/package-extensions.mjs",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {

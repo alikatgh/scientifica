@@ -1,5 +1,22 @@
 # Changelog
 
+## 7.9.0 — 2027-01-02
+
+Browser Extension Power-User Upgrade & Multi-Browser MV3 Packaging (Chrome, Edge, Brave, Arc & Firefox 128+) — adding Side Panel / Firefox Sidebar, `sci` Address Bar Omnibox, Non-Intrusive Shadow-DOM Scholarly Page Pill, Per-Domain Exclusions & Options Page, and Zero-Loop Tab-Scoped `Raw PDF` Bypass.
+
+### Highlights
+- **Tab-Scoped `Raw PDF` DNR Session Bypass (`extensions/scientifica-chrome/pdfRules.js`, `background.js`, `web-app/src/services/extensionBridge.ts`, `App.tsx`):**
+  - Fixed the browser `#fragment` stripping hazard on `Raw PDF ↗` escape links by installing a 20-second tab-scoped high-priority `declarativeNetRequest.updateSessionRules` allow rule (`OPEN_RAW_PDF_IN_TAB`), navigating directly to the exact unmodified URL so AWS S3 / CloudFront / university signed query strings stay 100% intact with zero redirect loops.
+  - Upgraded `parseInterceptedPdfUrl` & `parseWorkbenchLaunchParams` to handle `?pdf=`, `&pdf=` (with `title`, `doi`, and `autosave=0` hints), `?action=search&q=...`, `?resolve=<doi>`, and `?q=<filter>`.
+- **Side Panel, Omnibox (`sci`), Keyboard Shortcuts & Per-Domain Exclusions (`manifest.json`, `background.js`, `options.html`, `options.js`, `popup.html`, `popup.js`):**
+  - Added **Chrome Side Panel** (`chrome.sidePanel`) and **Firefox Native Sidebar** (`sidebar_action`), bound to `Alt+Shift+S` alongside `Alt+Shift+W` (full Workbench tab).
+  - Added the **`sci` Address Bar Omnibox**: type `sci <DOI | arXiv ID | PDF URL | literature query>` directly in the URL bar to resolve DOIs, open arXiv/OpenReview/IEEE PDFs, search OpenAlex/arXiv/Europe PMC, or filter your local library.
+  - Added a dedicated Adobe Spectrum Light/Dark **Settings & Exclusions Page** (`options.html`) with live `file://` permission verification, pill toggles, per-domain pause/resume chips synced straight to DNR `excludedRequestDomains`, default zoom, and Desktop SQLite Bridge URL.
+- **Shadow-DOM Scholarly Page Pill (`extensions/scientifica-chrome/scholar-pill.js`):**
+  - Automatically detects paper landing pages (`citation_pdf_url`, `citation_doi`, arXiv, IEEE Xplore `stamp.jsp`, OpenReview, Nature/Springer, PubMed, ACM, bioRxiv) and mounts a closed Shadow-DOM floating pill for 1-click **Read PDF in Scientifica** or **+ Clip** (honoring user toggle & excluded domains).
+- **Multi-Browser MV3 Packager & Extension Unit Tests (`web-app/scripts/package-extensions.mjs`, `extensions/scientifica-chrome/test/extension.test.mjs`, `web-app/src/services/extensionBridge.test.ts`):**
+  - One command (`npm run package:extensions`) builds and verifies BOTH `extensions/scientifica-chrome-v7.9.0.zip` (Chrome/Edge/Brave/Arc) and `extensions/scientifica-firefox-v7.9.0.zip` (Firefox 128+ MV3 with `background.scripts`, `sidebar_action`, and `gecko` ID), backed by `7/7` extension tests and `83/83` web tests.
+
 ## 7.8.0 — 2027-01-02
 
 Scientifica Chrome MV3 PDF Takeover Extension (`Scientifica — PDF Reader & Research Workbench`) & Upgraded Mozilla PDF.js 6.5 Engine — replacing standalone PDF Viewer extensions across Chrome/Edge/Brave/Arc with the entire offline Scientifica workbench, full CMap/StandardFont/ICC/WASM glyph fidelity, and zero-flicker 3× Retina double-buffered zooming.

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.9: Browser Extension Side Panel, sci Omnibox, Scholarly Pill &amp; Firefox MV3</title>
+  <meta name="description" content="Scientifica v7.9 upgrades the browser PDF extension with Chrome Side Panel, Firefox 128+ MV3 Sidebar packaging, sci address bar omnibox, closed Shadow-DOM Scholarly Page Pill, per-domain exclusions, and tab-scoped Raw PDF bypass.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.9.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--ink-muted);margin-bottom:6px;">Release Notes &middot; 2027-01-02 &middot; Scientifica v7.9.0</p>
+      <h1>Scientifica v7.9: Browser Extension Side Panel, <code>sci</code> Omnibox, Scholarly Pill &amp; Firefox MV3</h1>
+      <p class="doc-abstract">
+        Scientifica v7.9 turns the Scientifica browser extension into an everyday cross-browser research companion across Chrome, Edge, Brave, Arc, and Firefox 128+: dock the full workbench in the native Side Panel, jump to any DOI/arXiv/PDF from the address bar with <code>sci</code>, clip papers via a non-intrusive Shadow-DOM pill, pause PDF takeover per domain, and escape to the browser&rsquo;s raw PDF viewer with zero signed-URL breakage.
+      </p>
+
+      <h2>1. Zero-Loop Tab-Scoped <code>Raw PDF</code> Bypass</h2>
+      <p>
+        Browsers strip URL <code>#fragments</code> before network requests reach Manifest V3 <code>declarativeNetRequest</code> rules, and appending query parameters breaks time-limited AWS S3, CloudFront, or university PDF signatures. In v7.9, clicking <strong>Raw PDF &nearr;</strong> registers a 20-second tab-scoped high-priority DNR session allow rule and navigates straight to the exact unmodified URL&mdash;zero redirect loops and zero signature invalidation.
+      </p>
+
+      <h2>2. Side Panel (<code>Alt+Shift+S</code>) &amp; Address Bar Omnibox (<code>sci</code>)</h2>
+      <ul>
+        <li><strong>Native Side Panel &amp; Firefox Sidebar:</strong> Press <code>Alt+Shift+S</code> (or click <strong>Side Panel</strong> in the popup) to keep your Scientifica library, PDF Studio, notes, and citation graph docked beside any article or Overleaf draft.</li>
+        <li><strong><code>sci</code> Omnibox:</strong> Type <code>sci</code> + Space in the address bar to resolve a DOI (<code>10.1038/...</code>), open an arXiv PDF (<code>1706.03762</code>), open direct OpenReview/IEEE/<code>.pdf</code> URLs, search OpenAlex/arXiv/Europe PMC, or filter your offline library.</li>
+        <li><strong>Right-Click Literature Search:</strong> Highlight any phrase on any webpage and choose <em>Search &ldquo;&hellip;&rdquo; in Scientifica Literature</em> from the context menu.</li>
+      </ul>
+
+      <h2>3. Shadow-DOM Scholarly Page Pill &amp; Per-Domain Exclusions</h2>
+      <p>
+        On paper landing pages (arXiv, Nature, Springer, IEEE Xplore <code>stamp.jsp</code>, OpenReview, PubMed, ACM, bioRxiv, and any page exposing Highwire <code>citation_pdf_url</code> / <code>citation_doi</code> metadata), Scientifica mounts a compact closed Shadow-DOM pill offering 1-click <strong>Read PDF in Scientifica</strong> or <strong>+ Clip</strong> without colliding with site CSS.
+      </p>
+      <p>
+        Need banking, tax, or internal sites (e.g., <code>irs.gov</code>, <code>docusign.com</code>) to stay in the default browser viewer? Click <strong>Pause on site</strong> right in the popup or manage your exclusion chips inside the new Adobe Spectrum <strong>Settings &amp; Exclusions</strong> page (<code>options.html</code>), which syncs directly into Chrome DNR <code>excludedRequestDomains</code> and reports live <code>file://</code> access status.
+      </p>
+
+      <h2>4. Build &amp; Package for Chrome/Edge &amp; Firefox 128+</h2>
+      <pre><code>cd web-app
+npm run test:extension        # Verify MV3 manifest, CSP, DNR rules &amp; Omnibox routing
+npm run package:extensions    # Outputs scientifica-chrome-v7.9.0.zip &amp; scientifica-firefox-v7.9.0.zip</code></pre>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Open Scientifica Web PWA v7.9.0 &rarr;</a> &middot;
+        <a href="/changelog.html">Full Changelog</a>
+      </p>
+    </article>
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("themeToggle");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+        if (isDark) {
+          document.documentElement.removeAttribute("data-theme");
+          try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+        } else {
+          document.documentElement.setAttribute("data-theme", "dark");
+          try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

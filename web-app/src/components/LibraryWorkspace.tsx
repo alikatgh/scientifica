@@ -102,6 +102,8 @@ interface Props {
   onDeleteSmartSearch?: (id: string) => void;
   onReadingPdfChange?: (readingPdf: boolean) => void;
   onFindPapersForSelection?: (query: string) => void;
+  externalSearchQuery?: string;
+  onConsumeExternalSearchQuery?: () => void;
   externalAIContext?: AIStagedContextItem | null;
   onConsumeExternalAIContext?: () => void;
   onToast: (msg: string) => void;
@@ -137,6 +139,8 @@ export function LibraryWorkspace({
   onDeleteSmartSearch,
   onReadingPdfChange,
   onFindPapersForSelection,
+  externalSearchQuery,
+  onConsumeExternalSearchQuery,
   externalAIContext,
   onConsumeExternalAIContext,
   onToast,
@@ -144,6 +148,13 @@ export function LibraryWorkspace({
   const [search, setSearch] = useState("");
   // PDF-first default: open directly on the paper reading canvas
   const [mode, setMode] = useState<"list" | "matrix" | "pdf">("pdf");
+
+  useEffect(() => {
+    if (!externalSearchQuery) return;
+    setSearch(externalSearchQuery);
+    setMode("list");
+    onConsumeExternalSearchQuery?.();
+  }, [externalSearchQuery, onConsumeExternalSearchQuery]);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("info");
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [pageTexts, setPageTexts] = useState<Array<{ page: number; text: string }>>([]);

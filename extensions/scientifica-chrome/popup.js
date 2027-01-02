@@ -1,25 +1,37 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
-// Scientifica Chrome Extension Popup Controller:
-// - Toggle Chrome-wide PDF takeover on/off
-// - 1-click launch of full offline Scientifica Research Workbench (app/index.html)
-// - Detect active tab PDF or scholarly citation_pdf_url and open directly in Scientifica PDF Studio
-// - 1-click scholarly Web Clipper into Extension Workbench, Local SQLite Desktop Bridge, or Web PWA
+// Scientifica Chrome Extension Popup Controller v7.9.
 
-const BRIDGE_BASE = "http://127.0.0.1:23119";
 const WEB_APP_BASE = "https://app.scientifica.aulenor.com";
 
+let bridgeBase = "http://127.0.0.1:23119";
 let extracted = { url: "", pdfUrl: "", abstractText: "", arxivID: "" };
 let detectedPdfUrl = "";
 let extensionId = "";
+let activeHost = "";
+let excludedDomains = [];
+let activeWindowId;
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (msg) => { $("status").textContent = msg; };
+
+function updateSiteExclusionUi() {
+  if (!activeHost) return;
+  const bar = $("siteExclusionBar");
+  bar.classList.remove("hidden");
+  $("siteHostLabel").textContent = activeHost;
+  const isExcluded = excludedDomains.some((d) => activeHost === d || activeHost.endsWith(`.${d}`));
+  const btn = $("toggleSiteExclude");
+  btn.textContent = isExcluded ? "Resume on site" : "Pause on site";
+}
 
 async function initSettings() {
   try {
     const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
     $("autoIntercept").checked = res?.autoInterceptPdfs !== false;
     extensionId = res?.extensionId || chrome.runtime.id || "";
+    excludedDomains = Array.isArray(res?.excludedDomains) ? res.excludedDomains : [];
+    if (res?.desktopBridgeUrl) bridgeBase = res.desktopBridgeUrl;
+    updateSiteExclusionUi();
   } catch {
     $("autoIntercept").checked = true;
   }
@@ -28,7 +40,17 @@ async function initSettings() {
 $("autoIntercept").addEventListener("change", async (e) => {
   const checked = Boolean(e.target.checked);
   await chrome.runtime.sendMessage({ type: "SET_SETTINGS", autoInterceptPdfs: checked });
-  setStatus(checked ? "Scientifica now opens all PDFs in Chrome." : "PDF takeover paused (Chrome default viewer active).");
+  setStatus(checked ? "Scientifica now takes over all PDFs in Chrome." : "PDF takeover paused (Chrome default viewer active).");
+});
+
+$("toggleSiteExclude").addEventListener("click", async () => {
+  if (!activeHost) return;
+  const res = await chrome.runtime.sendMessage({ type: "TOGGLE_DOMAIN_EXCLUSION", domain: activeHost });
+  if (res?.ok) {
+    excludedDomains = res.excludedDomains || [];
+    updateSiteExclusionUi();
+    setStatus(res.excluded ? `Paused PDF takeover on ${activeHost}.` : `Resumed PDF takeover on ${activeHost}.`);
+  }
 });
 
 $("openWorkbench").addEventListener("click", () => {
@@ -36,9 +58,25 @@ $("openWorkbench").addEventListener("click", () => {
   window.close();
 });
 
+$("openSidePanel").addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL", windowId: activeWindowId });
+  window.close();
+});
+
 $("openCurrentPdf").addEventListener("click", () => {
   if (!detectedPdfUrl) return;
-  chrome.runtime.sendMessage({ type: "OPEN_PDF_IN_SCIENTIFICA", url: detectedPdfUrl });
+  chrome.runtime.sendMessage({
+    type: "OPEN_PDF_IN_SCIENTIFICA",
+    url: detectedPdfUrl,
+    title: $("title").value.trim(),
+    doi: $("doi").value.trim(),
+  });
+  window.close();
+});
+
+$("openOptions").addEventListener("click", (e) => {
+  e.preventDefault();
+  chrome.runtime.openOptionsPage();
   window.close();
 });
 
@@ -52,7 +90,7 @@ $("enableFileUrls").addEventListener("click", (e) => {
 async function checkBridge() {
   const badge = $("bridgeBadge");
   try {
-    const res = await fetch(`${BRIDGE_BASE}/health`);
+    const res = await fetch(`${bridgeBase}/health`);
     if (res.ok) {
       const data = await res.json();
       badge.textContent = `Desktop Bridge (${data.publications ?? 0})`;
@@ -69,8 +107,14 @@ async function inspectActiveTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id || !tab.url) return;
+    activeWindowId = tab.windowId;
     const url = tab.url;
     extracted.url = url;
+
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      activeHost = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+      updateSiteExclusionUi();
+    }
 
     if (url.split(/[?#]/)[0].toLowerCase().endsWith(".pdf") && !url.startsWith("chrome-extension://")) {
       detectedPdfUrl = url;
@@ -99,7 +143,7 @@ async function inspectActiveTab() {
       }
     }
   } catch {
-    // Non-scriptable tab (chrome:// or PDF viewer)
+    // Non-scriptable tab
   }
 }
 
@@ -135,7 +179,7 @@ $("saveLocal").addEventListener("click", async () => {
   $("saveLocal").disabled = true;
   setStatus("Saving to local SQLite library…");
   try {
-    const res = await fetch(`${BRIDGE_BASE}/api/clip`, {
+    const res = await fetch(`${bridgeBase}/api/clip`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -159,6 +203,5 @@ $("saveWeb").addEventListener("click", () => {
   window.close();
 });
 
-void initSettings();
-void checkBridge();
+void initSettings().then(() => checkBridge());
 void inspectActiveTab();

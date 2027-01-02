@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Scientifica Extension Settings</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f6f6;
+      --surface: #ffffff;
+      --surface-alt: #f0f0f0;
+      --ink: #222222;
+      --ink-2: #464646;
+      --muted: #6e6e6e;
+      --border: #d5d5d5;
+      --accent: #0265dc;
+      --accent-hover: #0054b6;
+      --red: #eb1000;
+      --ok: #007a4d;
+      --warn: #ae5900;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141414;
+        --surface: #1e1e1e;
+        --surface-alt: #2a2a2a;
+        --ink: #efefef;
+        --ink-2: #c8c8c8;
+        --muted: #999999;
+        --border: #3a3a3a;
+        --accent: #1473e6;
+        --accent-hover: #2680eb;
+        --red: #ff4b42;
+        --ok: #33ab84;
+        --warn: #f29423;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 18px 48px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      background: var(--red);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+    }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    .sub { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 0;
+      border-top: 1px solid var(--border);
+    }
+    .row:first-of-type { border-top: none; padding-top: 0; }
+    .row-title { font-weight: 600; font-size: 13px; }
+    .row-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+    .pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      padding: 3px 8px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+    }
+    .pill.ok { color: var(--ok); border-color: var(--ok); }
+    .pill.warn { color: var(--warn); border-color: var(--warn); }
+    input[type="checkbox"] {
+      appearance: none;
+      -webkit-appearance: none;
+      position: relative;
+      width: 36px;
+      height: 20px;
+      flex-shrink: 0;
+      border-radius: 999px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    input[type="checkbox"]::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+      transition: transform 0.16s ease;
+    }
+    input[type="checkbox"]:checked {
+      background: var(--red);
+      border-color: var(--red);
+    }
+    input[type="checkbox"]:checked::after {
+      transform: translateX(16px);
+    }
+    input[type="checkbox"]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    select, input[type="text"], input[type="url"] {
+      padding: 6px 9px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 12px;
+    }
+    button {
+      padding: 6px 12px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    .domain-form { display: flex; gap: 8px; margin-top: 6px; }
+    .domain-form input { flex: 1; }
+    .domain-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+    .chip button {
+      border: none;
+      background: transparent;
+      padding: 0 2px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .chip button:hover { color: var(--red); }
+    .status {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--ok);
+      min-height: 16px;
+      margin-top: 6px;
+    }
+    kbd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <span class="mark">S</span>
+        <div>
+          <h1>Scientifica Extension Settings</h1>
+          <p class="sub">PDF Reader Takeover, Side Panel, Omnibox (<kbd>sci</kbd>) &amp; Scholarly Web Clipper · v7.9.0</p>
+        </div>
+      </div>
+      <button id="openWorkbenchBtn" class="primary">Open Workbench ↗</button>
+    </header>
+
+    <section class="card">
+      <h2>PDF Takeover &amp; Capture</h2>
+      <div class="row">
+        <div>
+          <div class="row-title">Take over all web PDFs automatically</div>
+          <div class="row-desc">Intercepts HTTP/HTTPS <code>application/pdf</code> navigations synchronously via MV3 Declarative Net Request and opens them in Scientifica PDF Studio (never hijacks file downloads).</div>
+        </div>
+        <input id="autoInterceptPdfs" type="checkbox" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-title">Intercept local <code>file:///*.pdf</code> files</div>
+          <div class="row-desc">
+            Open local PDFs dragged into Chrome directly in Scientifica.
+            Status: <span id="fileAccessBadge" class="pill">Checking…</span>
+            <button id="openChromeExtBtn" type="button" style="margin-left:6px;padding:2px 8px;font-size:11px;">Manage in chrome://extensions</button>
+          </div>
+        </div>
+        <input id="interceptFileUrls" type="checkbox" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-title">Show subtle floating pill on scholarly paper pages</div>
+          <div class="row-desc">Displays a 1-click <strong>Read PDF in Scientifica</strong> + <strong>+ Clip</strong> Shadow-DOM button on arXiv, Nature, IEEE, OpenReview, PubMed, ACM, Springer, and bioRxiv.</div>
+        </div>
+        <input id="showScholarPill" type="checkbox" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-title">Auto-save opened PDFs to Scientifica IndexedDB Library</div>
+          <div class="row-desc">Automatically adds intercepted PDFs into your local offline library and indexes their full text for the Citation Knowledge Graph.</div>
+        </div>
+        <input id="autoSaveInterceptedPdfs" type="checkbox" />
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Excluded Domains (Stay in Chrome Default PDF Viewer)</h2>
+      <p class="row-desc" style="margin-top:0;">Add banking, tax, or internal sites whose PDFs should bypass Scientifica automatically.</p>
+      <form id="domainForm" class="domain-form">
+        <input id="domainInput" type="text" placeholder="e.g. bank.example.com, irs.gov, localhost" />
+        <button type="submit" class="primary">Add Domain</button>
+      </form>
+      <div id="domainList" class="domain-list"></div>
+    </section>
+
+    <section class="card">
+      <h2>Reader Defaults &amp; Local Desktop Bridge</h2>
+      <div class="row">
+        <div>
+          <div class="row-title">Default PDF Zoom</div>
+          <div class="row-desc">Mozilla-style <strong>Automatic Zoom</strong> fits narrow windows and caps at 125% on wide monitors.</div>
+        </div>
+        <select id="defaultZoom">
+          <option value="auto">Automatic Zoom</option>
+          <option value="fit-width">Fit Width</option>
+          <option value="fit-page">Fit Page</option>
+          <option value="1.25">125%</option>
+          <option value="1.5">150%</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-title">Desktop SQLite Bridge URL</div>
+          <div class="row-desc">Optional local <code>scientifica serve</code> bridge for syncing clips to native macOS/Rust SQLite.</div>
+        </div>
+        <input id="desktopBridgeUrl" type="url" style="width:230px;" />
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Browser Shortcuts &amp; Omnibox</h2>
+      <div class="row">
+        <div class="row-title">Address bar instant search / DOI / arXiv</div>
+        <div>Type <kbd>sci</kbd> + <kbd>Space</kbd> + query or DOI</div>
+      </div>
+      <div class="row">
+        <div class="row-title">Open Scientifica Side Panel beside current tab</div>
+        <div><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd></div>
+      </div>
+      <div class="row">
+        <div class="row-title">Open full Scientifica Research Workbench tab</div>
+        <div><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd></div>
+      </div>
+    </section>
+
+    <div id="status" class="status"></div>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>
