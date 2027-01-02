@@ -79,7 +79,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { Publication } from "../engines/types";
+import type { FulltextIndexedPaper, Publication } from "../engines/types";
 import { auditPdfPages, extractAcronymGlossary } from "../engines/manuscriptEngine";
 import {
   downloadOpenAccessPDF,
@@ -135,6 +135,7 @@ import {
   autoDetectPdfHeadings,
   computePdfDocumentStats,
   exportParsedRefsBibTeX,
+  matchReferenceToPublication,
   normalizePdfText,
   parseBibliographyFromPages,
   parsedRefToPublication,
@@ -183,6 +184,7 @@ export interface StudioHighlight {
 export interface PDFStudioReaderProps {
   publication: Publication;
   allPublications: Publication[];
+  fulltextIndex?: FulltextIndexedPaper[];
   pdfBlob: Blob | null;
   highlights: StudioHighlight[];
   jumpToPage?: number | null;
@@ -417,6 +419,7 @@ function PDFPageCanvas({ doc, pageNumber, scale, rotation, theme, badge }: PDFPa
 export function PDFStudioReader({
   publication,
   allPublications,
+  fulltextIndex = [],
   pdfBlob,
   highlights,
   jumpToPage,
@@ -442,6 +445,8 @@ export function PDFStudioReader({
 }: PDFStudioReaderProps) {
   // Restore persisted per-publication reader view state
   const savedView = useMemo(() => loadReaderViewState(publication.id), [publication.id]);
+  const allPublicationsRef = useRef(allPublications);
+  allPublicationsRef.current = allPublications;
 
   // Primary PDF Document state
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
@@ -1960,22 +1965,34 @@ export function PDFStudioReader({
         ...prev,
         [r.id]: { state: "checking", detail: "Resolving article & public PDF…" },
       }));
-      const existing = allPublications.find(
-        p =>
-          (r.doi && p.doi?.toLowerCase() === r.doi.toLowerCase()) ||
-          p.title.trim().toLowerCase() === r.titleGuess.trim().toLowerCase()
-      );
+      const livePubs = allPublicationsRef.current;
+      const existing = matchReferenceToPublication(r, livePubs);
       if (existing?.hasLocalPDF) {
+        const citedTag = `cited-by:${publication.citekey}`;
+        const needsLink =
+          !(existing.relatedIDs ?? []).includes(publication.id) ||
+          !existing.tags.some(t => t.toLowerCase() === citedTag.toLowerCase());
+        if (needsLink && onAddAndAttachRefPDF) {
+          await onAddAndAttachRefPDF(
+            {
+              ...existing,
+              tags: Array.from(new Set([...existing.tags, "traced-reference", citedTag])),
+              relatedIDs: Array.from(new Set([...(existing.relatedIDs ?? []), publication.id])),
+            },
+            null
+          );
+        }
         setRefTraceStatus(prev => ({
           ...prev,
-          [r.id]: { state: "ready", detail: "Already in library with local PDF", pubId: existing.id },
+          [r.id]: { state: "ready", detail: "Already downloaded in library", pubId: existing.id },
         }));
         return "ready";
       }
 
-      let resolvedDoi = r.doi;
-      let resolvedArxiv = r.arxiv;
+      let resolvedDoi = existing?.doi || r.doi;
+      let resolvedArxiv = existing?.arxivID || r.arxiv;
       let resolvedOpenAccessUrl: string | undefined;
+      let resolvedPdfCandidates: string[] = [];
       let resolvedPub: Publication = existing ?? parsedRefToPublication(r, publication.citekey);
 
       // Enrich authoritative Title, Authors, Venue & Abstract via Crossref/arXiv whenever DOI/arXiv is present!
@@ -1994,20 +2011,21 @@ export function PDFStudioReader({
         }
       }
 
-      // Day-1 Zotero parity: when a PDF citation lacks a printed DOI/arXiv ID, resolve it via OpenAlex title+author+year search
-      if (!resolvedDoi && !resolvedArxiv) {
+      // Multi-source scholarly discovery (OpenAlex + arXiv + Europe PMC) to find BOTH metadata & ALL legal OA PDF mirrors
+      if (!resolvedArxiv || resolvedPdfCandidates.length === 0) {
         try {
-          const query = [r.titleGuess, r.firstAuthorSurname, r.year].filter(Boolean).join(" ").trim();
+          const cleanTitle = (existing?.title || r.titleGuess).replace(/\s+/g, " ").trim();
+          const query = [cleanTitle, r.firstAuthorSurname, r.year].filter(Boolean).join(" ").trim();
           if (query.length >= 6) {
-            const hits = await searchScientificLiterature({ query, source: "openalex" });
+            const hits = await searchScientificLiterature({ query, source: "all" });
             const stop = new Set(["the", "and", "for", "with", "from", "that", "this", "using", "based", "into", "over"]);
-            const wantTokens = r.titleGuess
+            const wantTokens = cleanTitle
               .toLowerCase()
               .replace(/[^a-z0-9\s]/g, " ")
               .split(/\s+/)
               .filter(t => t.length >= 3 && !stop.has(t));
-            const best = hits.find(h => {
-              if (r.year && h.year && Math.abs(h.year - Number(r.year)) > 2) return false;
+            const matchingHits = hits.filter(h => {
+              if (r.year && h.year && Math.abs(h.year - Number(r.year)) > 3) return false;
               const got = new Set(
                 h.title
                   .toLowerCase()
@@ -2017,17 +2035,41 @@ export function PDFStudioReader({
               );
               if (wantTokens.length === 0) return false;
               const overlap = wantTokens.filter(t => got.has(t)).length / wantTokens.length;
-              return overlap >= 0.45;
+              return overlap >= 0.42;
             });
+            // Prefer a matching hit that actually has an OA PDF or arXiv ID!
+            const best =
+              matchingHits.find(h => Boolean(h.arxivID || h.pdfUrl || (h.pdfCandidates?.length ?? 0) > 0)) ??
+              matchingHits[0];
             if (best) {
               resolvedDoi = best.doi ?? resolvedDoi;
               resolvedArxiv = best.arxivID ?? resolvedArxiv;
-              resolvedOpenAccessUrl = best.pdfUrl;
+              resolvedOpenAccessUrl = best.pdfUrl ?? resolvedOpenAccessUrl;
+              const merged = new Set<string>([
+                ...resolvedPdfCandidates,
+                ...(best.pdfCandidates ?? []),
+                ...(best.pdfUrl ? [best.pdfUrl] : []),
+              ]);
+              for (const mh of matchingHits.slice(0, 3)) {
+                if (mh.pdfUrl) merged.add(mh.pdfUrl);
+                for (const c of mh.pdfCandidates ?? []) merged.add(c);
+                if (mh.arxivID && !resolvedArxiv) resolvedArxiv = mh.arxivID;
+              }
+              resolvedPdfCandidates = Array.from(merged);
               if (!existing) {
                 resolvedPub = {
                   ...searchResultToPublication(best),
+                  id: resolvedPub.id,
                   tags: Array.from(new Set(["traced-reference", `cited-by:${publication.citekey}`])),
                   relatedIDs: [publication.id],
+                };
+              } else {
+                resolvedPub = {
+                  ...existing,
+                  doi: existing.doi || best.doi,
+                  arxivID: existing.arxivID || best.arxivID,
+                  venue: existing.venue || best.venue,
+                  abstractText: existing.abstractText || best.abstractText,
                 };
               }
             }
@@ -2040,12 +2082,14 @@ export function PDFStudioReader({
       const linkedPub: Publication = {
         ...resolvedPub,
         doi: resolvedPub.doi || resolvedDoi,
+        arxivID: resolvedPub.arxivID || resolvedArxiv,
         tags: Array.from(new Set([...resolvedPub.tags, "traced-reference", `cited-by:${publication.citekey}`])),
         relatedIDs: Array.from(new Set([...(resolvedPub.relatedIDs ?? []), publication.id])),
       };
 
-      if (!resolvedDoi && !resolvedArxiv && !resolvedOpenAccessUrl) {
+      if (!resolvedDoi && !resolvedArxiv && !resolvedOpenAccessUrl && resolvedPdfCandidates.length === 0) {
         if (!existing && onImportPublication) onImportPublication(linkedPub);
+        else if (existing && onAddAndAttachRefPDF) await onAddAndAttachRefPDF(linkedPub, null);
         setRefTraceStatus(prev => ({
           ...prev,
           [r.id]: {
@@ -2064,6 +2108,7 @@ export function PDFStudioReader({
           doi: resolvedDoi,
           arxivID: resolvedArxiv,
           pdfUrl: resolvedOpenAccessUrl,
+          pdfCandidates: resolvedPdfCandidates,
         });
         if (onAddAndAttachRefPDF) {
           await onAddAndAttachRefPDF(linkedPub, file);
@@ -2082,6 +2127,7 @@ export function PDFStudioReader({
         return "ready";
       } catch {
         if (!existing && onImportPublication) onImportPublication(linkedPub);
+        else if (existing && onAddAndAttachRefPDF) await onAddAndAttachRefPDF(linkedPub, null);
         setRefTraceStatus(prev => ({
           ...prev,
           [r.id]: {
@@ -2093,25 +2139,21 @@ export function PDFStudioReader({
         return "needs_copy";
       }
     },
-    [allPublications, onAddAndAttachRefPDF, onImportPublication, publication.citekey, publication.id]
+    [onAddAndAttachRefPDF, onImportPublication, publication.citekey, publication.id]
   );
 
   const importAllParsedReferences = useCallback(() => {
     if (!onImportPublication || parsedBibRefs.length === 0) return;
-    const existingDois = new Set(allPublications.map(p => p.doi?.toLowerCase()).filter(Boolean));
-    const existingTitles = new Set(allPublications.map(p => p.title.trim().toLowerCase()));
+    const livePubs = allPublicationsRef.current;
     let added = 0;
-    for (const r of parsedBibRefs.slice(0, 60)) {
-      if (r.doi && existingDois.has(r.doi.toLowerCase())) continue;
-      if (existingTitles.has(r.titleGuess.trim().toLowerCase())) continue;
+    for (const r of parsedBibRefs.slice(0, 120)) {
+      if (matchReferenceToPublication(r, livePubs)) continue;
       const base = parsedRefToPublication(r, publication.citekey);
       onImportPublication({
         ...base,
         tags: Array.from(new Set([...base.tags, "traced-reference", `cited-by:${publication.citekey}`])),
         relatedIDs: [publication.id],
       });
-      if (r.doi) existingDois.add(r.doi.toLowerCase());
-      existingTitles.add(r.titleGuess.trim().toLowerCase());
       added++;
     }
     onToast(
@@ -2119,15 +2161,22 @@ export function PDFStudioReader({
         ? `Linked ${added} cited article(s) from this PDF into your library & Knowledge Graph.`
         : "All extracted references are already linked in your library."
     );
-  }, [allPublications, onImportPublication, onToast, parsedBibRefs, publication.citekey, publication.id]);
+  }, [onImportPublication, onToast, parsedBibRefs, publication.citekey, publication.id]);
 
   const traceAllReferencePdfs = useCallback(async () => {
     if (tracingAllRefs || parsedBibRefs.length === 0) return;
-    // Prioritize references with DOI/arXiv first, then resolve title-only citations via OpenAlex (up to 45 per batch)
-    const sorted = [
-      ...parsedBibRefs.filter(r => r.doi || r.arxiv),
-      ...parsedBibRefs.filter(r => !r.doi && !r.arxiv),
-    ].slice(0, 45);
+    const livePubs = allPublicationsRef.current;
+    // Prioritize already-downloaded local library matches first (instant green!), then DOI/arXiv refs, then title-only refs (up to 120)
+    const alreadyLocal: typeof parsedBibRefs = [];
+    const withId: typeof parsedBibRefs = [];
+    const titleOnly: typeof parsedBibRefs = [];
+    for (const r of parsedBibRefs.slice(0, 120)) {
+      const m = matchReferenceToPublication(r, livePubs);
+      if (m?.hasLocalPDF) alreadyLocal.push(r);
+      else if (r.doi || r.arxiv) withId.push(r);
+      else titleOnly.push(r);
+    }
+    const sorted = [...alreadyLocal, ...withId, ...titleOnly];
     setTracingAllRefs(true);
     let checked = 0;
     let ready = 0;
@@ -2146,7 +2195,7 @@ export function PDFStudioReader({
     };
     await Promise.all([worker(), worker(), worker()]);
     setTracingAllRefs(false);
-    onToast(`Resolved ${checked} cited article(s): ${ready} public PDF(s) saved & linked into Citation Graph.`);
+    onToast(`Resolved ${checked} cited article(s): ${ready} PDF(s) saved & live-linked in Citation Graph.`);
   }, [fetchSingleRefPdf, onToast, parsedBibRefs, tracingAllRefs]);
   const detectedHeadings = useMemo(() => autoDetectPdfHeadings(extractedPages), [extractedPages]);
   const docStats = useMemo(
@@ -5398,6 +5447,7 @@ export function PDFStudioReader({
                 tracingAllRefs={tracingAllRefs}
                 traceProgress={traceProgress}
                 allPublications={allPublications}
+                fulltextIndex={fulltextIndex}
                 onTraceAllRefs={() => void traceAllReferencePdfs()}
                 onImportAllRefs={onImportPublication ? importAllParsedReferences : undefined}
                 onFetchSingleRef={r => void fetchSingleRefPdf(r)}

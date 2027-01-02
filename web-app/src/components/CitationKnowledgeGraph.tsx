@@ -21,12 +21,18 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { CitationGraphNode, Publication } from "../engines/types";
-import type { ParsedPdfReference } from "./pdf/pdfReferenceResolver";
+import type { CitationGraphNode, FulltextIndexedPaper, Publication } from "../engines/types";
+import {
+  cleanPdfCitationText,
+  matchReferenceToPublication,
+  normalizeMatchTitle,
+  type ParsedPdfReference,
+} from "./pdf/pdfReferenceResolver";
 import { fetchCitationLineage } from "../services/network";
 import { downloadTextFile } from "../services/storage";
 
 export type KnowledgeNodeKind = "focal" | "pdf_ready" | "cited_ref" | "cited_by" | "library" | "tag";
+export type KnowledgeNodeOrigin = "focal" | "cited_in_pdf" | "cited_by" | "library" | "tag";
 
 export interface KnowledgeGraphNode {
   id: string;
@@ -38,8 +44,10 @@ export interface KnowledgeGraphNode {
   doi?: string;
   arxiv?: string;
   kind: KnowledgeNodeKind;
+  origin: KnowledgeNodeOrigin;
   page?: number;
   refIndex?: number;
+  refId?: string;
   pubId?: string;
   hasLocalPDF?: boolean;
   refObj?: ParsedPdfReference;
@@ -76,6 +84,7 @@ export interface CitationKnowledgeGraphProps {
   tracingAllRefs?: boolean;
   traceProgress?: { checked: number; total: number; ready: number };
   allPublications: Publication[];
+  fulltextIndex?: FulltextIndexedPaper[];
   onTraceAllRefs?: () => void;
   onImportAllRefs?: () => void;
   onFetchSingleRef?: (ref: ParsedPdfReference) => void;
@@ -147,7 +156,7 @@ function getPalette(dark: boolean): GraphPalette {
 function shortNodeLabel(title: string, author?: string, year?: number | string, refIdx?: number): string {
   const prefix = refIdx ? `[${refIdx}] ` : "";
   if (author && year) {
-    const cleanedAuthor = author.replace(/\bet\s+al\.?/gi, "").trim();
+    const cleanedAuthor = cleanPdfCitationText(author).replace(/\bet\s+al\.?/gi, "").trim();
     const firstPart = cleanedAuthor.split(/;/)[0]?.trim() || "";
     let surname = "";
     if (firstPart.includes(",")) {
@@ -165,9 +174,54 @@ function shortNodeLabel(title: string, author?: string, year?: number | string, 
       return `${prefix}${titled} ${year}`;
     }
   }
-  const clean = title.replace(/\s+/g, " ").trim();
+  const clean = cleanPdfCitationText(title);
   const clipped = clean.length > 26 ? `${clean.slice(0, 24)}…` : clean;
   return `${prefix}${clipped}`;
+}
+
+export function filterGraphNodesAndEdges(
+  rawNodes: KnowledgeGraphNode[],
+  rawEdges: KnowledgeGraphEdge[],
+  filterKind: "all" | "cited_ref" | "pdf_ready" | "cited_by" | "library",
+  search: string
+): { visibleNodes: KnowledgeGraphNode[]; visibleEdges: KnowledgeGraphEdge[]; matchedIds: Set<string> } {
+  const q = search.trim().toLowerCase();
+  const keep = new Set<string>();
+  const matched = new Set<string>();
+  for (const n of rawNodes) {
+    const matchesFilter =
+      filterKind === "all" ||
+      n.kind === "focal" ||
+      (filterKind === "pdf_ready" && Boolean(n.hasLocalPDF)) ||
+      (filterKind === "cited_ref" && n.origin === "cited_in_pdf") ||
+      (filterKind === "cited_by" && n.origin === "cited_by") ||
+      (filterKind === "library" && (n.origin === "library" || n.kind === "library" || n.kind === "pdf_ready"));
+    if (matchesFilter) keep.add(n.id);
+    if (
+      q &&
+      (n.title.toLowerCase().includes(q) ||
+        n.authors.toLowerCase().includes(q) ||
+        (n.doi && n.doi.toLowerCase().includes(q)) ||
+        String(n.year ?? "").includes(q))
+    ) {
+      matched.add(n.id);
+      keep.add(n.id);
+    }
+  }
+  const visibleNodes = rawNodes.filter(n => keep.has(n.id));
+  const visibleEdges = rawEdges.filter(e => keep.has(e.source) && keep.has(e.target));
+  return { visibleNodes, visibleEdges, matchedIds: matched };
+}
+
+function fulltextMentionsPublication(corpusLower: string, target: Publication): boolean {
+  if (!corpusLower) return false;
+  const doi = target.doi?.trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
+  if (doi && doi.length >= 8 && corpusLower.includes(doi)) return true;
+  const arxiv = target.arxivID?.trim().toLowerCase().replace(/^arXiv:\s*/i, "").replace(/v\d+$/i, "");
+  if (arxiv && arxiv.length >= 7 && corpusLower.includes(arxiv)) return true;
+  const titleNorm = normalizeMatchTitle(target.title);
+  if (titleNorm.length >= 22 && corpusLower.includes(titleNorm)) return true;
+  return false;
 }
 
 export function buildObsidianMarkdownExport(
@@ -214,6 +268,7 @@ export function CitationKnowledgeGraph({
   tracingAllRefs = false,
   traceProgress = { checked: 0, total: 0, ready: 0 },
   allPublications,
+  fulltextIndex = [],
   onTraceAllRefs,
   onImportAllRefs,
   onFetchSingleRef,
@@ -234,8 +289,8 @@ export function CitationKnowledgeGraph({
   const [filterKind, setFilterKind] = useState<"all" | "cited_ref" | "pdf_ready" | "cited_by" | "library">("all");
   const [showLabels, setShowLabels] = useState(true);
   const [showTags, setShowTags] = useState(mode === "library");
-  const [repulsion, setRepulsion] = useState(2800);
-  const [linkDist, setLinkDist] = useState(135);
+  const [repulsion, setRepulsion] = useState(4200);
+  const [linkDist, setLinkDist] = useState(175);
   const [displayOpen, setDisplayOpen] = useState(false);
 
   const [forwardCitations, setForwardCitations] = useState<CitationGraphNode[]>([]);
@@ -245,6 +300,8 @@ export function CitationKnowledgeGraph({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
+  const recentlyReadyRef = useRef<Map<string, number>>(new Map());
+  const prevReadyIdsRef = useRef<Set<string>>(new Set());
 
   // Camera transform (screen = world * zoom + pan)
   const camRef = useRef({ x: 0, y: 0, zoom: 1 });
@@ -266,6 +323,18 @@ export function CitationKnowledgeGraph({
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => obs.disconnect();
   }, []);
+
+  // Precompute normalized fulltext corpora for all indexed downloaded PDFs (enables instant offline cross-citation discovery!)
+  const indexedCorpusByPubId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of fulltextIndex) {
+      if (!entry.pages || entry.pages.length === 0) continue;
+      // Focus on the full text (especially references at end of PDF); keep normalized lowercase for O(1) substring checks
+      const joined = entry.pages.map(pg => pg.text).join(" ");
+      map.set(entry.pubID, normalizeMatchTitle(joined) + " " + joined.toLowerCase());
+    }
+    return map;
+  }, [fulltextIndex]);
 
   // Build graph nodes & edges from active PDF references OR full library
   const { nodes: rawNodes, edges: rawEdges } = useMemo(() => {
@@ -290,46 +359,49 @@ export function CitationKnowledgeGraph({
         year: focalPublication.year ?? undefined,
         venue: focalPublication.venue,
         doi: focalPublication.doi,
+        arxiv: focalPublication.arxivID,
         kind: "focal",
+        origin: "focal",
         pubId: focalPublication.id,
         hasLocalPDF: focalPublication.hasLocalPDF,
         degree: 0,
       });
 
-      // 1) All extracted PDF references
+      // 1) All extracted PDF references — fuzzy-matched against ALL library publications (DOI, arXiv, normalized/token title, author+year)
       for (const r of parsedRefs) {
         const trace = refTraceStatus[r.id];
-        const matchedPub = allPublications.find(
-          p =>
-            (trace?.pubId && p.id === trace.pubId) ||
-            (r.doi && p.doi?.toLowerCase() === r.doi.toLowerCase()) ||
-            p.title.trim().toLowerCase() === r.titleGuess.trim().toLowerCase()
-        );
+        const matchedPub = matchReferenceToPublication(r, allPublications, trace?.pubId);
         const hasPdf = Boolean(matchedPub?.hasLocalPDF || trace?.state === "ready");
         const nid = matchedPub ? `pub:${matchedPub.id}` : `ref:${r.id}`;
-        if (!nodeMap.has(nid)) {
+        const existingNode = nodeMap.get(nid);
+        if (!existingNode) {
           nodeMap.set(nid, {
             id: nid,
             label: shortNodeLabel(
               matchedPub?.title || r.titleGuess,
-              matchedPub?.authors || r.firstAuthorSurname,
+              matchedPub?.authors || r.authorsGuess || r.firstAuthorSurname,
               matchedPub?.year ?? r.year,
               r.index
             ),
             title: matchedPub?.title || r.titleGuess,
-            authors: matchedPub?.authors || r.firstAuthorSurname || "Extracted from PDF",
+            authors: matchedPub?.authors || r.authorsGuess || r.firstAuthorSurname || "Extracted from PDF",
             year: matchedPub?.year ?? r.year,
             venue: matchedPub?.venue,
             doi: matchedPub?.doi || r.doi,
-            arxiv: r.arxiv,
+            arxiv: matchedPub?.arxivID || r.arxiv,
             kind: hasPdf ? "pdf_ready" : "cited_ref",
+            origin: "cited_in_pdf",
             page: r.page,
             refIndex: r.index,
+            refId: r.id,
             pubId: matchedPub?.id ?? trace?.pubId,
             hasLocalPDF: hasPdf,
             refObj: r,
             degree: 0,
           });
+        } else if (hasPdf && !existingNode.hasLocalPDF) {
+          existingNode.hasLocalPDF = true;
+          existingNode.kind = "pdf_ready";
         }
         addEdge(focalId, nid, "cites");
       }
@@ -337,7 +409,9 @@ export function CitationKnowledgeGraph({
       // 2) OpenAlex extra references (if PDF had no parsed text refs or user fetched OpenAlex lineage)
       for (const oref of openAlexRefs) {
         const matchedPub = allPublications.find(
-          p => (oref.doi && p.doi?.toLowerCase() === oref.doi.toLowerCase()) || p.title.toLowerCase() === oref.title.toLowerCase()
+          p =>
+            (oref.doi && p.doi?.toLowerCase() === oref.doi.toLowerCase()) ||
+            normalizeMatchTitle(p.title) === normalizeMatchTitle(oref.title)
         );
         const nid = matchedPub ? `pub:${matchedPub.id}` : `oaref:${oref.id}`;
         if (!nodeMap.has(nid)) {
@@ -350,6 +424,7 @@ export function CitationKnowledgeGraph({
             venue: oref.venue,
             doi: oref.doi,
             kind: matchedPub?.hasLocalPDF ? "pdf_ready" : "cited_ref",
+            origin: "cited_in_pdf",
             pubId: matchedPub?.id,
             hasLocalPDF: matchedPub?.hasLocalPDF,
             openAlexNode: oref,
@@ -359,10 +434,12 @@ export function CitationKnowledgeGraph({
         addEdge(focalId, nid, "cites");
       }
 
-      // 3) Forward citations ("Cited By")
+      // 3) Forward citations ("Cited By" from OpenAlex)
       for (const fc of forwardCitations) {
         const matchedPub = allPublications.find(
-          p => (fc.doi && p.doi?.toLowerCase() === fc.doi.toLowerCase()) || p.title.toLowerCase() === fc.title.toLowerCase()
+          p =>
+            (fc.doi && p.doi?.toLowerCase() === fc.doi.toLowerCase()) ||
+            normalizeMatchTitle(p.title) === normalizeMatchTitle(fc.title)
         );
         const nid = matchedPub ? `pub:${matchedPub.id}` : `fwd:${fc.id}`;
         if (!nodeMap.has(nid)) {
@@ -375,6 +452,7 @@ export function CitationKnowledgeGraph({
             venue: fc.venue,
             doi: fc.doi,
             kind: matchedPub?.hasLocalPDF ? "pdf_ready" : "cited_by",
+            origin: "cited_by",
             pubId: matchedPub?.id,
             hasLocalPDF: matchedPub?.hasLocalPDF,
             openAlexNode: fc,
@@ -384,18 +462,80 @@ export function CitationKnowledgeGraph({
         addEdge(nid, focalId, "cited_by");
       }
 
-      // 4) Connect inter-library links among nodes already in library
-      const pubIdsInGraph = new Set(Array.from(nodeMap.values()).map(n => n.pubId).filter(Boolean));
+      // 4) Automatically pull in ALL already-downloaded library articles that cite OR are linked to this focal paper!
+      const focalCitekeyLower = focalPublication.citekey?.toLowerCase();
       for (const pub of allPublications) {
-        if (!pubIdsInGraph.has(pub.id)) continue;
+        if (pub.id === focalPublication.id) continue;
+        const pid = `pub:${pub.id}`;
+        const citedByFocalTag = Boolean(
+          focalCitekeyLower && pub.tags.some(t => t.toLowerCase() === `cited-by:${focalCitekeyLower}`)
+        );
+        const focalCitedByPubTag = Boolean(
+          pub.citekey && focalPublication.tags.some(t => t.toLowerCase() === `cited-by:${pub.citekey.toLowerCase()}`)
+        );
+        const relatedToFocal =
+          (pub.relatedIDs ?? []).includes(focalPublication.id) ||
+          (focalPublication.relatedIDs ?? []).includes(pub.id);
+        const corpus = indexedCorpusByPubId.get(pub.id);
+        const fulltextCitesFocal = Boolean(corpus && fulltextMentionsPublication(corpus, focalPublication));
+
+        if (citedByFocalTag || focalCitedByPubTag || relatedToFocal || fulltextCitesFocal) {
+          if (!nodeMap.has(pid)) {
+            nodeMap.set(pid, {
+              id: pid,
+              label: shortNodeLabel(pub.title, pub.authors, pub.year ?? undefined),
+              title: pub.title,
+              authors: pub.authors,
+              year: pub.year ?? undefined,
+              venue: pub.venue,
+              doi: pub.doi,
+              arxiv: pub.arxivID,
+              kind: pub.hasLocalPDF ? "pdf_ready" : fulltextCitesFocal || focalCitedByPubTag ? "cited_by" : "cited_ref",
+              origin: fulltextCitesFocal || focalCitedByPubTag ? "cited_by" : "cited_in_pdf",
+              pubId: pub.id,
+              hasLocalPDF: pub.hasLocalPDF,
+              degree: 0,
+            });
+          }
+          if (fulltextCitesFocal || focalCitedByPubTag) {
+            addEdge(pid, focalId, "cited_by");
+          } else {
+            addEdge(focalId, pid, citedByFocalTag ? "cites" : "related");
+          }
+        }
+      }
+
+      // 5) Connect inter-library & fulltext cross-citation edges among ALL nodes in this graph!
+      const pubsInGraph = allPublications.filter(p => nodeMap.has(`pub:${p.id}`));
+      const byCitekey = new Map<string, Publication>();
+      for (const p of pubsInGraph) {
+        if (p.citekey) byCitekey.set(p.citekey.toLowerCase(), p);
+      }
+      for (const pub of pubsInGraph) {
+        const pid = `pub:${pub.id}`;
         for (const rel of pub.relatedIDs ?? []) {
-          if (pubIdsInGraph.has(rel)) {
-            addEdge(`pub:${pub.id}`, `pub:${rel}`, "related");
+          if (nodeMap.has(`pub:${rel}`)) {
+            addEdge(pid, `pub:${rel}`, "related");
+          }
+        }
+        for (const t of pub.tags) {
+          if (t.toLowerCase().startsWith("cited-by:")) {
+            const parent = byCitekey.get(t.slice("cited-by:".length).trim().toLowerCase());
+            if (parent) addEdge(`pub:${parent.id}`, pid, "cites");
+          }
+        }
+        const corpus = indexedCorpusByPubId.get(pub.id);
+        if (corpus) {
+          for (const target of pubsInGraph) {
+            if (target.id === pub.id) continue;
+            if (fulltextMentionsPublication(corpus, target)) {
+              addEdge(pid, `pub:${target.id}`, "cites");
+            }
           }
         }
       }
     } else {
-      // Full Library Obsidian Knowledge Graph
+      // Full Library Obsidian Knowledge Graph (all library articles + downloaded PDFs + cross-citations!)
       const byCitekey = new Map<string, Publication>();
       for (const p of allPublications) {
         if (p.citekey) byCitekey.set(p.citekey.toLowerCase(), p);
@@ -409,7 +549,9 @@ export function CitationKnowledgeGraph({
           year: p.year ?? undefined,
           venue: p.venue,
           doi: p.doi,
+          arxiv: p.arxivID,
           kind: isFocal ? "focal" : p.hasLocalPDF ? "pdf_ready" : "library",
+          origin: isFocal ? "focal" : "library",
           pubId: p.id,
           hasLocalPDF: p.hasLocalPDF,
           degree: 0,
@@ -422,13 +564,23 @@ export function CitationKnowledgeGraph({
         for (const rid of p.relatedIDs ?? []) {
           if (nodeMap.has(`pub:${rid}`)) addEdge(pid, `pub:${rid}`, "related");
         }
+        // Cross-citations from indexed downloaded PDF fulltext!
+        const corpus = indexedCorpusByPubId.get(p.id);
+        if (corpus) {
+          for (const target of allPublications) {
+            if (target.id === p.id) continue;
+            if (fulltextMentionsPublication(corpus, target)) {
+              addEdge(pid, `pub:${target.id}`, "cites");
+            }
+          }
+        }
         // cited-by:<citekey> tags written when tracing PDFs!
         for (const t of p.tags) {
           if (t.toLowerCase().startsWith("cited-by:")) {
             const parentKey = t.slice("cited-by:".length).trim().toLowerCase();
             const parent = byCitekey.get(parentKey);
             if (parent) addEdge(`pub:${parent.id}`, pid, "cites");
-          } else if (showTags && t.trim() && !t.startsWith("traced-") && t !== "citation-lineage") {
+          } else if (showTags && t.trim() && !t.startsWith("traced-") && t !== "citation-lineage" && t !== "extracted-ref") {
             const tid = `tag:${t.toLowerCase()}`;
             if (!nodeMap.has(tid)) {
               nodeMap.set(tid, {
@@ -437,6 +589,7 @@ export function CitationKnowledgeGraph({
                 title: `Topic Tag: #${t}`,
                 authors: "Shared library tag",
                 kind: "tag",
+                origin: "tag",
                 degree: 0,
               });
             }
@@ -451,7 +604,7 @@ export function CitationKnowledgeGraph({
         for (const p of allPublications) {
           for (const t of p.tags) {
             const clean = t.trim().toLowerCase();
-            if (!clean || clean.startsWith("cited-by:") || clean === "traced-reference" || clean === "citation-lineage") continue;
+            if (!clean || clean.startsWith("cited-by:") || clean === "traced-reference" || clean === "citation-lineage" || clean === "extracted-ref") continue;
             const list = byTag.get(clean) ?? [];
             list.push(`pub:${p.id}`);
             byTag.set(clean, list);
@@ -478,48 +631,45 @@ export function CitationKnowledgeGraph({
     }
 
     return { nodes: Array.from(nodeMap.values()), edges };
-  }, [allPublications, focalPublication, forwardCitations, mode, openAlexRefs, parsedRefs, refTraceStatus, showTags]);
+  }, [allPublications, focalPublication, forwardCitations, indexedCorpusByPubId, mode, openAlexRefs, parsedRefs, refTraceStatus, showTags]);
 
-  // Filter nodes by chip & search
-  const { visibleNodes, visibleEdges, matchedIds } = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const keep = new Set<string>();
-    const matched = new Set<string>();
+  // Filter nodes by chip & search (preserves downloaded green PDF Ready nodes inside Cited in PDF / Cited By!)
+  const { visibleNodes, visibleEdges, matchedIds } = useMemo(
+    () => filterGraphNodesAndEdges(rawNodes, rawEdges, filterKind, search),
+    [filterKind, rawEdges, rawNodes, search]
+  );
+
+  // Track newly-downloaded PDFs so the canvas pulses them green live as downloads complete
+  useEffect(() => {
+    const now = performance.now();
+    const nextReady = new Set<string>();
     for (const n of rawNodes) {
-      const matchesFilter =
-        filterKind === "all" ||
-        n.kind === "focal" ||
-        (filterKind === "pdf_ready" && Boolean(n.hasLocalPDF)) ||
-        n.kind === filterKind;
-      if (matchesFilter) keep.add(n.id);
-      if (
-        q &&
-        (n.title.toLowerCase().includes(q) ||
-          n.authors.toLowerCase().includes(q) ||
-          (n.doi && n.doi.toLowerCase().includes(q)) ||
-          String(n.year ?? "").includes(q))
-      ) {
-        matched.add(n.id);
-        keep.add(n.id);
+      if (n.kind !== "focal" && n.hasLocalPDF) {
+        nextReady.add(n.id);
+        if (!prevReadyIdsRef.current.has(n.id)) {
+          recentlyReadyRef.current.set(n.id, now);
+        }
       }
     }
-    const vNodes = rawNodes.filter(n => keep.has(n.id));
-    const vEdges = rawEdges.filter(e => keep.has(e.source) && keep.has(e.target));
-    return { visibleNodes: vNodes, visibleEdges: vEdges, matchedIds: matched };
-  }, [filterKind, rawEdges, rawNodes, search]);
+    prevReadyIdsRef.current = nextReady;
+  }, [rawNodes]);
 
-  // Preserve positions across updates while placing new nodes radially around center
+  // Preserve positions across updates (including seamless ref:<id> -> pub:<pubId> upgrades!)
   useEffect(() => {
     const prevById = new Map(simNodesRef.current.map(n => [n.id, n]));
+    const prevByRefId = new Map<string, SimNode>();
+    for (const n of simNodesRef.current) {
+      if (n.refId) prevByRefId.set(n.refId, n);
+    }
     const count = Math.max(1, visibleNodes.length);
     const nextNodes: SimNode[] = visibleNodes.map((n, idx) => {
-      const existing = prevById.get(n.id);
+      const existing = prevById.get(n.id) ?? (n.refId ? prevByRefId.get(n.refId) : undefined);
       const baseRadius =
         n.kind === "focal"
           ? 14
           : n.kind === "tag"
             ? 6.5
-            : Math.min(11, 5.5 + Math.log2(Math.max(1, n.degree + 1)) * 1.8);
+            : Math.min(11.5, (n.hasLocalPDF ? 6.8 : 5.5) + Math.log2(Math.max(1, n.degree + 1)) * 1.8);
       if (existing) {
         return { ...existing, ...n, radius: baseRadius };
       }
@@ -527,7 +677,7 @@ export function CitationKnowledgeGraph({
         return { ...n, x: 0, y: 0, vx: 0, vy: 0, radius: baseRadius, pinned: mode === "pdf" };
       }
       const angle = (idx / count) * Math.PI * 2;
-      const ring = n.kind === "cited_by" ? 230 : 140 + (idx % 3) * 45;
+      const ring = n.origin === "cited_by" ? 260 : 170 + (idx % 3) * 58;
       return {
         ...n,
         x: Math.cos(angle) * ring,
@@ -539,7 +689,7 @@ export function CitationKnowledgeGraph({
     });
     simNodesRef.current = nextNodes;
     simEdgesRef.current = visibleEdges;
-    alphaRef.current = Math.max(alphaRef.current, 0.7);
+    alphaRef.current = Math.max(alphaRef.current, 0.55);
   }, [mode, visibleEdges, visibleNodes]);
 
   // Reset camera cleanly on mode / focal switch
@@ -740,8 +890,9 @@ export function CitationKnowledgeGraph({
             ctx.restore();
           }
 
-          // Draw nodes
+          // Draw nodes (circles + live pulse rings for freshly downloaded PDFs)
           const hasSearch = search.trim().length > 0;
+          const nowMs = performance.now();
           for (const n of nodes) {
             const isFocused = focusId === n.id;
             const isNeighbor = !focusId || neighbors.has(n.id);
@@ -752,12 +903,30 @@ export function CitationKnowledgeGraph({
             ctx.save();
             ctx.globalAlpha = dimmed ? 0.18 : 1;
 
-            // Subtle outer glow halo for focal, selected, or search-matched nodes
-            if (n.kind === "focal" || isFocused || isSearchHit) {
+            // Live green pulse ring when a PDF just finished downloading into IndexedDB!
+            const readySince = recentlyReadyRef.current.get(n.id);
+            if (readySince !== undefined) {
+              const elapsed = nowMs - readySince;
+              if (elapsed < 2400) {
+                const t = elapsed / 2400;
+                ctx.beginPath();
+                ctx.arc(n.x, n.y, n.radius + 4 + t * 18, 0, Math.PI * 2);
+                ctx.strokeStyle = palette.pdf_ready;
+                ctx.lineWidth = Math.max(0.8, (2.4 * (1 - t)) / cam.zoom);
+                ctx.globalAlpha = (1 - t) * 0.75;
+                ctx.stroke();
+                ctx.globalAlpha = dimmed ? 0.18 : 1;
+              } else {
+                recentlyReadyRef.current.delete(n.id);
+              }
+            }
+
+            // Subtle outer glow halo for focal, PDF Ready, selected, or search-matched nodes
+            if (n.kind === "focal" || n.kind === "pdf_ready" || isFocused || isSearchHit) {
               ctx.beginPath();
-              ctx.arc(n.x, n.y, n.radius + 4.5, 0, Math.PI * 2);
+              ctx.arc(n.x, n.y, n.radius + (n.kind === "pdf_ready" ? 3.2 : 4.5), 0, Math.PI * 2);
               ctx.fillStyle = fill;
-              ctx.globalAlpha = dimmed ? 0.08 : 0.22;
+              ctx.globalAlpha = dimmed ? 0.08 : n.kind === "pdf_ready" ? 0.18 : 0.22;
               ctx.fill();
               ctx.globalAlpha = dimmed ? 0.18 : 1;
             }
@@ -772,21 +941,75 @@ export function CitationKnowledgeGraph({
               ctx.strokeStyle = palette.ring;
               ctx.stroke();
             }
+            ctx.restore();
+          }
 
-            // Labels (Obsidian fade-by-zoom & spotlight)
+          // 2D Bounding-Box Decluttered Labels (priority: focused/search > focal > PDF Ready green > high degree)
+          const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+          const labelOrder = [...nodes].sort((a, b) => {
+            const rank = (n: SimNode) =>
+              focusId === n.id
+                ? 500
+                : hasSearch && matchedIds.has(n.id)
+                  ? 400
+                  : n.kind === "focal"
+                    ? 350
+                    : n.hasLocalPDF
+                      ? 250 + n.degree
+                      : n.degree;
+            return rank(b) - rank(a);
+          });
+
+          for (const n of labelOrder) {
+            const isFocused = focusId === n.id;
+            const isNeighbor = !focusId || neighbors.has(n.id);
+            const isSearchHit = hasSearch && matchedIds.has(n.id);
+            const dimmed = (Boolean(focusId) && !isNeighbor) || (hasSearch && !isSearchHit && !isFocused);
+            const mustShow = isFocused || isSearchHit || n.kind === "focal";
             const shouldDrawLabel =
-              isFocused ||
-              isSearchHit ||
-              n.kind === "focal" ||
-              (showLabels && (cam.zoom >= 0.72 || nodes.length <= 28 || (Boolean(focusId) && isNeighbor)));
-            if (shouldDrawLabel) {
-              const fontSize = Math.max(9.5, Math.min(12.5, 11 / Math.sqrt(cam.zoom)));
-              ctx.font = `${n.kind === "focal" || isFocused ? "600" : "500"} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-              ctx.textAlign = "center";
-              ctx.textBaseline = "top";
-              ctx.fillStyle = dimmed ? palette.labelMuted : palette.label;
-              ctx.fillText(n.label, n.x, n.y + n.radius + 4);
+              mustShow ||
+              (showLabels && (cam.zoom >= 0.65 || nodes.length <= 36 || (Boolean(focusId) && isNeighbor) || Boolean(n.hasLocalPDF)));
+            if (!shouldDrawLabel) continue;
+
+            const fontSize = Math.max(9.5, Math.min(12.5, 11 / Math.sqrt(cam.zoom)));
+            ctx.font = `${n.kind === "focal" || isFocused || n.hasLocalPDF ? "600" : "500"} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+            const textW = ctx.measureText(n.label).width;
+            const padX = 4 / cam.zoom;
+            const padY = 2 / cam.zoom;
+            const boxH = fontSize + padY * 2;
+            const cx = n.x;
+            const topY = n.y + n.radius + 3.5;
+            const box = {
+              x1: cx - textW / 2 - padX,
+              y1: topY - padY,
+              x2: cx + textW / 2 + padX,
+              y2: topY + boxH,
+            };
+
+            // Skip colliding lower-priority labels unless focused/focal/search-hit
+            if (!mustShow) {
+              const overlaps = placedBoxes.some(
+                b => box.x1 < b.x2 && box.x2 > b.x1 && box.y1 < b.y2 && box.y2 > b.y1
+              );
+              if (overlaps) continue;
             }
+            placedBoxes.push(box);
+
+            ctx.save();
+            ctx.globalAlpha = dimmed ? 0.25 : 1;
+            // Subtle pill backdrop for crisp legibility over graph edges
+            if (mustShow || n.hasLocalPDF) {
+              ctx.fillStyle = isDark ? "rgba(22, 22, 22, 0.86)" : "rgba(250, 250, 250, 0.90)";
+              ctx.fillRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
+            }
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.fillStyle = dimmed
+              ? palette.labelMuted
+              : n.hasLocalPDF && n.kind !== "focal"
+                ? palette.pdf_ready
+                : palette.label;
+            ctx.fillText(n.label, cx, topY);
             ctx.restore();
           }
 
@@ -905,6 +1128,14 @@ export function CitationKnowledgeGraph({
 
   const pdfReadyCount = useMemo(
     () => rawNodes.filter(n => n.kind !== "focal" && n.hasLocalPDF).length,
+    [rawNodes]
+  );
+  const citedInPdfCount = useMemo(
+    () => rawNodes.filter(n => n.origin === "cited_in_pdf").length,
+    [rawNodes]
+  );
+  const citedByCount = useMemo(
+    () => rawNodes.filter(n => n.origin === "cited_by").length,
     [rawNodes]
   );
 
@@ -1039,9 +1270,14 @@ export function CitationKnowledgeGraph({
           </div>
           {(
             [
-              ["all", "All"],
-              ...(mode === "pdf" ? [["cited_ref", "Cited in PDF"], ["cited_by", "Cited By"]] : [["library", "Library"]]),
-              ["pdf_ready", "PDF Ready"],
+              ["all", `All (${rawNodes.length})`],
+              ...(mode === "pdf"
+                ? [
+                    ["cited_ref", `Cited in PDF (${citedInPdfCount})`],
+                    ["cited_by", `Cited By (${citedByCount})`],
+                  ]
+                : [["library", `Library (${rawNodes.filter(n => n.origin === "library" || n.kind === "focal").length})`]]),
+              ["pdf_ready", `PDF Ready (${pdfReadyCount})`],
             ] as Array<[typeof filterKind, string]>
           ).map(([k, lbl]) => (
             <button

@@ -55,6 +55,7 @@ import {
 } from "../engines/legacyParity";
 import type { AIStagedContextItem } from "../services/network";
 import { deletePdfFulltext, downloadTextFile, loadPDFBlob, savePDFBlob, savePdfFulltext } from "../services/storage";
+import { normalizeMatchTitle } from "./pdf/pdfReferenceResolver";
 import { PDFStudioReader } from "./PDFStudioReader";
 
 const BYOKScientificAIPanel = lazy(() =>
@@ -163,6 +164,26 @@ export function LibraryWorkspace({
   const [newTagInput, setNewTagInput] = useState("");
   const [bulkTagInput, setBulkTagInput] = useState("");
   const justAttachedRef = useRef<{ id: string; blob: Blob } | null>(null);
+  const publicationsRef = useRef(publications);
+  publicationsRef.current = publications;
+
+  // Lightweight background PDF.js full-text indexer for freshly downloaded cited PDFs (enables instant graph cross-linking!)
+  const indexDownloadedPdfInBackground = async (pubID: string, file: File) => {
+    try {
+      const { extractPdfPagesFromBlob } = await import("./pdf/pdfBackgroundIndex");
+      const pages = await extractPdfPagesFromBlob(file, 60);
+      if (pages.length > 0) {
+        await savePdfFulltext(pubID, pages).catch(() => {});
+        onFulltextIndexed?.({
+          pubID,
+          updatedAt: new Date().toISOString(),
+          pages,
+        });
+      }
+    } catch {
+      // Non-fatal background indexing error
+    }
+  };
 
   const handleLibraryFileDrop = async (files: FileList | null) => {
     setDragImportOver(false);
@@ -1703,6 +1724,7 @@ export function LibraryWorkspace({
                 <PDFStudioReader
                   publication={selected}
                   allPublications={publications}
+                  fulltextIndex={fulltextIndex}
                   pdfBlob={pdfBlob}
                   highlights={selectedHighlights}
                   jumpToPage={jumpToPage}
@@ -1750,19 +1772,47 @@ export function LibraryWorkspace({
                   }}
                   onFindPapersForSelection={onFindPapersForSelection}
                   onAddAndAttachRefPDF={async (pub, pdfFile) => {
-                    let target = pub;
+                    const livePubs = publicationsRef.current;
+                    const pubDoi = pub.doi?.trim().toLowerCase();
+                    const pubArxiv = pub.arxivID?.trim().toLowerCase().replace(/v\d+$/i, "");
+                    const pubTitleNorm = normalizeMatchTitle(pub.title);
+                    const matched = livePubs.find(
+                      p =>
+                        p.id === pub.id ||
+                        (pubDoi && p.doi?.trim().toLowerCase() === pubDoi) ||
+                        (pubArxiv && p.arxivID?.trim().toLowerCase().replace(/v\d+$/i, "") === pubArxiv) ||
+                        (pubTitleNorm.length >= 12 && normalizeMatchTitle(p.title) === pubTitleNorm)
+                    );
+                    const targetId = matched ? matched.id : pub.id;
+                    let target: Publication = matched
+                      ? {
+                          ...matched,
+                          title: matched.title || pub.title,
+                          authors: matched.authors && !/et\s+al\.?$/i.test(matched.authors) ? matched.authors : pub.authors || matched.authors,
+                          year: matched.year ?? pub.year,
+                          venue: matched.venue || pub.venue,
+                          doi: matched.doi || pub.doi,
+                          arxivID: matched.arxivID || pub.arxivID,
+                          abstractText: matched.abstractText || pub.abstractText,
+                          tags: Array.from(new Set([...matched.tags, ...pub.tags])),
+                          relatedIDs: Array.from(new Set([...(matched.relatedIDs ?? []), ...(pub.relatedIDs ?? [])])),
+                        }
+                      : pub;
+
                     if (pdfFile) {
                       try {
-                        await savePDFBlob(pub.id, pdfFile);
-                        target = { ...pub, hasLocalPDF: true, localPDFName: pdfFile.name };
+                        await savePDFBlob(targetId, pdfFile);
+                        target = { ...target, id: targetId, hasLocalPDF: true, localPDFName: pdfFile.name };
                       } catch (err) {
                         onToast(`Could not store reference PDF locally: ${err instanceof Error ? err.message : String(err)}`);
                         return;
                       }
                     }
-                    const exists = publications.some(p => p.id === target.id);
-                    if (exists) onUpdatePub(target);
+                    if (matched) onUpdatePub(target);
                     else onAddPub(target, false);
+                    if (pdfFile) {
+                      void indexDownloadedPdfInBackground(target.id, pdfFile);
+                    }
                   }}
                   aiChatNode={aiChatNode}
                   paperInspectorNode={inspectorBody}

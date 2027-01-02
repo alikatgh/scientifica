@@ -114,8 +114,10 @@ import {
   deletePDFBlob,
   deletePdfFulltext,
   loadAllPdfFulltext,
+  loadPDFBlob,
   loadWorkspaceStrict,
   savePDFBlob,
+  savePdfFulltext,
   saveWorkspace,
   STARTER_PUBLICATIONS,
 } from "./services/storage";
@@ -235,8 +237,35 @@ export default function App() {
       setCollections(snap.collections ?? []);
       setHighlights(snap.highlights ?? []);
       setSavedSearches(snap.savedSearches ?? []);
-      loadAllPdfFulltext().then(ft => {
-        if (!cancelled) setFulltextIndex(ft);
+      loadAllPdfFulltext().then(async ft => {
+        if (cancelled) return;
+        setFulltextIndex(ft);
+        // Quietly index any already-downloaded local PDFs that aren't in fulltextIndex yet
+        // so cross-citations between ALL downloaded articles automatically appear in the Knowledge Graph.
+        const indexedIds = new Set(ft.map(entry => entry.pubID));
+        const unindexed = repairedSnapPubs.filter(p => p.hasLocalPDF && !indexedIds.has(p.id)).slice(0, 40);
+        if (unindexed.length === 0) return;
+        try {
+          const { extractPdfPagesFromBlob } = await import("./components/pdf/pdfBackgroundIndex");
+          for (const pub of unindexed) {
+            if (cancelled) return;
+            await new Promise<void>(r => setTimeout(r, 80));
+            if (cancelled) return;
+            const blob = await loadPDFBlob(pub.id).catch(() => null);
+            if (!blob || cancelled) continue;
+            const pages = await extractPdfPagesFromBlob(blob, 45).catch(() => []);
+            if (pages.length === 0 || cancelled) continue;
+            await savePdfFulltext(pub.id, pages).catch(() => {});
+            const entry: FulltextIndexedPaper = {
+              pubID: pub.id,
+              updatedAt: new Date().toISOString(),
+              pages,
+            };
+            setFulltextIndex(prev => [entry, ...prev.filter(x => x.pubID !== pub.id)]);
+          }
+        } catch {
+          // Non-fatal background indexing error
+        }
       });
       setScreeningRecords(snap.screeningRecords);
       setLabEntries(snap.labEntries);
@@ -2136,6 +2165,7 @@ export default function App() {
               mode="library"
               focalPublication={publications.find(p => p.id === selectedPubID)}
               allPublications={publications}
+              fulltextIndex={fulltextIndex}
               onOpenPublicationPDF={pubId => {
                 setSelectedPubID(pubId);
                 setActiveSciFileID(null);

@@ -13,8 +13,13 @@ import {
 } from "../services/sync";
 import { detectScannedPages } from "../components/pdf/pdfOcrEngine";
 import { parseWebShareTargetParams } from "../services/platformApis";
-import { buildObsidianMarkdownExport } from "../components/CitationKnowledgeGraph";
-import { parseBibliographyFromPages, repairAuthorTitledPublications } from "../components/pdf/pdfReferenceResolver";
+import { buildObsidianMarkdownExport, filterGraphNodesAndEdges } from "../components/CitationKnowledgeGraph";
+import {
+  cleanPdfCitationText,
+  matchReferenceToPublication,
+  parseBibliographyFromPages,
+  repairAuthorTitledPublications,
+} from "../components/pdf/pdfReferenceResolver";
 
 function makeSnap(pubs: Array<{ id: string; title: string; doi?: string; tags?: string[]; updatedAt?: string }>, deletedPubs: Record<string, string> = {}): SyncWorkspaceSnapshotV1 {
   return {
@@ -148,6 +153,7 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
           authors: "Vaswani et al.",
           year: 2017,
           kind: "focal",
+          origin: "focal",
           hasLocalPDF: true,
           degree: 1,
         },
@@ -159,6 +165,7 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
           year: "1993",
           doi: "10.3115/1075671.1075742",
           kind: "cited_ref",
+          origin: "cited_in_pdf",
           degree: 1,
         },
       ],
@@ -293,5 +300,132 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
     expect(updated[0]!.title).toBe("A deep reinforced model for abstractive summarization");
     expect(updated[0]!.authors).toContain("Romain Paulus");
     expect(updated[0]!.citekey).toBe("paulus2017");
+  });
+
+  it("keeps downloaded PDF Ready nodes visible under Cited in PDF filter and fuzzy-matches downloaded library articles", () => {
+    // 1) Initial-author & TeX accent cleanup ("M. Schuster and K. K. Paliwal", "Gr¨ unwald")
+    expect(cleanPdfCitationText("P. D. Gr¨ unwald")).toBe("P. D. Grünwald");
+    const refs = parseBibliographyFromPages([
+      {
+        page: 12,
+        text: [
+          "References",
+          "[13] P. D. Gr¨ unwald. The Minimum Description Length Principle. MIT Press, 2007.",
+          "[27] Ilya Sutskever, James Martens, and Geoffrey Hinton. Generating text with recurrent neural networks. In ICML, 2011.",
+          "[28] M. Schuster and K. K. Paliwal. Bidirectional recurrent neural networks. IEEE Transactions on Signal Processing, 45(11):2673-2681, 1997.",
+        ].join("\n"),
+      },
+    ]);
+    expect(refs.length).toBe(3);
+    expect(refs[0]!.firstAuthorSurname).toBe("grünwald");
+    expect(refs[0]!.titleGuess).toContain("Minimum Description Length Principle");
+    expect(refs[1]!.firstAuthorSurname).toBe("sutskever");
+    expect(refs[1]!.titleGuess).toContain("Generating text with recurrent neural networks");
+    expect(refs[2]!.firstAuthorSurname).toBe("schuster");
+    expect(refs[2]!.titleGuess).toContain("Bidirectional recurrent neural networks");
+
+    // 2) Fuzzy match against already-downloaded library articles (case/diacritic/prefix/arXiv tolerant)
+    const library = [
+      {
+        id: "lib-grunwald",
+        title: "The Minimum Description Length Principle (Adaptive Computation and Machine Learning)",
+        authors: "Peter D. Grunwald",
+        year: 2007,
+        venue: "MIT Press",
+        citekey: "grunwald2007",
+        abstractText: "",
+        tags: [],
+        isFavorite: false,
+        inReadingQueue: false,
+        integrityStatus: "verified" as const,
+        evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+        hasLocalPDF: true,
+        notes: "",
+        createdAt: "2027-01-02T00:00:00Z",
+      },
+      {
+        id: "lib-alex",
+        title: "Generating sequences with recurrent neural networks",
+        authors: "Alex et al.",
+        year: 2013,
+        venue: "arXiv",
+        citekey: "alex2013",
+        abstractText: "",
+        tags: [],
+        isFavorite: false,
+        inReadingQueue: false,
+        integrityStatus: "verified" as const,
+        evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+        hasLocalPDF: true,
+        notes: "Extracted from gehring2017 p. 10:\nAlex Graves. Generating sequences with recurrent neural networks. arXiv preprint arXiv:1308.0850, 2013.",
+        createdAt: "2027-01-02T00:00:00Z",
+      },
+    ];
+    expect(matchReferenceToPublication(refs[0]!, library)?.id).toBe("lib-grunwald");
+
+    // Repair first-name-only author stub ("Alex et al." -> "Alex Graves", citekey "graves2013")
+    const repaired = repairAuthorTitledPublications(library);
+    expect(repaired.repairedCount).toBe(1);
+    expect(repaired.updated[1]!.authors).toBe("Alex Graves");
+    expect(repaired.updated[1]!.citekey).toBe("graves2013");
+
+    // 3) Cited in PDF filter MUST keep BOTH green pdf_ready AND blue cited_ref nodes!
+    const filtered = filterGraphNodesAndEdges(
+      [
+        {
+          id: "pub:focal",
+          label: "Graves 2013",
+          title: "Generating sequences with recurrent neural networks",
+          authors: "Alex Graves",
+          year: 2013,
+          kind: "focal",
+          origin: "focal",
+          hasLocalPDF: true,
+          degree: 2,
+        },
+        {
+          id: "pub:lib-grunwald",
+          label: "[13] Grünwald 2007",
+          title: "The Minimum Description Length Principle",
+          authors: "Peter D. Grunwald",
+          year: 2007,
+          kind: "pdf_ready",
+          origin: "cited_in_pdf",
+          hasLocalPDF: true,
+          degree: 1,
+        },
+        {
+          id: "ref:num-28",
+          label: "[28] Schuster 1997",
+          title: "Bidirectional recurrent neural networks",
+          authors: "M. Schuster",
+          year: "1997",
+          kind: "cited_ref",
+          origin: "cited_in_pdf",
+          hasLocalPDF: false,
+          degree: 1,
+        },
+        {
+          id: "fwd:1",
+          label: "Vaswani 2017",
+          title: "Attention Is All You Need",
+          authors: "Ashish Vaswani",
+          year: 2017,
+          kind: "cited_by",
+          origin: "cited_by",
+          hasLocalPDF: false,
+          degree: 1,
+        },
+      ],
+      [
+        { source: "pub:focal", target: "pub:lib-grunwald", kind: "cites" },
+        { source: "pub:focal", target: "ref:num-28", kind: "cites" },
+        { source: "fwd:1", target: "pub:focal", kind: "cited_by" },
+      ],
+      "cited_ref",
+      ""
+    );
+    expect(filtered.visibleNodes.map(n => n.id)).toEqual(["pub:focal", "pub:lib-grunwald", "ref:num-28"]);
+    expect(filtered.visibleEdges.length).toBe(2);
   });
 });

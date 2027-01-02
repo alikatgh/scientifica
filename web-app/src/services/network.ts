@@ -905,6 +905,7 @@ export interface LiteratureSearchResult {
   isOpenAccess: boolean;
   isRetracted: boolean;
   pdfUrl?: string;
+  pdfCandidates?: string[];
   landingUrl?: string;
   sources: Array<"OpenAlex" | "arXiv" | "Europe PMC">;
 }
@@ -1055,12 +1056,22 @@ async function searchOpenAlex(
       );
       const pmcidRaw = w.ids?.pmcid?.replace(/^https?:\/\/.*\/(PMC\d+)\/?$/i, "$1");
       const pmcid = pmcidRaw && /^PMC\d+$/i.test(pmcidRaw) ? pmcidRaw.toUpperCase() : undefined;
-      const pdfUrl =
-        w.best_oa_location?.pdf_url ||
-        w.primary_location?.pdf_url ||
-        (w.locations ?? []).find(l => l.pdf_url)?.pdf_url ||
-        (arxivID ? `https://arxiv.org/pdf/${encodeArxivPath(arxivID)}.pdf` : undefined) ||
-        (pmcid ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmcid}&blobtype=pdf` : undefined);
+      const candidateSet: string[] = [];
+      const addCand = (u?: string | null) => {
+        if (!u) return;
+        const trimmed = u.trim();
+        if (trimmed.startsWith("https://") && !candidateSet.includes(trimmed)) {
+          candidateSet.push(trimmed);
+        }
+      };
+      if (arxivID) addCand(`https://arxiv.org/pdf/${encodeArxivPath(arxivID)}.pdf`);
+      if (pmcid) addCand(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmcid}&blobtype=pdf`);
+      addCand(w.best_oa_location?.pdf_url);
+      addCand(w.primary_location?.pdf_url);
+      for (const l of w.locations ?? []) {
+        addCand(l.pdf_url);
+      }
+      const pdfUrl = candidateSet[0];
       const authors =
         (w.authorships ?? [])
           .slice(0, 8)
@@ -1082,6 +1093,7 @@ async function searchOpenAlex(
         isOpenAccess: Boolean(w.open_access?.is_oa || pdfUrl),
         isRetracted: Boolean(w.is_retracted),
         pdfUrl: pdfUrl || undefined,
+        pdfCandidates: candidateSet.length > 0 ? candidateSet : undefined,
         landingUrl:
           w.best_oa_location?.landing_page_url ||
           w.primary_location?.landing_page_url ||
@@ -1261,9 +1273,18 @@ export async function searchScientificLiterature(opts: {
       if (!existing.sources.includes(s)) existing.sources.push(s);
     }
     if (!existing.pdfUrl && item.pdfUrl) existing.pdfUrl = item.pdfUrl;
+    const mergedCands = new Set<string>([
+      ...(existing.pdfCandidates ?? []),
+      ...(existing.pdfUrl ? [existing.pdfUrl] : []),
+      ...(item.pdfCandidates ?? []),
+      ...(item.pdfUrl ? [item.pdfUrl] : []),
+    ]);
+    if (mergedCands.size > 0) existing.pdfCandidates = Array.from(mergedCands);
     if (item.arxivID && !existing.arxivID) {
       existing.arxivID = item.arxivID;
-      if (!existing.pdfUrl) existing.pdfUrl = `https://arxiv.org/pdf/${encodeArxivPath(item.arxivID)}.pdf`;
+      const axUrl = `https://arxiv.org/pdf/${encodeArxivPath(item.arxivID)}.pdf`;
+      if (!existing.pdfUrl) existing.pdfUrl = axUrl;
+      existing.pdfCandidates = Array.from(new Set([axUrl, ...(existing.pdfCandidates ?? [])]));
     }
     if (!existing.doi && item.doi) existing.doi = item.doi;
     if (!existing.pmcid && item.pmcid) existing.pmcid = item.pmcid;
@@ -1311,11 +1332,40 @@ export function formatByteSize(bytes: number): string {
  * streams chunks with real byte/percentage progress, and verifies %PDF- magic bytes before
  * returning a local File ready for IndexedDB storage.
  */
+const PREFERRED_OA_MIRROR_HOSTS = [
+  "arxiv.org",
+  "proceedings.mlr.press",
+  "papers.nips.cc",
+  "proceedings.neurips.cc",
+  "aclanthology.org",
+  "openreview.net",
+  "jmlr.org",
+  "europepmc.org",
+  "pmc.ncbi.nlm.nih.gov",
+  "hal.science",
+  "zenodo.org",
+  "openaccess.thecvf.com",
+  "pdfs.semanticscholar.org",
+  "biorxiv.org",
+  "medrxiv.org",
+];
+
+function rankOACandidateUrl(url: string): number {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    const idx = PREFERRED_OA_MIRROR_HOSTS.findIndex(h => host === h || host.endsWith(`.${h}`));
+    return idx >= 0 ? idx : 100;
+  } catch {
+    return 200;
+  }
+}
+
 export async function downloadOpenAccessPDF(
   target: {
     title: string;
     citekey?: string;
     pdfUrl?: string;
+    pdfCandidates?: string[];
     arxivID?: string;
     doi?: string;
     pmcid?: string;
@@ -1332,7 +1382,6 @@ export async function downloadOpenAccessPDF(
     }
   };
 
-  pushUnique(target.pdfUrl);
   if (target.arxivID) {
     const clean = target.arxivID.replace(/^arXiv:\s*/i, "").trim();
     if (clean) pushUnique(`https://arxiv.org/pdf/${encodeArxivPath(clean)}.pdf`);
@@ -1340,10 +1389,14 @@ export async function downloadOpenAccessPDF(
   if (target.pmcid) {
     pushUnique(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${encodeURIComponent(target.pmcid)}&blobtype=pdf`);
   }
+  pushUnique(target.pdfUrl);
+  for (const extra of target.pdfCandidates ?? []) {
+    pushUnique(extra);
+  }
 
   const normDoi = cleanDOI(target.doi);
-  // If no direct OA PDF URL yet, query OpenAlex by DOI or title to discover legal OA PDF locations
-  if (candidates.length === 0 && (normDoi || target.title)) {
+  // Always enrich with OpenAlex locations if we have <= 1 candidate (so a single blocked/HTML URL falls back to arXiv/PMLR/HAL/PMC mirrors!)
+  if (candidates.length <= 1 && (normDoi || target.title)) {
     onProgress?.({
       stage: "resolving",
       message: normDoi
@@ -1360,11 +1413,12 @@ export async function downloadOpenAccessPDF(
     try {
       const lookupUrl = normDoi
         ? `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(normDoi)}?mailto=support@aulenor.com`
-        : `https://api.openalex.org/works?search=${encodeURIComponent(target.title)}&per-page=1&mailto=support@aulenor.com`;
+        : `https://api.openalex.org/works?search=${encodeURIComponent(target.title)}&per-page=3&mailto=support@aulenor.com`;
       const oaRes = await fetch(lookupUrl);
       if (oaRes.ok) {
         const raw = (await oaRes.json()) as {
           results?: Array<{
+            title?: string;
             best_oa_location?: { pdf_url?: string; landing_page_url?: string };
             primary_location?: { pdf_url?: string };
             locations?: Array<{ pdf_url?: string; landing_page_url?: string }>;
@@ -1375,23 +1429,48 @@ export async function downloadOpenAccessPDF(
           locations?: Array<{ pdf_url?: string; landing_page_url?: string }>;
           ids?: { pmcid?: string };
         };
-        const work = raw.results?.[0] ?? raw;
-        pushUnique(work.best_oa_location?.pdf_url);
-        pushUnique(work.primary_location?.pdf_url);
-        for (const loc of work.locations ?? []) {
-          pushUnique(loc.pdf_url);
-          const ax = extractArxivIdFromStrings(loc.landing_page_url, loc.pdf_url);
-          if (ax) pushUnique(`https://arxiv.org/pdf/${encodeArxivPath(ax)}.pdf`);
+        let work = raw.results ? undefined : raw;
+        if (raw.results && raw.results.length > 0) {
+          const wantWords = new Set(
+            target.title
+              .toLowerCase()
+              .replace(/[^a-z0-9\s]/g, " ")
+              .split(/\s+/)
+              .filter(w => w.length >= 3)
+          );
+          work =
+            raw.results.find(r => {
+              const got = (r.title ?? "")
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, " ")
+                .split(/\s+/)
+                .filter(w => w.length >= 3);
+              if (wantWords.size === 0) return true;
+              const overlap = got.filter(w => wantWords.has(w)).length / wantWords.size;
+              return overlap >= 0.45;
+            }) ?? raw.results[0];
         }
-        const pmc = work.ids?.pmcid?.replace(/^https?:\/\/.*\/(PMC\d+)\/?$/i, "$1");
-        if (pmc && /^PMC\d+$/i.test(pmc)) {
-          pushUnique(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmc.toUpperCase()}&blobtype=pdf`);
+        if (work) {
+          pushUnique(work.best_oa_location?.pdf_url);
+          pushUnique(work.primary_location?.pdf_url);
+          for (const loc of work.locations ?? []) {
+            pushUnique(loc.pdf_url);
+            const ax = extractArxivIdFromStrings(loc.landing_page_url, loc.pdf_url);
+            if (ax) pushUnique(`https://arxiv.org/pdf/${encodeArxivPath(ax)}.pdf`);
+          }
+          const pmc = work.ids?.pmcid?.replace(/^https?:\/\/.*\/(PMC\d+)\/?$/i, "$1");
+          if (pmc && /^PMC\d+$/i.test(pmc)) {
+            pushUnique(`https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmc.toUpperCase()}&blobtype=pdf`);
+          }
         }
       }
     } catch {
       // Ignore metadata lookup error and proceed to candidate check
     }
   }
+
+  // Sort high-reliability OA repositories (arXiv, PMLR, NeurIPS, ACL, OpenReview, Europe PMC, HAL, Semantic Scholar) first
+  candidates.sort((a, b) => rankOACandidateUrl(a) - rankOACandidateUrl(b));
 
   if (candidates.length === 0) {
     throw new Error("No legal Open-Access PDF found for this paper. Open the publisher DOI or drop a local PDF.");

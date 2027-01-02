@@ -41,15 +41,48 @@ const TITLE_NON_AUTHOR_WORDS = new Set([
   "finding", "structure", "time", "linear", "long", "short", "term", "reinforcement",
 ]);
 
-export function isLikelyAuthorSegment(seg: string): boolean {
-  const s = seg
-    .replace(/([A-Za-z])-\s+(?=[a-z])/g, "$1")
-    .replace(/[¨´`ˆ˜¸]/g, "")
+export function cleanPdfCitationText(raw: string): string {
+  return raw
+    .replace(/([\p{L}])-\s+(?=[\p{Ll}])/gu, "$1")
+    // Rejoin TeX / PDF.js split diaeresis & accent pairs ("Gr¨ unwald" -> "Grünwald", "M¨ uller" -> "Müller")
+    .replace(/¨\s*a/g, "ä")
+    .replace(/¨\s*o/g, "ö")
+    .replace(/¨\s*u/g, "ü")
+    .replace(/¨\s*A/g, "Ä")
+    .replace(/¨\s*O/g, "Ö")
+    .replace(/¨\s*U/g, "Ü")
+    .replace(/´\s*e/g, "é")
+    .replace(/´\s*a/g, "á")
+    .replace(/´\s*i/g, "í")
+    .replace(/´\s*o/g, "ó")
+    .replace(/´\s*u/g, "ú")
+    .replace(/´\s*c/g, "ć")
+    .replace(/`\s*e/g, "è")
+    .replace(/`\s*a/g, "à")
+    .replace(/ˆ\s*e/g, "ê")
+    .replace(/ˆ\s*o/g, "ô")
+    .replace(/ˆ\s*a/g, "â")
+    .replace(/˜\s*n/g, "ñ")
+    .replace(/¸\s*c/g, "ç")
+    .replace(/ˇ\s*s/g, "š")
+    .replace(/ˇ\s*c/g, "č")
+    .replace(/ˇ\s*z/g, "ž")
+    .replace(/\uFB00/g, "ff")
+    .replace(/\uFB01/g, "fi")
+    .replace(/\uFB02/g, "fl")
+    .replace(/\uFB03/g, "ffi")
+    .replace(/\uFB04/g, "ffl")
+    .replace(/\s+/g, " ")
     .trim();
+}
+
+export function isLikelyAuthorSegment(seg: string): boolean {
+  const s = cleanPdfCitationText(seg).replace(/[¨´`ˆ˜¸]/g, "").trim();
   if (!s || s.length < 4 || s.length > 320) return false;
   if (/[:?!\d()[\]/]/.test(s)) return false;
-  // APA / Harvard initials: "Vaswani, A., Shazeer, N."
+  // APA / Harvard initials: "Vaswani, A., Shazeer, N." or "M. Schuster and K. K. Paliwal"
   if (/^[\p{Lu}][\p{L}'’\-]+,\s+[\p{Lu}]\./u.test(s)) return true;
+  if (/^[\p{Lu}]\.\s+(?:[\p{Lu}]\.\s+)?[\p{Lu}][\p{L}'’\-]+/u.test(s)) return true;
 
   const words = s.split(/\s+/).filter(Boolean);
   if (words.length < 2) return false;
@@ -76,14 +109,13 @@ export function isLikelyAuthorSegment(seg: string): boolean {
 }
 
 function splitCitationSegments(raw: string): string[] {
-  const cleaned = raw
-    .replace(/([\p{L}])-\s+(?=[\p{Ll}])/gu, "$1")
+  const cleaned = cleanPdfCitationText(raw)
     .replace(/\b(?:URL\s+https?:\/\/\S+|doi:\s*\S+|arXiv:\s*\S+|https?:\/\/\S+|10\.\d{4,9}\/\S+)/gi, "")
     .trim();
-  // Protect venue abbreviations & middle initials followed by comma, "and", or a single Surname before a comma ("Quoc V. Le,")
+  // Protect venue abbreviations & ALL single-letter author initials ("M. Schuster", "K. K. Paliwal", "Quoc V. Le")
   const protectedText = cleaned
     .replace(/\b(In\s+Proc|Proc|Conf|Trans|Int|Symp|Workshop|Adv|Comput|Sci|Rev|Res|J|Vol|No|pp|ed|eds|et\s+al)\./gi, "$1§")
-    .replace(/\b([\p{Lu}])\.(?=,|\s+(?:and|&)\b|\s+[\p{Lu}][\p{L}'’\-]{1,22},)/gu, "$1§");
+    .replace(/\b([\p{Lu}])\.(?=,|\s+(?:and|&)\b|\s+[\p{Lu}])/gu, "$1§");
   return protectedText
     .split(/\.\s+/)
     .map(s => s.replace(/§/g, ".").trim())
@@ -132,8 +164,10 @@ const AUTHOR_LINE_START_RE =
   /^(?:(?:van|von|de|del|da|di|la|le)\s+(?:den\s+|der\s+)?)?[\p{Lu}][\p{L}'’\-]{1,28}(?:\s+[\p{Lu}][\p{L}'’\-]{1,20})?,\s+[\p{Lu}](?:\.|[\p{L}'’\-]{1,24})/u;
 
 export function extractFirstAuthorSurname(raw: string): string | undefined {
-  const normalized = raw.replace(/([\p{L}])-\s+(?=[\p{Ll}])/gu, "$1").trim();
-  const firstClause = normalized.split(/\.|\band\b|&/i)[0]?.trim() ?? normalized;
+  const normalized = cleanPdfCitationText(raw);
+  // Protect single-letter initials ("M. Schuster", "A. Graves", "K. K. Paliwal") before splitting on "."
+  const protectedText = normalized.replace(/\b([\p{Lu}])\.(?=\s+[\p{Lu}])/gu, "$1§");
+  const firstClause = (protectedText.split(/\.|\band\b|&/i)[0] ?? protectedText).replace(/§/g, ".").trim();
   const beforeComma = firstClause.split(",")[0]?.replace(/\bet\s+al\.?/gi, "").trim() ?? "";
   const wordsBeforeComma = beforeComma.split(/\s+/).filter(Boolean);
 
@@ -149,7 +183,7 @@ export function extractFirstAuthorSurname(raw: string): string | undefined {
   ) {
     return wordsBeforeComma[wordsBeforeComma.length - 1]!.replace(/[^A-Za-z\u00C0-\u024F'’-]/g, "").toLowerCase() || undefined;
   }
-  // First-name-first ("Romain Paulus", "Minh-Thang Luong", "Jimmy Lei Ba", "Francois Chollet"): take last non-initial token
+  // First-name-first ("Romain Paulus", "M. Schuster", "Minh-Thang Luong", "Jimmy Lei Ba", "Francois Chollet"): take last non-initial token
   const tokens = (beforeComma || firstClause)
     .split(/\s+/)
     .map(w => w.replace(/[.,;:]+$/, ""))
@@ -244,11 +278,7 @@ export function parseBibliographyFromPages(
   const seen = new Set<string>();
 
   const pushRef = (rawJoined: string, page: number, index?: number) => {
-    const raw = rawJoined
-      .replace(/([\p{L}])-\s+(?=[\p{Ll}])/gu, "$1")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 520);
+    const raw = cleanPdfCitationText(rawJoined).slice(0, 520);
     if (raw.length < 22) return;
     // Reject obvious non-reference prose headers
     if (repeatedRunningLines.has(raw.toLowerCase())) return;
@@ -590,33 +620,187 @@ export function parsedRefToPublication(ref: ParsedPdfReference, sourceCitekey?: 
   };
 }
 
+const MATCH_STOPWORDS = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "using", "based", "into", "over",
+  "via", "under", "toward", "towards", "about", "through", "between", "within", "study",
+  "paper", "approach", "method", "model", "models", "analysis",
+]);
+
+export function normalizeMatchTitle(raw: string): string {
+  return cleanPdfCitationText(raw)
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function significantTitleTokens(raw: string): string[] {
+  return normalizeMatchTitle(raw)
+    .split(" ")
+    .filter(t => t.length >= 3 && !MATCH_STOPWORDS.has(t));
+}
+
+function normalizeArxivIdMatch(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/arxiv\.org\/(?:abs|pdf)\//i, "")
+    .replace(/^arXiv:\s*/i, "")
+    .replace(/\.pdf$/i, "")
+    .replace(/v\d+$/i, "")
+    .toLowerCase();
+  return cleaned || undefined;
+}
+
+function extractArxivFromDoi(doi?: string | null): string | undefined {
+  if (!doi) return undefined;
+  const m = /10\.48550\/arxiv\.(\d{4}\.\d{4,5})/i.exec(doi);
+  return m?.[1]?.toLowerCase();
+}
+
+/**
+ * Matches a parsed PDF bibliography reference against ALL publications in the user's library
+ * using DOI, arXiv ID, normalized title, prefix/containment, and fuzzy title-token + author/year matching.
+ * Prefers matching records that already have a local PDF downloaded (`hasLocalPDF: true`).
+ */
+export function matchReferenceToPublication(
+  ref: ParsedPdfReference,
+  publications: Publication[],
+  preferredPubId?: string
+): Publication | undefined {
+  if (publications.length === 0) return undefined;
+  if (preferredPubId) {
+    const direct = publications.find(p => p.id === preferredPubId);
+    if (direct) return direct;
+  }
+
+  const refDoi = ref.doi?.trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
+  const refArxiv = normalizeArxivIdMatch(ref.arxiv) ?? extractArxivFromDoi(ref.doi);
+  const refTitleNorm = normalizeMatchTitle(ref.titleGuess);
+  const refTokens = significantTitleTokens(ref.titleGuess);
+  const refTokenSet = new Set(refTokens);
+  const refYear = ref.year ? Number.parseInt(ref.year, 10) : null;
+  const refSurname = ref.firstAuthorSurname
+    ?.normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  let bestPub: Publication | undefined;
+  let bestScore = 0;
+
+  for (const p of publications) {
+    let score = 0;
+    const pDoi = p.doi?.trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
+    const pArxiv = normalizeArxivIdMatch(p.arxivID) ?? extractArxivFromDoi(p.doi);
+
+    if (refDoi && pDoi && refDoi === pDoi) {
+      score = 100;
+    } else if (refArxiv && pArxiv && refArxiv === pArxiv) {
+      score = 98;
+    } else {
+      const pTitleNorm = normalizeMatchTitle(p.title);
+      if (refTitleNorm.length >= 8 && pTitleNorm === refTitleNorm) {
+        score = 92;
+      } else if (
+        refTitleNorm.length >= 20 &&
+        pTitleNorm.length >= 20 &&
+        (pTitleNorm.startsWith(refTitleNorm) || refTitleNorm.startsWith(pTitleNorm))
+      ) {
+        score = 86;
+      } else if (refTokens.length >= 2) {
+        const pTokens = significantTitleTokens(p.title);
+        if (pTokens.length >= 2) {
+          const pTokenSet = new Set(pTokens);
+          let shared = 0;
+          for (const t of refTokenSet) {
+            if (pTokenSet.has(t)) shared++;
+          }
+          const minLen = Math.min(refTokenSet.size, pTokenSet.size);
+          const unionLen = refTokenSet.size + pTokenSet.size - shared;
+          const containment = minLen > 0 ? shared / minLen : 0;
+          const jaccard = unionLen > 0 ? shared / unionLen : 0;
+          const yearClose = !refYear || !p.year || Math.abs(p.year - refYear) <= 2;
+          const pAuthorsNorm = p.authors
+            .normalize("NFKD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase();
+          const authorHit = Boolean(refSurname && refSurname.length >= 3 && pAuthorsNorm.includes(refSurname));
+
+          if (shared >= 3 && jaccard >= 0.65 && yearClose) {
+            score = 78 + Math.round(jaccard * 10);
+          } else if (shared >= 3 && containment >= 0.8 && yearClose && (authorHit || shared >= 4)) {
+            score = 75 + Math.round(containment * 8);
+          } else if (authorHit && refYear && p.year && p.year === refYear && shared >= 2 && containment >= 0.6) {
+            score = 74;
+          }
+        }
+      }
+    }
+
+    if (score > 0) {
+      // Prefer a duplicate that actually has the downloaded local PDF attached
+      const effective = score + (p.hasLocalPDF ? 1.5 : 0);
+      if (effective > bestScore) {
+        bestScore = effective;
+        bestPub = p;
+      }
+    }
+  }
+
+  return bestPub;
+}
+
 /**
  * Repairs any legacy imported publications whose title was accidentally parsed as an author list
- * (e.g., "Romain Paulus, Caiming Xiong, and Richard Socher") by re-extracting the real title & surname
- * from the preserved raw citation in `notes` (100% offline, zero data loss).
+ * (e.g., "Romain Paulus, Caiming Xiong, and Richard Socher") OR whose authors field was truncated
+ * to a first-name stub (e.g., "Alex et al." for "Alex Graves") using the preserved citation in `notes`.
  */
 export function repairAuthorTitledPublications(pubs: Publication[]): { updated: Publication[]; repairedCount: number } {
   let repairedCount = 0;
   const updated = pubs.map(p => {
-    if (!isLikelyAuthorSegment(p.title)) return p;
     const noteMatch = p.notes.match(/Extracted from [^\n]+:\n(.+)/s);
-    if (!noteMatch?.[1]) return p;
-    const raw = noteMatch[1].trim();
-    const fixedTitle = guessRefTitle(raw);
-    if (!fixedTitle || isLikelyAuthorSegment(fixedTitle) || fixedTitle === p.title) return p;
-    const fixedAuthors = extractAuthorsGuess(raw) || p.title;
-    const surname = extractFirstAuthorSurname(raw);
-    const fixedCitekey =
-      surname && p.year
-        ? `${surname.replace(/[^a-z0-9]/gi, "")}${p.year}`
-        : p.citekey;
-    repairedCount++;
-    return {
-      ...p,
-      title: fixedTitle,
-      authors: fixedAuthors,
-      citekey: fixedCitekey,
-    };
+    const rawNote = noteMatch?.[1]?.trim();
+
+    if (isLikelyAuthorSegment(p.title) && rawNote) {
+      const fixedTitle = guessRefTitle(rawNote);
+      if (fixedTitle && !isLikelyAuthorSegment(fixedTitle) && fixedTitle !== p.title) {
+        const fixedAuthors = extractAuthorsGuess(rawNote) || p.title;
+        const surname = extractFirstAuthorSurname(rawNote);
+        const fixedCitekey =
+          surname && p.year
+            ? `${surname.replace(/[^a-z0-9]/gi, "")}${p.year}`
+            : p.citekey;
+        repairedCount++;
+        return {
+          ...p,
+          title: fixedTitle,
+          authors: fixedAuthors,
+          citekey: fixedCitekey,
+        };
+      }
+    }
+
+    // Repair legacy first-name-only author stub (e.g., "Alex et al." when raw note starts with "Alex Graves.")
+    if (rawNote && /^[A-Z][a-z\-]+\s+et\s+al\.?$/i.test(p.authors.trim())) {
+      const fixedAuthors = extractAuthorsGuess(rawNote);
+      const surname = extractFirstAuthorSurname(rawNote);
+      if (fixedAuthors && fixedAuthors !== p.authors) {
+        const fixedCitekey =
+          surname && p.year
+            ? `${surname.replace(/[^a-z0-9]/gi, "")}${p.year}`
+            : p.citekey;
+        repairedCount++;
+        return {
+          ...p,
+          authors: fixedAuthors,
+          citekey: fixedCitekey,
+        };
+      }
+    }
+
+    return p;
   });
   return { updated, repairedCount };
 }
