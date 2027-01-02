@@ -147,8 +147,23 @@ function getPalette(dark: boolean): GraphPalette {
 function shortNodeLabel(title: string, author?: string, year?: number | string, refIdx?: number): string {
   const prefix = refIdx ? `[${refIdx}] ` : "";
   if (author && year) {
-    const surname = author.split(/[,;]/)[0]?.trim().split(/\s+/).pop() || author.slice(0, 12);
-    return `${prefix}${surname} ${year}`;
+    const cleanedAuthor = author.replace(/\bet\s+al\.?/gi, "").trim();
+    const firstPart = cleanedAuthor.split(/;/)[0]?.trim() || "";
+    let surname = "";
+    if (firstPart.includes(",")) {
+      const segs = firstPart.split(",").map(s => s.trim()).filter(Boolean);
+      // Distinguish "Gehring, Jonas" (1 word before comma) vs "Jonas Gehring, Michael Auli" (2+ words before comma)
+      const firstSegWords = (segs[0] ?? "").split(/\s+/).filter(Boolean);
+      surname = firstSegWords.length === 1 ? firstSegWords[0]! : firstSegWords[firstSegWords.length - 1] ?? "";
+    } else {
+      const words = firstPart.split(/\s+/).filter(Boolean);
+      surname = words[words.length - 1] ?? "";
+    }
+    surname = surname.replace(/[.,;:]+$/, "");
+    if (surname.length >= 2 && surname.toLowerCase() !== "al" && surname.toLowerCase() !== "unknown") {
+      const titled = surname.charAt(0).toUpperCase() + surname.slice(1);
+      return `${prefix}${titled} ${year}`;
+    }
   }
   const clean = title.replace(/\s+/g, " ").trim();
   const clipped = clean.length > 26 ? `${clean.slice(0, 24)}…` : clean;

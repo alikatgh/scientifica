@@ -44,7 +44,7 @@ impl ScientificaStore {
         self.conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
-            PRAGMA busy_timeout = 5000;
+            PRAGMA busy_timeout = 15000;
             PRAGMA foreign_keys = ON;
 
             CREATE TABLE IF NOT EXISTS app_meta (

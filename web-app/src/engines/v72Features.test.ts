@@ -14,6 +14,7 @@ import {
 import { detectScannedPages } from "../components/pdf/pdfOcrEngine";
 import { parseWebShareTargetParams } from "../services/platformApis";
 import { buildObsidianMarkdownExport } from "../components/CitationKnowledgeGraph";
+import { parseBibliographyFromPages } from "../components/pdf/pdfReferenceResolver";
 
 function makeSnap(pubs: Array<{ id: string; title: string; doi?: string; tags?: string[]; updatedAt?: string }>, deletedPubs: Record<string, string> = {}): SyncWorkspaceSnapshotV1 {
   return {
@@ -167,5 +168,76 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
     expect(md).toContain("[[Attention Is All You Need]]");
     expect(md).toContain("[[Building a Large Annotated Corpus of English The Penn Treebank]]");
     expect(md).toContain("10.3115/1075671.1075742");
+  });
+
+  it("parses unnumbered ICML/ACL Author-Year bibliographies cleanly while stripping running headers and Appendices", () => {
+    const refs = parseBibliographyFromPages([
+      {
+        page: 1,
+        text: "Convolutional Sequence to Sequence Learning\nJonas Gehring, Michael Auli, David Grangier\n1. Introduction\nWe present ConvS2S.",
+      },
+      {
+        page: 10,
+        text: [
+          "Convolutional Sequence to Sequence Learning",
+          "References",
+          "Bradbury, James, Merity, Stephen, Xiong, Caiming, and",
+          "Socher, Richard. Quasi-Recurrent Neural Networks.",
+          "arXiv preprint arXiv:1611.01576, 2016.",
+          "Cho, Kyunghyun, Van Merriënboer, Bart, Gulcehre,",
+          "Caglar, Bahdanau, Dzmitry, and Bengio, Yoshua. Learn-",
+          "ing Phrase Representations using RNN Encoder-Decoder",
+          "for Statistical Machine Translation. In Proc. of EMNLP, 2014.",
+          "Collobert, Ronan, Kavukcuoglu, Koray, and Farabet,",
+          "Clement. Torch7: A Matlab-like Environment for Machine",
+          "Learning. In BigLearn, NIPS Workshop, 2011.",
+          "URL http://torch.ch.",
+          "Dauphin, Yann N., Fan, Angela, Auli, Michael, and Grang-",
+          "ier, David. Language modeling with gated linear units.",
+          "arXiv preprint arXiv:1612.08083, 2016.",
+          "Elman, Jeffrey L. Finding Structure in Time. Cognitive",
+          "Science, 14:179–211, 1990.",
+          "Hochreiter, Sepp and Schmidhuber, Jürgen. Long short-",
+          "term memory. Neural computation, 9(8):1735–1780,",
+          "1997.",
+          "10",
+        ].join("\n"),
+      },
+      {
+        page: 11,
+        text: [
+          "Convolutional Sequence to Sequence Learning",
+          "Ioffe, Sergey and Szegedy, Christian. Batch normalization:",
+          "Accelerating deep network training by reducing internal",
+          "covariate shift. In Proc. of ICML, pp. 448–456, 2015.",
+          "L'Hostis, Gurvan, Grangier, David, and Auli, Michael. Vo-",
+          "cabulary Selection Strategies for Neural Machine Trans-",
+          "lation. arXiv preprint arXiv:1610.00072, 2016.",
+          "Oord, Aaron van den, Kalchbrenner, Nal, and Kavukcuoglu,",
+          "Koray. Conditional image generation with pixelcnn de-",
+          "coders. arXiv preprint arXiv:1606.05328, 2016b.",
+          "Appendix A. Hyperparameter Details",
+          "In this appendix we list learning rates from 2016 and 2017.",
+          "11",
+        ].join("\n"),
+      },
+    ]);
+    expect(refs.length).toBe(9);
+    expect(refs.map(r => r.firstAuthorSurname)).toEqual([
+      "bradbury",
+      "cho",
+      "collobert",
+      "dauphin",
+      "elman",
+      "hochreiter",
+      "ioffe",
+      "l'hostis",
+      "oord",
+    ]);
+    expect(refs[0]!.titleGuess).toContain("Quasi-Recurrent Neural Networks");
+    expect(refs[0]!.arxiv).toBe("1611.01576");
+    expect(refs[1]!.titleGuess).toContain("Learning Phrase Representations");
+    expect(refs.some(r => r.titleGuess.includes("Convolutional Sequence to Sequence Learning"))).toBe(false);
+    expect(refs.some(r => r.rawText.includes("Hyperparameter Details"))).toBe(false);
   });
 });

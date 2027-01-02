@@ -28,17 +28,43 @@ export interface PdfDocumentStats {
   doiCount: number;
 }
 
+function isLikelyAuthorSegment(seg: string): boolean {
+  const s = seg.replace(/[¨´`ˆ˜¸]/g, "").trim();
+  if (!s) return false;
+  // APA / Harvard initials: "Vaswani, A., Shazeer, N."
+  if (/^[\p{Lu}][\p{L}'’\-]+,\s+[\p{Lu}]\./u.test(s)) return true;
+  // ICML / ACL / plainnat full-name list: "Bradbury, James, Merity, Stephen, and Socher, Richard"
+  // or "Hochreiter, Sepp and Schmidhuber, Jürgen" or "Cho, Kyunghyun, Van Merrienboer, Bart, ..."
+  if (/^[\p{Lu}][\p{L}'’\-]+,\s+[\p{Lu}][\p{L}'’\-]+/u.test(s)) {
+    const words = s.split(/\s+/);
+    const nonNameWords = words.filter(
+      w =>
+        !/^(?:and|&|et|al\.?|van|von|den|der|de|del|da|di|la|le|du|des)$/i.test(w) &&
+        !/^[\p{Lu}][\p{L}'’\-.,]*$/u.test(w) &&
+        !/^[a-z]{1,8},$/i.test(w) // LaTeX split accent tail like "enboer,"
+    );
+    if (nonNameWords.length === 0) return true;
+  }
+  return false;
+}
+
 function guessRefTitle(raw: string): string {
   const quoted = raw.match(/["“]([^"”]{10,180})["”]/);
   if (quoted?.[1]) return quoted[1].replace(/\.$/, "").trim();
-  const afterYear = raw.match(/\(\s*(?:19|20)\d{2}[a-z]?\s*\)\.?\s+([^.]{10,180})/);
+  const afterYear = raw.match(/\(\s*(?:18|19|20)\d{2}[a-z]?\s*\)\.?\s+([^.]{10,180})/);
   if (afterYear?.[1]) return afterYear[1].trim();
-  const cleaned = raw.replace(/\b(?:doi:\s*\S+|arXiv:\s*\S+|https?:\/\/\S+|10\.\d{4,9}\/\S+)/gi, "").trim();
-  const segs = cleaned
+  const cleaned = raw
+    .replace(/\b(?:URL\s+https?:\/\/\S+|doi:\s*\S+|arXiv:\s*\S+|https?:\/\/\S+|10\.\d{4,9}\/\S+)/gi, "")
+    .trim();
+  // Protect venue abbreviations and middle initials BEFORE commas/and (NOT final initial ending the author list like "Hinton, Geoffrey E. Layer Normalization")
+  const protectedText = cleaned
+    .replace(/\b(In\s+Proc|Proc|Conf|Trans|Int|Symp|Workshop|Adv|Comput|Sci|Rev|Res|J|Vol|No|pp|ed|eds|et\s+al)\./gi, "$1§")
+    .replace(/\b([\p{Lu}])\.(?=,|\s+(?:and|&)\b)/gu, "$1§");
+  const segs = protectedText
     .split(/\.\s+/)
-    .map(s => s.trim())
-    .filter(s => s.length >= 12 && !/^(?:doi|arxiv|http)/i.test(s));
-  const best = segs.find(s => !/^[A-Z][A-Za-z'-]+,\s+[A-Z]\./.test(s)) ?? segs[0];
+    .map(s => s.replace(/§/g, ".").trim())
+    .filter(s => s.length >= 8 && !/^(?:doi|arxiv|http|url)/i.test(s));
+  const best = segs.find(s => !isLikelyAuthorSegment(s)) ?? segs[1] ?? segs[0];
   return (best ?? raw).replace(/\.$/, "").slice(0, 160);
 }
 
@@ -48,23 +74,49 @@ export interface FigureTableMatch {
   caption: string;
 }
 
-const REF_HEADING_RE = /^(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\s*$/im;
+const REF_HEADING_RE = /^(?:\d+\.?\s+|[IVXLCDM]+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\s*:?\s*$/im;
+const POST_REF_HEADING_RE =
+  /^(?:(?:\d+\.?\s+|[A-Z]\.?\s+|[IVXLCDM]+\.?\s+)?(?:appendix(?:\s+[A-Z\d]+)?|appendices|supplementary\s+(?:material|information|materials)|supporting\s+information|author\s+contributions|neurips\s+paper\s+checklist|checklist)\b.*|[A-Z]\.\s+[\p{Lu}][\p{L}\s\-:]{4,60})$/iu;
 const DOI_RE = /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/;
 const ARXIV_RE = /\barXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b/i;
 
+// Matches end of an ICML / ACL / BibTeX plainnat / APA citation ending with a year (or year + URL/DOI)
+const YEAR_END_RE =
+  /(?:,\s*(?:18|19|20)\d{2}[a-z]?\.|\(\s*(?:18|19|20)\d{2}[a-z]?\s*\)\.?|\b(?:18|19|20)\d{2}[a-z]?\.\s*(?:URL\s+\S+|https?:\/\/\S+|doi:\s*\S+)?)\s*$/i;
+
+// Matches start of an unnumbered author-year reference line:
+//   "Bradbury, James, ..."  |  "Cho, Kyunghyun, ..."  |  "Vaswani, A., ..."  |  "L'Hostis, Gurvan, ..."
+//   "Oord, Aaron van den, ..."  |  "van den Oord, Aaron, ..."  |  "LeCun, Yann and ..."
+const AUTHOR_LINE_START_RE =
+  /^(?:(?:van|von|de|del|da|di|la|le)\s+(?:den\s+|der\s+)?)?[\p{Lu}][\p{L}'’\-]{1,28}(?:\s+[\p{Lu}][\p{L}'’\-]{1,20})?,\s+[\p{Lu}](?:\.|[\p{L}'’\-]{1,24})/u;
+
+function extractFirstAuthorSurname(raw: string): string | undefined {
+  // Handle "van den Oord, Aaron" or "L'Hostis, Gurvan" or "Bradbury, James" or "Vaswani, A."
+  const commaForm = raw.match(
+    /^(?:(?:van|von|de|del|da|di|la|le)\s+(?:den\s+|der\s+)?)?([\p{Lu}][\p{L}'’\-]{1,28})(?:\s+[\p{Lu}][\p{L}'’\-]{1,18})?,/u
+  );
+  if (commaForm?.[1]) return commaForm[1].toLowerCase();
+  // Handle "Mitchell P Marcus, ..." or "A. Vaswani, ..."
+  const firstAuthor = raw.split(/,|\band\b|&/i)[0]?.replace(/\bet\s+al\.?/gi, "").trim() ?? "";
+  const tokens = firstAuthor.match(/[\p{Lu}][\p{L}'’\-]{1,28}/gu);
+  if (tokens && tokens.length > 0) return tokens[tokens.length - 1]!.toLowerCase();
+  return undefined;
+}
+
 /**
  * Extracts structured bibliography entries from extracted PDF pages (100% deterministic, offline).
+ * Supports numbered (`[1]`, `1.`) and unnumbered Author-Year (ICML, ACL, NeurIPS, APA, Chicago) formats,
+ * automatically strips repeating page headers/footers, merges cross-column/cross-page wraps, and stops at Appendices.
  */
 export function parseBibliographyFromPages(
   pages: Array<{ page: number; text: string }>
 ): ParsedPdfReference[] {
   if (pages.length === 0) return [];
-  // Find the first genuine References section heading after front matter / TOC
-  // (avoids breaking on the last page's running "REFERENCES" header which would drop pages 1..N-1).
   const isRefHeading = (t: string) =>
     REF_HEADING_RE.test(t) ||
     /(?:^|\n)\s*(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)(?:\s*(?:\n|$)|\s+\[\d+\])/i.test(t) ||
     /\bREFERENCES\b/.test(t);
+
   let refStartIdx = -1;
   const minScan = pages.length > 3 ? 1 : 0;
   for (let i = minScan; i < pages.length; i++) {
@@ -81,94 +133,171 @@ export function parseBibliographyFromPages(
   }
   if (refStartIdx < 0) return [];
 
-  const refs: ParsedPdfReference[] = [];
-  const seen = new Set<string>();
+  // Detect repeating page running headers / footers across document pages (e.g. paper title repeated at top of every page)
+  const edgeLineCounts = new Map<string, number>();
+  for (const pg of pages) {
+    const rawLines = pg.text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+    const edgeCandidates = new Set<string>();
+    for (const l of [...rawLines.slice(0, 2), ...rawLines.slice(-2)]) {
+      const norm = l.replace(/\s+/g, " ").trim();
+      if (norm.length >= 4 && norm.length <= 120) edgeCandidates.add(norm.toLowerCase());
+    }
+    for (const c of edgeCandidates) {
+      edgeLineCounts.set(c, (edgeLineCounts.get(c) ?? 0) + 1);
+    }
+  }
+  const repeatedRunningLines = new Set<string>();
+  for (const [line, count] of edgeLineCounts.entries()) {
+    if (count >= 2 && !REF_HEADING_RE.test(line)) {
+      repeatedRunningLines.add(line);
+    }
+  }
 
-  for (let pi = refStartIdx; pi < pages.length; pi++) {
+  // Build unified clean bibliography line stream across pages, stopping cleanly at Appendices
+  const bibLines: Array<{ text: string; page: number }> = [];
+  let stoppedAtAppendix = false;
+  for (let pi = refStartIdx; pi < pages.length && !stoppedAtAppendix; pi++) {
     const pg = pages[pi]!;
     let body = pg.text;
     if (pi === refStartIdx) {
-      const m = body.match(/(?:^|\n)\s*(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\b[:\s]*/i);
+      const m = body.match(
+        /(?:^|\n)\s*(?:\d+\.?\s+|[IVXLCDM]+\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\b[:\s]*/i
+      );
       if (m && m.index !== undefined) {
         body = body.slice(m.index + m[0].length);
       }
     }
-
-    // Mode A: Numbered bracketed `[1] ... [2] ...`
-    const bracketMatches = Array.from(body.matchAll(/(?:^|\s)\[(\d{1,3})\]\s+/g));
-    if (bracketMatches.length >= 2) {
-      for (let k = 0; k < bracketMatches.length; k++) {
-        const cur = bracketMatches[k]!;
-        const idxNum = Number(cur[1]);
-        const start = (cur.index ?? 0) + cur[0].length;
-        const end = k + 1 < bracketMatches.length ? (bracketMatches[k + 1]!.index ?? body.length) : body.length;
-        const raw = body.slice(start, end).replace(/\s+/g, " ").trim().slice(0, 420);
-        if (raw.length < 12) continue;
-        const key = `num-${idxNum}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const yearM = raw.match(/\b(19\d{2}|20\d{2})\b/);
-        const surnameM = raw.match(/^([A-Z][A-Za-z'-]{1,24})/);
-        refs.push({
-          id: key,
-          index: idxNum,
-          firstAuthorSurname: surnameM?.[1]?.toLowerCase(),
-          year: yearM?.[1],
-          titleGuess: guessRefTitle(raw),
-          rawText: raw,
-          doi: raw.match(DOI_RE)?.[1]?.replace(/[.,;)]+$/, ""),
-          arxiv: raw.match(ARXIV_RE)?.[1],
-          page: pg.page,
-        });
-      }
-      continue;
-    }
-
-    // Mode B: Line-anchored numbered `1. Author ...` or Author-Year entries
     const lines = body.split(/\n+/).map(l => l.trim()).filter(Boolean);
-    let curNum: number | undefined;
-    let buf: string[] = [];
+    for (const line of lines) {
+      // Skip bare page numbers (e.g., "10", "11") and detected running headers/footers
+      if (/^\d{1,3}$/.test(line)) continue;
+      if (repeatedRunningLines.has(line.replace(/\s+/g, " ").toLowerCase())) continue;
+      // Stop cleanly when hitting an Appendix / Supplementary section after collecting bibliography lines
+      if (bibLines.length >= 3 && POST_REF_HEADING_RE.test(line) && !AUTHOR_LINE_START_RE.test(line)) {
+        stoppedAtAppendix = true;
+        break;
+      }
+      bibLines.push({ text: line, page: pg.page });
+    }
+  }
 
-    const flush = () => {
-      const raw = buf.join(" ").replace(/\s+/g, " ").trim().slice(0, 420);
-      buf = [];
-      if (raw.length < 20) return;
-      const yearM = raw.match(/\b((?:19|20)\d{2}[a-z]?)\b/);
-      const yearPure = yearM?.[1]?.slice(0, 4);
-      const surnameM = raw.match(/^([A-Z][A-Za-z'-]{1,24})(?:,|\s)/);
-      const key = curNum !== undefined ? `num-${curNum}` : `ay-${surnameM?.[1]?.toLowerCase() ?? "ref"}-${yearM?.[1] ?? refs.length}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      refs.push({
-        id: key,
-        index: curNum,
-        firstAuthorSurname: surnameM?.[1]?.toLowerCase(),
-        year: yearPure,
-        titleGuess: guessRefTitle(raw),
-        rawText: raw,
-        doi: raw.match(DOI_RE)?.[1]?.replace(/[.,;)]+$/, ""),
-        arxiv: raw.match(ARXIV_RE)?.[1],
-        page: pg.page,
-      });
+  if (bibLines.length === 0) return [];
+
+  const refs: ParsedPdfReference[] = [];
+  const seen = new Set<string>();
+
+  const pushRef = (rawJoined: string, page: number, index?: number) => {
+    const raw = rawJoined
+      .replace(/([\p{L}])-\s+(?=[\p{Ll}])/gu, "$1")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 520);
+    if (raw.length < 22) return;
+    // Reject obvious non-reference prose headers
+    if (repeatedRunningLines.has(raw.toLowerCase())) return;
+    const yearM = raw.match(/\b((?:18|19|20)\d{2}[a-z]?)\b/);
+    const yearPure = yearM?.[1]?.slice(0, 4);
+    const surname = extractFirstAuthorSurname(raw);
+    const titleGuess = guessRefTitle(raw);
+    const dedupTitle = titleGuess.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 36);
+    const key =
+      index !== undefined
+        ? `num-${index}`
+        : `ay-${surname ?? "ref"}-${yearM?.[1] ?? "nd"}-${dedupTitle || refs.length}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push({
+      id: key,
+      index,
+      firstAuthorSurname: surname,
+      year: yearPure,
+      titleGuess,
+      rawText: raw,
+      doi: raw.match(DOI_RE)?.[1]?.replace(/[.,;)]+$/, ""),
+      arxiv: raw.match(ARXIV_RE)?.[1],
+      page,
+    });
+  };
+
+  // Mode A: Bracketed numbered `[1] ... [2] ...` (across entire unified bibliography)
+  const fullBody = bibLines.map(l => l.text).join("\n");
+  const bracketMatches = Array.from(fullBody.matchAll(/(?:^|\s)\[(\d{1,3})\]\s+/g));
+  if (bracketMatches.length >= 2) {
+    // Map character offsets back to page numbers
+    const lineOffsets: Array<{ offset: number; page: number }> = [];
+    let pos = 0;
+    for (const bl of bibLines) {
+      lineOffsets.push({ offset: pos, page: bl.page });
+      pos += bl.text.length + 1;
+    }
+    const pageForOffset = (off: number): number => {
+      let pg = bibLines[0]!.page;
+      for (const lo of lineOffsets) {
+        if (lo.offset <= off) pg = lo.page;
+        else break;
+      }
+      return pg;
     };
 
-    for (const line of lines) {
-      const numStart = line.match(/^(\d{1,3})\.\s+(.+)/);
-      const ayStart = !numStart && /^[A-Z][A-Za-z'-]+,\s+[A-Z]\./.test(line) && buf.length > 0;
-      if (numStart) {
-        flush();
-        curNum = Number(numStart[1]);
-        buf.push(numStart[2]!);
-      } else if (ayStart) {
-        flush();
-        curNum = undefined;
-        buf.push(line);
-      } else {
-        buf.push(line);
-      }
+    for (let k = 0; k < bracketMatches.length; k++) {
+      const cur = bracketMatches[k]!;
+      const idxNum = Number(cur[1]);
+      const start = (cur.index ?? 0) + cur[0].length;
+      const end = k + 1 < bracketMatches.length ? (bracketMatches[k + 1]!.index ?? fullBody.length) : fullBody.length;
+      pushRef(fullBody.slice(start, end), pageForOffset(cur.index ?? 0), idxNum);
     }
-    flush();
+    return refs;
   }
+
+  // Mode B: Line-anchored numbered (`1. Author ...`) OR Unnumbered Author-Year (ICML / ACL / APA / BibTeX plainnat)
+  let curNum: number | undefined;
+  let buf: string[] = [];
+  let bufPage = bibLines[0]!.page;
+  let lastLineEndedCitation = false;
+
+  const flush = () => {
+    if (buf.length === 0) return;
+    pushRef(buf.join(" "), bufPage, curNum);
+    buf = [];
+    lastLineEndedCitation = false;
+  };
+
+  for (const item of bibLines) {
+    const line = item.text;
+    const numStart = line.match(/^(\d{1,3})[.)]\s+(.+)/);
+    const isAuthorStart = !numStart && AUTHOR_LINE_START_RE.test(line);
+    const bufJoined = buf.join(" ");
+    const bufHasYear = /\b(?:18|19|20)\d{2}[a-z]?\b/.test(bufJoined);
+
+    if (numStart) {
+      flush();
+      curNum = Number(numStart[1]);
+      bufPage = item.page;
+      buf.push(numStart[2]!);
+    } else if (
+      buf.length > 0 &&
+      (lastLineEndedCitation || (isAuthorStart && bufJoined.length >= 25 && bufHasYear))
+    ) {
+      // Flush previous entry when the previous line ended on a citation year (ICML/ACL/plainnat)
+      // OR the new line clearly starts a new Author-Year entry after a complete citation!
+      // Guard: if line starts with "URL http..." it belongs to the previous entry (e.g. Collobert et al. 2011. URL http://torch.ch.)
+      if (/^URL\s+https?:\/\//i.test(line)) {
+        buf.push(line);
+        lastLineEndedCitation = true;
+        continue;
+      }
+      flush();
+      curNum = undefined;
+      bufPage = item.page;
+      buf.push(line);
+    } else {
+      if (buf.length === 0) bufPage = item.page;
+      buf.push(line);
+    }
+
+    lastLineEndedCitation = YEAR_END_RE.test(line);
+  }
+  flush();
 
   return refs;
 }
