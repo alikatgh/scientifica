@@ -16,6 +16,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Native Cross-Device Sync Deep Link (scientifica://sync?vault=...&secret=...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="scientifica" android:host="sync" />
+            </intent-filter>
+
             <!-- Native Android Open-With Handler for PDFs -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

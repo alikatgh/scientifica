@@ -1,0 +1,120 @@
+# Copyright (c) 2026 Aulenor LLC. All rights reserved.
+# On-demand / tag-triggered native release builder across all 6 OS platforms:
+# Windows, Linux, macOS, iOS (XcodeGen project), Android (.apk / .aab), and Web PWA.
+
+name: Scientifica All-Platform Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-native:
+    name: Windows Native (GPUI Desktop + CLI + Appx/Registry)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows native binaries
+        run: cargo build --release -p scientifica-cli -p scientifica-desktop --locked
+      - name: Package Windows bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          Copy-Item target/release/scientifica-desktop.exe dist-win/
+          Copy-Item target/release/scientifica.exe dist-win/
+          Copy-Item -Recurse packaging/windows/* dist-win/
+          Compress-Archive -Path dist-win/* -DestinationPath scientifica-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scientifica-windows-x86_64
+          path: scientifica-windows-x86_64.zip
+
+  linux-native:
+    name: Linux Native (GPUI Desktop + CLI + Desktop Entry)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux desktop system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig1-dev libssl-dev
+      - name: Build Linux native binaries
+        run: cargo build --release -p scientifica-cli -p scientifica-desktop --locked
+      - name: Package Linux bundle
+        run: |
+          mkdir -p dist-linux
+          cp target/release/scientifica-desktop target/release/scientifica dist-linux/
+          cp -r packaging/linux/* dist-linux/
+          tar -czf scientifica-linux-x86_64.tar.gz -C dist-linux .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scientifica-linux-x86_64
+          path: scientifica-linux-x86_64.tar.gz
+
+  apple-native:
+    name: macOS & iOS Native (SwiftPM + XcodeGen + Rust CLI)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test ScientificaCore SwiftPM
+        working-directory: Packages/ScientificaCore
+        run: swift test
+      - name: Generate Xcode project (macOS + iOS)
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build macOS CLI binary
+        run: cargo build --release -p scientifica-cli --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scientifica-macos-cli
+          path: target/release/scientifica
+
+  android-native:
+    name: Android Native (Compose + PdfRenderer + Sync APK/AAB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Test and build unsigned Android release APK & AAB
+        working-directory: android
+        run: |
+          gradle testDebugUnitTest --no-daemon
+          gradle assembleRelease bundleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scientifica-android-unsigned
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+
+  web-pwa:
+    name: Web PWA Bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web-app/package-lock.json
+      - run: npm ci && npx tsc --noEmit && npx vitest run && npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scientifica-web-pwa
+          path: web-app/dist

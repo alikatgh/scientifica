@@ -53,3 +53,11 @@ Windows Registry Editor Version 5.00
 
 [HKEY_CURRENT_USER\Software\Classes\.scientifica-pack\OpenWithProgids]
 "Scientifica.Document"=""
+
+; Register scientifica:// URL protocol for 1-click Cross-Device Sync pairing on Windows
+[HKEY_CURRENT_USER\Software\Classes\scientifica]
+@="URL:Scientifica Protocol"
+"URL Protocol"=""
+
+[HKEY_CURRENT_USER\Software\Classes\scientifica\shell\open\command]
+@="\"C:\\Program Files\\Scientifica\\scientifica-desktop.exe\" \"%1\""

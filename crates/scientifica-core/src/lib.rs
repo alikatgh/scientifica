@@ -16,5 +16,6 @@ pub mod pdf_pro;
 pub mod physics;
 pub mod sci_files;
 pub mod storage;
+pub mod sync;
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

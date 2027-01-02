@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Aulenor LLC. All rights reserved.
 package com.aulenor.scientifica
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -43,6 +46,9 @@ import com.aulenor.scientifica.core.ScientificaVault
 import com.aulenor.scientifica.core.ScientificFileInspector
 import com.aulenor.scientifica.core.ScientificFileKind
 import com.aulenor.scientifica.core.ScientificFileReport
+import com.aulenor.scientifica.core.SyncVaultConfig
+import com.aulenor.scientifica.core.SyncedPaperItem
+import com.aulenor.scientifica.core.WorkspaceSyncClient
 import com.aulenor.scientifica.ui.NativePdfReaderScreen
 import com.aulenor.scientifica.ui.PdfReaderStateHolder
 import kotlinx.coroutines.Dispatchers
@@ -194,6 +200,16 @@ fun ScientificaAndroidApp(
     var activeRoom by remember { mutableStateOf<JoinedLabRoom?>(null) }
     var roomBusy by remember { mutableStateOf(false) }
     var roomStatus by remember { mutableStateOf("Create or join a live Cloudflare Lab Room (blind PRISMA supported).") }
+    var syncConfig by remember(context) { mutableStateOf(WorkspaceSyncClient.loadConfig(context)) }
+    var syncVaultName by remember { mutableStateOf("Personal Research Vault") }
+    var syncPairingInput by remember { mutableStateOf("") }
+    var syncBusy by remember { mutableStateOf(false) }
+    var syncStatus by remember {
+        mutableStateOf(
+            syncConfig?.let { "Connected to '${it.vaultName}' · rev ${it.lastRevision} (${maxOf(1, it.devices.size)} devices)" }
+                ?: "Sync your library, PRISMA votes & ELN across Android, macOS, iOS, Windows, Linux & Web."
+        )
+    }
     var pendingElnPdfBytes by remember { mutableStateOf<ByteArray?>(null) }
     var elnExportNotice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -229,6 +245,45 @@ fun ScientificaAndroidApp(
     LaunchedEffect(incomingUri) {
         val uri = incomingUri ?: return@LaunchedEffect
         onConsumeIncomingUri()
+        if (uri.scheme?.equals("scientifica", ignoreCase = true) == true) {
+            selectedTab = AndroidTab.COLLAB
+            syncBusy = true
+            syncStatus = "Connecting & syncing via scientifica://sync…"
+            try {
+                val cfg = withContext(Dispatchers.IO) {
+                    WorkspaceSyncClient.connectFromPairing(uri.toString(), "Scientifica Android (${Build.MODEL})")
+                }
+                val localSyncedPapers = papers.map {
+                    SyncedPaperItem(id = it.key, citekey = it.key, title = it.title, authors = it.authors, year = it.year, decision = it.decision)
+                }
+                val (updatedCfg, merged) = withContext(Dispatchers.IO) {
+                    WorkspaceSyncClient.syncNow(cfg, localSyncedPapers, labNotes.toList(), memberName)
+                }
+                syncConfig = updatedCfg
+                papers.clear()
+                papers.addAll(merged.papers.map { LibraryPaper(it.citekey, it.title, it.authors, it.year, it.decision) })
+                labNotes.clear()
+                labNotes.addAll(merged.labNotes)
+                withContext(Dispatchers.IO) {
+                    WorkspaceSyncClient.saveConfig(context, updatedCfg)
+                    ScientificaVault.save(
+                        context,
+                        PersistedAndroidState(
+                            labNotes = labNotes.toList(),
+                            prismaDecisions = papers.associate { it.key to it.decision },
+                            researcherName = memberName,
+                            lastPdfUri = pdfReaderState.activeUri?.toString()
+                        )
+                    )
+                }
+                syncStatus = "Synced '${updatedCfg.vaultName}' · rev ${updatedCfg.lastRevision} (${merged.papers.size} papers, ${maxOf(1, updatedCfg.devices.size)} devices)"
+            } catch (e: Exception) {
+                syncStatus = "Pairing sync error: ${e.message}"
+            } finally {
+                syncBusy = false
+            }
+            return@LaunchedEffect
+        }
         val mime = context.contentResolver.getType(uri).orEmpty()
         val displayName = withContext(Dispatchers.IO) {
             runCatching {
@@ -829,6 +884,150 @@ fun ScientificaAndroidApp(
                     }
                     AndroidTab.COLLAB -> {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            item(key = "personal-sync-card") {
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "Cross-Device Personal Sync (All 6 OSes)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        val activeSync = syncConfig
+                                        if (activeSync != null) {
+                                            Text(
+                                                "${activeSync.vaultName} · rev ${activeSync.lastRevision} · ${maxOf(1, activeSync.devices.size)} device(s)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    enabled = !syncBusy,
+                                                    onClick = {
+                                                        scope.launch {
+                                                            syncBusy = true
+                                                            syncStatus = "Syncing across devices…"
+                                                            try {
+                                                                val localSynced = papers.map {
+                                                                    SyncedPaperItem(id = it.key, citekey = it.key, title = it.title, authors = it.authors, year = it.year, decision = it.decision)
+                                                                }
+                                                                val (updatedCfg, merged) = withContext(Dispatchers.IO) {
+                                                                    WorkspaceSyncClient.syncNow(activeSync, localSynced, labNotes.toList(), memberName)
+                                                                }
+                                                                syncConfig = updatedCfg
+                                                                papers.clear()
+                                                                papers.addAll(merged.papers.map { LibraryPaper(it.citekey, it.title, it.authors, it.year, it.decision) })
+                                                                labNotes.clear()
+                                                                labNotes.addAll(merged.labNotes)
+                                                                withContext(Dispatchers.IO) { WorkspaceSyncClient.saveConfig(context, updatedCfg) }
+                                                                persistVault()
+                                                                syncStatus = "Synced rev ${updatedCfg.lastRevision} · ${merged.papers.size} papers · ${merged.labNotes.size} lab notes · ${maxOf(1, updatedCfg.devices.size)} devices"
+                                                            } catch (e: Exception) {
+                                                                syncStatus = "Sync error: ${e.message}"
+                                                            } finally {
+                                                                syncBusy = false
+                                                            }
+                                                        }
+                                                    }
+                                                ) { Text(if (syncBusy) "Syncing…" else "Sync Now") }
+
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val uri = WorkspaceSyncClient.buildPairingUri(activeSync)
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                        cm?.setPrimaryClip(ClipData.newPlainText("Scientifica Sync URI", uri))
+                                                        syncStatus = "Copied scientifica://sync pairing URI to clipboard."
+                                                    }
+                                                ) { Text("Copy URI") }
+
+                                                TextButton(
+                                                    onClick = {
+                                                        syncConfig = null
+                                                        scope.launch(Dispatchers.IO) { WorkspaceSyncClient.saveConfig(context, null) }
+                                                        syncStatus = "Disconnected sync on this Android device."
+                                                    }
+                                                ) { Text("Disconnect") }
+                                            }
+                                        } else {
+                                            OutlinedTextField(
+                                                value = syncVaultName,
+                                                onValueChange = { syncVaultName = it },
+                                                label = { Text("New Personal Sync Vault Name") },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Button(
+                                                enabled = !syncBusy,
+                                                onClick = {
+                                                    scope.launch {
+                                                        syncBusy = true
+                                                        syncStatus = "Creating Personal Sync Vault…"
+                                                        try {
+                                                            val created = withContext(Dispatchers.IO) {
+                                                                WorkspaceSyncClient.createVault(vaultName = syncVaultName, deviceName = "Scientifica Android (${Build.MODEL})")
+                                                            }
+                                                            val localSynced = papers.map {
+                                                                SyncedPaperItem(id = it.key, citekey = it.key, title = it.title, authors = it.authors, year = it.year, decision = it.decision)
+                                                            }
+                                                            val (updatedCfg, merged) = withContext(Dispatchers.IO) {
+                                                                WorkspaceSyncClient.syncNow(created, localSynced, labNotes.toList(), memberName)
+                                                            }
+                                                            syncConfig = updatedCfg
+                                                            withContext(Dispatchers.IO) { WorkspaceSyncClient.saveConfig(context, updatedCfg) }
+                                                            syncStatus = "Created '${updatedCfg.vaultName}' · rev ${updatedCfg.lastRevision} (${merged.papers.size} papers). Tap Copy URI to pair other devices."
+                                                        } catch (e: Exception) {
+                                                            syncStatus = "Sync setup error: ${e.message}"
+                                                        } finally {
+                                                            syncBusy = false
+                                                        }
+                                                    }
+                                                }
+                                            ) { Text("Create Sync Vault") }
+
+                                            OutlinedTextField(
+                                                value = syncPairingInput,
+                                                onValueChange = { syncPairingInput = it },
+                                                label = { Text("Or Paste scientifica://sync Pairing URI") },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            OutlinedButton(
+                                                enabled = !syncBusy && syncPairingInput.isNotBlank(),
+                                                onClick = {
+                                                    val raw = syncPairingInput
+                                                    syncPairingInput = ""
+                                                    scope.launch {
+                                                        syncBusy = true
+                                                        syncStatus = "Connecting & merging…"
+                                                        try {
+                                                            val cfg = withContext(Dispatchers.IO) {
+                                                                WorkspaceSyncClient.connectFromPairing(raw, "Scientifica Android (${Build.MODEL})")
+                                                            }
+                                                            val localSynced = papers.map {
+                                                                SyncedPaperItem(id = it.key, citekey = it.key, title = it.title, authors = it.authors, year = it.year, decision = it.decision)
+                                                            }
+                                                            val (updatedCfg, merged) = withContext(Dispatchers.IO) {
+                                                                WorkspaceSyncClient.syncNow(cfg, localSynced, labNotes.toList(), memberName)
+                                                            }
+                                                            syncConfig = updatedCfg
+                                                            papers.clear()
+                                                            papers.addAll(merged.papers.map { LibraryPaper(it.citekey, it.title, it.authors, it.year, it.decision) })
+                                                            labNotes.clear()
+                                                            labNotes.addAll(merged.labNotes)
+                                                            withContext(Dispatchers.IO) { WorkspaceSyncClient.saveConfig(context, updatedCfg) }
+                                                            persistVault()
+                                                            syncStatus = "Connected & synced '${updatedCfg.vaultName}' · rev ${updatedCfg.lastRevision} (${merged.papers.size} papers, ${maxOf(1, updatedCfg.devices.size)} devices)"
+                                                        } catch (e: Exception) {
+                                                            syncStatus = "Connect error: ${e.message}"
+                                                        } finally {
+                                                            syncBusy = false
+                                                        }
+                                                    }
+                                                }
+                                            ) { Text("Connect & Sync Device") }
+                                        }
+                                        Text(syncStatus, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
                             item(key = "collab-form") {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     OutlinedTextField(

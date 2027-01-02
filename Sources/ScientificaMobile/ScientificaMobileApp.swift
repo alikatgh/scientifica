@@ -14,6 +14,7 @@ public final class MobileAppState {
     public let vault: ManagedFileVault
     public let metadataService = ScholarlyMetadataService()
     public let collaborationService = CollaborationService()
+    public let workspaceSyncService = WorkspaceSyncService()
 
     public var publications: [Publication] = []
     public var attachments: [Attachment] = []
@@ -21,6 +22,7 @@ public final class MobileAppState {
     public var labEntries: [LabNotebookEntry] = []
     public var labRooms: [LabRoom] = []
     public var activeSnapshot: RemoteRoomSnapshot? = nil
+    public var syncVaultConfig: SyncVaultConfig? = nil
     public var reviewerName: String = "Mobile Researcher"
     public var statusMessage: String? = nil
     public var isBusy: Bool = false
@@ -53,6 +55,7 @@ public final class MobileAppState {
         screeningRecords = (try? store.fetchScreeningRecords()) ?? []
         labEntries = (try? store.fetchLabEntries()) ?? []
         labRooms = (try? store.fetchLabRooms()) ?? []
+        syncVaultConfig = workspaceSyncService.loadConfig(from: store)
         if let saved = try? store.loadSetting(String.self, forKey: "mobile_reviewer_name"), !saved.isEmpty {
             reviewerName = saved
         }
@@ -135,7 +138,67 @@ public final class MobileAppState {
         }
     }
 
+    public func createPersonalSyncVault(name: String = "Personal Research Vault") async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let devName = UIDevice.current.name
+            _ = try await workspaceSyncService.createVault(
+                store: store,
+                vaultName: name.isEmpty ? "Personal Research Vault" : name,
+                platform: "ios",
+                deviceName: devName
+            )
+            let out = try await workspaceSyncService.syncNow(store: store, platform: "ios")
+            reload()
+            statusMessage = "Created sync vault '\(out.vaultName)' · rev \(out.revision) (\(out.publicationsSynced) papers)"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    public func connectPersonalSyncVault(pairingInput: String) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let devName = UIDevice.current.name
+            _ = try workspaceSyncService.connectFromPairing(
+                store: store,
+                pairingInput: pairingInput,
+                platform: "ios",
+                deviceName: devName
+            )
+            let out = try await workspaceSyncService.syncNow(store: store, platform: "ios")
+            reload()
+            statusMessage = "Synced '\(out.vaultName)' · rev \(out.revision) (\(out.publicationsSynced) papers, \(out.deviceCount) devices)"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    public func syncPersonalWorkspaceNow() async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let out = try await workspaceSyncService.syncNow(store: store, platform: "ios")
+            reload()
+            statusMessage = "Synced '\(out.vaultName)' · rev \(out.revision) (\(out.publicationsSynced) papers, \(out.deviceCount) devices)"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    public func disconnectPersonalSyncVault() {
+        workspaceSyncService.disconnect(store: store)
+        reload()
+        statusMessage = "Disconnected Cross-Device Sync on this device."
+    }
+
     public func handleIncomingURL(_ url: URL) {
+        if url.scheme?.lowercased() == "scientifica" {
+            Task { await connectPersonalSyncVault(pairingInput: url.absoluteString) }
+            return
+        }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let (ext, kind) = ScientificFileInspector.detectKind(for: url.lastPathComponent)

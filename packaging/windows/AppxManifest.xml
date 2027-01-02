@@ -3,7 +3,7 @@
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap rescap">
-  <Identity Name="Aulenor.Scientifica" Publisher="CN=Aulenor LLC" Version="6.0.0.0" />
+  <Identity Name="Aulenor.Scientifica" Publisher="CN=Aulenor LLC" Version="7.0.0.0" />
   <Properties>
     <DisplayName>Scientifica</DisplayName>
     <PublisherDisplayName>Aulenor LLC</PublisherDisplayName>
@@ -45,6 +45,11 @@
               <uap:FileType>.scientifica-pack</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="scientifica">
+            <uap:DisplayName>Scientifica Cross-Device Sync &amp; Deep Link</uap:DisplayName>
+          </uap:Protocol>
         </uap:Extension>
       </Extensions>
     </Application>

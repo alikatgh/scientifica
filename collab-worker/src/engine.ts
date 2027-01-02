@@ -2,6 +2,15 @@
 // Scientifica Collaboration Engine — Pure HTTP Router, Auth & Blind PRISMA Logic.
 
 import { handleArxivSearchProxy, handleOAPdfProxy } from "./oaProxy.js";
+import {
+  MAX_SYNC_BODY_BYTES,
+  generateSyncSecret,
+  normalizePlatform,
+  sanitizeIncomingSnapshot,
+  sha256Hex,
+  type SyncBackend,
+  type SyncDeviceRecord,
+} from "./syncEngine.js";
 
 export const MAX_BODY_BYTES = 524_288; // 512 KiB strict cap per request
 export const MAX_SYNC_PUBLICATIONS = 200;
@@ -223,7 +232,8 @@ function corsHeaders(origin: string | null): Record<string, string> {
   if (allowed && origin) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-    headers["Access-Control-Allow-Headers"] = "Content-Type, X-Scientifica-Invite";
+    headers["Access-Control-Allow-Headers"] =
+      "Content-Type, X-Scientifica-Invite, X-Scientifica-Member-Token, X-Scientifica-Sync-Secret";
     headers["Access-Control-Max-Age"] = "86400";
   }
   return headers;
@@ -241,10 +251,10 @@ function jsonResponse(payload: unknown, status = 200, origin: string | null = nu
   });
 }
 
-async function readBoundedJSON(request: Request): Promise<Record<string, unknown>> {
+async function readBoundedJSON(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const contentLength = request.headers.get("content-length");
-  if (contentLength && Number(contentLength) > MAX_BODY_BYTES) {
-    throw new HttpError(413, "Request payload exceeds 512 KiB limit.");
+  if (contentLength && Number(contentLength) > maxBytes) {
+    throw new HttpError(413, `Request payload exceeds ${Math.round(maxBytes / 1024)} KiB limit.`);
   }
   const reader = request.body?.getReader();
   if (!reader) return {};
@@ -256,9 +266,9 @@ async function readBoundedJSON(request: Request): Promise<Record<string, unknown
       if (done) break;
       if (value) {
         total += value.byteLength;
-        if (total > MAX_BODY_BYTES) {
+        if (total > maxBytes) {
           await reader.cancel();
-          throw new HttpError(413, "Request payload exceeds 512 KiB limit.");
+          throw new HttpError(413, `Request payload exceeds ${Math.round(maxBytes / 1024)} KiB limit.`);
         }
         chunks.push(value);
       }
@@ -299,7 +309,11 @@ function optionalString(val: unknown, maxLen = 2000): string {
   return val.trim().slice(0, maxLen);
 }
 
-export async function handleCollabRequest(request: Request, backend: CollabBackend): Promise<Response> {
+export async function handleCollabRequest(
+  request: Request,
+  backend: CollabBackend,
+  syncBackend?: SyncBackend
+): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -316,13 +330,166 @@ export async function handleCollabRequest(request: Request, backend: CollabBacke
       return respond({
         status: "ok",
         service: "scientifica-collab-worker",
-        version: "2.8.0",
+        version: "7.0.0",
         storage: "sqlite-durable-objects",
         blindScreeningSupported: true,
         browserCorsSupported: true,
         openAccessPdfRelaySupported: true,
+        crossDeviceSyncSupported: Boolean(syncBackend),
         timestamp: isoNowNoFractional(),
       });
+    }
+
+    // MARK: - Personal Cross-Device Workspace Sync API (Web, macOS, iOS, Android, Linux, Windows)
+    if (path.startsWith("/api/sync/")) {
+      if (!syncBackend) {
+        throw new HttpError(503, "Cross-device sync backend unavailable.");
+      }
+      if (url.searchParams.has("secret") || url.searchParams.has("syncSecret")) {
+        throw new HttpError(400, "Pass sync secret via X-Scientifica-Sync-Secret header, not URL query string.");
+      }
+      if (method === "POST" && path === "/api/sync/vaults") {
+        if (!checkIpRateLimit(request, "sync-create", 30)) {
+          throw new HttpError(429, "Rate limit exceeded for sync vault creation. Retry in 60s.");
+        }
+        const body = await readBoundedJSON(request, MAX_BODY_BYTES);
+        const vaultName = optionalString(body.vaultName, 120) || "Personal Research Vault";
+        const deviceId = optionalString(body.deviceId, 80) || crypto.randomUUID();
+        const deviceName = optionalString(body.deviceName, 120) || "Scientifica Device";
+        const platform = normalizePlatform(body.devicePlatform);
+        const now = isoNowNoFractional();
+        const vaultId = crypto.randomUUID();
+        const syncSecret = generateSyncSecret();
+        const secretHash = await sha256Hex(syncSecret);
+        const device: SyncDeviceRecord = {
+          deviceId,
+          deviceName,
+          platform,
+          lastSeenAt: now,
+          lastRevision: 0,
+        };
+        const created = await syncBackend.createVault({
+          vaultId,
+          vaultName,
+          secretHash,
+          device,
+          now,
+        });
+        const serverOrigin = `${url.protocol}//${url.host}`;
+        const pairingUri = `scientifica://sync?vault=${encodeURIComponent(vaultId)}&secret=${encodeURIComponent(syncSecret)}&server=${encodeURIComponent(serverOrigin)}`;
+        console.log(JSON.stringify({ event: "sync_vault_created", vaultId, platform }));
+        return respond(
+          {
+            vaultId: created.vaultId,
+            vaultName: created.vaultName,
+            syncSecret,
+            pairingUri,
+            serverUrl: serverOrigin,
+            revision: created.revision,
+            createdAt: created.createdAt,
+          },
+          201
+        );
+      }
+
+      const syncMatch = path.match(/^\/api\/sync\/vaults\/([a-zA-Z0-9_-]{8,80})\/(status|pull|push)$/);
+      if (!syncMatch) {
+        throw new HttpError(404, "Unknown sync endpoint.");
+      }
+      const vaultId = syncMatch[1]!;
+      const action = syncMatch[2]!;
+      const rawSecret = request.headers.get("X-Scientifica-Sync-Secret")?.trim() ?? "";
+      if (!rawSecret || rawSecret.length < 16 || rawSecret.length > 256) {
+        throw new HttpError(401, "Valid X-Scientifica-Sync-Secret header is required.");
+      }
+      const secretHash = await sha256Hex(rawSecret);
+
+      if (method === "GET" && action === "status") {
+        if (!checkIpRateLimit(request, "sync-rw", 180)) {
+          throw new HttpError(429, "Rate limit exceeded for sync status. Retry in 60s.");
+        }
+        const res = await syncBackend.getVaultStatus({ vaultId, secretHash });
+        if (res.status !== "ok") {
+          throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Sync vault not found." : "Invalid sync vault secret.");
+        }
+        return respond(res.summary);
+      }
+
+      if (method === "GET" && action === "pull") {
+        if (!checkIpRateLimit(request, "sync-rw", 120)) {
+          throw new HttpError(429, "Rate limit exceeded for sync pull. Retry in 60s.");
+        }
+        const devId = url.searchParams.get("deviceId")?.trim().slice(0, 80);
+        const devName = url.searchParams.get("deviceName")?.trim().slice(0, 120);
+        const devPlatform = url.searchParams.get("platform");
+        const device: SyncDeviceRecord | undefined = devId
+          ? {
+              deviceId: devId,
+              deviceName: devName || "Scientifica Device",
+              platform: normalizePlatform(devPlatform),
+              lastSeenAt: isoNowNoFractional(),
+              lastRevision: 0,
+            }
+          : undefined;
+        const res = await syncBackend.pullVault({ vaultId, secretHash, device });
+        if (res.status !== "ok") {
+          throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Sync vault not found." : "Invalid sync vault secret.");
+        }
+        return respond({
+          ...res.summary,
+          snapshot: res.snapshot,
+        });
+      }
+
+      if (method === "POST" && action === "push") {
+        if (!checkIpRateLimit(request, "sync-rw", 120)) {
+          throw new HttpError(429, "Rate limit exceeded for sync push. Retry in 60s.");
+        }
+        const body = await readBoundedJSON(request, MAX_SYNC_BODY_BYTES);
+        const now = isoNowNoFractional();
+        const deviceId = optionalString(body.deviceId, 80) || "unknown-device";
+        const deviceName = optionalString(body.deviceName, 120) || "Scientifica Device";
+        const platform = normalizePlatform(body.devicePlatform);
+        const baseRevision =
+          typeof body.baseRevision === "number" && Number.isFinite(body.baseRevision) && body.baseRevision >= 0
+            ? Math.floor(body.baseRevision)
+            : 0;
+        const incoming = sanitizeIncomingSnapshot(body.snapshot, now);
+        const device: SyncDeviceRecord = {
+          deviceId,
+          deviceName,
+          platform,
+          lastSeenAt: now,
+          lastRevision: baseRevision,
+        };
+        const res = await syncBackend.pushVault({
+          vaultId,
+          secretHash,
+          device,
+          baseRevision,
+          incoming,
+          now,
+        });
+        if (res.status !== "ok") {
+          throw new HttpError(res.status === "not_found" ? 404 : 403, res.status === "not_found" ? "Sync vault not found." : "Invalid sync vault secret.");
+        }
+        console.log(
+          JSON.stringify({
+            event: "sync_vault_pushed",
+            vaultId,
+            platform,
+            revision: res.summary.revision,
+            pubs: res.summary.counts.publications,
+          })
+        );
+        return respond({
+          ok: true,
+          ...res.summary,
+          snapshot: res.snapshot,
+        });
+      }
+
+      throw new HttpError(405, `Method ${method} not allowed for ${path}.`);
     }
 
     if (method === "GET" && path === "/api/oa-pdf") {

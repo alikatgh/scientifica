@@ -111,6 +111,7 @@ public final class AppState {
     public let aiService: AIChatService
     public let keychain: KeychainService
     public let collaborationService: CollaborationService
+    public let workspaceSyncService: WorkspaceSyncService
 
     // Domain Data
     public var publications: [Publication] = []
@@ -135,6 +136,8 @@ public final class AppState {
     public var discussionComments: [PaperDiscussionComment] = []
     public var activeRoomSnapshot: RemoteRoomSnapshot? = nil
     public var isSyncingRoom: Bool = false
+    public var syncVaultConfig: SyncVaultConfig? = nil
+    public var isSyncingVault: Bool = false
     public var activeReviewerName: String = {
         let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
         return full.isEmpty ? "Reviewer 1" : full
@@ -230,6 +233,7 @@ public final class AppState {
         self.aiService = AIChatService()
         self.keychain = KeychainService()
         self.collaborationService = CollaborationService()
+        self.workspaceSyncService = WorkspaceSyncService(keychain: self.keychain)
 
         try? SampleLibrarySeeder.seedIfEmpty(store: store)
         loadAllData()
@@ -248,6 +252,7 @@ public final class AppState {
             indexStats = try store.fullTextStats()
             screeningRecords = try store.fetchScreeningRecords()
             labEntries = try store.fetchLabEntries()
+            syncVaultConfig = workspaceSyncService.loadConfig(from: store)
             rebuttalProjects = try store.fetchRebuttalProjects()
             labRooms = try store.fetchLabRooms()
             discussionComments = try store.fetchDiscussionComments()
@@ -1681,7 +1686,70 @@ public final class AppState {
 
     public var inspectedScientificFile: ScientificFileSummary? = nil
 
+    public func createPersonalSyncVault(name: String = "Personal Research Vault", serverURL: String = WorkspaceSyncService.defaultServerURL) async {
+        isSyncingVault = true
+        defer { isSyncingVault = false }
+        do {
+            let deviceName = Host.current().localizedName ?? "Scientifica macOS"
+            let cfg = try await workspaceSyncService.createVault(
+                store: store,
+                vaultName: name.isEmpty ? "Personal Research Vault" : name,
+                serverURL: serverURL,
+                platform: "macos",
+                deviceName: deviceName
+            )
+            syncVaultConfig = cfg
+            let outcome = try await workspaceSyncService.syncNow(store: store, platform: "macos")
+            loadAllData()
+            statusBanner = "Created Cross-Device Sync Vault '\(outcome.vaultName)' · rev \(outcome.revision) (\(outcome.publicationsSynced) papers)."
+        } catch {
+            statusBanner = "Cross-Device Sync setup failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func connectPersonalSyncVault(pairingInput: String) async {
+        isSyncingVault = true
+        defer { isSyncingVault = false }
+        do {
+            let deviceName = Host.current().localizedName ?? "Scientifica macOS"
+            _ = try workspaceSyncService.connectFromPairing(
+                store: store,
+                pairingInput: pairingInput,
+                platform: "macos",
+                deviceName: deviceName
+            )
+            let outcome = try await workspaceSyncService.syncNow(store: store, platform: "macos")
+            loadAllData()
+            statusBanner = "Synced '\(outcome.vaultName)' · rev \(outcome.revision) (\(outcome.publicationsSynced) papers, \(outcome.deviceCount) devices)."
+        } catch {
+            statusBanner = "Cross-Device Sync connect failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func syncPersonalWorkspaceNow() async {
+        isSyncingVault = true
+        defer { isSyncingVault = false }
+        do {
+            let outcome = try await workspaceSyncService.syncNow(store: store, platform: "macos")
+            loadAllData()
+            statusBanner = "Synced '\(outcome.vaultName)' · rev \(outcome.revision) (\(outcome.publicationsSynced) papers, \(outcome.labEntriesSynced) lab notes, \(outcome.deviceCount) devices)."
+        } catch {
+            statusBanner = "Sync failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func disconnectPersonalSyncVault() {
+        workspaceSyncService.disconnect(store: store)
+        syncVaultConfig = nil
+        statusBanner = "Disconnected Cross-Device Sync on this Mac. Local library & PDFs remain intact."
+    }
+
     public func handleIncomingFileURL(_ url: URL) {
+        if url.scheme?.lowercased() == "scientifica" {
+            sidebarDestination = .collaboration
+            Task { await connectPersonalSyncVault(pairingInput: url.absoluteString) }
+            return
+        }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let (ext, kind) = ScientificFileInspector.detectKind(for: url.lastPathComponent)

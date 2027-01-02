@@ -26,6 +26,10 @@ struct CollaborationView: View {
     @State private var gitProjectName: String = "my-lab-study"
     @State private var lastPackMessage: String? = nil
 
+    // Personal Cross-Device Sync
+    @State private var syncVaultName: String = "Personal Research Vault"
+    @State private var syncPairingInput: String = ""
+
     enum CollabMode: String, CaseIterable, Identifiable {
         case liveRooms = "Live Lab Rooms"
         case gitPack = "Git-Native Research Pack"
@@ -88,6 +92,71 @@ struct CollaborationView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
             .background(ScientificaTheme.secondarySurface.opacity(0.6))
+
+            Divider()
+
+            // Cross-Device Personal Workspace Sync strip (macOS <-> iOS, Android, Windows, Linux, Web)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .foregroundStyle(ScientificaTheme.accent)
+                    if let cfg = state.syncVaultConfig {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Cross-Device Sync: \(cfg.vaultName) · rev \(cfg.lastRevision)")
+                                .font(.caption.weight(.semibold))
+                            Text("\(max(1, cfg.devices.count)) device(s) · Vault \(cfg.vaultId.prefix(12))… · \(cfg.serverURL)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Copy Pairing URI") {
+                            let uri = WorkspaceSyncService.buildPairingURI(config: cfg)
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(uri, forType: .string)
+                            state.statusBanner = "Copied scientifica://sync pairing URI to clipboard."
+                        }
+                        .controlSize(.small)
+                        Button(state.isSyncingVault ? "Syncing…" : "Sync Now") {
+                            Task { await state.syncPersonalWorkspaceNow() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(state.isSyncingVault)
+                        Button("Disconnect", role: .destructive) {
+                            state.disconnectPersonalSyncVault()
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Text("Cross-Device Sync (macOS · iOS · Android · Windows · Linux · Web):")
+                            .font(.caption.weight(.semibold))
+                        TextField("Vault name", text: $syncVaultName)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .frame(width: 170)
+                        Button("Create Sync Vault") {
+                            Task { await state.createPersonalSyncVault(name: syncVaultName, serverURL: serverURL) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(state.isSyncingVault)
+                        TextField("or paste scientifica://sync URI", text: $syncPairingInput)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .frame(width: 210)
+                        Button("Connect") {
+                            let input = syncPairingInput
+                            syncPairingInput = ""
+                            Task { await state.connectPersonalSyncVault(pairingInput: input) }
+                        }
+                        .controlSize(.small)
+                        .disabled(state.isSyncingVault || syncPairingInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Spacer()
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(ScientificaTheme.surface)
 
             Divider()
 

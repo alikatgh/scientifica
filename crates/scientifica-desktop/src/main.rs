@@ -14,6 +14,11 @@ use gpui::{
 use gpui_platform::application;
 
 fn main() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let sync_uri: Option<String> = raw_args
+        .iter()
+        .find(|a| a.starts_with("scientifica://sync"))
+        .cloned();
     let initial_files: Vec<std::path::PathBuf> = std::env::args_os()
         .skip(1)
         .map(std::path::PathBuf::from)
@@ -41,6 +46,7 @@ fn main() {
 
         let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
         let startup_paths = initial_files.clone();
+        let startup_sync = sync_uri.clone();
 
         cx.open_window(
             WindowOptions {
@@ -51,10 +57,13 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 cx.activate(true);
                 cx.new(|cx| {
-                    let view = ScientificaWorkbench::new_with_files(cx, startup_paths, Some(window));
+                    let mut view = ScientificaWorkbench::new_with_files(cx, startup_paths, Some(window));
+                    if let Some(ref uri) = startup_sync {
+                        view.connect_sync_uri(uri);
+                    }
                     view.focus_handle().focus(window, cx);
                     view
                 })

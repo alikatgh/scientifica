@@ -15,6 +15,17 @@ import {
   type RemoteRoomSnapshotDTO,
   type RoomSummary,
 } from "./engine.js";
+import {
+  MAX_SYNC_DEVICES,
+  buildVaultSummary,
+  emptySyncSnapshot,
+  mergeSyncSnapshots,
+  sanitizeIncomingSnapshot,
+  type SyncBackend,
+  type SyncDeviceRecord,
+  type SyncVaultSummary,
+  type SyncWorkspaceSnapshotV1,
+} from "./syncEngine.js";
 
 interface RoomMetaRow {
   [key: string]: SqlStorageValue;
@@ -121,6 +132,26 @@ export class LabRoomDO extends DurableObject<Env> {
           rationale TEXT NOT NULL DEFAULT '',
           voted_at TEXT NOT NULL,
           PRIMARY KEY (publication_key, reviewer_name)
+        );
+        CREATE TABLE IF NOT EXISTS sync_vault_meta (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          vault_id TEXT NOT NULL,
+          vault_name TEXT NOT NULL,
+          secret_hash TEXT NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_vault_state (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          snapshot_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_vault_devices (
+          device_id TEXT PRIMARY KEY,
+          device_name TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          last_seen_at TEXT NOT NULL,
+          last_revision INTEGER NOT NULL DEFAULT 0
         );
       `);
       try {
@@ -492,6 +523,192 @@ export class LabRoomDO extends DurableObject<Env> {
     });
     return { status: "ok", votedAt: v.votedAt };
   }
+
+  // MARK: - Personal Cross-Device Sync Vault RPCs (SQLite-backed inside vault:<vaultId> DO)
+
+  private async verifySyncVault(secretHash: string): Promise<
+    | {
+        vaultId: string;
+        vaultName: string;
+        revision: number;
+        createdAt: string;
+        updatedAt: string;
+      }
+    | "not_found"
+    | "forbidden"
+  > {
+    const rows = this.ctx.storage.sql
+      .exec<{
+        vault_id: string;
+        vault_name: string;
+        secret_hash: string;
+        revision: number;
+        created_at: string;
+        updated_at: string;
+      }>("SELECT vault_id, vault_name, secret_hash, revision, created_at, updated_at FROM sync_vault_meta WHERE singleton = 1")
+      .toArray();
+    const meta = rows[0];
+    if (!meta) return "not_found";
+    const ok = await timingSafeEqualStrings(meta.secret_hash, secretHash);
+    if (!ok) return "forbidden";
+    return {
+      vaultId: meta.vault_id,
+      vaultName: meta.vault_name,
+      revision: Number(meta.revision) || 0,
+      createdAt: meta.created_at,
+      updatedAt: meta.updated_at,
+    };
+  }
+
+  private loadSyncDevices(): SyncDeviceRecord[] {
+    return this.ctx.storage.sql
+      .exec<{
+        device_id: string;
+        device_name: string;
+        platform: string;
+        last_seen_at: string;
+        last_revision: number;
+      }>("SELECT device_id, device_name, platform, last_seen_at, last_revision FROM sync_vault_devices ORDER BY last_seen_at DESC")
+      .toArray()
+      .map((r) => ({
+        deviceId: r.device_id,
+        deviceName: r.device_name,
+        platform: r.platform as SyncDeviceRecord["platform"],
+        lastSeenAt: r.last_seen_at,
+        lastRevision: Number(r.last_revision) || 0,
+      }));
+  }
+
+  private loadSyncSnapshot(fallbackNow: string): SyncWorkspaceSnapshotV1 {
+    const rows = this.ctx.storage.sql
+      .exec<{ snapshot_json: string }>("SELECT snapshot_json FROM sync_vault_state WHERE singleton = 1")
+      .toArray();
+    if (rows.length === 0) return emptySyncSnapshot(fallbackNow);
+    try {
+      return sanitizeIncomingSnapshot(JSON.parse(rows[0]!.snapshot_json), fallbackNow);
+    } catch {
+      return emptySyncSnapshot(fallbackNow);
+    }
+  }
+
+  private upsertSyncDevice(dev: SyncDeviceRecord, rev: number): void {
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO sync_vault_devices (device_id, device_name, platform, last_seen_at, last_revision)
+       VALUES (?, ?, ?, ?, ?)`,
+      dev.deviceId,
+      dev.deviceName,
+      dev.platform,
+      dev.lastSeenAt,
+      rev
+    );
+    this.ctx.storage.sql.exec(
+      `DELETE FROM sync_vault_devices WHERE device_id NOT IN (
+         SELECT device_id FROM sync_vault_devices ORDER BY last_seen_at DESC LIMIT ?
+       )`,
+      MAX_SYNC_DEVICES
+    );
+  }
+
+  async initSyncVault(input: {
+    vaultId: string;
+    vaultName: string;
+    secretHash: string;
+    device: SyncDeviceRecord;
+    now: string;
+  }): Promise<{ vaultId: string; vaultName: string; revision: number; createdAt: string }> {
+    const initial = emptySyncSnapshot(input.now);
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO sync_vault_meta (singleton, vault_id, vault_name, secret_hash, revision, created_at, updated_at)
+         VALUES (1, ?, ?, ?, 0, ?, ?)`,
+        input.vaultId,
+        input.vaultName,
+        input.secretHash,
+        input.now,
+        input.now
+      );
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sync_vault_state (singleton, snapshot_json) VALUES (1, ?)",
+        JSON.stringify(initial)
+      );
+      this.upsertSyncDevice(input.device, 0);
+    });
+    return {
+      vaultId: input.vaultId,
+      vaultName: input.vaultName,
+      revision: 0,
+      createdAt: input.now,
+    };
+  }
+
+  async getSyncVaultStatus(secretHash: string): Promise<
+    { status: "ok"; summary: SyncVaultSummary } | { status: "not_found" | "forbidden" }
+  > {
+    const meta = await this.verifySyncVault(secretHash);
+    if (meta === "not_found" || meta === "forbidden") return { status: meta };
+    const snapshot = this.loadSyncSnapshot(meta.updatedAt);
+    const devices = this.loadSyncDevices();
+    return {
+      status: "ok",
+      summary: buildVaultSummary(meta.vaultId, meta.vaultName, meta.revision, snapshot, devices),
+    };
+  }
+
+  async pullSyncVault(input: {
+    secretHash: string;
+    device?: SyncDeviceRecord;
+  }): Promise<
+    | { status: "ok"; summary: SyncVaultSummary; snapshot: SyncWorkspaceSnapshotV1 }
+    | { status: "not_found" | "forbidden" }
+  > {
+    const meta = await this.verifySyncVault(input.secretHash);
+    if (meta === "not_found" || meta === "forbidden") return { status: meta };
+    if (input.device) {
+      this.upsertSyncDevice(input.device, meta.revision);
+    }
+    const snapshot = this.loadSyncSnapshot(meta.updatedAt);
+    const devices = this.loadSyncDevices();
+    return {
+      status: "ok",
+      summary: buildVaultSummary(meta.vaultId, meta.vaultName, meta.revision, snapshot, devices),
+      snapshot,
+    };
+  }
+
+  async pushSyncVault(input: {
+    secretHash: string;
+    device: SyncDeviceRecord;
+    baseRevision: number;
+    incoming: SyncWorkspaceSnapshotV1;
+    now: string;
+  }): Promise<
+    | { status: "ok"; summary: SyncVaultSummary; snapshot: SyncWorkspaceSnapshotV1 }
+    | { status: "not_found" | "forbidden" }
+  > {
+    const meta = await this.verifySyncVault(input.secretHash);
+    if (meta === "not_found" || meta === "forbidden") return { status: meta };
+    const existing = this.loadSyncSnapshot(meta.updatedAt);
+    const merged = mergeSyncSnapshots(existing, input.incoming, input.now);
+    const nextRevision = meta.revision + 1;
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE sync_vault_meta SET revision = ?, updated_at = ? WHERE singleton = 1",
+        nextRevision,
+        input.now
+      );
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sync_vault_state (singleton, snapshot_json) VALUES (1, ?)",
+        JSON.stringify(merged)
+      );
+      this.upsertSyncDevice(input.device, nextRevision);
+    });
+    const devices = this.loadSyncDevices();
+    return {
+      status: "ok",
+      summary: buildVaultSummary(meta.vaultId, meta.vaultName, nextRevision, merged, devices),
+      snapshot: merged,
+    };
+  }
 }
 
 function makeDOBackend(env: Env): CollabBackend {
@@ -557,8 +774,35 @@ function makeDOBackend(env: Env): CollabBackend {
   };
 }
 
+function makeSyncBackend(env: Env): SyncBackend {
+  return {
+    async createVault(input) {
+      const stub = env.LAB_ROOMS.getByName(`vault:${input.vaultId}`);
+      return stub.initSyncVault(input);
+    },
+    async getVaultStatus(input) {
+      const stub = env.LAB_ROOMS.getByName(`vault:${input.vaultId}`);
+      return stub.getSyncVaultStatus(input.secretHash);
+    },
+    async pullVault(input) {
+      const stub = env.LAB_ROOMS.getByName(`vault:${input.vaultId}`);
+      return stub.pullSyncVault({ secretHash: input.secretHash, device: input.device });
+    },
+    async pushVault(input) {
+      const stub = env.LAB_ROOMS.getByName(`vault:${input.vaultId}`);
+      return stub.pushSyncVault({
+        secretHash: input.secretHash,
+        device: input.device,
+        baseRevision: input.baseRevision,
+        incoming: input.incoming,
+        now: input.now,
+      });
+    },
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
-    return handleCollabRequest(request, makeDOBackend(env));
+    return handleCollabRequest(request, makeDOBackend(env), makeSyncBackend(env));
   },
 } satisfies ExportedHandler<Env>;

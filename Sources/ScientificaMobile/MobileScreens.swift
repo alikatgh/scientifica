@@ -752,10 +752,52 @@ struct MobileToolkitTab: View {
 struct MobileCollabTab: View {
     @Bindable var state: MobileAppState
     @State private var inviteCode: String = ""
+    @State private var pairingInput: String = ""
+    @State private var vaultName: String = "Personal Research Vault"
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("Cross-Device Personal Sync (All 6 Platforms)") {
+                    if let cfg = state.syncVaultConfig {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(cfg.vaultName).font(.subheadline.weight(.semibold))
+                            Text("Revision \(cfg.lastRevision) · \(max(1, cfg.devices.count)) device(s)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button(state.isBusy ? "Syncing…" : "Sync Now") {
+                            Task { await state.syncPersonalWorkspaceNow() }
+                        }
+                        .disabled(state.isBusy)
+                        Button("Copy scientifica://sync Pairing URI") {
+                            UIPasteboard.general.string = WorkspaceSyncService.buildPairingURI(config: cfg)
+                            state.statusMessage = "Copied pairing URI to clipboard."
+                        }
+                        Button("Disconnect Vault", role: .destructive) {
+                            state.disconnectPersonalSyncVault()
+                        }
+                    } else {
+                        TextField("New Vault Name", text: $vaultName)
+                        Button("Create Personal Sync Vault") {
+                            Task { await state.createPersonalSyncVault(name: vaultName) }
+                        }
+                        .disabled(state.isBusy)
+                        TextField("Or paste scientifica://sync URI", text: $pairingInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Connect & Sync Device") {
+                            let input = pairingInput
+                            pairingInput = ""
+                            Task { await state.connectPersonalSyncVault(pairingInput: input) }
+                        }
+                        .disabled(pairingInput.trimmingCharacters(in: .whitespaces).isEmpty || state.isBusy)
+                    }
+                    if let msg = state.statusMessage {
+                        Text(msg).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
                 Section("Join Lab Room (Sync with macOS Brain)") {
                     TextField("Invite Code (SCI-XXXX-XXXX)", text: $inviteCode)
                         .textInputAutocapitalization(.characters)

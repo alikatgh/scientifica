@@ -1805,6 +1805,115 @@ fn main() {
                 }
             }
         }
+        "sync" if args.len() >= 2 => {
+            let store = open_store();
+            let now_iso = scientifica_core::sync::now_iso();
+            match args[1].as_str() {
+                "init" => {
+                    let name = args.get(2).map(|s| s.as_str()).unwrap_or("Personal Research Vault");
+                    let server = args
+                        .windows(2)
+                        .find(|w| w[0] == "--server")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or(scientifica_core::sync::DEFAULT_SYNC_SERVER);
+                    match scientifica_core::sync::create_sync_vault(&store, name, server) {
+                        Ok(cfg) => {
+                            let uri = scientifica_core::sync::build_pairing_uri(
+                                &cfg.vault_id,
+                                &cfg.sync_secret,
+                                &cfg.server_url,
+                            );
+                            println!("Created Scientifica Cross-Device Sync Vault: {}", cfg.vault_name);
+                            println!("  Vault ID    : {}", cfg.vault_id);
+                            println!("  Pairing URI : {}", uri);
+                            if let Ok(out) = scientifica_core::sync::sync_store_now(&store, &now_iso) {
+                                println!(
+                                    "  Initial Push: rev {} ({} papers, {} lab notes, {} device(s))",
+                                    out.revision, out.publications_synced, out.lab_entries_synced, out.device_count
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Sync init failed: {}", e);
+                            process::exit(1);
+                        }
+                    }
+                }
+                "connect" if args.len() >= 3 => {
+                    match scientifica_core::sync::connect_sync_vault_from_pairing(&store, &args[2]) {
+                        Ok(cfg) => {
+                            println!("Connected to sync vault {} ({}). Pulling & merging...", cfg.vault_id, cfg.server_url);
+                            match scientifica_core::sync::sync_store_now(&store, &now_iso) {
+                                Ok(out) => {
+                                    println!(
+                                        "Synced '{}' -> rev {} ({} papers, {} lab notes, {} device(s))",
+                                        out.vault_name, out.revision, out.publications_synced, out.lab_entries_synced, out.device_count
+                                    );
+                                }
+                                Err(e) => {
+                                    eprintln!("Initial sync failed: {}", e);
+                                    process::exit(1);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Sync connect failed: {}", e);
+                            process::exit(1);
+                        }
+                    }
+                }
+                "now" | "push" | "pull" => {
+                    match scientifica_core::sync::sync_store_now(&store, &now_iso) {
+                        Ok(out) => {
+                            if args.iter().any(|a| a == "--json") {
+                                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into()));
+                            } else {
+                                println!(
+                                    "Synced '{}' -> rev {} ({} papers, {} lab notes, {} device(s)) at {}",
+                                    out.vault_name, out.revision, out.publications_synced, out.lab_entries_synced, out.device_count, out.updated_at
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Sync failed: {}", e);
+                            process::exit(1);
+                        }
+                    }
+                }
+                "status" => {
+                    match scientifica_core::sync::load_sync_config(&store) {
+                        Some(cfg) => {
+                            let uri = scientifica_core::sync::build_pairing_uri(
+                                &cfg.vault_id,
+                                &cfg.sync_secret,
+                                &cfg.server_url,
+                            );
+                            if args.iter().any(|a| a == "--json") {
+                                println!("{}", serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".into()));
+                            } else {
+                                println!("Sync Vault  : {} ({})", cfg.vault_name, cfg.vault_id);
+                                println!("Server      : {}", cfg.server_url);
+                                println!("Revision    : {}", cfg.last_revision);
+                                println!("Last Synced : {}", cfg.last_synced_at.as_deref().unwrap_or("Never"));
+                                println!("Devices     : {}", cfg.devices.len());
+                                println!("Pairing URI : {}", uri);
+                            }
+                        }
+                        None => {
+                            println!("Cross-Device Sync is not configured. Run `scientifica sync init` or `scientifica sync connect <URI>`.");
+                        }
+                    }
+                }
+                "disconnect" => {
+                    let _ = scientifica_core::sync::clear_sync_config(&store);
+                    println!("Disconnected from Cross-Device Sync vault. Local SQLite library remains intact.");
+                }
+                _ => {
+                    eprintln!("Usage: scientifica sync <init [NAME] | connect <URI_OR_KEY> | now | status | disconnect>");
+                    process::exit(1);
+                }
+            }
+        }
         "sha256" if args.len() >= 2 => {
             let bytes = fs::read(&args[1]).unwrap_or_else(|e| { eprintln!("Read error: {}", e); process::exit(1); });
             println!("{}  {}", sha256_hex(&bytes), args[1]);

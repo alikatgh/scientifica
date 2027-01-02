@@ -1055,4 +1055,115 @@ final class ScientificaCoreTests: XCTestCase {
         XCTAssertTrue(prompt.contains("[S1]"))
         XCTAssertTrue(prompt.contains("[S2]"))
     }
+
+    func testWorkspaceSyncPairingURIAndSnapshotMergePreservesAttachmentsAndTombstones() throws {
+        let uri = WorkspaceSyncService.buildPairingURI(
+            vaultId: "vault_apple_test_01",
+            syncSecret: "SCISYNC-0123456789ABCDEF0123456789ABCDEF",
+            serverURL: "https://collab.scientifica.aulenor.com/"
+        )
+        XCTAssertTrue(uri.hasPrefix("scientifica://sync?"))
+        let parsed = WorkspaceSyncService.parsePairingInput(uri)
+        XCTAssertEqual(parsed?.vaultId, "vault_apple_test_01")
+        XCTAssertEqual(parsed?.syncSecret, "SCISYNC-0123456789ABCDEF0123456789ABCDEF")
+        XCTAssertEqual(parsed?.serverURL, "https://collab.scientifica.aulenor.com")
+
+        let compact = WorkspaceSyncService.parsePairingInput("vault_apple_test_01:SCISYNC-0123456789ABCDEF0123456789ABCDEF")
+        XCTAssertEqual(compact?.vaultId, "vault_apple_test_01")
+        XCTAssertNil(WorkspaceSyncService.parsePairingInput("invalid-key"))
+
+        let dir = try makeTempDir()
+        let store = try SQLiteStore(databaseURL: dir.appendingPathComponent("sync.sqlite"))
+        let svc = WorkspaceSyncService()
+
+        let localPub = Publication(
+            title: "Attention Is All You Need",
+            creators: [Creator(firstName: "Ashish", lastName: "Vaswani")],
+            year: 2017,
+            venue: "NeurIPS",
+            doi: "10.48550/arXiv.1706.03762",
+            citekey: "vaswani2017attention",
+            tags: ["local-tag"]
+        )
+        let doomedPub = Publication(
+            title: "Paper To Remove Via Tombstone",
+            creators: [Creator(firstName: "Jane", lastName: "Doe")],
+            year: 2024,
+            citekey: "doe2024remove"
+        )
+        try store.savePublication(localPub)
+        try store.savePublication(doomedPub)
+        let localAtt = Attachment(
+            publicationID: localPub.id,
+            kind: .managedPDF,
+            title: "vaswani2017attention.pdf",
+            filename: "vaswani2017attention.pdf",
+            relativePath: "vaswani2017attention.pdf"
+        )
+        try store.saveAttachment(localAtt)
+
+        let exported = try svc.exportSnapshot(from: store)
+        XCTAssertEqual(exported["schemaVersion"] as? Int, 1)
+        XCTAssertEqual((exported["publications"] as? [[String: Any]])?.count, 2)
+
+        // Incoming snapshot from another OS updates tags on existing DOI, adds a new paper, and tombstones doomedPub
+        let incoming: [String: Any] = [
+            "schemaVersion": 1,
+            "updatedAt": "2027-01-02T05:00:00Z",
+            "publications": [
+                [
+                    "id": UUID().uuidString,
+                    "citekey": "vaswani2017attention",
+                    "title": "Attention Is All You Need",
+                    "authors": ["Ashish Vaswani"],
+                    "year": 2017,
+                    "venue": "NeurIPS",
+                    "doi": "10.48550/arXiv.1706.03762",
+                    "tags": ["synced-from-android"],
+                    "isFavorite": true,
+                    "updatedAt": "2027-01-02T05:00:00Z"
+                ],
+                [
+                    "id": UUID().uuidString,
+                    "citekey": "jumper2021alphafold",
+                    "title": "Highly accurate protein structure prediction with AlphaFold",
+                    "authors": ["John Jumper"],
+                    "year": 2021,
+                    "venue": "Nature",
+                    "doi": "10.1038/s41586-021-03819-2",
+                    "tags": ["protein-folding"],
+                    "updatedAt": "2027-01-02T05:00:00Z"
+                ]
+            ],
+            "labEntries": [
+                [
+                    "id": UUID().uuidString,
+                    "code": "SYNC-001",
+                    "title": "Cross-Device Bench Note",
+                    "author": "Linux Workstation",
+                    "hypothesis": "Reproducible across 6 OSes",
+                    "observations": "Verified",
+                    "updatedAt": "2027-01-02T05:00:00Z"
+                ]
+            ],
+            "tombstones": [
+                "publications": [
+                    doomedPub.id.uuidString: "2027-01-02T05:00:00Z"
+                ]
+            ]
+        ]
+
+        let counts = try svc.applySnapshot(incoming, to: store)
+        XCTAssertEqual(counts.publications, 2)
+        XCTAssertEqual(counts.labEntries, 1)
+
+        let activePubs = try store.fetchPublications(includeDeleted: false)
+        XCTAssertEqual(activePubs.count, 2, "Doomed paper must be soft-deleted by tombstone and AlphaFold added")
+        let mergedVaswani = try XCTUnwrap(activePubs.first(where: { $0.id == localPub.id }))
+        XCTAssertTrue(mergedVaswani.tags.contains("local-tag"))
+        XCTAssertTrue(mergedVaswani.tags.contains("synced-from-android"))
+        XCTAssertTrue(mergedVaswani.isFavorite)
+        let preservedAtts = try store.fetchAttachments(publicationID: localPub.id)
+        XCTAssertEqual(preservedAtts.count, 1, "Local PDF attachment must be preserved across sync merge")
+    }
 }

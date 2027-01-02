@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v6.5.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.0.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-0-0">v7.0.0</a> &middot;
         <a href="#v6-5-0">v6.5.0</a> &middot;
         <a href="#v6-4-0">v6.4.0</a> &middot;
         <a href="#v6-3-0">v6.3.0</a> &middot;
@@ -81,6 +82,27 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-0-0">
+          <div class="entry-meta">
+            <strong>v7.0.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Native Six-Platform Targeting &amp; Cross-Device Personal Sync &middot; <a href="/blog/scientifica-7-0-native-six-platform-sync.html">Release Post &rarr;</a></span>
+          </div>
+          <dl class="def-list">
+            <div class="def-row">
+              <dt>Cloudflare Durable Objects Sync Protocol v1 (<code>/api/sync/*</code>)</dt>
+              <dd>Added personal sync vaults inside <code>collab-worker</code> with SHA-256 hashed secrets, header-only <code>X-Scientifica-Sync-Secret</code> auth (rejecting query-string secrets with <code>400</code>), bounded 2 MiB payloads, per-IP rate limiting, and deterministic CRDT/LWW + DOI/arXiv deduplication + tombstone merge.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Native <code>scientifica://sync</code> Deep Linking Across All 6 Platforms</dt>
+              <dd>Wired native URI pairing &amp; sync clients into Browser PWA (<code>SyncVaultModal</code> + <code>#sync=</code>), macOS &amp; iOS/iPadOS (<code>WorkspaceSyncService</code> + Keychain + <code>CFBundleURLTypes</code>), Android (<code>WorkspaceSyncClient</code> + Compose + <code>AndroidManifest.xml</code>), and Linux/Windows GPUI Desktop + CLI (<code>scientifica sync</code> + Freedesktop &amp; Windows protocol manifests) &mdash; preserving local PDFs untouched.</dd>
+            </div>
+            <div class="def-row">
+              <dt>Six-Platform CI &amp; All-Platform Release Packager</dt>
+              <dd>Expanded GitHub Actions CI across Web, Workers, Python C-ABI, Android Kotlin, Apple SwiftPM (<code>macos-latest</code>), and Linux/Windows Rust (<code>201 / 201</code> tests), plus an on-demand/tag release builder targeting Windows, Linux, macOS, Android, and Web PWA.</dd>
+            </div>
+          </dl>
+        </li>
         <li class="entry-item" id="v6-5-0">
           <div class="entry-meta">
             <strong>v6.5.0</strong>
@@ -749,7 +771,7 @@
   </main>
 
   <footer class="doc-footer">
-    <div>Scientifica v6.5.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
+    <div>Scientifica v7.0.0 &middot; Clean-room Apache-2.0 &middot; Aulenor LLC</div>
     <nav aria-label="Footer">
       <a href="/">Index</a>
       <a href="https://github.com/alikatgh/scientifica">GitHub</a>

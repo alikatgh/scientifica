@@ -27,9 +27,11 @@ import {
   FileText,
   Globe,
   Trash2,
+  Cloud,
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { LibraryWorkspace } from "./components/LibraryWorkspace";
+import { SyncVaultModal } from "./components/SyncVaultModal";
 
 const ScientificFileStudio = lazy(() =>
   import("./components/ScientificFileStudio").then(m => ({ default: m.ScientificFileStudio }))
@@ -79,6 +81,20 @@ import type {
   UserCollection,
 } from "./engines/types";
 import { fetchAulenorSession, logoutAulenor, resolveDOIorArxiv, securityHubURL, startAulenorOAuth } from "./services/network";
+import {
+  applySyncedReaderStorage,
+  buildLocalSyncSnapshot,
+  createPersonalSyncVaultAPI,
+  detectWebDeviceName,
+  getOrCreateWebDeviceId,
+  loadSyncVaultConfig,
+  parseSyncPairingInput,
+  pushAndMergeSyncVaultAPI,
+  reconcileSyncedPublications,
+  recordSyncTombstone,
+  saveSyncVaultConfig,
+  type SyncVaultConfig,
+} from "./services/sync";
 import {
   copyPDFBlob,
   deletePDFBlob,
@@ -311,6 +327,85 @@ export default function App() {
   const [externalAIContext, setExternalAIContext] = useState<import("./services/network").AIStagedContextItem | null>(null);
   const [globalFileDrag, setGlobalFileDrag] = useState(false);
   const universalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [syncConfig, setSyncConfig] = useState<SyncVaultConfig | null>(() => loadSyncVaultConfig());
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+
+  const performWorkspaceSync = useCallback(
+    async (overrideCfg?: SyncVaultConfig, silent = false) => {
+      const activeCfg = overrideCfg ?? syncConfig;
+      if (!activeCfg || syncingNow) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        if (!silent) notify("Offline — local changes saved and will sync once online.");
+        return;
+      }
+      setSyncingNow(true);
+      try {
+        const localSnap = buildLocalSyncSnapshot({
+          publications,
+          collections,
+          highlights,
+          screeningRecords,
+          labEntries,
+          rebuttals: rebuttalProjects,
+          savedSmartSearches: savedSearches,
+        });
+        const resp = await pushAndMergeSyncVaultAPI(activeCfg, localSnap);
+        const snap = resp.snapshot;
+        if (snap) {
+          setPublications(prev => reconcileSyncedPublications(prev, snap.publications ?? []));
+          if (Array.isArray(snap.collections)) setCollections(snap.collections);
+          if (Array.isArray(snap.highlights)) setHighlights(snap.highlights);
+          if (Array.isArray(snap.screeningRecords)) setScreeningRecords(snap.screeningRecords);
+          if (Array.isArray(snap.labEntries)) setLabEntries(snap.labEntries);
+          if (Array.isArray(snap.rebuttals)) setRebuttalProjects(snap.rebuttals);
+          if (Array.isArray(snap.savedSmartSearches)) setSavedSearches(snap.savedSmartSearches);
+          applySyncedReaderStorage(snap);
+          setReaderStorageNonce(n => n + 1);
+        }
+        const updatedCfg: SyncVaultConfig = {
+          ...activeCfg,
+          vaultName: resp.vaultName || activeCfg.vaultName,
+          lastRevision: resp.revision,
+          lastSyncedAt: resp.updatedAt || new Date().toISOString(),
+          devices: resp.devices ?? activeCfg.devices ?? [],
+        };
+        setSyncConfig(updatedCfg);
+        saveSyncVaultConfig(updatedCfg);
+        if (!silent) {
+          notify(`Synced '${updatedCfg.vaultName}' (rev ${resp.revision} · ${resp.counts.publications} papers · ${resp.devices.length} device(s)).`);
+        }
+      } catch (err) {
+        if (!silent) {
+          notify(`Sync error: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      } finally {
+        setSyncingNow(false);
+      }
+    },
+    [syncConfig, syncingNow, publications, collections, highlights, screeningRecords, labEntries, rebuttalProjects, savedSearches]
+  );
+
+  // Auto-connect if launched via browser pairing URL (#sync=...)
+  useEffect(() => {
+    if (!loaded || typeof window === "undefined") return;
+    if (!window.location.hash.includes("sync=")) return;
+    const parsed = parseSyncPairingInput(window.location.href);
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    if (!parsed) return;
+    const cfg: SyncVaultConfig = {
+      vaultId: parsed.vaultId,
+      vaultName: "Personal Research Vault",
+      syncSecret: parsed.syncSecret,
+      serverUrl: parsed.serverUrl,
+      deviceId: getOrCreateWebDeviceId(),
+      deviceName: detectWebDeviceName(),
+      lastRevision: 0,
+    };
+    setSyncConfig(cfg);
+    saveSyncVaultConfig(cfg);
+    void performWorkspaceSync(cfg, false);
+  }, [loaded]);
 
   const openFilesFromOS = useCallback(
     async (files: File[]) => {
@@ -947,7 +1042,7 @@ export default function App() {
             title="Scientifica Manual & Index"
           >
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v6.5.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.0.0</span>
           </a>
           <span className="hidden h-3.5 w-px bg-[var(--border)] lg:block" aria-hidden="true" />
           <a
@@ -1009,6 +1104,14 @@ export default function App() {
           >
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Add DOI</span>
+          </button>
+          <button
+            onClick={() => setSyncModalOpen(true)}
+            className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            title={syncConfig ? `Cross-Device Sync (${syncConfig.vaultName} · rev ${syncConfig.lastRevision})` : "Set up Cross-Device Sync across macOS, iOS, Android, Windows, Linux & Web"}
+          >
+            <Cloud className={`h-3.5 w-3.5 ${syncConfig ? "text-emerald-600" : "text-[var(--muted)]"} ${syncingNow ? "animate-pulse" : ""}`} />
+            <span className="hidden md:inline">{syncConfig ? `Sync · r${syncConfig.lastRevision}` : "Sync"}</span>
           </button>
           <span className="mx-1 hidden h-3.5 w-px bg-[var(--border)] sm:block" aria-hidden="true" />
           <button
@@ -1275,7 +1378,7 @@ export default function App() {
               highlights={highlights}
               filter={isLibraryView ? dest : "all"}
               selectedID={selectedPubID}
-              isActive={isLibraryView && !activeSciFileID && !paletteOpen && !showAddDOI && !authMenuOpen}
+              isActive={isLibraryView && !activeSciFileID && !paletteOpen && !showAddDOI && !authMenuOpen && !syncModalOpen}
               researcherName={researcherName}
               onSelect={setSelectedPubID}
               onAddPub={(pub, select = true) => {
@@ -1305,6 +1408,7 @@ export default function App() {
                 setScreeningRecords(prev => prev.filter(r => r.publicationID !== id));
                 deletePDFBlob(id).catch(() => {});
                 deletePdfFulltext(id).catch(() => {});
+                recordSyncTombstone("publications", id);
                 setFulltextIndex(prev => prev.filter(f => f.pubID !== id));
                 purgePublicationReaderStorage(id);
                 savePersistedAIThreads(loadPersistedAIThreads().filter(t => t.publicationID !== id));
@@ -1750,6 +1854,39 @@ export default function App() {
         }}
         onToast={notify}
       />
+
+      {syncModalOpen && (
+        <SyncVaultModal
+          config={syncConfig}
+          syncing={syncingNow}
+          onCreateVault={async (name, srv) => {
+            const created = await createPersonalSyncVaultAPI(name, srv);
+            setSyncConfig(created);
+            saveSyncVaultConfig(created);
+            await performWorkspaceSync(created, false);
+          }}
+          onConnectVault={async (vaultId, syncSecret, srv) => {
+            const cfg: SyncVaultConfig = {
+              vaultId,
+              vaultName: "Personal Research Vault",
+              syncSecret,
+              serverUrl: srv,
+              deviceId: getOrCreateWebDeviceId(),
+              deviceName: detectWebDeviceName(),
+              lastRevision: 0,
+            };
+            await performWorkspaceSync(cfg, false);
+          }}
+          onSyncNow={() => performWorkspaceSync(undefined, false)}
+          onDisconnect={() => {
+            setSyncConfig(null);
+            saveSyncVaultConfig(null);
+            notify("Disconnected from sync vault. Local IndexedDB library remains intact.");
+          }}
+          onClose={() => setSyncModalOpen(false)}
+          onToast={notify}
+        />
+      )}
 
       {/* Quiet Status Toast (centered bottom pill so it never obscures right-inspector controls) */}
       {toast && (

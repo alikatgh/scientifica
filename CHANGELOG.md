@@ -1,5 +1,23 @@
 # Changelog
 
+## 7.0.0 — 2027-01-02
+
+Native Six-Platform Targeting & Unified Cross-Device Personal Workspace Sync — connecting **Android, Windows, Linux, macOS, iOS/iPadOS, and Web** natively over **Scientifica Sync Protocol v1** (`https://collab.scientifica.aulenor.com/api/sync/*`) with 1-click `scientifica://sync` OS deep-link pairing, deterministic CRDT/LWW conflict-free merge, tombstone deletion propagation, and non-destructive local PDF preservation.
+
+### Highlights
+- **Cloudflare Durable Objects Cross-Device Sync API (`collab-worker/src/syncEngine.ts`, `engine.ts`, `index.ts`):**
+  - Added `/api/sync/vaults` and `/api/sync/vaults/:id/{status,pull,push}` backed by isolated SQLite tables inside `LabRoomDO` (`vault:<id>`), storing only SHA-256 hashed secrets, enforcing header-only `X-Scientifica-Sync-Secret` authentication (rejecting query-string secrets with `HTTP 400`, missing auth `401`, wrong secret `403`), hard `2 MiB` payload & item ceilings, per-IP rate limiting, and deterministic conflict-free merging (DOI/arXiv/ID dedup, tag/vote unions, LWW timestamps, tombstone enforcement).
+- **Web PWA Sync Studio (`web-app/src/services/sync.ts`, `SyncVaultModal.tsx`, `App.tsx`):**
+  - Added a topbar **Sync** button with live revision badge, 1-click Vault creation, `#sync=` web pairing links, native `scientifica://sync` URI copy, compact `<vaultId>:<secret>` pairing, Connected Devices roster, tombstone tracking on delete, and direct link to `https://auth.aulenor.com/security` for opt-in 2FA — preserving local IndexedDB PDF blobs untouched during sync.
+- **Linux & Windows Native GPUI Desktop + CLI + OS Protocol Handlers (`crates/scientifica-core/src/sync.rs`, `scientifica-cli`, `crates/scientifica-desktop`, `packaging/linux/`, `packaging/windows/`):**
+  - Added zero-extra-crate HTTPS sync engine (`curl --proto =https`, header-only secret, stdin JSON), CLI commands (`scientifica sync init | connect | now | status | disconnect`), GPUI Desktop sidebar 1-click sync + startup `scientifica://sync` deep-link handling, and OS URI scheme registration in `com.aulenor.scientifica.desktop`, Windows `AppxManifest.xml` (`windows.protocol`), and `scientifica-file-associations.reg`.
+- **Apple Native macOS & iOS/iPadOS (`WorkspaceSyncService.swift`, `KeychainService.swift`, `AppState.swift`, `CollaborationView.swift`, `ScientificaMobileApp.swift`, `MobileScreens.swift`, `project.yml`):**
+  - Built native Swift `WorkspaceSyncService` with Keychain secret storage, `.onOpenURL` `scientifica://sync` handling on both macOS and iOS/iPadOS, `CFBundleURLTypes` registration in `project.yml` + regenerated `Scientifica.xcodeproj`, in-app Sync UI, and non-destructive preservation of local `Attachment` PDFs.
+- **Android Native (`WorkspaceSyncClient.kt`, `AndroidManifest.xml`, `MainActivity.kt`):**
+  - Built pure-Kotlin RFC-8259 JSON + `HttpURLConnection` `WorkspaceSyncClient` with atomic app-private config persistence, `scientifica://sync` `<intent-filter>` deep linking, and a live Cross-Device Personal Sync card in the Android Compose UI.
+- **Unified Multi-Platform CI & Release Workflows (`.github/workflows/ci-all-runtimes.yml`, `release-all-platforms.yml`):**
+  - Expanded continuous CI to cover Web, Cloudflare Workers, Python C-ABI, Android Kotlin, macOS/iOS SwiftPM, and Linux/Windows Rust, and added a tag/manual all-platform release packager covering Windows, Linux, macOS, Android, and Web PWA.
+
 ## 6.5.0 — 2027-01-02
 
 Cross-Runtime Golden Vector Parity Suite & Remaining P1/P2 Hardening — unifying numerical & scientific verification across Web, Rust, Apple Swift, and Android Kotlin via a single shared `Tests/golden_vectors.json` contract while closing the remaining P1/P2 PDF, parser, CLI, and native Apple/Android defects (`192 / 192` passing tests across all 6 runtimes).

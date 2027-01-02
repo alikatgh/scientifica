@@ -71,6 +71,27 @@ jobs:
         working-directory: android
         run: gradle testDebugUnitTest --no-daemon
 
+  macos-swift-core:
+    name: Apple Native Core (macOS & iOS SwiftPM)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run ScientificaCore Swift tests
+        working-directory: Packages/ScientificaCore
+        run: swift test
+
+  rust-core-cli:
+    name: Linux & Windows Native Core (Rust)
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test scientifica-core & scientifica-cli
+        run: cargo test -p scientifica-core -p scientifica-cli --locked
+
   site-link-audit:
     name: Scientist Portal HTML Link Audit
     runs-on: ubuntu-latest

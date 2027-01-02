@@ -162,6 +162,71 @@ impl ScientificaWorkbench {
         wb
     }
 
+    pub fn connect_sync_uri(&mut self, uri: &str) {
+        let now_iso = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        match scientifica_core::sync::connect_sync_vault_from_pairing(&self.store, uri) {
+            Ok(_) => match scientifica_core::sync::sync_store_now(&self.store, &now_iso) {
+                Ok(out) => {
+                    self.reload_publications();
+                    self.toast = Some(format!(
+                        "Synced '{}' (rev {} · {} papers · {} devices)",
+                        out.vault_name, out.revision, out.publications_synced, out.device_count
+                    ));
+                }
+                Err(e) => {
+                    self.toast = Some(format!("Connected vault, sync deferred: {}", e));
+                }
+            },
+            Err(e) => {
+                self.toast = Some(format!("Invalid sync URI: {}", e));
+            }
+        }
+    }
+
+    pub fn sync_now_or_init(&mut self) {
+        let now_iso = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        if scientifica_core::sync::load_sync_config(&self.store).is_none() {
+            match scientifica_core::sync::create_sync_vault(
+                &self.store,
+                "Personal Research Vault",
+                scientifica_core::sync::DEFAULT_SYNC_SERVER,
+            ) {
+                Ok(cfg) => {
+                    let uri = scientifica_core::sync::build_pairing_uri(
+                        &cfg.vault_id,
+                        &cfg.sync_secret,
+                        &cfg.server_url,
+                    );
+                    if let Ok(out) = scientifica_core::sync::sync_store_now(&self.store, &now_iso) {
+                        self.reload_publications();
+                        self.toast = Some(format!(
+                            "Vault created (rev {}). Pair URI: {}",
+                            out.revision, uri
+                        ));
+                    } else {
+                        self.toast = Some(format!("Vault created. Pair URI: {}", uri));
+                    }
+                }
+                Err(e) => {
+                    self.toast = Some(format!("Sync setup failed: {}", e));
+                }
+            }
+            return;
+        }
+        match scientifica_core::sync::sync_store_now(&self.store, &now_iso) {
+            Ok(out) => {
+                self.reload_publications();
+                self.toast = Some(format!(
+                    "Synced '{}' (rev {} · {} papers · {} devices)",
+                    out.vault_name, out.revision, out.publications_synced, out.device_count
+                ));
+            }
+            Err(e) => {
+                self.toast = Some(format!("Sync failed: {}", e));
+            }
+        }
+    }
+
     pub fn open_external_file(&mut self, path: &Path, window: Option<&mut Window>) {
         let fname = path
             .file_name()
@@ -1281,13 +1346,37 @@ impl ScientificaWorkbench {
             );
         }
 
+        let sync_cfg = scientifica_core::sync::load_sync_config(&self.store);
+        let sync_label = match &sync_cfg {
+            Some(c) => format!("Sync Now · rev {}", c.last_revision),
+            None => "Enable Cross-Device Sync".to_string(),
+        };
         let footer = div()
             .pt_3()
             .border_t_1()
             .border_color(theme.smoke)
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_1p5()
+            .child(
+                div()
+                    .id("sidebar-sync-btn")
+                    .cursor_pointer()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded_sm()
+                    .bg(theme.onyx)
+                    .border_1()
+                    .border_color(if sync_cfg.is_some() { theme.accent } else { theme.smoke })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.sync_now_or_init();
+                            cx.notify();
+                        }),
+                    )
+                    .child(div().text_xs().text_color(theme.snow).child(sync_label)),
+            )
             .child(div().text_xs().text_color(theme.stone).child("AULENOR GPUI + PDFIUM"))
             .child(div().text_xs().text_color(theme.fog).child(format!("Core v{} · Apache-2.0", scientifica_core::ENGINE_VERSION)));
 

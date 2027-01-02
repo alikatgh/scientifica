@@ -1,10 +1,10 @@
-# Scientifica — Mac App Store & iOS App Store Release Metadata (v6.5.0)
+# Scientifica — Mac App Store & iOS App Store Release Metadata (v7.0.0)
 
 - **App Name:** Scientifica
 - **Subtitle:** Native Scientific PDF & Research Suite
 - **Bundle ID:** `com.aulenor.scientifica` (macOS) / `com.aulenor.scientifica.ios` (iOS & iPadOS)
 - **Development Team:** `9M2B2P4KSA` (Aulenor LLC)
-- **Version:** `6.5.0` (macOS/iOS) · Android `versionCode = 20` (`6.5.0`)
+- **Version:** `7.0.0` (macOS/iOS, build `7`) · Android `versionCode = 21` (`7.0.0`) · Linux/Windows GPUI Desktop & CLI `7.0.0` · Web PWA `7.0.0`
 - **Primary Category:** Reference (`public.app-category.reference`)
 - **Secondary Category:** Education / Productivity
 - **Copyright:** © 2026–2027 Aulenor LLC
@@ -26,6 +26,9 @@ Paste any DOI, arXiv ID, PMID, PMCID, or ISBN, import Zotero SQLite databases sa
 
 • FULL-TEXT PDF SEARCH, RELATED PAPERS & EXPLICIT-ASK BYOK AI
 Search across every indexed PDF page with instant `[p. N]` snippet jumps, link reciprocal Related Papers, compile highlights & sticky notes into Markdown Research Notes, and talk directly to selected passages or 300-DPI captured figures using your own Keychain-secured API key (Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama/LM Studio) — nothing is ever sent until you press Ask.
+
+• CROSS-DEVICE PERSONAL SYNC ACROSS ALL 6 NATIVE PLATFORMS
+Pair macOS, iOS/iPadOS, Android, Windows, Linux, and Web in one click via native `scientifica://sync` deep links with Keychain/vault-stored SHA-256 hashed secrets, conflict-free CRDT/LWW & DOI/arXiv deduplication, tombstone propagation, and zero-clobber local PDF preservation.
 
 • PRISMA 2020, SHA-256 LAB NOTEBOOK & OFFLINE BIOSTATISTICS
 Screen systematic reviews with exact Cohen's κ and live PRISMA 2020 SVG diagrams; seal Electronic Lab Notebook entries with tamper-evident SHA-256 hashes; run `statcheck`, GRIM, GRIMMER, Double-Blind audits, Welch's t-test, Mann–Whitney U, ANOVA + Tukey, OLS regression, Exact 2×2 Fisher/Chi-Square, Paired/Bland–Altman, ROC-AUC, Kaplan–Meier, and DerSimonian–Laird meta-analysis with Forest & Funnel plots offline.

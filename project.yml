@@ -40,6 +40,10 @@ targets:
         NSPrincipalClass: NSApplication
         NSHighResolutionCapable: true
         ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.aulenor.scientifica.sync
+            CFBundleURLSchemes:
+              - scientifica
         CFBundleDocumentTypes:
           - CFBundleTypeName: PDF Document
             CFBundleTypeRole: Editor
@@ -233,8 +237,8 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica
       PRODUCT_NAME: Scientifica
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "6.5.0"
-      CURRENT_PROJECT_VERSION: "6"
+      MARKETING_VERSION: "7.0.0"
+      CURRENT_PROJECT_VERSION: "7"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic
       ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -262,6 +266,10 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UISupportsDocumentBrowser: true
         UIFileSharingEnabled: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.aulenor.scientifica.ios.sync
+            CFBundleURLSchemes:
+              - scientifica
         CFBundleDocumentTypes:
           - CFBundleTypeName: PDF Document
             CFBundleTypeRole: Editor
@@ -291,8 +299,8 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.aulenor.scientifica.ios
       PRODUCT_NAME: ScientificaMobile
       SWIFT_VERSION: "5.9"
-      MARKETING_VERSION: "6.5.0"
-      CURRENT_PROJECT_VERSION: "6"
+      MARKETING_VERSION: "7.0.0"
+      CURRENT_PROJECT_VERSION: "7"
       DEVELOPMENT_TEAM: "9M2B2P4KSA"
       CODE_SIGN_STYLE: Automatic
       TARGETED_DEVICE_FAMILY: "1,2"
