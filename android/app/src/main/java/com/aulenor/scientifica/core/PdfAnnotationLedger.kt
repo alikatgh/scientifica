@@ -23,19 +23,19 @@ enum class PdfAnnotationColor(
     GREEN(
         colorName = "Green",
         roleLabel = "Method",
-        argb = 0xFF10B981L,
-        contentArgb = 0xFF022C22L
+        argb = 0xFF007A4DL,
+        contentArgb = 0xFFFFFFFFL
     ),
     BLUE(
         colorName = "Blue",
         roleLabel = "Equation",
-        argb = 0xFF3B82F6L,
+        argb = 0xFF0265DCL,
         contentArgb = 0xFFFFFFFFL
     ),
     RED(
         colorName = "Red",
         roleLabel = "Limitation",
-        argb = 0xFFEF4444L,
+        argb = 0xFFD31510L,
         contentArgb = 0xFFFFFFFFL
     ),
     PURPLE(

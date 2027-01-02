@@ -258,26 +258,26 @@ pub fn cohens_kappa(records: &[ScreeningRecord]) -> KappaResult {
 pub fn render_prisma_svg(identified: usize, screened: usize, excluded: usize, included: usize) -> String {
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
-  <rect width="640" height="360" fill="#f6f5f0"/>
-  <g font-family="system-ui, -apple-system, sans-serif" fill="#12161d" stroke="#12161d" stroke-width="1.2">
-    <rect x="40" y="24" width="240" height="56" rx="4" fill="#ffffff"/>
+  <rect width="640" height="360" fill="#ffffff"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#222222" stroke="#b1b1b1" stroke-width="1.2">
+    <rect x="40" y="24" width="240" height="56" rx="4" fill="#f8f8f8"/>
     <text x="160" y="48" text-anchor="middle" stroke="none" font-size="13" font-weight="600">Records Identified</text>
-    <text x="160" y="68" text-anchor="middle" stroke="none" font-size="12" fill="#4f5866">n = {identified}</text>
+    <text x="160" y="68" text-anchor="middle" stroke="none" font-size="12" fill="#6e6e6e">n = {identified}</text>
 
     <line x1="160" y1="80" x2="160" y2="118"/>
-    <rect x="40" y="118" width="240" height="56" rx="4" fill="#ffffff"/>
+    <rect x="40" y="118" width="240" height="56" rx="4" fill="#f8f8f8"/>
     <text x="160" y="142" text-anchor="middle" stroke="none" font-size="13" font-weight="600">Records Screened</text>
-    <text x="160" y="162" text-anchor="middle" stroke="none" font-size="12" fill="#4f5866">n = {screened}</text>
+    <text x="160" y="162" text-anchor="middle" stroke="none" font-size="12" fill="#6e6e6e">n = {screened}</text>
 
     <line x1="280" y1="146" x2="360" y2="146"/>
-    <rect x="360" y="118" width="240" height="56" rx="4" fill="#eeece5"/>
+    <rect x="360" y="118" width="240" height="56" rx="4" fill="#f3f3f3" stroke="#d31510"/>
     <text x="480" y="142" text-anchor="middle" stroke="none" font-size="13" font-weight="600">Records Excluded</text>
-    <text x="480" y="162" text-anchor="middle" stroke="none" font-size="12" fill="#735147">n = {excluded}</text>
+    <text x="480" y="162" text-anchor="middle" stroke="none" font-size="12" fill="#d31510">n = {excluded}</text>
 
     <line x1="160" y1="174" x2="160" y2="216"/>
-    <rect x="40" y="216" width="240" height="62" rx="4" fill="#ffffff" stroke="#284b7a" stroke-width="1.8"/>
-    <text x="160" y="243" text-anchor="middle" stroke="none" font-size="13" font-weight="600" fill="#284b7a">Studies Included in Synthesis</text>
-    <text x="160" y="263" text-anchor="middle" stroke="none" font-size="12" fill="#12161d">n = {included}</text>
+    <rect x="40" y="216" width="240" height="62" rx="4" fill="#ffffff" stroke="#0265dc" stroke-width="1.8"/>
+    <text x="160" y="243" text-anchor="middle" stroke="none" font-size="13" font-weight="600" fill="#0265dc">Studies Included in Synthesis</text>
+    <text x="160" y="263" text-anchor="middle" stroke="none" font-size="12" fill="#222222">n = {included}</text>
   </g>
 </svg>"##
     )

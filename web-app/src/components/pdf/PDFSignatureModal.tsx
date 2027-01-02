@@ -20,7 +20,7 @@ export function PDFSignatureModal({
   const [tab, setTab] = useState<"draw" | "type" | "upload">("draw");
   const [saved, setSaved] = useState<SavedSignature[]>(() => loadSavedSignatures());
   const [typedName, setTypedName] = useState(defaultSignerName || "Dr. A. Researcher");
-  const [inkColor, setInkColor] = useState<"#14171c" | "#1c447c">("#14171c");
+  const [inkColor, setInkColor] = useState<"#222222" | "#0265dc">("#222222");
   const [hasStroke, setHasStroke] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -210,8 +210,8 @@ export function PDFSignatureModal({
                 <span>Ink:</span>
                 {(
                   [
-                    ["#14171c", "Black"],
-                    ["#1c447c", "Blue"],
+                    ["#222222", "Black"],
+                    ["#0265dc", "Spectrum Blue"],
                   ] as const
                 ).map(([hex, label]) => (
                   <button

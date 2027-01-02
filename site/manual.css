@@ -1,38 +1,45 @@
 /* Scientifica Technical Reference & Manual Stylesheet
-   Utilitarian scientific documentation aesthetic (inspired by sqlite.org, sioyek.info, jabref.org).
-   Zero marketing chrome, zero decorative animations, strict WCAG AAA/AA contrast. */
+   Adobe Spectrum 2 + Acrobat Pro Color Language:
+   crisp neutral grays, Spectrum Blue interactive links/actions, Acrobat Red brand markers,
+   zero decorative animations, strict WCAG AA/AAA contrast in Light & Dark modes. */
 
 :root {
-  --bg: #fbfbf8;
-  --bg-subtle: #f3f2ec;
-  --bg-code: #f0efe8;
-  --ink: #14171c;
-  --ink-2: #343b46;
-  --muted: #59616e;
-  --rule: #d5d2c7;
-  --rule-strong: #a7a396;
-  --link: #1c447c;
-  --link-hover: #0f2c56;
-  --ok: #1f5f3b;
-  --warn: #8a2c2c;
+  --bg: #ffffff;
+  --bg-subtle: #f3f3f3;
+  --bg-code: #efefef;
+  --ink: #222222;
+  --ink-2: #464646;
+  --muted: #6e6e6e;
+  --rule: #d5d5d5;
+  --rule-strong: #b1b1b1;
+  --link: #0265dc;
+  --link-hover: #0054b6;
+  --btn-primary-bg: #0265dc;
+  --btn-primary-hover: #0054b6;
+  --brand: #eb1000;
+  --ok: #007a4d;
+  --warn: #d7373f;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --font-serif: "Literata", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html[data-theme="dark"] {
-  --bg: #111419;
-  --bg-subtle: #181c23;
-  --bg-code: #161a21;
-  --ink: #eceff4;
-  --ink-2: #c5ccd6;
-  --muted: #8e98a8;
-  --rule: #2a313d;
-  --rule-strong: #465063;
-  --link: #84b0ec;
-  --link-hover: #a8c7f3;
-  --ok: #65c28d;
-  --warn: #e68888;
+  --bg: #1b1b1b;
+  --bg-subtle: #2c2c2c;
+  --bg-code: #262626;
+  --ink: #efefef;
+  --ink-2: #c8c8c8;
+  --muted: #999999;
+  --rule: #3e3e3e;
+  --rule-strong: #5a5a5a;
+  --link: #4b9cf5;
+  --link-hover: #6bb0fa;
+  --btn-primary-bg: #1473e6;
+  --btn-primary-hover: #2680eb;
+  --brand: #ff4b42;
+  --ok: #33ab84;
+  --warn: #f76d74;
 }
 
 *,

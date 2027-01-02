@@ -60,29 +60,45 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
-// Canonical Aulenor Archival Reading Room Palette (Light & Dark)
+// Canonical Adobe Spectrum 2 + Acrobat Pro Color System (Light & Dark)
 private val ArchivalLightColors = lightColorScheme(
-    primary = Color(0xFF284B7A),
-    onPrimary = Color(0xFFF6F5F0),
-    secondary = Color(0xFF44594D),
-    background = Color(0xFFF6F5F0),
+    primary = Color(0xFF0265DC),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE5F0FE),
+    onPrimaryContainer = Color(0xFF003B82),
+    secondary = Color(0xFFEB1000),
+    onSecondary = Color(0xFFFFFFFF),
+    tertiary = Color(0xFF007A4D),
+    onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFF8F8F8),
     surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFEEECE5),
-    onBackground = Color(0xFF12161D),
-    onSurface = Color(0xFF12161D),
-    outline = Color(0xFFD4D0C5)
+    surfaceVariant = Color(0xFFF3F3F3),
+    onBackground = Color(0xFF222222),
+    onSurface = Color(0xFF222222),
+    onSurfaceVariant = Color(0xFF6E6E6E),
+    outline = Color(0xFFD5D5D5),
+    error = Color(0xFFD7373F),
+    onError = Color(0xFFFFFFFF)
 )
 
 private val ArchivalDarkColors = darkColorScheme(
-    primary = Color(0xFF7EA8E0),
-    onPrimary = Color(0xFF12151B),
-    secondary = Color(0xFF78A68E),
-    background = Color(0xFF12151B),
-    surface = Color(0xFF181C24),
-    surfaceVariant = Color(0xFF1D222B),
-    onBackground = Color(0xFFF2F5F8),
-    onSurface = Color(0xFFF2F5F8),
-    outline = Color(0xFF333B49)
+    primary = Color(0xFF4B9CF5),
+    onPrimary = Color(0xFF111111),
+    primaryContainer = Color(0xFF1473E6),
+    onPrimaryContainer = Color(0xFFFFFFFF),
+    secondary = Color(0xFFFF4B42),
+    onSecondary = Color(0xFF111111),
+    tertiary = Color(0xFF33AB84),
+    onTertiary = Color(0xFF111111),
+    background = Color(0xFF1B1B1B),
+    surface = Color(0xFF222222),
+    surfaceVariant = Color(0xFF2C2C2C),
+    onBackground = Color(0xFFEFEFEF),
+    onSurface = Color(0xFFEFEFEF),
+    onSurfaceVariant = Color(0xFF999999),
+    outline = Color(0xFF3E3E3E),
+    error = Color(0xFFF76D74),
+    onError = Color(0xFF111111)
 )
 
 class MainActivity : ComponentActivity() {

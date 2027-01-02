@@ -183,15 +183,15 @@ export const MARKUP_COLORS: Record<
   },
   blue: {
     label: "Equation",
-    hex: "#1c447c",
-    fillRgba: "rgba(28, 68, 124, 0.26)",
-    rgb: [0.11, 0.27, 0.49],
+    hex: "#0265dc",
+    fillRgba: "rgba(2, 101, 220, 0.24)",
+    rgb: [0.01, 0.40, 0.86],
   },
   red: {
     label: "Critique",
-    hex: "#b91c1c",
-    fillRgba: "rgba(220, 38, 38, 0.26)",
-    rgb: [0.86, 0.15, 0.15],
+    hex: "#d31510",
+    fillRgba: "rgba(211, 21, 16, 0.24)",
+    rgb: [0.83, 0.08, 0.06],
   },
   slate: {
     label: "Follow-up",

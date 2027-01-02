@@ -1,5 +1,20 @@
 # Changelog
 
+## 7.4.0 — 2027-01-02
+
+Unified Adobe Spectrum 2 + Acrobat Pro Color System Across All 6 Platforms — replacing fragmented cream, navy, and teal palettes with one WCAG AA/AAA-verified neutral gray, Adobe Spectrum Blue, and Acrobat Red design token system across Web PWA, Portal, Web Clipper, macOS, iOS/iPadOS, Android, Windows, and Linux.
+
+### Highlights
+- **Web PWA & Browser Web Clipper (`web-app/src/index.css`, `App.tsx`, `LibraryWorkspace.tsx`, `PDFPageTile.tsx`, `pdfAnnotations.ts`, `PDFSignatureModal.tsx`, `ScientificFileStudio.tsx`, `scientificMath.ts`, `manifest.webmanifest`, `favicon.svg`, `sw.js`, `extensions/web-clipper/popup.html`):**
+  - Migrated to true-neutral Spectrum Light (`#FFFFFF`, `#F8F8F8`, `#F3F3F3`, `#E1E1E1` PDF desk) and Spectrum Dark Gray (`#1B1B1B`, `#222222`, `#2C2C2C`, `#111111` PDF stage).
+  - Unified primary controls, selection layers, focus rings, checkboxes, and search highlights on Adobe Spectrum Blue (`#0265DC` Light / `#4B9CF5` text & `#1473E6` solid button Dark) with Acrobat Red (`#EB1000` / `#D31510` Light, `#FF4B42` Dark) brand mark, favicon, and PDF attachment/tab icons; bumped Service Worker to `scientifica-web-v9`.
+- **Apple Native (`Sources/ScientificaApp/Theme/Theme.swift`, `SnapshotWebReaderView.swift`, `Sources/ScientificaMobile/ScientificaMobileApp.swift`, `project.yml`):**
+  - Replaced legacy teal tints on macOS and iOS/iPadOS with adaptive Adobe Spectrum Blue (`#0265DC` / `#4B9CF5`), Acrobat Red (`#EB1000` / `#FF4B42`), and neutral Spectrum surfaces + annotation swatches; bumped bundle versions to `7.4.0` (`11`).
+- **Android Native (`MainActivity.kt`, `NativePdfReaderScreen.kt`, `PdfAnnotationLedger.kt`, `ic_launcher_background.xml`, `ic_launcher_foreground.xml`):**
+  - Migrated Material 3 light/dark `ColorScheme`, `PdfRenderer` paper/night backdrops (`#E1E1E1` / `#111111`), reader accent, annotation ledger swatches, and adaptive launcher icon to Adobe Spectrum 2 + Acrobat Red while preserving Android 12+ Material You Dynamic Color opt-in.
+- **Windows & Linux GPUI Desktop, Rust Core & Portal (`crates/scientifica-desktop/src/theme.rs`, `crates/scientifica-core/src/integrity.rs`, `pdf_pro.rs`, `site/manual.css`, `site/styles.css`, `site/favicon.svg`):**
+  - Unified GPUI Light/Dark theme tokens, Rust PRISMA 2020 SVG & PDF markup color palettes, and the documentation/marketing portal stylesheets to identical Spectrum 2 tokens.
+
 ## 7.3.0 — 2027-01-02
 
 Deep Platform-Native OS Superpowers Across All 6 Platforms — tapping first-class system capabilities unique to macOS, iOS/iPadOS, Android, Windows, Linux, and the modern Web Platform (`74/74` Web tests, `41/41` Apple SwiftPM tests, `12/12` Collab, `12/12` Gateway, `44/44` Rust Core/CLI tests).

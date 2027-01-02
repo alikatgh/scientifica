@@ -67,7 +67,7 @@ private struct LocalHTMLWebView: NSViewRepresentable {
             webView.loadHTMLString(html, baseURL: nil)
         } else {
             let fallback = """
-            <html><body style="font-family:-apple-system,sans-serif;padding:32px;background:#f6f5f0;color:#12161d">
+            <html><body style="font-family:-apple-system,sans-serif;padding:32px;background:#ffffff;color:#222222">
             <h3>Archival Package Preview</h3>
             <p>Binary archive (<code>\(fileURL.lastPathComponent)</code>) cannot be rendered as raw UTF-8 HTML. Open in Books or export chapters to HTML/PDF.</p>
             </body></html>

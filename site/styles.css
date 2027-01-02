@@ -36,37 +36,38 @@
   font-display: swap;
 }
 
-/* ── Light Mode (Default) — Calm Archival Paper ── */
+/* ── Light Mode (Default) — Adobe Spectrum 2 Light ── */
 :root {
-  --color-void: #f6f5f0;
+  --color-void: #f8f8f8;
   --color-onyx: #ffffff;
-  --color-soot: #eeece5;
-  --color-ash: #e4e1d8;
-  --color-smoke: #d4d0c5;
-  --color-stone: #5c636e;
-  --color-fog: #383f49;
-  --color-mist: #262c35;
-  --color-chalk: #1a1f27;
-  --color-snow: #12161d;
-  --color-accent: #284b7a;
-  --color-accent-deep: #1d3a61;
-  --color-ok: #2d6a4f;
-  --color-danger: #9f3333;
+  --color-soot: #f3f3f3;
+  --color-ash: #e9e9e9;
+  --color-smoke: #d5d5d5;
+  --color-stone: #6e6e6e;
+  --color-fog: #464646;
+  --color-mist: #2e2e2e;
+  --color-chalk: #222222;
+  --color-snow: #1e1e1e;
+  --color-accent: #0265dc;
+  --color-accent-deep: #0054b6;
+  --color-brand: #eb1000;
+  --color-ok: #007a4d;
+  --color-danger: #d7373f;
 
-  /* Fixed Dark Reading Room / Instrument Surfaces */
-  --inst-void: #12151b;
-  --inst-onyx: #181c24;
-  --inst-soot: #1d222b;
-  --inst-ash: #262c37;
-  --inst-smoke: #333b49;
-  --inst-stone: #959fad;
-  --inst-fog: #bcc4d0;
-  --inst-chalk: #e5e9f0;
-  --inst-snow: #f2f5f8;
-  --inst-accent: #7ea8e0;
-  --inst-accent-deep: #5e8bc7;
-  --inst-ok: #52b788;
-  --inst-danger: #e28080;
+  /* Fixed Dark Studio Surfaces — Adobe Spectrum 2 Dark */
+  --inst-void: #1b1b1b;
+  --inst-onyx: #222222;
+  --inst-soot: #2c2c2c;
+  --inst-ash: #343434;
+  --inst-smoke: #3e3e3e;
+  --inst-stone: #999999;
+  --inst-fog: #c8c8c8;
+  --inst-chalk: #e1e1e1;
+  --inst-snow: #efefef;
+  --inst-accent: #4b9cf5;
+  --inst-accent-deep: #1473e6;
+  --inst-ok: #33ab84;
+  --inst-danger: #f76d74;
 
   /* Typography */
   --font-display: "Literata", Georgia, "Times New Roman", serif;
@@ -106,22 +107,23 @@
   --dark-danger: var(--inst-danger);
 }
 
-/* ── Dark Mode — Archival Reading Room ── */
+/* ── Dark Mode — Adobe Spectrum 2 Dark ── */
 html[data-theme="dark"] {
-  --color-void: #12151b;
-  --color-onyx: #181c24;
-  --color-soot: #1d222b;
-  --color-ash: #262c37;
-  --color-smoke: #333b49;
-  --color-stone: #959fad;
-  --color-fog: #bcc4d0;
-  --color-mist: #d4dae3;
-  --color-chalk: #e5e9f0;
-  --color-snow: #f2f5f8;
-  --color-accent: #7ea8e0;
-  --color-accent-deep: #5e8bc7;
-  --color-ok: #52b788;
-  --color-danger: #e28080;
+  --color-void: #1b1b1b;
+  --color-onyx: #222222;
+  --color-soot: #2c2c2c;
+  --color-ash: #343434;
+  --color-smoke: #3e3e3e;
+  --color-stone: #999999;
+  --color-fog: #c8c8c8;
+  --color-mist: #dcdcdc;
+  --color-chalk: #e8e8e8;
+  --color-snow: #efefef;
+  --color-accent: #4b9cf5;
+  --color-accent-deep: #1473e6;
+  --color-brand: #ff4b42;
+  --color-ok: #33ab84;
+  --color-danger: #f76d74;
 }
 
 *, *::before, *::after {

@@ -1279,11 +1279,17 @@ export default function App() {
           </button>
           <a
             href="https://scientifica.aulenor.com"
-            className="inline-flex items-baseline gap-1.5 px-1 py-0.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]"
+            className="inline-flex items-center gap-1.5 px-1 py-0.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]"
             title="Scientifica Manual & Index"
           >
+            <span
+              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-[#eb1000] font-sans text-[11px] font-bold tracking-tight text-white"
+              aria-hidden="true"
+            >
+              S
+            </span>
             <span className="text-[14.5px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.3.0</span>
+            <span className="hidden font-mono text-[11px] font-medium text-[var(--muted)] sm:inline">v7.4.0</span>
           </a>
           {!isOnline && (
             <span
@@ -1360,7 +1366,7 @@ export default function App() {
             className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
             title={syncConfig ? `Cross-Device Sync (${syncConfig.vaultName} · rev ${syncConfig.lastRevision})` : "Set up Cross-Device Sync across macOS, iOS, Android, Windows, Linux & Web"}
           >
-            <Cloud className={`h-3.5 w-3.5 ${syncConfig ? "text-emerald-600" : "text-[var(--muted)]"} ${syncingNow ? "animate-pulse" : ""}`} />
+            <Cloud className={`h-3.5 w-3.5 ${syncConfig ? "text-[var(--ok)]" : "text-[var(--muted)]"} ${syncingNow ? "animate-pulse" : ""}`} />
             <span className="hidden md:inline">{syncConfig ? `Sync · r${syncConfig.lastRevision}` : "Sync"}</span>
           </button>
           <span className="mx-1 hidden h-3.5 w-px bg-[var(--border)] sm:block" aria-hidden="true" />
@@ -1503,7 +1509,7 @@ export default function App() {
                   }}
                   className="inline-flex min-w-0 items-center gap-1.5 truncate"
                 >
-                  <FileText className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                  <FileText className="h-3 w-3 shrink-0 text-[var(--pdf-red)]" />
                   <span className="truncate">{pub.localPDFName || pub.title}</span>
                 </button>
                 <button

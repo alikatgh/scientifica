@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.4.0: Unified Adobe Spectrum 2 &amp; Acrobat Pro Color System — Scientifica</title>
+  <meta name="description" content="Scientifica v7.4.0 unifies every surface, button, PDF icon, annotation swatch, and app icon across macOS, iOS/iPadOS, Android, Windows, Linux, Web PWA, and Web Clipper on a single WCAG AA/AAA Adobe Spectrum 2 and Acrobat Pro color system.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.4.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/testers.html">Android Beta</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="/roadmap.html">Roadmap</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--muted);margin-bottom:8px;">
+        RELEASE NOTE &middot; 2027-01-02 &middot; v7.4.0
+      </p>
+      <h1>Unified Adobe Spectrum 2 &amp; Acrobat Pro Color System Across All 6 Platforms</h1>
+      <p class="doc-abstract">
+        Scientifica v7.4.0 replaces fragmented cream, navy, and teal platform palettes with a single, disciplined Adobe Spectrum 2 and Acrobat Pro color system across macOS, iOS/iPadOS, Android, Windows, Linux, the Browser PWA, Browser Web Clipper, and the Scientifica portal.
+      </p>
+
+      <h2>Why Neutral Grays Matter for Scientific PDFs</h2>
+      <p>
+        Scientific papers already carry dense visual information: fluorescence microscopy figures, heatmaps, stained histology, and multi-series plots. Warm cream chrome distorts figure color perception, while mismatched teal and navy accents across macOS, Android, and Web broke muscle memory between devices.
+      </p>
+      <p>
+        Following Adobe Spectrum 2 and Acrobat Pro conventions, Scientifica v7.4.0 moves every chrome surface to true neutral grays so white PDF pages and color-critical figures remain completely uncolored and razor-sharp.
+      </p>
+
+      <h2>Canonical Cross-Platform Token Table</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Semantic Role</th>
+            <th>Light Mode</th>
+            <th>Dark Mode</th>
+            <th>Usage</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Canvas / Window</td>
+            <td><code>#FFFFFF</code> / <code>#F8F8F8</code></td>
+            <td><code>#1B1B1B</code> / <code>#222222</code></td>
+            <td>Primary document shell &amp; raised panels</td>
+          </tr>
+          <tr>
+            <td>Toolbar / Rail</td>
+            <td><code>#F3F3F3</code></td>
+            <td><code>#2C2C2C</code></td>
+            <td>Ribbons, sidebars, document tab strip</td>
+          </tr>
+          <tr>
+            <td>PDF Reading Desk</td>
+            <td><code>#E1E1E1</code></td>
+            <td><code>#111111</code></td>
+            <td>Recessed Acrobat-style stage behind pages</td>
+          </tr>
+          <tr>
+            <td>Primary Interactive Accent</td>
+            <td><code>#0265DC</code></td>
+            <td><code>#4B9CF5</code> (text) / <code>#1473E6</code> (fill)</td>
+            <td>Buttons, active tabs, links, selection, focus rings</td>
+          </tr>
+          <tr>
+            <td>Brand &amp; PDF Marker</td>
+            <td><code>#EB1000</code> / <code>#D31510</code></td>
+            <td><code>#FF4B42</code></td>
+            <td>App icon tile, PDF tabs, attached PDF indicators</td>
+          </tr>
+          <tr>
+            <td>Semantic Status (OK / Warn / Danger)</td>
+            <td><code>#007A4D</code> / <code>#AE5900</code> / <code>#D7373F</code></td>
+            <td><code>#33AB84</code> / <code>#F29423</code> / <code>#F76D74</code></td>
+            <td>Verified citations, integrity checks, PRISMA decisions</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Updated Everywhere Simultaneously</h2>
+      <ul>
+        <li><strong>Web PWA &amp; Web Clipper:</strong> Updated <code>index.css</code>, <code>App.tsx</code>, <code>LibraryWorkspace.tsx</code>, PDF markup &amp; signature palettes, PRISMA 2020 SVG exports, Acrobat Red favicon, and Service Worker <code>scientifica-web-v9</code>.</li>
+        <li><strong>macOS, iOS &amp; iPadOS:</strong> Replaced legacy teal accents in <code>Theme.swift</code> and <code>ScientificaMobileApp.swift</code> with adaptive Spectrum Blue, Acrobat Red, and neutral Spectrum gray surfaces.</li>
+        <li><strong>Android:</strong> Updated Material 3 Light/Dark color schemes, <code>PdfRenderer</code> paper/night backdrops, annotation ledger colors, and the adaptive launcher icon while preserving opt-in Android 12+ Material You Dynamic Color.</li>
+        <li><strong>Windows &amp; Linux Desktop + Rust Core:</strong> Aligned GPUI <code>ArchivalTheme</code>, Rust PRISMA 2020 SVG renderer, and PDF binary markup colors to identical hex tokens.</li>
+      </ul>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Open Scientifica Web PWA v7.4.0 &rarr;</a> &middot;
+        <a href="/changelog.html#v7-4-0">View Full Changelog</a>
+      </p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>Scientifica &mdash; Aulenor LLC &middot; Apache-2.0</span>
+      <span><a href="/privacy.html">Privacy</a> &middot; <a href="/docs.html">Docs</a> &middot; <a href="https://github.com/alikatgh/scientifica">GitHub</a></span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("themeToggle");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var dark = document.documentElement.getAttribute("data-theme") === "dark";
+        if (dark) {
+          document.documentElement.removeAttribute("data-theme");
+          try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+        } else {
+          document.documentElement.setAttribute("data-theme", "dark");
+          try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

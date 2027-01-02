@@ -1704,23 +1704,23 @@ export function exportRebuttalLaTeX(project: RebuttalProject): string {
 
 export function exportPrismaSVG(counts: { identified: number; screened: number; excluded: number; included: number }): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 380" font-family="-apple-system,sans-serif">
-  <rect width="700" height="380" fill="#FAF9F6"/>
-  <text x="350" y="34" text-anchor="middle" font-size="17" font-weight="700" fill="#141C1B">PRISMA 2020 Flow Diagram</text>
-  <rect x="60" y="60" width="270" height="62" rx="8" fill="#FFF" stroke="#0F766E" stroke-width="1.5"/>
-  <text x="195" y="86" text-anchor="middle" font-size="13" font-weight="600">Records Identified</text>
-  <text x="195" y="108" text-anchor="middle" font-size="14" fill="#0F766E">n = ${counts.identified}</text>
-  <line x1="195" y1="122" x2="195" y2="160" stroke="#64748B" stroke-width="1.5"/>
-  <rect x="60" y="160" width="270" height="62" rx="8" fill="#FFF" stroke="#0F766E" stroke-width="1.5"/>
-  <text x="195" y="186" text-anchor="middle" font-size="13" font-weight="600">Records Screened</text>
-  <text x="195" y="208" text-anchor="middle" font-size="14" fill="#0F766E">n = ${counts.screened}</text>
-  <line x1="330" y1="191" x2="380" y2="191" stroke="#64748B" stroke-width="1.5"/>
-  <rect x="380" y="160" width="260" height="62" rx="8" fill="#FFF" stroke="#991B1B" stroke-width="1.3"/>
-  <text x="510" y="186" text-anchor="middle" font-size="13" font-weight="600">Records Excluded</text>
-  <text x="510" y="208" text-anchor="middle" font-size="14" fill="#991B1B">n = ${counts.excluded}</text>
-  <line x1="195" y1="222" x2="195" y2="264" stroke="#64748B" stroke-width="1.5"/>
-  <rect x="60" y="264" width="270" height="66" rx="8" fill="#0F766E"/>
-  <text x="195" y="292" text-anchor="middle" font-size="14" font-weight="700" fill="#FFF">Studies Included</text>
-  <text x="195" y="314" text-anchor="middle" font-size="15" font-weight="600" fill="#E6F4F2">n = ${counts.included}</text>
+  <rect width="700" height="380" fill="#FFFFFF"/>
+  <text x="350" y="34" text-anchor="middle" font-size="17" font-weight="700" fill="#222222">PRISMA 2020 Flow Diagram</text>
+  <rect x="60" y="60" width="270" height="62" rx="8" fill="#F8F8F8" stroke="#0265DC" stroke-width="1.5"/>
+  <text x="195" y="86" text-anchor="middle" font-size="13" font-weight="600" fill="#222222">Records Identified</text>
+  <text x="195" y="108" text-anchor="middle" font-size="14" fill="#0265DC">n = ${counts.identified}</text>
+  <line x1="195" y1="122" x2="195" y2="160" stroke="#6E6E6E" stroke-width="1.5"/>
+  <rect x="60" y="160" width="270" height="62" rx="8" fill="#F8F8F8" stroke="#0265DC" stroke-width="1.5"/>
+  <text x="195" y="186" text-anchor="middle" font-size="13" font-weight="600" fill="#222222">Records Screened</text>
+  <text x="195" y="208" text-anchor="middle" font-size="14" fill="#0265DC">n = ${counts.screened}</text>
+  <line x1="330" y1="191" x2="380" y2="191" stroke="#6E6E6E" stroke-width="1.5"/>
+  <rect x="380" y="160" width="260" height="62" rx="8" fill="#FFFFFF" stroke="#D31510" stroke-width="1.3"/>
+  <text x="510" y="186" text-anchor="middle" font-size="13" font-weight="600" fill="#222222">Records Excluded</text>
+  <text x="510" y="208" text-anchor="middle" font-size="14" fill="#D31510">n = ${counts.excluded}</text>
+  <line x1="195" y1="222" x2="195" y2="264" stroke="#6E6E6E" stroke-width="1.5"/>
+  <rect x="60" y="264" width="270" height="66" rx="8" fill="#0265DC"/>
+  <text x="195" y="292" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">Studies Included</text>
+  <text x="195" y="314" text-anchor="middle" font-size="15" font-weight="600" fill="#E5F0FE">n = ${counts.included}</text>
 </svg>`;
 }
 

@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.3.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.4.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-4-0">v7.4.0</a> &middot;
         <a href="#v7-3-0">v7.3.0</a> &middot;
         <a href="#v7-2-0">v7.2.0</a> &middot;
         <a href="#v7-1-0">v7.1.0</a> &middot;
@@ -85,6 +86,19 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-4-0">
+          <div class="entry-meta">
+            <strong>v7.4.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Unified Adobe Spectrum 2 &amp; Acrobat Pro Color System &middot; <a href="/blog/scientifica-7-4-adobe-spectrum-color-system.html">Release Post &rarr;</a></span>
+          </div>
+          <ul>
+            <li><strong>Canonical Cross-Platform Palette:</strong> Replaced fragmented cream/navy/teal themes with one unified <strong>Adobe Spectrum 2 + Acrobat Pro</strong> color language across Web PWA, Portal, Browser Web Clipper, macOS, iOS/iPadOS, Android, Windows, and Linux.</li>
+            <li><strong>Neutral Spectrum Surfaces:</strong> Crisp true-neutral light surfaces (<code>#FFFFFF</code> canvas, <code>#F8F8F8</code> panel, <code>#F3F3F3</code> toolbar, <code>#E1E1E1</code> PDF desk) and true-neutral Adobe Dark Gray (<code>#1B1B1B</code> / <code>#222222</code> / <code>#2C2C2C</code> / <code>#111111</code> stage) with WCAG AA/AAA text and control contrast.</li>
+            <li><strong>Spectrum Blue &amp; Acrobat Red Semantic Accents:</strong> Unified interactive controls on Adobe Spectrum Blue (<code>#0265DC</code> Light / <code>#4B9CF5</code> text &amp; <code>#1473E6</code> solid fill Dark), added unmistakable Acrobat Red (<code>#EB1000</code> / <code>#D31510</code> Light, <code>#FF4B42</code> Dark) brand tiles, app icons, and PDF file markers, and aligned semantic Green (<code>#007A4D</code>), Orange (<code>#AE5900</code>), and Red (<code>#D7373F</code>) states + PRISMA SVG exports.</li>
+            <li><strong>Service Worker &amp; Icons:</strong> Upgraded Web PWA Service Worker to <code>scientifica-web-v9</code>, unified Acrobat Red SVG favicons across app and portal, and updated the Android adaptive launcher icon vector.</li>
+          </ul>
+        </li>
         <li class="entry-item" id="v7-3-0">
           <div class="entry-meta">
             <strong>v7.3.0</strong>

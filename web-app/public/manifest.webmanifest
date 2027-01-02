@@ -6,8 +6,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#fbfbf8",
-  "theme_color": "#1c447c",
+  "background_color": "#ffffff",
+  "theme_color": "#eb1000",
   "categories": ["education", "productivity", "utilities"],
   "icons": [
     {

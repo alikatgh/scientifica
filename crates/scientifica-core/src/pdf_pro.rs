@@ -249,20 +249,20 @@ impl MarkupColor {
     pub fn hex(self) -> &'static str {
         match self {
             Self::Amber => "#d97706",
-            Self::Emerald => "#059669",
-            Self::Blue => "#1c447c",
-            Self::Red => "#b91c1c",
-            Self::Slate => "#475569",
+            Self::Emerald => "#007a4d",
+            Self::Blue => "#0265dc",
+            Self::Red => "#d31510",
+            Self::Slate => "#6e6e6e",
         }
     }
 
     pub fn rgb(self) -> (f64, f64, f64) {
         match self {
             Self::Amber => (0.96, 0.62, 0.04),
-            Self::Emerald => (0.06, 0.72, 0.51),
-            Self::Blue => (0.11, 0.27, 0.49),
-            Self::Red => (0.86, 0.15, 0.15),
-            Self::Slate => (0.39, 0.45, 0.55),
+            Self::Emerald => (0.00, 0.48, 0.30),
+            Self::Blue => (0.01, 0.40, 0.86),
+            Self::Red => (0.83, 0.08, 0.06),
+            Self::Slate => (0.43, 0.43, 0.43),
         }
     }
 

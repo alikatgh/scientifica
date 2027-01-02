@@ -30,14 +30,14 @@ interface ScientificFileStudioProps {
   onToast: (msg: string) => void;
 }
 
-const CHAIN_COLORS = ["#1c447c", "#1f5f3b", "#8a5a1e", "#8a2c2c", "#5b3b8c", "#0f6b72"];
+const CHAIN_COLORS = ["#0265dc", "#007a4d", "#ae5900", "#d7373f", "#7a3ff2", "#0f7a8a"];
 
 function elementColor(el: string): string {
   switch (el.toUpperCase()) {
     case "O":
       return "#c82829";
     case "N":
-      return "#1c447c";
+      return "#0265dc";
     case "S":
       return "#9a6700";
     case "P":
@@ -62,7 +62,7 @@ function baseColor(ch: string): string {
     case "G":
       return "#8a5a1e";
     case "C":
-      return "#1c447c";
+      return "#0265dc";
     default:
       return "var(--muted)";
   }

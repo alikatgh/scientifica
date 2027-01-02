@@ -1641,7 +1641,7 @@ export function LibraryWorkspace({
                             className="flex items-center gap-2 text-left hover:text-[var(--accent)] hover:underline"
                           >
                             {p.hasLocalPDF && (
-                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-label="Local PDF attached" />
+                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pdf-red)]" aria-label="Local PDF attached" />
                             )}
                             <span className="line-clamp-1">{p.title}</span>
                           </button>

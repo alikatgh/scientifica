@@ -117,7 +117,7 @@ private fun readUriBytesBounded(context: Context, uri: Uri, maxBytes: Int = MAX_
     }
 }
 
-private val ReaderTeal = Color(0xFF0F766E)
+private val ReaderTeal = Color(0xFF0265DC)
 
 internal fun PdfAnnotationColor.toComposeColor(): Color = Color(argb)
 internal fun PdfAnnotationColor.toContentColor(): Color = Color(contentArgb)
@@ -150,9 +150,9 @@ internal fun PdfReadingMode.toColorFilter(): ColorFilter? = when (this) {
 }
 
 internal fun PdfReadingMode.backdropColor(): Color = when (this) {
-    PdfReadingMode.CRISP_PAPER -> Color(0xFFECEAE4)
+    PdfReadingMode.CRISP_PAPER -> Color(0xFFE1E1E1)
     PdfReadingMode.SEPIA_ARCHIVE -> Color(0xFFE5DBC6)
-    PdfReadingMode.INVERTED_NIGHT -> Color(0xFF0A0C0F)
+    PdfReadingMode.INVERTED_NIGHT -> Color(0xFF111111)
 }
 
 /**

@@ -23,14 +23,14 @@ class WorkbenchErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#f6f5f0] p-6 text-[#12161d] dark:bg-[#12151b] dark:text-[#f2f5f8]">
-          <div className="max-w-md space-y-3 rounded-lg border border-[#d4d0c5] bg-white p-6 dark:border-[#333b49] dark:bg-[#181c24]">
+        <div className="flex min-h-screen items-center justify-center bg-[#f8f8f8] p-6 text-[#222222] dark:bg-[#1b1b1b] dark:text-[#efefef]">
+          <div className="max-w-md space-y-3 rounded-lg border border-[#d5d5d5] bg-white p-6 dark:border-[#3e3e3e] dark:bg-[#222222]">
             <h1 className="text-base font-semibold">Scientifica recovered from a workspace error</h1>
-            <p className="font-mono text-xs text-[#5c636e] dark:text-[#8e98a8]">{this.state.message}</p>
+            <p className="font-mono text-xs text-[#6e6e6e] dark:text-[#999999]">{this.state.message}</p>
             <div className="flex gap-2 pt-2">
               <button
                 onClick={() => window.location.reload()}
-                className="rounded-md bg-[#12161d] px-3 py-1.5 text-xs font-medium text-[#f6f5f0] dark:bg-[#f2f5f8] dark:text-[#12151b]"
+                className="rounded-md bg-[#0265dc] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0054b6] dark:bg-[#1473e6]"
               >
                 Reload Workbench
               </button>
@@ -42,7 +42,7 @@ class WorkbenchErrorBoundary extends Component<
                   req.onerror = finish;
                   req.onblocked = finish;
                 }}
-                className="rounded-md border border-[#d4d0c5] px-3 py-1.5 text-xs font-medium dark:border-[#333b49]"
+                className="rounded-md border border-[#d5d5d5] px-3 py-1.5 text-xs font-medium dark:border-[#3e3e3e]"
               >
                 Reset Local Cache
               </button>

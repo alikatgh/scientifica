@@ -1132,17 +1132,17 @@ export function PDFPageTile({
                     height={Math.abs(draftDrag.end.y - draftDrag.start.y) * 1000}
                     fill={
                       tool === "redact"
-                        ? "rgba(220, 38, 38, 0.25)"
+                        ? "rgba(211, 21, 16, 0.24)"
                         : tool === "snip" || tool === "tableExtract"
-                          ? "rgba(28, 68, 124, 0.14)"
+                          ? "rgba(2, 101, 220, 0.14)"
                           : MARKUP_COLORS[markupColor].fillRgba
                     }
                     fillOpacity={tool === "areaHighlight" ? 0.35 : 0.25}
                     stroke={
                       tool === "redact"
-                        ? "#dc2626"
+                        ? "#d31510"
                         : tool === "snip" || tool === "tableExtract"
-                          ? "#1c447c"
+                          ? "#0265dc"
                           : MARKUP_COLORS[markupColor].hex
                     }
                     strokeWidth={1.8}
@@ -1258,7 +1258,7 @@ export function PDFPageTile({
                     target="_blank"
                     rel="noreferrer"
                     title={link.url}
-                    className="pointer-events-auto absolute block rounded-xs transition-colors hover:bg-[#1c447c]/15"
+                    className="pointer-events-auto absolute block rounded-xs transition-colors hover:bg-[#0265dc]/15"
                     style={{
                       left: `${link.leftPct}%`,
                       top: `${link.topPct}%`,
@@ -1276,7 +1276,7 @@ export function PDFPageTile({
                       const targetPage = await resolveDestinationToPage(doc, link.dest);
                       if (targetPage && onJumpToPage) onJumpToPage(targetPage);
                     }}
-                    className="pointer-events-auto absolute block cursor-pointer rounded-xs transition-colors hover:bg-[#1c447c]/15"
+                    className="pointer-events-auto absolute block cursor-pointer rounded-xs transition-colors hover:bg-[#0265dc]/15"
                     style={{
                       left: `${link.leftPct}%`,
                       top: `${link.topPct}%`,
@@ -1486,7 +1486,7 @@ export function PDFPageTile({
                     borderColor: MARKUP_COLORS[ann.color].hex,
                     color: MARKUP_COLORS[ann.color].hex,
                   }}
-                  className="pointer-events-auto absolute -translate-x-1/2 -translate-y-full rounded border bg-[#fbfbf8]/95 px-1.5 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap shadow-xs"
+                  className="pointer-events-auto absolute -translate-x-1/2 -translate-y-full rounded border bg-[#ffffff]/95 px-1.5 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap shadow-xs"
                 >
                   {ann.label}
                 </div>
@@ -1530,7 +1530,7 @@ export function PDFPageTile({
                   className={`pointer-events-auto absolute max-w-[48%] whitespace-pre-wrap rounded px-1 py-0.5 font-sans font-medium leading-tight touch-none ${
                     tool === "eraser"
                       ? "cursor-pointer bg-red-100/80 ring-1 ring-red-400"
-                      : "cursor-move bg-[#fbfbf8]/90 hover:ring-1 hover:ring-[var(--border-strong)]"
+                      : "cursor-move bg-[#ffffff]/90 hover:ring-1 hover:ring-[var(--border-strong)]"
                   }`}
                 >
                   {isEditing ? (

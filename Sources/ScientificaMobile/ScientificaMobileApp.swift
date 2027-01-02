@@ -245,7 +245,11 @@ struct ScientificaMobileApp: App {
     var body: some Scene {
         WindowGroup {
             MobileRootTabView(state: state)
-                .tint(Color(red: 0.06, green: 0.46, blue: 0.43))
+                .tint(Color(uiColor: UIColor { traits in
+                    traits.userInterfaceStyle == .dark
+                        ? UIColor(red: 0.294, green: 0.612, blue: 0.961, alpha: 1.0)
+                        : UIColor(red: 0.008, green: 0.396, blue: 0.863, alpha: 1.0)
+                }))
                 .onOpenURL { url in
                     state.handleIncomingURL(url)
                 }
