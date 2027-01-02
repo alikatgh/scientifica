@@ -16,10 +16,10 @@ object PdfOcrDetector {
     fun detectScannedPages(pdfBytes: ByteArray, minChars: Int = 20): AndroidScannedPdfReport {
         val pagesText = runCatching { PdfBinaryProEngine.extractPagesText(pdfBytes) }.getOrDefault(emptyList())
         val scanned = mutableListOf<Int>()
-        for (idx in pagesText.indices) {
-            val nonWs = pagesText[idx].count { !it.isWhitespace() }
+        for ((pageNum, text) in pagesText) {
+            val nonWs = text.count { ch -> !ch.isWhitespace() }
             if (nonWs < minChars) {
-                scanned.add(idx + 1)
+                scanned.add(pageNum)
             }
         }
         return AndroidScannedPdfReport(

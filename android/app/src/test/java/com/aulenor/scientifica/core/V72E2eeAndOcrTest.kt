@@ -60,7 +60,8 @@ class V72E2eeAndOcrTest {
         val textPdf = PdfBinaryProEngine.renderFormattedReportPdf(
             title = "Searchable Report",
             subtitle = "Unit Test",
-            bodyLines = listOf("This page has ample searchable typography for OCR detection verification.")
+            footer = "Scientifica",
+            sections = listOf("Summary" to "This page has ample searchable typography for OCR detection verification.")
         )
         val rep = PdfOcrDetector.detectScannedPages(textPdf, minChars = 20)
         assertEquals(1, rep.totalPages)
