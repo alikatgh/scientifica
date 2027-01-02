@@ -6,8 +6,8 @@
     <title>Scientifica — Local-First Scientific Workbench</title>
     <meta name="description" content="Local-first, offline-capable scientific workbench in your browser: PDF library, PRISMA 2020 screening, SHA-256 ELN, biostatistics &amp; DerSimonian-Laird forest plots, peer-review rebuttals, reference calculators, and optional Lab Rooms." />
     <meta property="og:image" content="https://scientifica.aulenor.com/media/og-scientifica.jpg" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#1b1b1b" media="(prefers-color-scheme: dark)" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -16,38 +16,7 @@
   </head>
   <body class="bg-[#ffffff] text-[#222222] dark:bg-[#1b1b1b] dark:text-[#efefef] antialiased selection:bg-[#0265dc]/18 dark:selection:bg-[#4b9cf5]/28">
     <div id="root"></div>
-    <script>
-      (function () {
-        var key = "scientifica_asset_recover";
-        window.addEventListener(
-          "error",
-          function (e) {
-            var target = e && e.target;
-            if (
-              target &&
-              (target.tagName === "SCRIPT" || target.tagName === "LINK") &&
-              /\/assets\//.test(target.src || target.href || "")
-            ) {
-              if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-              try {
-                if (sessionStorage.getItem(key)) return;
-                sessionStorage.setItem(key, "1");
-              } catch (_) {}
-              if ("caches" in window) {
-                caches.keys().then(function (ks) {
-                  return Promise.all(ks.map(function (k) { return caches.delete(k); }));
-                }).finally(function () {
-                  location.reload();
-                });
-              } else {
-                location.reload();
-              }
-            }
-          },
-          true
-        );
-      })();
-    </script>
+    <script src="./asset-recover.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

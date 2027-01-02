@@ -26,7 +26,7 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.7.0</span></a>
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.8.0</span></a>
       <nav class="topnav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
@@ -45,6 +45,7 @@
       <h1>Release Changelog</h1>
       <p class="doc-abstract">
         Chronological engineering log across Rust core/desktop/CLI, macOS/iOS, Android, Browser PWA, and Cloudflare Workers. Jump:
+        <a href="#v7-8-0">v7.8.0</a> &middot;
         <a href="#v7-7-0">v7.7.0</a> &middot;
         <a href="#v7-6-0">v7.6.0</a> &middot;
         <a href="#v7-5-0">v7.5.0</a> &middot;
@@ -89,6 +90,18 @@
       </p>
 
       <ol class="entry-list">
+        <li class="entry-item" id="v7-8-0">
+          <div class="entry-meta">
+            <strong>v7.8.0</strong>
+            <time datetime="2027-01-02">2027-01-02</time>
+            <span>Chrome MV3 PDF Takeover Extension &amp; Zero-Flicker PDF.js 6.5 Engine &middot; <a href="/blog/scientifica-7-8-chrome-pdf-extension-and-pdfjs-engine.html">Release Post &rarr;</a></span>
+          </div>
+          <ul>
+            <li><strong>Scientifica Chrome MV3 PDF Takeover Extension:</strong> Replaces Chrome&rsquo;s built-in PDF viewer and standalone PDF Viewer extensions with the full offline Scientifica Workbench (synchronous Chrome 128+ <code>declarativeNetRequest</code> <code>responseHeaders</code> PDF interception, <code>file:///*.pdf</code> support, native authenticated institutional PDF loading with zero CORS proxy, Master Toggle, <code>Raw PDF</code> escape hatch, and Scholarly Web Clipper).</li>
+            <li><strong>Upgraded PDF.js 6.5 Rendering Engine:</strong> Bundles official <code>cmaps/</code> (CJK, Arabic, Cyrillic &amp; Math CID fonts), <code>standard_fonts/</code>, <code>iccs/</code>, and <code>wasm/</code> (JPEG2000/JBIG2/QCMS) with GPU hardware acceleration and MV3-safe <code>isEvalSupported: false</code>.</li>
+            <li><strong>Zero-Flicker 3&times; Retina Zoom &amp; Automatic Zoom:</strong> Double-buffered offscreen canvas swapping eliminates white zoom flashing; adds Mozilla-style <code>Automatic Zoom</code> and proportional trackpad pinch-zoom.</li>
+          </ul>
+        </li>
         <li class="entry-item" id="v7-7-0">
           <div class="entry-meta">
             <strong>v7.7.0</strong>

@@ -6,7 +6,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import { acquireScreenWakeLock } from "../services/platformApis";
 import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { buildPdfDocumentOptions, computeAutomaticZoom } from "./pdf/pdfjsRuntime";
 import {
   AlertCircle,
   ArrowLeft,
@@ -165,7 +165,7 @@ import {
   type SpreadMode,
 } from "./pdf/pdfTypes";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+// Worker, CMaps, Standard 14 Fonts, ICC & WASM decoders initialized via ./pdf/pdfjsRuntime.ts
 
 // ---------------------------------------------------------------------------
 // Exported Public Types (Coordinator Contract)
@@ -762,7 +762,7 @@ export function PDFStudioReader({
       try {
         const buffer = await pdfBlob.arrayBuffer();
         if (cancelled) return;
-        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        loadingTask = pdfjsLib.getDocument(buildPdfDocumentOptions(new Uint8Array(buffer)));
         loadingTask.onPassword = (updatePassword: (pw: string) => void, reason: number) => {
           if (cancelled) return;
           setLoadingDoc(false);
@@ -970,7 +970,7 @@ export function PDFStudioReader({
         }
         const buffer = await blob.arrayBuffer();
         if (cancelled) return;
-        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        loadingTask = pdfjsLib.getDocument(buildPdfDocumentOptions(new Uint8Array(buffer)));
         const doc = await loadingTask.promise;
         if (cancelled) {
           loadingTask.destroy().catch(() => {});
@@ -1081,28 +1081,33 @@ export function PDFStudioReader({
     setSelectionPopover(null);
   }, [zoom, rotation, scrollMode, spreadMode]);
 
-  // Smooth Ctrl/⌘ + Wheel Zoom inside the PDF stage
+  // Smooth proportional Ctrl/⌘ + Wheel / Trackpad Pinch-Zoom inside the PDF stage
   useEffect(() => {
     const stage = canvasStageRef.current;
     if (!stage || !pdfDoc) return;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.1 : -0.1;
-      setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((z + delta).toFixed(2)))));
+      // Trackpad pinch emits fine-grained deltaY; discrete mouse wheels emit larger steps (~100px)
+      const factor = Math.abs(e.deltaY) < 40 ? Math.exp(-e.deltaY * 0.008) : e.deltaY < 0 ? 1.1 : 0.91;
+      setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((z * factor).toFixed(2)))));
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
   }, [pdfDoc]);
 
   const applyFitZoom = useCallback(
-    (fitMode: "fit-width" | "fit-page") => {
+    (fitMode: "auto" | "fit-width" | "fit-page") => {
       const stage = canvasStageRef.current;
       if (!stage) return;
       const sideways = rotation % 180 !== 0;
       const wPt = sideways ? baseSizePt.h : baseSizePt.w;
       const hPt = sideways ? baseSizePt.w : baseSizePt.h;
       const cols = spreadMode !== "none" ? 2 : scrollMode === "wrapped" ? 2 : 1;
+      if (fitMode === "auto") {
+        setZoom(computeAutomaticZoom(stage.clientWidth, wPt, cols, MIN_ZOOM, 1.25));
+        return;
+      }
       const next = computeFitScale(fitMode, stage.clientWidth, stage.clientHeight, wPt, hPt, cols, MIN_ZOOM, MAX_ZOOM);
       setZoom(next);
     },
@@ -2679,7 +2684,7 @@ export function PDFStudioReader({
               value={String(Math.round(zoom * 100))}
               onChange={e => {
                 const v = e.target.value;
-                if (v === "fit-width" || v === "fit-page") applyFitZoom(v);
+                if (v === "auto" || v === "fit-width" || v === "fit-page") applyFitZoom(v);
                 else setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(v) / 100)));
               }}
               className="h-7 w-[64px] rounded-[3px] border border-transparent bg-transparent pl-1.5 font-mono text-[11.5px] font-medium tabular-nums text-[var(--ink)] outline-none transition-colors hover:bg-[var(--surface-alt)] focus-visible:border-[var(--accent)] sm:w-[72px]"
@@ -2687,6 +2692,7 @@ export function PDFStudioReader({
               {![50, 75, 100, 125, 150, 200, 300].includes(Math.round(zoom * 100)) && (
                 <option value={String(Math.round(zoom * 100))}>{Math.round(zoom * 100)}%</option>
               )}
+              <option value="auto">Automatic Zoom</option>
               <option value="fit-width">Fit Width</option>
               <option value="fit-page">Fit Page</option>
               <option value="50">50%</option>

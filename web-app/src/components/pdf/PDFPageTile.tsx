@@ -332,27 +332,46 @@ export function PDFPageTile({
 
         const totalRotation = (intrinsicRotate + rotation) % 360;
         const viewport = page.getViewport({ scale, rotation: totalRotation });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        // Full 3x Retina HiDPI alignment + double-buffered offscreen canvas = ZERO white flicker during zoom!
+        const outputScale = Math.min(window.devicePixelRatio || 1, 3);
         const cssW = Math.floor(viewport.width);
         const cssH = Math.floor(viewport.height);
+        const targetPxW = Math.max(1, Math.floor(viewport.width * outputScale));
+        const targetPxH = Math.max(1, Math.floor(viewport.height * outputScale));
 
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const ctx = canvas.getContext("2d", { alpha: false });
-        if (!ctx) return;
-
-        canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
-        canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+        // Smoothly stretch previous frame to the new CSS box while rendering crisp HiDPI pixels offscreen
         canvas.style.width = `${cssW}px`;
         canvas.style.height = `${cssH}px`;
 
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, viewport.width, viewport.height);
+        const offscreen = document.createElement("canvas");
+        offscreen.width = targetPxW;
+        offscreen.height = targetPxH;
+        const offCtx = offscreen.getContext("2d", { alpha: false });
+        if (!offCtx) return;
 
-        renderTask = page.render({ canvasContext: ctx, viewport, canvas });
+        offCtx.fillStyle = "#ffffff";
+        offCtx.fillRect(0, 0, targetPxW, targetPxH);
+
+        const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
+        renderTask = page.render({ canvasContext: offCtx, viewport, transform, canvas: offscreen });
         await renderTask.promise;
-        if (cancelled) return;
+        if (cancelled) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          return;
+        }
+
+        // Atomic 1-frame blit onto the visible canvas (zero blanking flash!)
+        const ctx = canvas.getContext("2d", { alpha: false });
+        if (ctx) {
+          canvas.width = targetPxW;
+          canvas.height = targetPxH;
+          ctx.drawImage(offscreen, 0, 0);
+        }
+        offscreen.width = 0;
+        offscreen.height = 0;
 
         const tlContainer = textLayerRef.current;
         if (tlContainer) {

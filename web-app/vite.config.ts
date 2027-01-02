@@ -2,10 +2,14 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+const isExtBuild = process.env.VITE_EXT_BUILD === "1";
+
 export default defineConfig({
+  base: isExtBuild ? "./" : "/",
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: "dist",
+    outDir: isExtBuild ? "../extensions/scientifica-chrome/app" : "dist",
+    emptyOutDir: true,
     sourcemap: false,
     chunkSizeWarningLimit: 550,
     rollupOptions: {

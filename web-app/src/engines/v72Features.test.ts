@@ -14,6 +14,14 @@ import {
 import { detectScannedPages } from "../components/pdf/pdfOcrEngine";
 import { parseWebShareTargetParams } from "../services/platformApis";
 import { buildObsidianMarkdownExport, filterGraphNodesAndEdges } from "../components/CitationKnowledgeGraph";
+import { buildPdfDocumentOptions, computeAutomaticZoom } from "../components/pdf/pdfjsRuntime";
+import {
+  buildRawBypassUrl,
+  inferArxivIdFromPdfUrl,
+  inferDoiFromPdfUrl,
+  inferPdfFilenameFromUrl,
+  parseInterceptedPdfUrl,
+} from "../services/extensionBridge";
 import {
   cleanPdfCitationText,
   matchReferenceToPublication,
@@ -449,5 +457,32 @@ describe("Scientifica v7.2.0 — Zero-Knowledge E2EE Sync & Local OCR", () => {
     );
     expect(filtered.visibleNodes.map(n => n.id)).toEqual(["pub:focal", "pub:lib-grunwald", "ref:num-28"]);
     expect(filtered.visibleEdges.length).toBe(2);
+  });
+
+  it("configures MV3-safe PDF.js 6.5 runtime options (CMaps, StandardFonts, WASM, HWA) and parses extension PDF URLs", () => {
+    const opts = buildPdfDocumentOptions(new Uint8Array([37, 80, 68, 70, 45]));
+    expect(opts.cMapPacked).toBe(true);
+    expect(opts.cMapUrl).toContain("pdfjs/cmaps/");
+    expect(opts.standardFontDataUrl).toContain("pdfjs/standard_fonts/");
+    expect(opts.iccUrl).toContain("pdfjs/iccs/");
+    expect(opts.wasmUrl).toContain("pdfjs/wasm/");
+    expect(opts.enableHWA).toBe(true);
+    expect(opts.isEvalSupported).toBe(false);
+
+    // Automatic Zoom caps at 1.25x on wide monitors and fits width on narrow panes
+    expect(computeAutomaticZoom(1440, 612, 1)).toBe(1.25);
+    expect(computeAutomaticZoom(640, 612, 1)).toBeCloseTo(0.97, 2);
+
+    // Chrome Extension PDF takeover URL parsing (encoded AND raw DNR regexSubstitution with nested query params!)
+    const viewerHref = "chrome-extension://abcdefghijklmnop/app/index.html?pdf=https%3A%2F%2Farxiv.org%2Fpdf%2F1706.03762.pdf";
+    const extractedUrl = parseInterceptedPdfUrl(viewerHref);
+    expect(extractedUrl).toBe("https://arxiv.org/pdf/1706.03762.pdf");
+    expect(
+      parseInterceptedPdfUrl("chrome-extension://abcdefghijklmnop/app/index.html?pdf=https://openreview.net/pdf?id=abc123&v=2")
+    ).toBe("https://openreview.net/pdf?id=abc123&v=2");
+    expect(inferArxivIdFromPdfUrl(extractedUrl!)).toBe("1706.03762");
+    expect(inferPdfFilenameFromUrl(extractedUrl!)).toBe("1706.03762.pdf");
+    expect(inferDoiFromPdfUrl("https://www.nature.com/articles/s41586-021-03819-2.pdf")).toBe("10.1038/s41586-021-03819-2");
+    expect(buildRawBypassUrl("https://arxiv.org/pdf/1706.03762.pdf")).toBe("https://arxiv.org/pdf/1706.03762.pdf#scientifica-bypass=1");
   });
 });

@@ -55,7 +55,7 @@ class WorkbenchErrorBoundary extends Component<
   }
 }
 
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && window.location.protocol !== "chrome-extension:") {
   window.addEventListener("load", () => {
     navigator.serviceWorker
       .register("/sw.js", { updateViaCache: "none" })

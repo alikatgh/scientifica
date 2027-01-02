@@ -32,3 +32,6 @@ scientifica-cli/target/
 
 __pycache__/
 *.pyc
+web-app/public/pdfjs/
+extensions/scientifica-chrome/app/
+extensions/*.zip

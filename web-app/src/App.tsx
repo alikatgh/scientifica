@@ -89,7 +89,23 @@ import type {
   ScreeningRecord,
   UserCollection,
 } from "./engines/types";
-import { fetchAulenorSession, logoutAulenor, securityHubURL, startAulenorOAuth } from "./services/network";
+import {
+  downloadOpenAccessPDF,
+  fetchAulenorSession,
+  logoutAulenor,
+  resolveDOIorArxiv,
+  securityHubURL,
+  startAulenorOAuth,
+} from "./services/network";
+import {
+  buildRawBypassUrl,
+  fetchPdfBytesInExtension,
+  inferArxivIdFromPdfUrl,
+  inferDoiFromPdfUrl,
+  inferPdfFilenameFromUrl,
+  isExtensionRuntime,
+  parseInterceptedPdfUrl,
+} from "./services/extensionBridge";
 import {
   parseWebShareTargetParams,
   requestPersistentStorage,
@@ -344,6 +360,9 @@ export default function App() {
   const [openSciFiles, setOpenSciFiles] = useState<ParsedScientificFile[]>([]);
   const [activeSciFileID, setActiveSciFileID] = useState<string | null>(null);
   const [openPdfTabIDs, setOpenPdfTabIDs] = useState<string[]>([]);
+  const [interceptedPdfSourceUrl, setInterceptedPdfSourceUrl] = useState<string | null>(null);
+  const [interceptedPdfStatus, setInterceptedPdfStatus] = useState<{ state: "loading" | "error"; url: string; message: string } | null>(null);
+  const interceptedHandledRef = useRef<string>("");
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [externalAIContext, setExternalAIContext] = useState<import("./services/network").AIStagedContextItem | null>(null);
   const [globalFileDrag, setGlobalFileDrag] = useState(false);
@@ -619,6 +638,176 @@ export default function App() {
     setSyncConfig(cfg);
     saveSyncVaultConfig(cfg);
     void performWorkspaceSync(cfg, false);
+  }, [loaded]);
+
+  // Chrome Extension PDF Takeover & Direct ?pdf=<url> Viewer Auto-Loader
+  useEffect(() => {
+    if (!loaded || typeof window === "undefined") return;
+    const rawPdfUrl = parseInterceptedPdfUrl(window.location.href);
+    if (!rawPdfUrl || interceptedHandledRef.current === rawPdfUrl) return;
+    interceptedHandledRef.current = rawPdfUrl;
+    setInterceptedPdfSourceUrl(rawPdfUrl);
+
+    let cancelled = false;
+    (async () => {
+      const arxivID = inferArxivIdFromPdfUrl(rawPdfUrl);
+      const doi = inferDoiFromPdfUrl(rawPdfUrl);
+      const fallbackFilename = inferPdfFilenameFromUrl(rawPdfUrl);
+      const cleanStem = fallbackFilename.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim() || "PDF Document";
+
+      // 1) Reuse existing library record if this exact PDF URL, arXiv ID, or DOI is already saved (preserves highlights & notes!)
+      const existing = publications.find(
+        p =>
+          (arxivID && p.arxivID?.toLowerCase().replace(/v\d+$/i, "") === arxivID.toLowerCase()) ||
+          (doi && p.doi?.toLowerCase() === doi.toLowerCase()) ||
+          p.notes.includes(rawPdfUrl)
+      );
+      if (existing?.hasLocalPDF) {
+        setActiveSciFileID(null);
+        setDest("all");
+        setSelectedPubID(existing.id);
+        setOpenPdfTabIDs(prev => (prev.includes(existing.id) ? prev : [...prev, existing.id]));
+        setOpenPdfNonce(n => n + 1);
+        document.title = `${existing.title} — Scientifica`;
+        notify(`Opened "${existing.title.slice(0, 54)}" from local Scientifica vault.`);
+        return;
+      }
+
+      setInterceptedPdfStatus({
+        state: "loading",
+        url: rawPdfUrl,
+        message: `Loading ${fallbackFilename} into Scientifica PDF Studio…`,
+      });
+
+      try {
+        let file: File;
+        let finalUrl = rawPdfUrl;
+        if (isExtensionRuntime()) {
+          const fetched = await fetchPdfBytesInExtension(rawPdfUrl);
+          finalUrl = fetched.finalUrl;
+          const copy = new Uint8Array(fetched.bytes.byteLength);
+          copy.set(fetched.bytes);
+          file = new File([copy.buffer], fetched.filename, { type: "application/pdf" });
+        } else {
+          const dl = await downloadOpenAccessPDF({
+            title: cleanStem,
+            pdfUrl: rawPdfUrl,
+            arxivID,
+            doi,
+          });
+          file = dl.file;
+          finalUrl = dl.sourceUrl;
+        }
+        if (cancelled) return;
+
+        const targetId = existing?.id ?? crypto.randomUUID();
+        await savePDFBlob(targetId, file);
+        if (cancelled) return;
+
+        const year = new Date().getFullYear();
+        const stubPub: Publication = existing
+          ? {
+              ...existing,
+              hasLocalPDF: true,
+              localPDFName: file.name,
+              doi: existing.doi || doi,
+              arxivID: existing.arxivID || arxivID,
+              notes: existing.notes.includes(finalUrl)
+                ? existing.notes
+                : `${existing.notes ? `${existing.notes}\n` : ""}Opened from: ${finalUrl}`,
+            }
+          : {
+              id: targetId,
+              citekey: `${(arxivID || cleanStem).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 14) || "pdf"}${year}`,
+              title: arxivID ? `arXiv:${arxivID}` : cleanStem,
+              authors: "Browser PDF",
+              year,
+              venue: arxivID ? "arXiv" : (() => { try { return new URL(finalUrl).hostname; } catch { return "Local PDF"; } })(),
+              doi,
+              arxivID,
+              abstractText: "",
+              tags: ["browser-pdf"],
+              isFavorite: false,
+              inReadingQueue: true,
+              integrityStatus: "unchecked",
+              evidence: { researchQuestion: "", method: "", datasetOrCohort: "", keyResult: "", limitations: "" },
+              notes: `Opened from: ${finalUrl}`,
+              hasLocalPDF: true,
+              localPDFName: file.name,
+              createdAt: new Date().toISOString(),
+            };
+
+        if (existing) {
+          setPublications(prev => prev.map(p => (p.id === targetId ? stubPub : p)));
+        } else {
+          setPublications(prev => [stubPub, ...prev]);
+        }
+        setActiveSciFileID(null);
+        setDest("all");
+        setSelectedPubID(targetId);
+        setOpenPdfTabIDs(prev => (prev.includes(targetId) ? prev : [...prev, targetId]));
+        setOpenPdfNonce(n => n + 1);
+        setInterceptedPdfStatus(null);
+        document.title = `${stubPub.title} — Scientifica`;
+
+        // Background enrichment (Crossref/OpenAlex metadata + PDF.js fulltext indexing for Knowledge Graph!)
+        if (!existing && (doi || arxivID)) {
+          resolveDOIorArxiv(doi || `arXiv:${arxivID}`)
+            .then(enriched => {
+              if (cancelled) return;
+              setPublications(prev =>
+                prev.map(p =>
+                  p.id === targetId
+                    ? {
+                        ...p,
+                        title: enriched.title || p.title,
+                        authors: enriched.authors || p.authors,
+                        year: enriched.year ?? p.year,
+                        venue: enriched.venue || p.venue,
+                        citekey: enriched.citekey || p.citekey,
+                        doi: enriched.doi || p.doi,
+                        arxivID: enriched.arxivID || p.arxivID,
+                        abstractText: enriched.abstractText || p.abstractText,
+                        integrityStatus: enriched.integrityStatus,
+                        integrityNote: enriched.integrityNote,
+                      }
+                    : p
+                )
+              );
+              if (enriched.title) document.title = `${enriched.title} — Scientifica`;
+            })
+            .catch(() => {});
+        }
+
+        import("./components/pdf/pdfBackgroundIndex")
+          .then(({ extractPdfPagesFromBlob }) => extractPdfPagesFromBlob(file, 60))
+          .then(pages => {
+            if (cancelled || pages.length === 0) return;
+            savePdfFulltext(targetId, pages).catch(() => {});
+            setFulltextIndex(prev => [
+              { pubID: targetId, updatedAt: new Date().toISOString(), pages },
+              ...prev.filter(x => x.pubID !== targetId),
+            ]);
+          })
+          .catch(() => {});
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        const fileHint = rawPdfUrl.startsWith("file://")
+          ? ' Enable "Allow access to file URLs" in chrome://extensions for Scientifica to read local file:// PDFs.'
+          : "";
+        setInterceptedPdfStatus({
+          state: "error",
+          url: rawPdfUrl,
+          message: `${msg}${fileHint}`,
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
 
   // Web Clipper 1-click import via #import=<encodedJSON>
@@ -1185,7 +1374,7 @@ export default function App() {
               S
             </span>
             <span className="truncate text-[14px] font-bold tracking-[-0.015em]">Scientifica</span>
-            <span className="font-mono text-[10px] font-medium text-[var(--muted)]">v7.7</span>
+            <span className="font-mono text-[10px] font-medium text-[var(--muted)]">v7.8</span>
           </a>
           <button
             onClick={() => setSidebarOpen(false)}
@@ -1892,7 +2081,46 @@ export default function App() {
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
+
+            {interceptedPdfSourceUrl && (
+              <a
+                href={buildRawBypassUrl(interceptedPdfSourceUrl)}
+                title="Open original raw PDF URL without Scientifica interception"
+                className="mb-1.5 ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)]/85 px-2 font-mono text-[10px] font-medium text-[var(--ink-2)] no-underline hover:border-[var(--accent)] hover:text-[var(--ink)]"
+              >
+                <span>Raw PDF</span>
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            )}
           </div>
+
+          {interceptedPdfStatus && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-1.5 font-mono text-[11px] ${
+                interceptedPdfStatus.state === "error"
+                  ? "bg-[var(--danger-subtle)] text-[var(--danger)]"
+                  : "bg-[var(--accent-subtle)] text-[var(--accent)]"
+              }`}
+            >
+              <span className="truncate">{interceptedPdfStatus.message}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <a
+                  href={buildRawBypassUrl(interceptedPdfStatus.url)}
+                  className="rounded border border-current px-2 py-0.5 text-[10.5px] font-semibold no-underline hover:opacity-80"
+                >
+                  Open in Chrome Default Viewer ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setInterceptedPdfStatus(null)}
+                  className="text-current hover:opacity-75"
+                  aria-label="Dismiss PDF notice"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           <main className="min-w-0 flex-1 overflow-hidden">
           {activeSciFileID && openSciFiles.find(f => f.id === activeSciFileID) && (

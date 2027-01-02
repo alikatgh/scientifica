@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Scientifica — PDF Reader &amp; Research Workbench</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f5f5f5;
+      --ink: #222222;
+      --muted: #6e6e6e;
+      --border: #d5d5d5;
+      --accent: #0265dc;
+      --accent-hover: #0054b6;
+      --red: #eb1000;
+      --ok: #007a4d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1b1b1b;
+        --surface: #252525;
+        --ink: #efefef;
+        --muted: #999999;
+        --border: #3e3e3e;
+        --accent: #1473e6;
+        --accent-hover: #2680eb;
+        --red: #ff4b42;
+        --ok: #33ab84;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      width: 360px;
+      margin: 0;
+      padding: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 12px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13.5px;
+    }
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      background: var(--red);
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 12px;
+    }
+    .ver {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .toggle-card {
+      margin-top: 10px;
+      padding: 9px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .toggle-title { font-weight: 600; font-size: 12px; }
+    .toggle-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 36px;
+      height: 20px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      cursor: pointer;
+      background: var(--border);
+      border-radius: 99px;
+      transition: 150ms;
+    }
+    .slider:before {
+      content: "";
+      position: absolute;
+      height: 14px;
+      width: 14px;
+      left: 3px;
+      bottom: 3px;
+      background: #ffffff;
+      border-radius: 50%;
+      transition: 150ms;
+    }
+    input:checked + .slider { background: var(--red); }
+    input:checked + .slider:before { transform: translateX(16px); }
+    .cta-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    button {
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      transition: 120ms;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.pdf-cta {
+      width: 100%;
+      margin-top: 8px;
+      background: var(--red);
+      border-color: var(--red);
+      color: #ffffff;
+    }
+    button.pdf-cta:hover { opacity: 0.92; }
+    .section-label {
+      margin-top: 11px;
+      margin-bottom: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .field { margin-bottom: 6px; }
+    .field label { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 2px; }
+    .field input {
+      width: 100%;
+      padding: 5px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 11.5px;
+    }
+    .grid2 { display: grid; grid-template-columns: 1fr 78px; gap: 6px; }
+    .status {
+      margin-top: 8px;
+      min-height: 15px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .footer-links {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+    }
+    .footer-links a {
+      color: var(--accent);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .footer-links a:hover { text-decoration: underline; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <span class="brand-mark">S</span>
+      <span>Scientifica</span>
+      <span class="ver">v7.8</span>
+    </div>
+    <button id="openWorkbench" class="primary" style="padding:4px 9px;font-size:11px;">Open Workbench ↗</button>
+  </div>
+
+  <div class="toggle-card">
+    <div>
+      <div class="toggle-title">Take over all PDFs in Chrome</div>
+      <div class="toggle-sub">Open every web &amp; local PDF directly in Scientifica Studio</div>
+    </div>
+    <label class="switch" title="Automatically open all PDFs in Scientifica">
+      <input id="autoIntercept" type="checkbox" checked />
+      <span class="slider"></span>
+    </label>
+  </div>
+
+  <button id="openCurrentPdf" class="pdf-cta hidden">Open Detected PDF in Scientifica Studio</button>
+
+  <div class="section-label">
+    <span>Clip Scholarly Page</span>
+    <span id="bridgeBadge" style="color:var(--ok);">Extension Offline Vault</span>
+  </div>
+
+  <div class="field">
+    <label for="title">Title</label>
+    <input id="title" type="text" placeholder="Detected paper title…" />
+  </div>
+  <div class="field">
+    <label for="authors">Authors</label>
+    <input id="authors" type="text" placeholder="Author A; Author B" />
+  </div>
+  <div class="grid2">
+    <div class="field">
+      <label for="venue">Venue</label>
+      <input id="venue" type="text" placeholder="Nature, NeurIPS, arXiv…" />
+    </div>
+    <div class="field">
+      <label for="year">Year</label>
+      <input id="year" type="number" />
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="field">
+      <label for="doi">DOI / arXiv</label>
+      <input id="doi" type="text" placeholder="10.1038/… or 1706.03762" />
+    </div>
+    <div class="field">
+      <label for="tags">Tags</label>
+      <input id="tags" type="text" placeholder="ml, pdf" />
+    </div>
+  </div>
+
+  <div class="cta-row">
+    <button id="saveExtension" class="primary" style="flex:1;">Save to Scientifica</button>
+    <button id="saveLocal" title="Send to local desktop SQLite bridge (127.0.0.1:23119)">Desktop</button>
+    <button id="saveWeb" title="Open on app.scientifica.aulenor.com">Web</button>
+  </div>
+
+  <div id="status" class="status"></div>
+
+  <div class="footer-links">
+    <a id="enableFileUrls" href="#">Enable local file:// PDFs</a>
+    <a id="openDocs" href="https://scientifica.aulenor.com/docs.html" target="_blank" rel="noreferrer">Docs &amp; Shortcuts</a>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

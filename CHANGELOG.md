@@ -1,5 +1,18 @@
 # Changelog
 
+## 7.8.0 — 2027-01-02
+
+Scientifica Chrome MV3 PDF Takeover Extension (`Scientifica — PDF Reader & Research Workbench`) & Upgraded Mozilla PDF.js 6.5 Engine — replacing standalone PDF Viewer extensions across Chrome/Edge/Brave/Arc with the entire offline Scientifica workbench, full CMap/StandardFont/ICC/WASM glyph fidelity, and zero-flicker 3× Retina double-buffered zooming.
+
+### Highlights
+- **Full-Browser MV3 Chrome PDF Extension (`extensions/scientifica-chrome/`):**
+  - Triple-layer PDF takeover: synchronous Chrome 128+ `declarativeNetRequest` `responseHeaders` rules (`Content-Type: application/pdf` & `.pdf` octet-streams while skipping `attachment` downloads), `webRequest.onHeadersReceived` observer, `webNavigation` `file:///*.pdf` handler, and `content-pdf-detect.js` safety net.
+  - Bundles the **entire offline Scientifica v7.8 Research Workbench** directly inside `extensions/scientifica-chrome/app/` (`npm run build:extension` + `scientifica-chrome-v7.8.0.zip`) with zero inline scripts (`MV3 CSP`-clean), native authenticated PDF fetching (supports institutional/university session cookies & `file://` PDFs with zero CORS proxy), a 1-click **Take Over All PDFs** master switch, **`Raw PDF ↗`** escape hatch (`#scientifica-bypass=1`), right-click context menu actions, and the upgraded Scholarly Web Clipper popup.
+- **Upgraded Mozilla PDF.js 6.5 Engine (`pdfjsRuntime.ts`, `PDFPageTile.tsx`, `PDFStudioReader.tsx`):**
+  - Syncs and wires official PDF.js 6.5 `cmaps/` (CJK, Arabic, Cyrillic, Greek & Math CID fonts), `standard_fonts/`, `iccs/`, and `wasm/` (JPEG2000/JBIG2/QCMS decoders) with `enableHWA: true` and MV3-safe `isEvalSupported: false`.
+  - Replaced single-canvas blanking with **double-buffered offscreen 3× Retina rendering** so zooming and resizing smoothly stretch the prior frame and blit atomically in one frame with **zero white flicker**.
+  - Added Mozilla's **`Automatic Zoom`** (`auto`, fitting narrow viewports and capping cleanly at 125% on wide monitors) and smooth proportional trackpad pinch-zoom.
+
 ## 7.7.0 — 2027-01-02
 
 Seamless Chrome/Acrobat Document Tabs, Built-in Article Browser & 5-Source Legal OA PDF Waterfall, Modern Sortable/Filterable Library Data Table & Keyboard-First Scientific Workflows — turning every missing-PDF tab into an automatic OA fetcher or in-app scholarly browser, putting every field into a sortable A–Z table, and letting researchers navigate the entire workbench without lifting hands off the keyboard.

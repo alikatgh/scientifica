@@ -1,13 +1,17 @@
 {
   "name": "scientifica-web-app",
-  "version": "7.7.0",
+  "version": "7.8.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "sync:pdfjs": "node scripts/sync-pdfjs-assets.mjs",
+    "predev": "node scripts/sync-pdfjs-assets.mjs",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "prebuild": "node scripts/sync-pdfjs-assets.mjs",
     "build": "vite build",
+    "build:extension": "node scripts/sync-pdfjs-assets.mjs && VITE_EXT_BUILD=1 vite build",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {

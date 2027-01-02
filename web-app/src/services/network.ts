@@ -9,6 +9,7 @@ import type {
   Publication,
   RemoteRoomSnapshot,
 } from "../engines/types";
+import { fetchPdfBytesInExtension, isExtensionRuntime } from "./extensionBridge";
 
 export const AUTH_BASE = "https://auth.aulenor.com";
 export const DEFAULT_COLLAB_SERVER = "https://collab.scientifica.aulenor.com";
@@ -1838,6 +1839,31 @@ export async function downloadOpenAccessPDF(
     };
     resetStallTimer();
     try {
+      // Inside the Scientifica Chrome Extension, fetch directly with native extension host permissions
+      // (zero CORS proxy, works across ALL university/publisher/OA PDFs including authenticated sessions!)
+      if (isExtensionRuntime()) {
+        const { bytes, finalUrl, filename } = await fetchPdfBytesInExtension(candidate);
+        onProgress?.({
+          stage: "verifying",
+          message: `Verified PDF (${formatByteSize(bytes.byteLength)}) & saving locally…`,
+          sourceHost: host,
+          sourceUrl: finalUrl,
+          destination,
+          receivedBytes: bytes.byteLength,
+          totalBytes: bytes.byteLength,
+          percent: 100,
+          attempt: idx + 1,
+          totalAttempts: candidates.length,
+        });
+        const safeName = `${(target.citekey || target.arxivID || filename.replace(/\.pdf$/i, "") || "paper").replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
+        const pdfBytes = new Uint8Array(bytes.byteLength);
+        pdfBytes.set(bytes);
+        return {
+          file: new File([pdfBytes.buffer], safeName, { type: "application/pdf" }),
+          sourceUrl: finalUrl,
+        };
+      }
+
       const proxyUrl = `${DEFAULT_COLLAB_SERVER}/api/oa-pdf?url=${encodeURIComponent(candidate)}`;
       const res = await fetch(proxyUrl, { signal: controller.signal });
       resetStallTimer();

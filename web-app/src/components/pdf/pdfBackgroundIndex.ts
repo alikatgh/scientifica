@@ -3,18 +3,14 @@
 // and pre-existing IndexedDB PDFs so cross-citations automatically light up the Knowledge Graph.
 
 import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-
-if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-}
+import { buildPdfDocumentOptions } from "./pdfjsRuntime";
 
 export async function extractPdfPagesFromBlob(
   blob: Blob,
   maxPages = 60
 ): Promise<Array<{ page: number; text: string }>> {
   const buf = await blob.arrayBuffer();
-  const task = pdfjsLib.getDocument({ data: new Uint8Array(buf) });
+  const task = pdfjsLib.getDocument(buildPdfDocumentOptions(new Uint8Array(buf)));
   try {
     const doc = await task.promise;
     const limit = Math.min(doc.numPages, maxPages);

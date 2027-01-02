@@ -1,5 +1,5 @@
-// Scientifica Service Worker v17 — Network-first HTML, code-split lazy chunk recovery, zero stale hash traps
-const CACHE = "scientifica-web-v17";
+// Scientifica Service Worker v18 — Network-first HTML, code-split lazy chunk recovery, zero stale hash traps
+const CACHE = "scientifica-web-v18";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

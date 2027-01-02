@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
+import { buildPdfDocumentOptions } from "./pdfjsRuntime";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { ChevronLeft, ChevronRight, Download, GitCompare, Loader2, Upload, X } from "lucide-react";
 import {
@@ -56,7 +57,7 @@ export function PDFDiffModal({
     let prevTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
-      const task = pdfjsLib.getDocument({ data: buf });
+      const task = pdfjsLib.getDocument(buildPdfDocumentOptions(buf));
       const doc = await task.promise;
       prevTask = revisedTaskRef.current;
       revisedTaskRef.current = task;

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scientifica v7.8: Chrome MV3 PDF Takeover Extension &amp; Upgraded Zero-Flicker PDF.js 6.5 Engine</title>
+  <meta name="description" content="Scientifica v7.8 ships as a complete Manifest V3 Chrome/Edge/Brave/Arc extension that replaces your browser PDF viewer with the full offline Scientifica workbench, backed by a zero-flicker PDF.js 6.5 engine with full CMap, Standard Font, ICC, and WASM support.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/manual.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("scientifica-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-id" href="/"><span>Scientifica</span><span class="brand-ver">v7.8.0</span></a>
+      <nav class="topnav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="https://app.scientifica.aulenor.com">Open PDF Reader</a>
+        <a href="/docs.html">Docs</a>
+        <a href="/changelog.html">Changelog</a>
+        <a href="https://github.com/alikatgh/scientifica">Source</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <article class="doc-section">
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--ink-muted);margin-bottom:6px;">Release Notes &middot; 2027-01-02 &middot; Scientifica v7.8.0</p>
+      <h1>Scientifica Chrome PDF Takeover Extension &amp; Zero-Flicker PDF.js 6.5 Engine</h1>
+      <p class="doc-abstract">
+        Scientifica v7.8 upgrades our PDF rendering engine with full Mozilla PDF.js 6.5 CMaps, Standard Fonts, ICC color profiles, WASM image decoders, and double-buffered zero-flicker 3&times; Retina zooming&mdash;and packages the entire offline Scientifica Research Workbench as a Manifest V3 Chrome, Edge, Brave, and Arc extension that takes over every PDF you open in your browser.
+      </p>
+
+      <h2>1. Replacing Standalone Browser PDF Viewers</h2>
+      <p>
+        Whenever you click any PDF link on arXiv, Nature, IEEE, ACM, Google Scholar, a university portal, or open a local <code>file:///*.pdf</code>, the <strong>Scientifica Chrome Extension</strong> intercepts it synchronously via Chrome 128+ Manifest V3 <code>declarativeNetRequest</code> <code>responseHeaders</code> rules and opens it straight into Scientifica PDF Studio.
+      </p>
+      <p>
+        Because the extension runs inside your own browser session, authenticated institutional PDFs load directly with zero CORS proxy needed, automatically enrich arXiv/DOI metadata in the background, save to your offline IndexedDB vault, and cross-link into your Obsidian-style Citation Knowledge Graph.
+      </p>
+
+      <h2>2. Every Web Workbench Feature&mdash;100% Inside the Extension</h2>
+      <ul>
+        <li><strong>Acrobat Pro PDF Studio:</strong> 13 rotation-invariant annotation tools, burned-in PDF export, Organize Pages (rotate/merge/extract), Compare Revisions diff, Bates/Watermark/Sanitizer tools.</li>
+        <li><strong>Citation Knowledge Graph &amp; Live OA Fetcher:</strong> Interactive 60fps canvas graph, live fuzzy matching of all downloaded library PDFs, 5-source OA waterfall, and Built-in Article Browser.</li>
+        <li><strong>Full Research Suite &amp; Web Clipper:</strong> Sortable A&ndash;Z library table, keyboard-first triage (<code>?</code>), E2EE sync, PRISMA 2020, SHA-256 Lab Notebook, Biostatistics, Scientific Toolkit, and 1-click Web Clipper popup with a master PDF takeover toggle.</li>
+      </ul>
+
+      <h2>3. Upgraded Zero-Flicker PDF.js 6.5 Engine</h2>
+      <p>
+        Both the Web PWA and the Chrome Extension now ship bundled PDF.js 6.5 <code>cmaps/</code> (Arabic, CJK, Cyrillic, Greek &amp; Math CID fonts), <code>standard_fonts/</code>, <code>iccs/</code>, and <code>wasm/</code> (JPEG2000, JBIG2, QCMS) with GPU hardware acceleration (<code>enableHWA</code>), double-buffered offscreen 3&times; Retina zooming (zero white flash), Mozilla-style <strong>Automatic Zoom</strong>, and smooth proportional trackpad pinch-zoom.
+      </p>
+
+      <h2>4. Install in Chrome / Edge / Brave / Arc</h2>
+      <ol>
+        <li>Run <code>cd web-app &amp;&amp; npm run build:extension</code> (or unpack <code>extensions/scientifica-chrome</code> from the repository).</li>
+        <li>Open <code>chrome://extensions</code>, enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select <code>extensions/scientifica-chrome</code>.</li>
+        <li>Optionally toggle <strong>Allow access to file URLs</strong> in Extension Details to intercept local <code>file:///*.pdf</code> files too.</li>
+      </ol>
+
+      <p style="margin-top:24px;">
+        <a href="https://app.scientifica.aulenor.com">Open Scientifica Web PWA v7.8.0 &rarr;</a> &middot;
+        <a href="/changelog.html">Full Changelog</a>
+      </p>
+    </article>
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("themeToggle");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+        if (isDark) {
+          document.documentElement.removeAttribute("data-theme");
+          try { localStorage.setItem("scientifica-theme", "light"); } catch (e) {}
+        } else {
+          document.documentElement.setAttribute("data-theme", "dark");
+          try { localStorage.setItem("scientifica-theme", "dark"); } catch (e) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
