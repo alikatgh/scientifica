@@ -193,28 +193,33 @@ export function sanitizeIncomingSnapshot(raw: unknown, now: string): SyncWorkspa
   const base = emptySyncSnapshot(now);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
   const obj = raw as Record<string, unknown>;
-  const del =
+  const rawDel =
     obj.deletedIds && typeof obj.deletedIds === "object" && !Array.isArray(obj.deletedIds)
       ? (obj.deletedIds as Record<string, unknown>)
-      : {};
+      : obj.tombstones && typeof obj.tombstones === "object" && !Array.isArray(obj.tombstones)
+        ? (obj.tombstones as Record<string, unknown>)
+        : {};
+  const rawScreening = Array.isArray(obj.screeningRecords)
+    ? obj.screeningRecords
+    : obj.screening;
   return {
     schemaVersion: 1,
     updatedAt: typeof obj.updatedAt === "string" && obj.updatedAt.trim() ? obj.updatedAt.slice(0, 64) : now,
     publications: asObjArray(obj.publications, MAX_SYNC_PUBS),
     collections: asObjArray(obj.collections, MAX_SYNC_COLLECTIONS),
     highlights: asObjArray(obj.highlights, MAX_SYNC_HIGHLIGHTS),
-    screeningRecords: asObjArray(obj.screeningRecords, MAX_SYNC_SCREENING),
+    screeningRecords: asObjArray(rawScreening, MAX_SYNC_SCREENING),
     labEntries: asObjArray(obj.labEntries, MAX_SYNC_LAB_ENTRIES),
     rebuttals: asObjArray(obj.rebuttals, MAX_SYNC_REBUTTALS),
     savedSmartSearches: asObjArray(obj.savedSmartSearches, MAX_SYNC_SMART_SEARCHES),
     pdfAnnotations: asPerPubRecordMap(obj.pdfAnnotations, 500),
     pdfBookmarks: asPerPubRecordMap(obj.pdfBookmarks, 200),
     deletedIds: {
-      publications: asTombstoneMap(del.publications),
-      collections: asTombstoneMap(del.collections),
-      highlights: asTombstoneMap(del.highlights),
-      labEntries: asTombstoneMap(del.labEntries),
-      rebuttals: asTombstoneMap(del.rebuttals),
+      publications: asTombstoneMap(rawDel.publications),
+      collections: asTombstoneMap(rawDel.collections),
+      highlights: asTombstoneMap(rawDel.highlights),
+      labEntries: asTombstoneMap(rawDel.labEntries),
+      rebuttals: asTombstoneMap(rawDel.rebuttals),
     },
   };
 }

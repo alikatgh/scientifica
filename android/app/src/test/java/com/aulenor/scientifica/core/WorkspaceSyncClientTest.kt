@@ -79,7 +79,7 @@ class WorkspaceSyncClientTest {
             "labEntries": [
               {"id": "eln-linux-1", "code": "LNX-01", "title": "Linux Sync Note", "hypothesis": "Works", "observations": "Confirmed", "witnessSHA256": "deadbeef"}
             ],
-            "tombstones": {
+            "deletedIds": {
               "publications": {"doomed-1": "2027-01-02T05:05:00Z"}
             }
           }

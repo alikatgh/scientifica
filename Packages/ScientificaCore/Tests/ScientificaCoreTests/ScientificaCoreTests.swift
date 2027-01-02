@@ -1146,7 +1146,7 @@ final class ScientificaCoreTests: XCTestCase {
                     "updatedAt": "2027-01-02T05:00:00Z"
                 ]
             ],
-            "tombstones": [
+            "deletedIds": [
                 "publications": [
                     doomedPub.id.uuidString: "2027-01-02T05:00:00Z"
                 ]

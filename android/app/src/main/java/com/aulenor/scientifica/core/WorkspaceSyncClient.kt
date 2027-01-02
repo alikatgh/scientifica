@@ -228,7 +228,7 @@ object WorkspaceSyncClient {
             sb.append("],\"year\":").append(p.year).append(',')
             sb.append("\"venue\":").append(q(p.venue)).append(',')
             if (!p.doi.isNullOrBlank()) sb.append("\"doi\":").append(q(p.doi)).append(',')
-            if (!p.arxiv.isNullOrBlank()) sb.append("\"arxiv\":").append(q(p.arxiv)).append(',')
+            if (!p.arxiv.isNullOrBlank()) sb.append("\"arxivID\":").append(q(p.arxiv)).append(',')
             sb.append("\"tags\":[")
             p.tags.forEachIndexed { tIdx, t ->
                 if (tIdx > 0) sb.append(',')
@@ -241,9 +241,9 @@ object WorkspaceSyncClient {
             if (idx > 0) sb.append(',')
             sb.append('{')
             sb.append("\"id\":").append(q(n.id)).append(',')
-            sb.append("\"code\":").append(q(n.code)).append(',')
+            sb.append("\"projectCode\":").append(q(n.code)).append(',')
             sb.append("\"title\":").append(q(n.title)).append(',')
-            sb.append("\"author\":").append(q(researcherName)).append(',')
+            sb.append("\"authorName\":").append(q(researcherName)).append(',')
             sb.append("\"hypothesis\":").append(q(n.hypothesis)).append(',')
             sb.append("\"observations\":").append(q(n.observations)).append(',')
             if (!n.witnessSha256.isNullOrBlank()) {
@@ -251,14 +251,14 @@ object WorkspaceSyncClient {
             }
             sb.append("\"updatedAt\":").append(q(nowIso)).append('}')
         }
-        sb.append("],\"screening\":[")
+        sb.append("],\"screeningRecords\":[")
         var firstScr = true
         for (p in papers) {
             if (p.decision != "Pending") {
                 if (!firstScr) sb.append(',')
                 firstScr = false
                 sb.append('{')
-                sb.append("\"publicationId\":").append(q(p.id)).append(',')
+                sb.append("\"publicationID\":").append(q(p.id)).append(',')
                 sb.append("\"stage\":\"Title & Abstract\",")
                 sb.append("\"finalDecision\":").append(q(p.decision)).append(',')
                 sb.append("\"votes\":[{\"reviewerName\":").append(q(researcherName))
@@ -267,7 +267,7 @@ object WorkspaceSyncClient {
                 sb.append("\"updatedAt\":").append(q(nowIso)).append('}')
             }
         }
-        sb.append("],\"rebuttals\":[],\"tombstones\":{\"publications\":{},\"collections\":{},\"highlights\":{},\"labEntries\":{},\"screening\":{},\"rebuttals\":{}}}")
+        sb.append("],\"rebuttals\":[],\"deletedIds\":{\"publications\":{},\"collections\":{},\"highlights\":{},\"labEntries\":{},\"rebuttals\":{}}}")
         return sb.toString()
     }
 
@@ -287,7 +287,7 @@ object WorkspaceSyncClient {
         val snap = root["snapshot"] as? Map<*, *>
 
         val pubTombstones = mutableSetOf<String>()
-        val tomMap = (snap?.get("tombstones") as? Map<*, *>)
+        val tomMap = ((snap?.get("deletedIds") as? Map<*, *>) ?: (snap?.get("tombstones") as? Map<*, *>))
         val pt = tomMap?.get("publications") as? Map<*, *>
         if (pt != null) {
             for (k in pt.keys) {
@@ -296,10 +296,10 @@ object WorkspaceSyncClient {
         }
 
         val screeningByPubId = mutableMapOf<String, String>()
-        val remoteScreening = snap?.get("screening") as? List<*> ?: emptyList<Any>()
+        val remoteScreening = (snap?.get("screeningRecords") as? List<*>) ?: (snap?.get("screening") as? List<*>) ?: emptyList<Any>()
         for (item in remoteScreening) {
             val s = item as? Map<*, *> ?: continue
-            val pid = (s["publicationId"] as? String)?.trim().orEmpty()
+            val pid = ((s["publicationID"] as? String) ?: (s["publicationId"] as? String))?.trim().orEmpty()
             val dec = (s["finalDecision"] as? String)?.trim().orEmpty()
             if (pid.isNotEmpty() && dec.isNotEmpty() && dec != "Undecided") {
                 screeningByPubId[pid.lowercase(Locale.US)] = dec
@@ -319,12 +319,15 @@ object WorkspaceSyncClient {
             val title = (p["title"] as? String)?.trim().orEmpty()
             if (title.isEmpty()) continue
             val citekey = (p["citekey"] as? String)?.trim().orEmpty().ifEmpty { id }
-            val authorsList = (p["authors"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
-            val authors = if (authorsList.isNotEmpty()) authorsList.joinToString(", ") else "Unknown Author"
+            val authors = when (val rawAuthors = p["authors"]) {
+                is List<*> -> rawAuthors.mapNotNull { it as? String }.joinToString(", ").ifBlank { "Unknown Author" }
+                is String -> rawAuthors.trim().ifBlank { "Unknown Author" }
+                else -> "Unknown Author"
+            }
             val year = (p["year"] as? Number)?.toInt() ?: 2026
             val venue = (p["venue"] as? String)?.trim().orEmpty()
             val doi = (p["doi"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-            val arxiv = (p["arxiv"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            val arxiv = ((p["arxivID"] as? String) ?: (p["arxiv"] as? String))?.trim()?.takeIf { it.isNotEmpty() }
             val tags = (p["tags"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
 
             val localMatch = localPapers.firstOrNull { lp ->
@@ -372,7 +375,7 @@ object WorkspaceSyncClient {
             val id = (n["id"] as? String)?.trim().orEmpty()
             val title = (n["title"] as? String)?.trim().orEmpty()
             if (id.isEmpty() || title.isEmpty()) continue
-            val code = (n["code"] as? String)?.trim().orEmpty().ifEmpty { "EXP-SYNC" }
+            val code = ((n["projectCode"] as? String) ?: (n["code"] as? String))?.trim().orEmpty().ifEmpty { "EXP-SYNC" }
             val hyp = (n["hypothesis"] as? String).orEmpty()
             val obs = (n["observations"] as? String).orEmpty()
             val sha = (n["witnessSHA256"] as? String)?.trim()?.takeIf { it.isNotEmpty() }

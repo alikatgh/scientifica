@@ -316,7 +316,7 @@ public final class WorkspaceSyncService: Sendable {
                 "title": p.title,
                 "authors": p.creators.map(\.fullName),
                 "venue": p.venue,
-                "abstract": p.abstractText,
+                "abstractText": p.abstractText,
                 "tags": p.tags,
                 "readStatus": p.readStatus.rawValue,
                 "isFavorite": p.isFavorite,
@@ -325,7 +325,7 @@ public final class WorkspaceSyncService: Sendable {
             ]
             if let y = p.year { obj["year"] = y }
             if let d = p.doi, !d.isEmpty { obj["doi"] = d }
-            if let a = p.arxivID, !a.isEmpty { obj["arxiv"] = a }
+            if let a = p.arxivID, !a.isEmpty { obj["arxivID"] = a }
             if let u = p.url, !u.isEmpty { obj["url"] = u }
             return obj
         }
@@ -333,9 +333,9 @@ public final class WorkspaceSyncService: Sendable {
         let labDicts: [[String: Any]] = labEntries.map { e in
             var obj: [String: Any] = [
                 "id": e.id.uuidString,
-                "code": e.projectCode,
+                "projectCode": e.projectCode,
                 "title": e.title,
-                "author": e.authorName,
+                "authorName": e.authorName,
                 "hypothesis": e.hypothesis,
                 "hypothesisStatus": e.hypothesisStatus.rawValue,
                 "protocolSteps": e.protocolSteps,
@@ -350,6 +350,7 @@ public final class WorkspaceSyncService: Sendable {
 
         let screeningDicts: [[String: Any]] = screening.map { s in
             [
+                "publicationID": s.publicationID.uuidString,
                 "publicationId": s.publicationID.uuidString,
                 "stage": s.stage.rawValue,
                 "finalDecision": s.finalDecision.rawValue,
@@ -372,14 +373,13 @@ public final class WorkspaceSyncService: Sendable {
             "collections": [],
             "highlights": [],
             "labEntries": labDicts,
-            "screening": screeningDicts,
+            "screeningRecords": screeningDicts,
             "rebuttals": [],
-            "tombstones": [
+            "deletedIds": [
                 "publications": tom.publications,
                 "collections": tom.collections,
                 "highlights": tom.highlights,
                 "labEntries": tom.labEntries,
-                "screening": tom.screening,
                 "rebuttals": tom.rebuttals,
             ],
         ]
@@ -408,9 +408,9 @@ public final class WorkspaceSyncService: Sendable {
             }
         }
 
-        // Apply remote publication tombstones
+        // Apply remote publication tombstones (`deletedIds` canonical, `tombstones` fallback)
         var pubTombstones: Set<String> = []
-        if let tom = snapshot["tombstones"] as? [String: Any],
+        if let tom = (snapshot["deletedIds"] as? [String: Any]) ?? (snapshot["tombstones"] as? [String: Any]),
            let pt = tom["publications"] as? [String: Any] {
             for k in pt.keys {
                 pubTombstones.insert(k.lowercased())
@@ -430,7 +430,7 @@ public final class WorkspaceSyncService: Sendable {
                 let title = (rp["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !title.isEmpty else { continue }
                 let doi = (rp["doi"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let arxiv = (rp["arxiv"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let arxiv = ((rp["arxivID"] as? String) ?? (rp["arxiv"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let citekey = (rp["citekey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
                 let existing = byId[rawId.lowercased()]
@@ -438,12 +438,19 @@ public final class WorkspaceSyncService: Sendable {
                     ?? arxiv.flatMap { $0.isEmpty ? nil : byArxiv[$0.lowercased()] }
                     ?? (!citekey.isEmpty ? byCitekey[citekey.lowercased()] : nil)
 
-                let remoteAuthors: [Creator] = (rp["authors"] as? [String] ?? [])
-                    .map { Creator.parse($0) }
+                let remoteAuthors: [Creator] = {
+                    if let arr = rp["authors"] as? [String] {
+                        return arr.map { Creator.parse($0) }
+                    }
+                    if let str = rp["authors"] as? String, !str.isEmpty {
+                        return str.split(separator: ";").map { Creator.parse(String($0)) }
+                    }
+                    return []
+                }()
                 let remoteTags = (rp["tags"] as? [String] ?? [])
                 let remoteYear = rp["year"] as? Int
                 let remoteVenue = rp["venue"] as? String ?? ""
-                let remoteAbstract = rp["abstract"] as? String ?? ""
+                let remoteAbstract = (rp["abstractText"] as? String) ?? (rp["abstract"] as? String) ?? ""
                 let remoteRead = (rp["readStatus"] as? String).flatMap { ReadStatus(rawValue: $0) }
                 let remoteFav = rp["isFavorite"] as? Bool
                 let remoteQueue = rp["inReadingQueue"] as? Bool
@@ -499,8 +506,8 @@ public final class WorkspaceSyncService: Sendable {
                 guard !title.isEmpty else { continue }
                 let rawId = (rl["id"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let uuid = UUID(uuidString: rawId) ?? UUID()
-                let code = (rl["code"] as? String) ?? "EXP-SYNC"
-                let author = (rl["author"] as? String) ?? ""
+                let code = (rl["projectCode"] as? String) ?? (rl["code"] as? String) ?? "EXP-SYNC"
+                let author = (rl["authorName"] as? String) ?? (rl["author"] as? String) ?? ""
                 let hypothesis = (rl["hypothesis"] as? String) ?? ""
                 let status = (rl["hypothesisStatus"] as? String).flatMap { HypothesisStatus(rawValue: $0) } ?? .proposed
                 let steps = (rl["protocolSteps"] as? String) ?? ""
@@ -541,9 +548,9 @@ public final class WorkspaceSyncService: Sendable {
         }
 
         var syncedScreening = 0
-        if let remoteScr = snapshot["screening"] as? [[String: Any]] {
+        if let remoteScr = (snapshot["screeningRecords"] as? [[String: Any]]) ?? (snapshot["screening"] as? [[String: Any]]) {
             for rs in remoteScr {
-                guard let pubIdStr = rs["publicationId"] as? String,
+                guard let pubIdStr = (rs["publicationID"] as? String) ?? (rs["publicationId"] as? String),
                       let pubUUID = UUID(uuidString: pubIdStr) else { continue }
                 let stage = (rs["stage"] as? String).flatMap { ScreeningStage(rawValue: $0) } ?? .titleAbstract
                 let dec = (rs["finalDecision"] as? String).flatMap { ScreeningDecision(rawValue: $0) } ?? .undecided
